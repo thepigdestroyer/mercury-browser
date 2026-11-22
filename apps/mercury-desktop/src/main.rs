@@ -18,6 +18,7 @@ use ui_sync::sync_ui;
 
 mod about;
 mod accessibility; // a11y-1: the shown tab's page, read by assistive technology
+mod automated_render; // orbit-view
 // activation (tabs lane)
 mod activation;
 mod bookmarks;
@@ -62,6 +63,7 @@ mod media_session;
 mod menus;
 // openurl
 mod openurl;
+mod orbit; // orbit-view
 mod page_requests; // dialogs
 mod panic_hook;
 // tabs opened and closed by pages
@@ -341,6 +343,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
 
     let mut timers = Vec::new();
     timers.extend(session_timer); // session
+    timers.extend(automated_render::start(&window, options.is_automated())); // orbit-view
     // find: the `--find` diagnostic's timer stops with the others, before the engine shuts down.
     #[cfg(feature = "diagnostics")]
     timers.extend(options.find.map(|diagnostic| {
