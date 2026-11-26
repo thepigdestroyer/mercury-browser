@@ -1,0 +1,44 @@
+[
+  {
+    "include": [],
+    "exclude": [],
+    "params": [
+      "utm_*",
+      "fbclid",
+      "gclid",
+      "gclsrc",
+      "dclid",
+      "gbraid",
+      "wbraid",
+      "msclkid",
+      "mc_eid",
+      "mc_cid",
+      "yclid",
+      "_hsenc",
+      "_hsmi",
+      "igshid",
+      "twclid",
+      "ttclid",
+      "li_fat_id",
+      "vero_id",
+      "oly_anon_id",
+      "oly_enc_id",
+      "wickedid",
+      "spm",
+      "ocid",
+      "s_cid",
+      "trk",
+      "trkid",
+      "_ga",
+      "_gl",
+      {
+        "name": "s",
+        "value_regex": "^\\d+$"
+      },
+      {
+        "name": "mc_cid",
+        "requires": "mc_eid"
+      }
+    ]
+  }
+]

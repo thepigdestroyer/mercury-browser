@@ -1,0 +1,20 @@
+[
+  {
+    "include": [],
+    "exclude": [],
+    "params": [
+      "si",
+      "feature",
+      "ref",
+      "share_id",
+      "shareid",
+      "ref_src",
+      "ref_url"
+    ]
+  },
+  {
+    "include": ["*://*.youtube.com/*", "*://youtu.be/*"],
+    "exclude": [],
+    "params": ["pp", "app", "si"]
+  }
+]

@@ -28,6 +28,7 @@ members = [
     "crates/mercury-store",
     "crates/mercury-tab-snapshots",
     "crates/mercury-ui",
+    "crates/mercury-url-clean",
     "crates/mercury-view-source",
     "crates/talaria-core",
     "crates/talaria-servo",
