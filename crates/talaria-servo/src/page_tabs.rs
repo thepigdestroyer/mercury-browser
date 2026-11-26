@@ -57,6 +57,8 @@ pub(crate) struct PageTabs {
     pub(crate) geolocation: Option<Rc<GeolocationService>>,
     // site security
     pub(crate) https_policy: crate::site_security::SharedHttpsPolicy,
+    /// url-clean: the browser's link-cleaning switches, shared with every tab's delegate.
+    pub(crate) switches: crate::exit_clearing::EngineSwitches,
 }
 
 impl PageTabs {

@@ -51,6 +51,8 @@ mod site_security;
 // sh-pages
 mod site_images;
 mod view_source;
+// url-clean: the top-level navigation's cleaned address (`url_clean.rs`).
+mod url_clean;
 
 pub use resources::record_error_page_secret;
 pub use site_information::SiteDataSummary;
