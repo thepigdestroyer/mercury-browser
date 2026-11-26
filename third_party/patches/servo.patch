@@ -299,6 +299,73 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
  }
 
  // Used by some unit tests only. Since they compile into different binaries,
+diff --git a/tests/context_menu.rs b/tests/context_menu.rs
+--- a/tests/context_menu.rs
++++ b/tests/context_menu.rs
+@@ -148,6 +148,7 @@
+             flags: ContextMenuElementInformationFlags::empty(),
+             link_url: None,
+             image_url: None,
++            details: None,
+         },
+     );
+
+@@ -208,6 +209,7 @@
+             flags: ContextMenuElementInformationFlags::Link,
+             link_url: Url::parse("https://servo.org").ok(),
+             image_url: None,
++            details: None,
+         },
+     );
+     context_menu_on_link.dismiss();
+@@ -230,6 +232,7 @@
+             flags: ContextMenuElementInformationFlags::Image,
+             link_url: None,
+             image_url: Url::parse(image_url).ok(),
++            details: None,
+         },
+     );
+     context_menu_on_image.dismiss();
+@@ -250,6 +253,7 @@
+             flags: ContextMenuElementInformationFlags::EditableText,
+             link_url: None,
+             image_url: None,
++            details: None,
+         },
+     );
+     context_menu_on_input.dismiss();
+@@ -270,6 +274,7 @@
+             flags: ContextMenuElementInformationFlags::empty(),
+             link_url: None,
+             image_url: None,
++            details: None,
+         },
+     );
+     context_menu_on_readonly_input.dismiss();
+@@ -295,6 +300,7 @@
+                 ContextMenuElementInformationFlags::Image,
+             link_url: Url::parse("https://nested.org").ok(),
+             image_url: Url::parse("https://servo.org/nested.png").ok(),
++            details: None,
+         },
+     );
+     context_menu_on_image_link.dismiss();
+@@ -320,6 +326,7 @@
+             flags: ContextMenuElementInformationFlags::empty(),
+             link_url: None,
+             image_url: None,
++            details: None,
+         },
+     );
+     context_menu.select(ContextMenuAction::SelectAll);
+@@ -351,6 +358,7 @@
+             flags: ContextMenuElementInformationFlags::Selection,
+             link_url: None,
+             image_url: None,
++            details: None,
+         },
+     );
+     context_menu.select(ContextMenuAction::Copy);
 diff --git a/tests/input_methods.rs b/tests/input_methods.rs
 --- a/tests/input_methods.rs
 +++ b/tests/input_methods.rs
