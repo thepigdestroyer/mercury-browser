@@ -46,6 +46,18 @@ Mercury blocks **third-party cookies** by default. A cookie is third party when 
 
 Some embedded content stops working while its cookies are blocked: sign-in buttons of other sites, comment systems and some video logins. There is no per-site exception in the interface yet (the engine has one; the Settings switch and the exception list come in a later version), and partitioned cookies (CHIPS) are blocked like others for now. Local storage, IndexedDB and cached files of third-party frames are **not** yet separated by site, so a tracker can still recognise you through them. The settings file has `block_third_party_cookies` (default `true`) and `global_privacy_control` (default `true`) under the privacy section; the Settings page does not show them yet.
 
+## Link tracking
+
+Mercury removes tracking parameters from the links you follow, unwraps redirect and AMP links, and gives you a clean copy of a link to share. Three settings under the privacy section control it, all on by default (`strip_tracking_params`, `debounce_redirects` and `de_amp`):
+
+- `strip_tracking_params` removes the parameters that identify a visit (such as `utm_source` and `fbclid`).
+- `debounce_redirects` goes straight to the address a redirect would send you to.
+- `de_amp` loads the publisher's own page instead of the AMP viewer or cache address.
+
+Only a top-level page you open by clicking a link, or a link another app hands to Mercury, is cleaned. An address you type or paste, a bookmark, a restored session, a reload, back and forward, a `POST` form and the frames inside a page are loaded exactly as written. Mercury stops rewriting a link that keeps changing back after three rewrites within ten seconds, so a page cannot loop.
+
+**Copy clean link** in the page menu copies the address of a link without its tracking, whatever the three switches say. It appears only when there is something to remove.
+
 ## Pop-ups
 
 A page may open a new tab or window only in response to a click or key press in that page. Otherwise Mercury blocks it and shows **Pop-up blocked** in the toolbar with a button to allow pop-ups from that site until Mercury quits. Turn blocking off in **Settings → Privacy and security → Block pop-up windows**.

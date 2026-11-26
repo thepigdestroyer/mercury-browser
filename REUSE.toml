@@ -187,6 +187,12 @@ path = [
   "tests/media/tone-opus.ogg",
   "tests/media/tone.mp3",
   "tests/media/tone.wav",
+  "crates/mercury-url-clean/data/general-params.json",
+  "crates/mercury-url-clean/data/copy-clean.json",
+  "tests/pages/url-clean.html",
+  "tests/pages/url-clean/landing.html",
+  "tests/pages/url-clean/submit.html",
+  "tests/pages/url-clean/frame.html",
 ]
 SPDX-License-Identifier = "MPL-2.0"
 
@@ -207,6 +213,16 @@ path = [
   "crates/talaria-servo/resources/adblock/brave-firstparty.txt",
   "crates/talaria-servo/resources/adblock/brave-specific.txt",
   "crates/talaria-servo/resources/adblock/brave-unbreak.txt",
+]
+SPDX-FileCopyrightText = "The brave/adblock-lists contributors (https://github.com/brave/adblock-lists)"
+SPDX-License-Identifier = "MPL-2.0"
+
+# url-clean: Brave's rule files, unmodified, as data for the link cleaner (see
+# THIRD-PARTY-NOTICES.md, "Bundled data").
+[[annotations]]
+path = [
+  "crates/mercury-url-clean/data/debounce.json",
+  "crates/mercury-url-clean/data/clean-urls.json",
 ]
 SPDX-FileCopyrightText = "The brave/adblock-lists contributors (https://github.com/brave/adblock-lists)"
 SPDX-License-Identifier = "MPL-2.0"

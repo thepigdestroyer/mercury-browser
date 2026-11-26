@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- url-clean: link cleaning on a real page. Served by scripts/serve-tests.sh; nothing here
+     leaves 127.0.0.1. The landing page is `/pages/url-clean/landing`: a run that cleans the link
+     shows the title `landing: id=7` and an address without `utm_source`. The POST form and the
+     iframe must arrive exactly as written. The checks are in
+     .superpowers/sdd/deferred-hands-on.md (section 12 of url-clean-spec.md). -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Link cleaning</title>
+<style>
+  body { font: 20px sans-serif; margin: 32px; }
+  li { margin: 12px 0; }
+</style>
+</head>
+<body>
+<h1>Link cleaning</h1>
+<ul>
+  <li><a id="tracked" href="/pages/url-clean/landing?utm_source=x&amp;id=7">Tracked link</a>
+    (click: expect the landing page without <code>utm_source</code>)</li>
+  <li><a id="plain" href="/pages/url-clean/landing?id=7">Clean link</a>
+    (nothing to remove)</li>
+  <li>
+    <form id="post" method="post" action="/pages/url-clean/submit?utm_source=x&amp;id=7">
+      <button type="submit">POST form (expect the query unchanged)</button>
+    </form>
+  </li>
+  <li>
+    <iframe id="frame" title="frame" width="420" height="80"
+      src="/pages/url-clean/frame?utm_source=x&amp;id=7"></iframe>
+    (expect the frame's query unchanged)
+  </li>
+</ul>
+</body>
+</html>
