@@ -8,6 +8,8 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use servo_base::id::PipelineId;
+use servo_url::ServoUrl;
 use strum::IntoStaticStr;
 
 /// Messages from a script thread to the constellation that belong to no feature lane.
@@ -37,6 +39,11 @@ pub enum CoreEmbedderMsg {
     /// and routed in tests while every lane's enum is still empty. The constellation only traces
     /// it.
     Probe(u64),
+    // Mercury: url-clean. Changes the URL of the navigation that the pipeline asked to make and
+    // that is waiting for `NavigationRequest::allow`. The constellation applies it only where
+    // `may_rewrite` allows (servo-constellation `mercury/core.rs`).
+    /// Replace the URL of a pending top-level navigation before it is allowed.
+    RewriteNavigation(PipelineId, ServoUrl),
 }
 
 impl fmt::Debug for CoreEmbedderMsg {

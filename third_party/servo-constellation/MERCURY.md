@@ -42,6 +42,15 @@ Changes made by lane a11y-1 (21 Nov 2026).
   (ignored, needs a GL context).
 - **Drop when:** upstream Servo activates child documents itself.
 
+Changes made by lane url-clean (26 Nov 2026).
+
+### The rewrite of a pending navigation — `mercury/core.rs`
+
+- **What:** `handle_core_embedder_message` handles `CoreEmbedderMsg::RewriteNavigation` with `rewrite_pending_navigation`, which replaces the URL of the navigation in `pending_approval_navigations` only when the pure predicate `may_rewrite` allows it: a top-level `GET`, both addresses `http(s)`, the address changed. Anything else leaves the navigation as it was.
+- **Why:** url-clean removes tracking and unwraps bounce links before the navigation loads, without a second navigation.
+- **Tested by:** the `may_rewrite` unit tests in `mercury/core.rs`. Cargo refuses `-p servo-constellation` from the Mercury workspace, so run them through the lane's note (see Changes above); the engine test is the end-to-end proof.
+- **Drop when:** Servo offers a request-rewrite answer upstream.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
