@@ -179,6 +179,16 @@ pub struct PrivacySettings {
     /// receives nor sets cookies. A file written before this setting existed has no value for it
     /// and gets the default, on. A change reaches the engine at once.
     pub block_third_party_cookies: bool,
+    /// Remove tracking parameters (`utm_*`, `fbclid` and the like) from the addresses of links.
+    /// A file written before this setting existed gets the default, on.
+    pub strip_tracking_params: bool,
+    /// Unwrap bounce-tracking redirects: a link that only passes through a tracker's address
+    /// goes straight to the destination. A file written before this setting existed gets the
+    /// default, on.
+    pub debounce_redirects: bool,
+    /// Unwrap AMP viewer and cache addresses to the publisher's own page. A file written before
+    /// this setting existed gets the default, on.
+    pub de_amp: bool,
     /// What is cleared when the browser quits.
     pub clear_on_exit: ClearOnExit,
 }
@@ -192,6 +202,9 @@ impl Default for PrivacySettings {
             block_popups: true,
             global_privacy_control: true,
             block_third_party_cookies: true,
+            strip_tracking_params: true,
+            debounce_redirects: true,
+            de_amp: true,
             clear_on_exit: ClearOnExit::default(),
         }
     }

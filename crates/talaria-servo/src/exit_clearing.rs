@@ -7,6 +7,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 // net: `NetPolicy`, the engine's network policy, which the third-party cookie switch sets.
+use mercury_url_clean::Options;
 use servo::{NetPolicy, StorageType};
 
 use crate::session_data::run_contained;
@@ -46,6 +47,8 @@ struct SwitchState {
     // net: the engine's network policy (the process's own, unless a test brings one); the third-party
     // cookie switch is a setting of it, read by the network thread at every request.
     net_policy: NetPolicy,
+    // url-clean: which kinds of link cleaning the top-level navigation hook applies.
+    link_cleaning: Cell<Options>,
 }
 
 impl EngineSwitches {
@@ -65,6 +68,7 @@ impl EngineSwitches {
                 content_blocking: Cell::new(content_blocking),
                 clear_on_exit: Cell::new(clear_on_exit),
                 net_policy,
+                link_cleaning: Cell::new(Options::ALL),
             }),
         }
     }
@@ -107,6 +111,15 @@ impl EngineSwitches {
 
     pub fn clear_on_exit(&self) -> ExitClearing {
         self.state.clear_on_exit.get()
+    }
+
+    // url-clean: read by the top-level navigation hook at every navigation.
+    pub fn set_link_cleaning(&self, options: Options) {
+        self.state.link_cleaning.set(options);
+    }
+
+    pub fn link_cleaning(&self) -> Options {
+        self.state.link_cleaning.get()
     }
 }
 
@@ -237,6 +250,21 @@ pub(crate) mod tests {
 
         assert!(!held_by_the_engine.content_blocking());
         assert!(held_by_the_engine.clear_on_exit().cookies_and_site_data);
+    }
+
+    #[test]
+    fn link_cleaning_is_on_by_default_and_clones_share_the_value() {
+        let switches = EngineSwitches::default();
+        assert_eq!(switches.link_cleaning(), Options::ALL);
+
+        let held_by_the_engine = switches.clone();
+        switches.set_link_cleaning(Options {
+            de_amp: false,
+            ..Options::ALL
+        });
+
+        assert!(!held_by_the_engine.link_cleaning().de_amp);
+        assert!(held_by_the_engine.link_cleaning().strip_params);
     }
 
     pub(crate) fn servo_directory_with_site_data() -> tempfile::TempDir {
