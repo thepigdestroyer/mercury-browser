@@ -25,9 +25,11 @@ pub fn record_browser_process_id() {
 /// was spawned by the multiprocess constellation.
 ///
 /// This must run before the desktop UI, graphics backend, media backend, or any
-/// worker threads are initialized. The content process starts only the parent watchdog
-/// thread (see `exit_when_the_browser_process_is_gone`) before handing over to Servo; the
-/// operating-system sandbox is off (`mercury_options`), so no sandbox is entered here.
+/// worker threads are initialized. On Linux the content process first asks the kernel to
+/// end it with its browser (`set_parent_death_signal`), then starts the parent watchdog
+/// thread (see `exit_when_the_browser_process_is_gone`) before handing over to Servo. The
+/// macOS content sandbox is applied per process by the engine when it starts the content
+/// process, so it is not entered here.
 pub fn run_content_process_if_requested() -> Result<bool, ContentProcessArgumentError> {
     // `args_os`: `std::env::args` panics on any argument that is not valid UTF-8. The token
     // Servo passes is ASCII, so a lossy conversion of the other arguments is harmless here.
@@ -36,6 +38,7 @@ pub fn run_content_process_if_requested() -> Result<bool, ContentProcessArgument
         return Ok(false);
     };
 
+    set_parent_death_signal();
     ignore_group_quit_signals();
     exit_when_the_browser_process_is_gone();
     // media-capture: the fake camera and microphone of `--fake-media-devices`, registered
@@ -44,6 +47,40 @@ pub fn run_content_process_if_requested() -> Result<bool, ContentProcessArgument
     crate::fake_media_devices::install_if_requested();
     servo::run_content_process(token);
     Ok(true)
+}
+
+/// Asks Linux to kill this content process with `SIGKILL` when the thread that started it ends,
+/// so an orphan cannot outlive its browser even if the watchdog thread never runs. The
+/// browser's id is checked again right after the request, because the browser may already have
+/// gone before the request was made (the signal would then never fire).
+///
+/// The kernel tracks the signal against the thread that created this process, so a browser that
+/// starts its content processes from a short-lived thread loses them when that thread ends.
+#[cfg(target_os = "linux")]
+fn set_parent_death_signal() {
+    let recorded = std::env::var(BROWSER_PROCESS_ID_VARIABLE).ok();
+    let parent_at_start = std::os::unix::process::parent_id();
+    let browser_process_id = expected_browser_process_id(recorded.as_deref(), parent_at_start);
+    // SAFETY: `prctl` with `PR_SET_PDEATHSIG` only records a signal for this process; it takes
+    // no pointers and touches no Rust state.
+    unsafe {
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong);
+    }
+    if recheck_after_pdeathsig(browser_process_id, std::os::unix::process::parent_id()) {
+        // SAFETY: `_exit` ends the process immediately; it is async-signal-safe and touches no
+        // Rust state.
+        unsafe { libc::_exit(0) };
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_parent_death_signal() {}
+
+/// Whether the browser went away before the death signal was requested: the parent has already
+/// changed, so the signal would never arrive.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn recheck_after_pdeathsig(expected: u32, current: u32) -> bool {
+    parent_changed(expected, current)
 }
 
 /// A terminal's Ctrl-C (`SIGINT`) and hang-up (`SIGHUP`) go to the whole process group, content
@@ -81,10 +118,9 @@ fn ignore_group_quit_signals() {}
 /// skips destructors and `atexit` handlers that could otherwise run while Servo's script
 /// threads are still executing.
 ///
-/// Sandbox constraint: this thread is started before Servo would enter its sandbox, and on
-/// Linux a seccomp filter applies only to the thread that installs it, so this thread would
-/// stay unconfined. Before the sandbox is enabled on Linux, replace the thread (for example
-/// with `prctl(PR_SET_PDEATHSIG)`).
+/// On Linux the kernel's `PR_SET_PDEATHSIG` (`set_parent_death_signal`) is the primary guard, and
+/// this thread is the portable fallback for macOS and for a browser that started its content
+/// processes from a thread that has since ended.
 #[cfg(unix)]
 fn exit_when_the_browser_process_is_gone() {
     use std::time::Duration;
@@ -175,7 +211,7 @@ impl Error for ContentProcessArgumentError {}
 mod tests {
     use super::{
         ContentProcessArgumentError, content_process_token, expected_browser_process_id,
-        parent_changed,
+        parent_changed, recheck_after_pdeathsig,
     };
 
     fn arguments(values: &[&str]) -> impl Iterator<Item = String> {
@@ -221,6 +257,14 @@ mod tests {
         let expected = expected_browser_process_id(Some("4242"), 1);
 
         assert!(parent_changed(expected, 1));
+    }
+
+    #[test]
+    fn linux_recheck_exits_when_the_parent_already_changed() {
+        // The browser (4242) died between fork and the death-signal call: the child is already
+        // adopted, and PR_SET_PDEATHSIG would never fire for it.
+        assert!(recheck_after_pdeathsig(4242, 1));
+        assert!(!recheck_after_pdeathsig(4242, 4242));
     }
 
     #[test]
