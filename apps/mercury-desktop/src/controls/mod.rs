@@ -35,6 +35,7 @@ use talaria_core::{
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
+use self::context_menu::with_copy_clean_link; // url-clean
 use self::context_menu::with_view_source; // sh-pages
 use self::context_menu::{
     MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow, build_menu, with_login_chooser,
@@ -363,6 +364,7 @@ impl Controls {
         let mut closing = None;
         let mut fill_login = None; // passwords-ui
         let mut view_source = false; // sh-pages
+        let mut copy_clean = None; // url-clean
         match &mut state.popup {
             Popup::Select { model, rows, .. } => {
                 if let Some(key) = select_key(&event.logical_key) {
@@ -390,6 +392,7 @@ impl Controls {
                         MenuOutcome::Close(command) => {
                             fill_login = login_to_fill(command.as_ref()); // passwords-ui
                             view_source = view_source_chosen(command.as_ref()); // sh-pages
+                            copy_clean = copy_clean_chosen(command.as_ref()); // url-clean
                             closing = Some(menu_answer(command));
                         }
                         MenuOutcome::Stay => {
@@ -419,6 +422,10 @@ impl Controls {
         if view_source {
             self.open_source();
         }
+        // url-clean: after the engine's menu was dismissed
+        if let Some(url) = copy_clean {
+            crate::clipboard::write_text(&url);
+        }
         true
     }
 
@@ -429,6 +436,7 @@ impl Controls {
         let mut state = self.state.borrow_mut();
         let mut fill_login = None; // passwords-ui
         let mut view_source = false; // sh-pages
+        let mut copy_clean = None; // url-clean
         let closing = match &mut state.popup {
             Popup::Select { model, rows, .. } => match model.click(row) {
                 Outcome::Close(answer) => Some((answer, None)),
@@ -441,6 +449,7 @@ impl Controls {
                 MenuOutcome::Close(command) => {
                     fill_login = login_to_fill(command.as_ref()); // passwords-ui
                     view_source = view_source_chosen(command.as_ref()); // sh-pages
+                    copy_clean = copy_clean_chosen(command.as_ref()); // url-clean
                     Some(menu_answer(command))
                 }
                 MenuOutcome::Stay => None,
@@ -468,6 +477,10 @@ impl Controls {
         // sh-pages: after the engine's menu was dismissed
         if view_source {
             self.open_source();
+        }
+        // url-clean: after the engine's menu was dismissed
+        if let Some(url) = copy_clean {
+            crate::clipboard::write_text(&url);
         }
     }
 
@@ -706,6 +719,8 @@ fn open_popup(
                 image_url.as_deref(),
                 view_source,
             );
+            // url-clean: "Copy clean link" after "Copy link address"
+            model = with_copy_clean_link(model, link_url.as_deref());
             // passwords-ui: "Fill login…" over the focused password field
             if let Some(fill) = password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url))
@@ -920,6 +935,17 @@ fn menu_answer(command: Option<MenuCommand>) -> (ControlAnswer, Option<String>) 
         }
         // sh-pages: the new tab follows the dismissed menu (`key`, `row_clicked`).
         Some(MenuCommand::ViewSource) => (ControlAnswer::Dismiss, None),
+        // url-clean: the clipboard write follows the dismissed menu (`copy_clean_chosen`).
+        Some(MenuCommand::CopyCleanLink(_)) => (ControlAnswer::Dismiss, None),
+    }
+}
+
+// url-clean
+/// The clean address "Copy clean link" chose, to write to the clipboard once the menu is gone.
+fn copy_clean_chosen(command: Option<&MenuCommand>) -> Option<String> {
+    match command {
+        Some(MenuCommand::CopyCleanLink(url)) => Some(url.clone()),
+        _ => None,
     }
 }
 
@@ -1453,6 +1479,22 @@ mod tests {
             id: ControlId::new(1),
         });
         assert_eq!(input_method_area(&state, page, 100), None);
+    }
+
+    // url-clean
+    #[test]
+    fn copy_clean_link_dismisses_the_engines_menu_and_copies_after_it() {
+        let clean = MenuCommand::CopyCleanLink("https://a.test/p?id=7".to_owned());
+        assert_eq!(
+            menu_answer(Some(clean.clone())),
+            (ControlAnswer::Dismiss, None)
+        );
+        assert_eq!(
+            copy_clean_chosen(Some(&clean)),
+            Some("https://a.test/p?id=7".to_owned())
+        );
+        assert_eq!(copy_clean_chosen(Some(&MenuCommand::ViewSource)), None);
+        assert_eq!(copy_clean_chosen(None), None);
     }
 
     // sh-pages

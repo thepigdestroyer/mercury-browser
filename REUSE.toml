@@ -189,6 +189,10 @@ path = [
   "tests/media/tone-opus.ogg",
   "tests/media/tone.mp3",
   "tests/media/tone.wav",
+  "tests/pages/url-clean.html",
+  "tests/pages/url-clean/landing.html",
+  "tests/pages/url-clean/submit.html",
+  "tests/pages/url-clean/frame.html",
 ]
 SPDX-License-Identifier = "MPL-2.0"
 

@@ -41,6 +41,15 @@ Changes made by lane net-1 (21 Nov 2026).
 - **Tested by:** compiling `servo-script`; the network policy's side is `servo-net/tests/net_policy.rs` and `cookie_policy.rs`.
 - **Drop when:** Servo gives workers the network partition key of their creator.
 
+Changes made by lane url-clean (26 Nov 2026).
+
+### The rewrite message for a pending navigation — `mercury/core.rs`
+
+- **What:** `CoreEmbedderMsg::RewriteNavigation(PipelineId, ServoUrl)`, the one new variant of the `core` lane.
+- **Why:** an embedder changes the URL of a navigation the page asked to make, before it is allowed (url-clean).
+- **Tested by:** the constellation's `may_rewrite` tests (`cargo test -p servo-constellation`, see its MERCURY.md) and the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs`.
+- **Drop when:** Servo offers a request-rewrite answer upstream.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

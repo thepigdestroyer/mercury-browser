@@ -84,6 +84,15 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+Changes made by lane url-clean (26 Nov 2026).
+
+### Allowing a navigation to a rewritten address — `webview_delegate.rs`
+
+- **What:** `NavigationRequest::allow_rewritten(self, url: Url)`. It sends `CoreEmbedderMsg::RewriteNavigation` and then the allow response on the same channel, so the constellation applies the rewrite before it approves the navigation.
+- **Why:** the embedder's answer to `request_navigation` can change the address, not only allow or deny it.
+- **Tested by:** the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs`. No unit test here (cargo refuses `-p servo`).
+- **Drop when:** Servo offers a request-rewrite answer upstream.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

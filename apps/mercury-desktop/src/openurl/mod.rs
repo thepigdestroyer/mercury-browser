@@ -131,11 +131,13 @@ pub(crate) fn open_in_tabs(controller: &mut BrowserController, urls: &[String]) 
         } else {
             TabActivation::Background
         };
-        match controller.open_tab_with(Some(url), activation) {
+        // url-clean: the address the tab loads is the cleaned one when the switches say so
+        let url = crate::link_cleaning::for_opening(url);
+        match controller.open_tab_with(Some(&url), activation) {
             Ok(tab) => {
                 opened += 1;
                 // The same resolution `open_tab_with` made: the address the tab then requests.
-                if let Ok(resolved) = controller.resolve_address(url) {
+                if let Ok(resolved) = controller.resolve_address(&url) {
                     crate::downloads::note_typed_url(tab, resolved.as_str());
                 }
             }

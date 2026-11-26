@@ -56,6 +56,7 @@ use crate::site_security::{TabHttpsUpgrades, probe_error_page};
 use talaria_core::HttpsPolicy;
 // sh-pages: view source and images per site
 use crate::site_images::SiteImagesHandle;
+use crate::url_clean::TabLinkCleaning;
 use crate::view_source::ViewSourceConfig;
 use mercury_view_source::ProxyConfig;
 
@@ -283,6 +284,7 @@ impl ServoRuntime {
             clipboard: Rc::default(), // clipboard
             geolocation: GeolocationService::for_setup(&runtime_options.geolocation),
             https_policy: Rc::default(), // site security
+            switches: switches.clone(),  // url-clean
         });
 
         Self {
@@ -741,6 +743,8 @@ struct BrowserDelegate {
     document_request_listener: SharedDocumentRequestListener,
     // site security
     https_upgrades: TabHttpsUpgrades,
+    // url-clean: the tab's loop guard; the switches are shared with the browser.
+    link_cleaning: TabLinkCleaning,
     // sh-pages: shared by every tab's delegate
     site_images: SiteImagesHandle,
     // sh-pages: the page this tab's image loads belong to while it navigates
@@ -798,7 +802,8 @@ fn new_tab_delegate(
         last_document_request: RefCell::new(None), // downloads
         document_request_listener: Rc::clone(&shared.document_request_listener), // downloads
         https_upgrades: TabHttpsUpgrades::new(Rc::clone(&shared.https_policy)),
-        site_images: site_images.clone(), // sh-pages
+        link_cleaning: TabLinkCleaning::new(shared.switches.clone()), // url-clean
+        site_images: site_images.clone(),                             // sh-pages
         navigating_page: crate::site_images::NavigatingPage::default(), // sh-pages
     });
     (delegate, parts)
@@ -1085,7 +1090,12 @@ impl servo::WebViewDelegate for BrowserDelegate {
     /// Navigations a page asks for (links, forms, `location`, in the main frame or a frame;
     /// not typed addresses, which never ask). Answered at once.
     fn request_navigation(&self, web_view: servo::WebView, request: servo::NavigationRequest) {
-        if let Some(event) = crate::openurl::judge_navigation(self.tab_id, web_view.url(), request)
+        // url-clean: a top-level navigation of the page loads its cleaned address
+        let link_cleaning = &self.link_cleaning;
+        if let Some(event) =
+            crate::openurl::judge_navigation(self.tab_id, web_view.url(), request, |target| {
+                link_cleaning.rewrite(target)
+            })
         {
             self.send_browser_event(event);
         }

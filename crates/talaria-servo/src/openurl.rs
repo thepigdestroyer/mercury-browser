@@ -19,11 +19,13 @@ use url::Url;
 use crate::page_requests::{new_page_request_id, page_request_clock};
 
 /// Answers the page's navigation request at once. Returns the event to send when the URL
-/// belongs to another app.
+/// belongs to another app. `rewrite` gives the address to load instead, when link cleaning
+/// changes it (`url_clean`); an allowed navigation is then loaded at that address.
 pub(crate) fn judge_navigation(
     tab_id: TabId,
     page: Option<Url>,
     request: NavigationRequest,
+    rewrite: impl FnOnce(&Url) -> Option<Url>,
 ) -> Option<BrowserEvent> {
     let page_name = || {
         page.as_ref()
@@ -32,7 +34,10 @@ pub(crate) fn judge_navigation(
     };
     match navigation_verdict(page.as_ref(), &request.url) {
         NavigationVerdict::Allow => {
-            request.allow();
+            match rewrite(&request.url) {
+                Some(url) => request.allow_rewritten(url),
+                None => request.allow(),
+            }
             None
         }
         NavigationVerdict::DenyLocalFile => {

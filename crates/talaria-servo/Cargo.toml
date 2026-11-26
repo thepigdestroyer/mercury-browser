@@ -24,6 +24,8 @@ servo.workspace = true
 talaria-core = { path = "../talaria-core" }
 # a11y-1: which tab's page tree reaches the window (`src/accessibility.rs`).
 mercury-a11y = { path = "../mercury-a11y" }
+# url-clean: the rules and the loop guard for a page's top-level navigation (`src/url_clean.rs`).
+mercury-url-clean = { path = "../mercury-url-clean" }
 # site security: Mercury's error pages, and Servo's other resources (patched, see Cargo.toml).
 getrandom.workspace = true
 mercury-proxy = { path = "../mercury-proxy" }

@@ -53,6 +53,9 @@ const DEFAULT_FILE: &str = r#"{
     "block_popups": true,
     "global_privacy_control": true,
     "block_third_party_cookies": true,
+    "strip_tracking_params": true,
+    "debounce_redirects": true,
+    "de_amp": true,
     "clear_on_exit": {
       "history": false,
       "cookies": false,
@@ -107,6 +110,9 @@ fn the_defaults_are_the_documented_ones() {
     assert!(settings.privacy.global_privacy_control);
     // Owner decision O-18: "Standard + GPC on + third-party cookies blocked".
     assert!(settings.privacy.block_third_party_cookies);
+    assert!(settings.privacy.strip_tracking_params);
+    assert!(settings.privacy.debounce_redirects);
+    assert!(settings.privacy.de_amp);
     assert_eq!(
         settings.privacy.clear_on_exit,
         ClearOnExit {
@@ -297,6 +303,39 @@ fn the_third_party_cookie_setting_round_trips_in_both_positions() {
             }
         );
     }
+}
+
+#[test]
+fn a_privacy_section_without_the_link_cleaning_settings_reads_them_on() {
+    let loaded = load_text(r#"{"format_version": 1, "privacy": {"https_only": true}}"#);
+
+    let Loaded::Ok { value, repairs } = loaded else {
+        panic!("loaded with repairs or reset: {loaded:?}");
+    };
+    assert!(repairs.is_empty());
+    assert!(value.privacy.strip_tracking_params);
+    assert!(value.privacy.debounce_redirects);
+    assert!(value.privacy.de_amp);
+}
+
+#[test]
+fn the_link_cleaning_settings_round_trip_when_off() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = SettingsStore::new(dir.path());
+    let mut settings = Settings::default();
+    settings.privacy.strip_tracking_params = false;
+    settings.privacy.debounce_redirects = false;
+    settings.privacy.de_amp = false;
+
+    store.save(&settings).expect("save");
+
+    assert_eq!(
+        store.load().expect("load"),
+        Loaded::Ok {
+            value: settings,
+            repairs: Vec::new()
+        }
+    );
 }
 
 #[test]

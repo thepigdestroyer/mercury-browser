@@ -43,6 +43,7 @@ mod hub_ring;
 mod import_ui; // import-ui lane
 mod keyboard;
 mod keyutils;
+mod link_cleaning; // url-clean: cleaned links from "Copy clean link" and from other apps
 #[cfg(target_os = "macos")]
 mod macos_app_delegate;
 #[cfg(target_os = "macos")]
