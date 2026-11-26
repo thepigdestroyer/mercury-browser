@@ -1,6 +1,144 @@
 # Mercury's changes to servo 0.8.0, against the crate as published on crates.io
 # (SHA-256 58a502704ce2fee976f20ee6192c575a3a77dfe844431f83cd4946da6e524985). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo.
+diff --git a/clipboard_delegate.rs b/clipboard_delegate.rs
+--- a/clipboard_delegate.rs
++++ b/clipboard_delegate.rs
+@@ -4,7 +4,10 @@
+
+ use servo_base::generic_channel::GenericCallback;
+
+-use crate::WebView;
++use crate::{
++    ClipboardItem, ClipboardRead, ClipboardReadMsg, ClipboardReadReply, ClipboardRefusal,
++    ClipboardWrite, ClipboardWriteMsg, ClipboardWriteReply, WebView,
++};
+
+ pub struct StringRequest {
+     pub(crate) result_sender: GenericCallback<Result<String, String>>,
+@@ -42,6 +45,101 @@
+     }
+ }
+
++// Mercury: text lane, TXT-2 T2. A rich clipboard request. Its `Drop` refuses, so a request the
++// embedder forgets never leaves the caller waiting on the reply channel.
++
++/// A request to write rich clipboard items.
++pub struct ClipboardWriteRequest {
++    write: ClipboardWriteMsg,
++    response_sent: bool,
++}
++
++impl ClipboardWriteRequest {
++    /// The write itself: its source, origin, items and image.
++    pub fn write(&self) -> &ClipboardWrite {
++        &self.write.write
++    }
++
++    /// Accept the write.
++    pub fn accept(mut self) {
++        self.respond(ClipboardWriteReply::Written);
++    }
++
++    /// Refuse the write with `why`.
++    pub fn refuse(mut self, why: ClipboardRefusal) {
++        self.respond(ClipboardWriteReply::Refused(why));
++    }
++
++    fn respond(&mut self, reply: ClipboardWriteReply) {
++        self.response_sent = true;
++        if let Some(callback) = self.write.reply.take() {
++            let _ = callback.send(reply);
++        }
++    }
++}
++
++impl From<ClipboardWriteMsg> for ClipboardWriteRequest {
++    fn from(write: ClipboardWriteMsg) -> Self {
++        Self {
++            write,
++            response_sent: false,
++        }
++    }
++}
++
++impl Drop for ClipboardWriteRequest {
++    fn drop(&mut self) {
++        if !self.response_sent {
++            self.respond(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed));
++        }
++    }
++}
++
++/// A request to read clipboard items.
++pub struct ClipboardReadRequest {
++    read: ClipboardReadMsg,
++    response_sent: bool,
++}
++
++impl ClipboardReadRequest {
++    /// The read itself: its source, origin and the MIME types wanted.
++    pub fn read(&self) -> &ClipboardRead {
++        &self.read.read
++    }
++
++    /// Answer with these items.
++    pub fn items(mut self, items: Vec<ClipboardItem>) {
++        self.respond(ClipboardReadReply::Items(items));
++    }
++
++    /// Refuse the read with `why`.
++    pub fn refuse(mut self, why: ClipboardRefusal) {
++        self.respond(ClipboardReadReply::Refused(why));
++    }
++
++    fn respond(&mut self, reply: ClipboardReadReply) {
++        self.response_sent = true;
++        let _ = self.read.reply.send(reply);
++    }
++}
++
++impl From<ClipboardReadMsg> for ClipboardReadRequest {
++    fn from(read: ClipboardReadMsg) -> Self {
++        Self {
++            read,
++            response_sent: false,
++        }
++    }
++}
++
++impl Drop for ClipboardReadRequest {
++    fn drop(&mut self) {
++        if !self.response_sent {
++            self.respond(ClipboardReadReply::Refused(ClipboardRefusal::NotAllowed));
++        }
++    }
++}
++
+ /// A delegate that is responsible for accessing the system clipboard. On Mac, Windows, and
+ /// Linux if the `clipboard` feature is enabled, a default delegate is automatically used
+ /// that implements clipboard support. An embedding application can override this delegate
+@@ -57,6 +155,20 @@
+
+     /// A request to set the text contents of the system clipboard to `new_contents`.
+     fn set_text(&self, _webview: WebView, _new_contents: String) {}
++
++    // Mercury: text lane, TXT-2 T2. Rich clipboard writes and reads. The defaults refuse, so an
++    // embedder that does not implement them keeps the string-only behaviour above.
++
++    /// A request to write rich clipboard items (text, HTML, PNG, …) and an optional image. The
++    /// embedder answers the reply channel, if any, with [`ClipboardWriteReply`].
++    fn set_items(&self, _webview: WebView, request: ClipboardWriteRequest) {
++        request.refuse(ClipboardRefusal::Unavailable);
++    }
++
++    /// A request to read clipboard items. The embedder answers with [`ClipboardReadRequest::items`].
++    fn get_items(&self, _webview: WebView, request: ClipboardReadRequest) {
++        request.refuse(ClipboardRefusal::Unavailable);
++    }
+ }
+
+ pub(crate) struct DefaultClipboardDelegate;
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -36,11 +174,24 @@ diff --git a/lib.rs b/lib.rs
  pub use crate::network_manager::{CacheEntry, NetworkManager};
  #[cfg(feature = "multiprocess")]
  pub use crate::servo::run_content_process;
+@@ -122,9 +133,9 @@
+ pub use crate::webview::{WebView, WebViewBuilder};
+ pub use crate::webview_delegate::{
+     AlertDialog, AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest,
+-    ColorPicker, ConfirmDialog, ContextMenu, CreateNewWebViewRequest, EmbedderControl, FilePicker,
+-    InputMethodControl, NavigationRequest, PermissionRequest, PromptDialog, SelectElement,
+-    SimpleDialog, WebResourceLoad, WebViewDelegate,
++    ColorPicker, ConfirmDialog, ContextMenu, CreateNewWebViewRequest, DateTimePicker,
++    EmbedderControl, FilePicker, InputMethodControl, NavigationRequest, PermissionRequest,
++    PromptDialog, SelectElement, SimpleDialog, ValidationBubble, WebResourceLoad, WebViewDelegate,
+ };
+
+ #[cfg(feature = "webxr")]
 diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,190 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -67,7 +218,11 @@ new file mode 100644
 +
 +use std::rc::Rc;
 +
-+use embedder_traits::MercuryEmbedderMsg;
++use embedder_traits::{
++    ClipboardReadReply, ClipboardRefusal, ClipboardWriteReply, MercuryEmbedderMsg, TextMsg,
++};
++
++use crate::clipboard_delegate::{ClipboardReadRequest, ClipboardWriteRequest};
 +use log::debug;
 +use servo_base::id::WebViewId;
 +use servo_constellation_traits::EmbedderToConstellationMessage;
@@ -91,13 +246,50 @@ new file mode 100644
 +    message: MercuryEmbedderMsg,
 +) {
 +    match webview {
-+        Some(webview) => webview.delegate().notify_mercury_message(webview, message),
++        Some(webview) => match message {
++            // Mercury: text lane, TXT-2 T2. Rich clipboard requests go to the clipboard delegate.
++            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(write)) => {
++                let delegate = webview.clipboard_delegate();
++                delegate.set_items(webview.clone(), ClipboardWriteRequest::from(*write));
++            },
++            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(read)) => {
++                let delegate = webview.clipboard_delegate();
++                delegate.get_items(webview.clone(), ClipboardReadRequest::from(*read));
++            },
++            message => webview.delegate().notify_mercury_message(webview, message),
++        },
 +        None => {
 +            if let Some(webview_id) = webview_id {
 +                debug!("Mercury message {message:?} for gone web view {webview_id:?}");
 +            }
++            // Mercury: text lane, TXT-2 T2. A clipboard request with no web view to answer for
++            // it is refused on its own reply channel, so the caller never waits on a dropped one.
++            let message = match refuse_clipboard_without_web_view(message) {
++                Some(message) => message,
++                None => return,
++            };
 +            servo_delegate.notify_mercury_message(message);
 +        },
++    }
++}
++
++/// Answer a clipboard request that has no web view with a refusal and return `None`. Any other
++/// message is handed back for the Servo delegate.
++fn refuse_clipboard_without_web_view(message: MercuryEmbedderMsg) -> Option<MercuryEmbedderMsg> {
++    match message {
++        MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(write)) => {
++            if let Some(reply) = write.reply {
++                let _ = reply.send(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed));
++            }
++            None
++        },
++        MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(read)) => {
++            let _ = read
++                .reply
++                .send(ClipboardReadReply::Refused(ClipboardRefusal::NotAllowed));
++            None
++        },
++        message => Some(message),
 +    }
 +}
 +
@@ -114,7 +306,10 @@ new file mode 100644
 +mod tests {
 +    use std::cell::RefCell;
 +
-+    use embedder_traits::CoreMsg;
++    use embedder_traits::{
++        ClipboardOrigin, ClipboardRefusal, ClipboardSource, ClipboardWrite, ClipboardWriteMsg,
++        ClipboardWriteReply, CoreMsg, TextMsg,
++    };
 +    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId};
 +
 +    use super::*;
@@ -150,6 +345,41 @@ new file mode 100644
 +        let delegate: Rc<dyn ServoDelegate> = recording.clone();
 +        deliver(Some(webview_id), None, &delegate, probe());
 +        assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
++    }
++
++    #[test]
++    fn deliver_refuses_a_clipboard_request_without_a_web_view() {
++        let recording = Rc::new(RecordingDelegate::default());
++        let delegate: Rc<dyn ServoDelegate> = recording.clone();
++        let (reply, receiver) = servo_base::generic_channel::GenericCallback::new_blocking()
++            .expect("a callback");
++        let write = ClipboardWriteMsg {
++            write: ClipboardWrite {
++                origin: ClipboardOrigin {
++                    origin: "https://a.test".to_owned(),
++                    top_level_origin: None,
++                    is_top_level: true,
++                    same_origin_with_top: true,
++                    had_transient_activation: true,
++                },
++                source: ClipboardSource::AsyncApi,
++                clear_first: true,
++                items: Vec::new(),
++                image: None,
++            },
++            reply: Some(reply),
++        };
++        deliver(
++            None,
++            None,
++            &delegate,
++            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(Box::new(write))),
++        );
++        assert!(recording.seen.borrow().is_empty());
++        assert!(matches!(
++            receiver.recv(),
++            Ok(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed))
++        ));
 +    }
 +}
 diff --git a/servo.rs b/servo.rs
@@ -306,7 +536,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::empty(),
              link_url: None,
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
 
@@ -314,7 +544,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::Link,
              link_url: Url::parse("https://servo.org").ok(),
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu_on_link.dismiss();
@@ -322,7 +552,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::Image,
              link_url: None,
              image_url: Url::parse(image_url).ok(),
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu_on_image.dismiss();
@@ -330,7 +560,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::EditableText,
              link_url: None,
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu_on_input.dismiss();
@@ -338,7 +568,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::empty(),
              link_url: None,
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu_on_readonly_input.dismiss();
@@ -346,7 +576,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
                  ContextMenuElementInformationFlags::Image,
              link_url: Url::parse("https://nested.org").ok(),
              image_url: Url::parse("https://servo.org/nested.png").ok(),
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu_on_image_link.dismiss();
@@ -354,7 +584,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::empty(),
              link_url: None,
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu.select(ContextMenuAction::SelectAll);
@@ -362,7 +592,7 @@ diff --git a/tests/context_menu.rs b/tests/context_menu.rs
              flags: ContextMenuElementInformationFlags::Selection,
              link_url: None,
              image_url: None,
-+            details: None,
++            details: None, // Mercury: text lane, TXT-2 T1 added the details field.
          },
      );
      context_menu.select(ContextMenuAction::Copy);
@@ -1556,7 +1786,76 @@ new file mode 100644
 diff --git a/webview.rs b/webview.rs
 --- a/webview.rs
 +++ b/webview.rs
-@@ -1025,6 +1025,29 @@
+@@ -12,10 +12,11 @@
+ };
+ use dpi::PhysicalSize;
+ use embedder_traits::{
+-    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest, Image,
+-    InputEvent, InputEventAndId, InputEventId, JSValue, JavaScriptEvaluationError, LoadStatus,
+-    MediaSessionActionType, NewWebViewDetails, ScreenGeometry, ScreenshotCaptureError, Scroll,
+-    Theme, TraversalId, UrlRequest, ViewportDetails, WebViewPoint, WebViewRect,
++    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest,
++    EmbedderControlResponse, Image, InputEvent, InputEventAndId, InputEventId, InputMethodResponse,
++    JSValue, JavaScriptEvaluationError, LoadStatus, MediaSessionActionType, NewWebViewDetails,
++    ScreenGeometry, ScreenshotCaptureError, Scroll, Theme, TraversalId, UrlRequest, ViewportDetails,
++    WebViewPoint, WebViewRect,
+ };
+ use euclid::{Scale, Size2D};
+ use image::RgbaImage;
+@@ -44,8 +45,8 @@
+ use crate::servo::PendingHandledInputEvent;
+ use crate::webview_delegate::{CreateNewWebViewRequest, DefaultWebViewDelegate, WebViewDelegate};
+ use crate::{
+-    ColorPicker, ContextMenu, EmbedderControl, InputMethodControl, SelectElement, Servo,
+-    UserContentManager, WebRenderDebugOption,
++    ColorPicker, ContextMenu, DateTimePicker, EmbedderControl, InputMethodControl, SelectElement,
++    Servo, UserContentManager, ValidationBubble, WebRenderDebugOption,
+ };
+
+ pub(crate) const MINIMUM_WEBVIEW_SIZE: Size2D<i32, DevicePixel> = Size2D::new(1, 1);
+@@ -555,6 +556,17 @@
+             .send(EmbedderToConstellationMessage::Reload(self.id()))
+     }
+
++    // Mercury: text lane, TXT-2 T2. The engine checks the element before it sets anything.
++    /// Put `text` into the field that the `InputMethod` control `control` was raised for.
++    pub fn fill_input(&self, control: EmbedderControlId, text: String) {
++        self.servo()
++            .constellation_proxy()
++            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
++                control,
++                EmbedderControlResponse::InputMethod(InputMethodResponse::Fill { text }),
++            ))
++    }
++
+     /// Whether or not this [`WebView`] can go backward in its navigation history.
+     ///
+     /// This is `false` if the currently active page is the oldest entry in the
+@@ -865,6 +877,23 @@
+             EmbedderControlRequest::FilePicker { .. } => {
+                 unreachable!("This message should be routed through the FileManagerThread")
+             },
++            // Mercury: text lane, TXT-2 T2.
++            EmbedderControlRequest::DateTimePicker(request) => {
++                EmbedderControl::DateTimePicker(DateTimePicker {
++                    id: control_id,
++                    request,
++                    position,
++                    constellation_proxy,
++                    response_sent: false,
++                })
++            },
++            EmbedderControlRequest::ValidationMessage(message) => {
++                EmbedderControl::ValidationBubble(ValidationBubble {
++                    id: control_id,
++                    message,
++                    position,
++                })
++            },
+         };
+
+         self.delegate()
+@@ -1025,6 +1054,29 @@
      }
 
      pub(crate) fn process_accessibility_tree_update(&self, tree_update: TreeUpdate, epoch: Epoch) {
@@ -1589,16 +1888,20 @@ diff --git a/webview.rs b/webview.rs
 diff --git a/webview_delegate.rs b/webview_delegate.rs
 --- a/webview_delegate.rs
 +++ b/webview_delegate.rs
-@@ -10,9 +10,10 @@
+@@ -8,11 +8,12 @@
+ use embedder_traits::{
+     AlertResponse, AllowOrDeny, AuthenticationResponse, BluetoothDeviceDescription,
      ConfirmResponse, ConsoleLogLevel, ContextMenuAction, ContextMenuElementInformation,
-     ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlResponse, FilePickerRequest,
-     FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus, MediaSessionEvent,
+-    ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlResponse, FilePickerRequest,
+-    FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus, MediaSessionEvent,
 -    NewWebViewDetails, Notification, PermissionFeature, PromptResponse, RgbColor, ScreenGeometry,
 -    SelectElementOptionOrOptgroup, SelectElementRequest, SimpleDialogRequest, TraversalId,
 -    WebResourceRequest, WebResourceResponse, WebResourceResponseMsg,
-+    MercuryEmbedderMsg, NewWebViewDetails, Notification, PermissionFeature, PromptResponse,
-+    RgbColor, ScreenGeometry, SelectElementOptionOrOptgroup, SelectElementRequest,
-+    SimpleDialogRequest, TraversalId, WebResourceRequest, WebResourceResponse,
++    ContextMenuItem, Cursor, DateTimePickerRequest, EmbedderControlId, EmbedderControlResponse,
++    FilePickerRequest, FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus,
++    MediaSessionEvent, MercuryEmbedderMsg, NewWebViewDetails, Notification, PermissionFeature,
++    PromptResponse, RgbColor, ScreenGeometry, SelectElementOptionOrOptgroup, SelectElementRequest,
++    SimpleDialogRequest, TraversalId, ValidationMessage, WebResourceRequest, WebResourceResponse,
 +    WebResourceResponseMsg,
  };
  use paint_api::rendering_context::RenderingContext;
@@ -1625,7 +1928,108 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  }
 
  /// An intercepted web resource load. This struct allows the client to send an alternative response
-@@ -1073,6 +1089,13 @@
+@@ -356,6 +372,10 @@
+     /// The menu that is actually shown the user may be customized, but custom menu entries
+     /// must be handled by the embedder.
+     ContextMenu(ContextMenu),
++    // Mercury: the picker of a date, time, month, week or datetime-local input.
++    DateTimePicker(DateTimePicker),
++    // Mercury: a validation message for an invalid form control.
++    ValidationBubble(ValidationBubble),
+ }
+
+ impl EmbedderControl {
+@@ -368,6 +388,8 @@
+             EmbedderControl::InputMethod(input_method) => input_method.id,
+             EmbedderControl::SimpleDialog(simple_dialog) => simple_dialog.id(),
+             EmbedderControl::ContextMenu(context_menu) => context_menu.id,
++            EmbedderControl::DateTimePicker(date_time_picker) => date_time_picker.id,
++            EmbedderControl::ValidationBubble(validation_bubble) => validation_bubble.id,
+         }
+     }
+ }
+@@ -568,6 +590,80 @@
+     }
+ }
+
++/// Represents a date or time picker opened by activating a date-type `<input>`.
++// Mercury: text lane, TXT-2 T2.
++pub struct DateTimePicker {
++    pub(crate) id: EmbedderControlId,
++    pub(crate) request: DateTimePickerRequest,
++    pub(crate) position: DeviceIntRect,
++    pub(crate) constellation_proxy: ConstellationProxy,
++    pub(crate) response_sent: bool,
++}
++
++impl DateTimePicker {
++    /// Return the [`EmbedderControlId`] associated with this element.
++    pub fn id(&self) -> EmbedderControlId {
++        self.id
++    }
++
++    /// The request: the picker kind, the current value and the bounds, in the HTML format.
++    pub fn request(&self) -> &DateTimePickerRequest {
++        &self.request
++    }
++
++    /// Get the area occupied by the `<input>` element that triggered the picker.
++    pub fn position(&self) -> DeviceIntRect {
++        self.position
++    }
++
++    /// Resolve the picker with the chosen value in the HTML format, or `None` to cancel.
++    pub fn submit(mut self, value: Option<String>) {
++        self.response_sent = true;
++        self.constellation_proxy
++            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
++                self.id,
++                EmbedderControlResponse::DateTimePicker(value),
++            ));
++    }
++}
++
++impl Drop for DateTimePicker {
++    fn drop(&mut self) {
++        if !self.response_sent {
++            self.constellation_proxy
++                .send(EmbedderToConstellationMessage::EmbedderControlResponse(
++                    self.id,
++                    EmbedderControlResponse::DateTimePicker(None),
++                ));
++        }
++    }
++}
++
++/// Represents a validation message bubble for an invalid form control. It needs no reply.
++// Mercury: text lane, TXT-2 T2.
++pub struct ValidationBubble {
++    pub(crate) id: EmbedderControlId,
++    pub(crate) message: ValidationMessage,
++    pub(crate) position: DeviceIntRect,
++}
++
++impl ValidationBubble {
++    /// Return the [`EmbedderControlId`] associated with this element.
++    pub fn id(&self) -> EmbedderControlId {
++        self.id
++    }
++
++    /// The message to show, already cut to the length cap.
++    pub fn message(&self) -> &str {
++        &self.message.message
++    }
++
++    /// Get the area occupied by the invalid control.
++    pub fn position(&self) -> DeviceIntRect {
++        self.position
++    }
++}
++
+ /// Represents a dialog triggered by clicking a `<input type=file>` element.
+ pub struct FilePicker {
+     pub(crate) id: EmbedderControlId,
+@@ -1073,6 +1169,13 @@
      /// <https://developer.mozilla.org/en-US/docs/Web/API/Console_API>
      fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, _message: String) {}
 
@@ -1639,7 +2043,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
      /// There is a new accessibility tree update from this [`WebView`].
      ///
      /// Generally the impl should send this update to an AccessKit adapter, but it may need to queue
-@@ -1223,6 +1246,10 @@
+@@ -1223,6 +1326,10 @@
              referrer_url: None,
              is_for_main_frame: false,
              is_redirect: false,
@@ -1650,7 +2054,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
          };
          let web_resource_response = || {
              WebResourceResponse::new(
-@@ -1299,4 +1326,66 @@
+@@ -1299,4 +1406,66 @@
          drop(request);
          assert!(errors.try_recv().is_none());
      }
