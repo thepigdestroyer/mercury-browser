@@ -181,12 +181,12 @@ fn only_the_tab_of_the_last_presented_frame_may_be_captured() {
     quiet_frame(&mut scheduler, A, ms(0));
     quiet_frame(&mut scheduler, B, ms(100));
     // The context holds B's frame now, so A's picture cannot be read from it.
-    assert_eq!(scheduler.tab_leaving(A, SIZE, ms(200)), Err(Skip::WrongTab));
-    assert_eq!(scheduler.capture_now(A, SIZE, ms(200)), Err(Skip::WrongTab));
+    assert_eq!(scheduler.tab_leaving(A, SIZE, ms(500)), Err(Skip::WrongTab));
+    assert_eq!(scheduler.capture_now(A, SIZE, ms(500)), Err(Skip::WrongTab));
     // Back to A: now it is B that is not in the context.
-    quiet_frame(&mut scheduler, A, ms(300));
-    assert_eq!(scheduler.tab_leaving(B, SIZE, ms(400)), Err(Skip::WrongTab));
-    ok(scheduler.tab_leaving(A, SIZE, ms(400)));
+    quiet_frame(&mut scheduler, A, ms(600));
+    assert_eq!(scheduler.tab_leaving(B, SIZE, ms(1_000)), Err(Skip::WrongTab));
+    ok(scheduler.tab_leaving(A, SIZE, ms(1_000)));
 }
 
 #[test]
@@ -229,14 +229,14 @@ fn a_frame_at_the_new_size_makes_the_new_size_current() {
 fn too_soon_inside_a_second_of_the_last_capture() {
     let mut scheduler = Sched::new();
     quiet_frame(&mut scheduler, A, ms(0));
-    let first = ok(scheduler.tab_leaving(A, SIZE, ms(100)));
-    assert!(scheduler.capture_succeeded(&first, ms(100)));
-    quiet_frame(&mut scheduler, A, ms(500));
+    let first = ok(scheduler.tab_leaving(A, SIZE, ms(500)));
+    assert!(scheduler.capture_succeeded(&first, ms(500)));
+    quiet_frame(&mut scheduler, A, ms(900));
     assert_eq!(
-        scheduler.tab_leaving(A, SIZE, ms(1_099)),
+        scheduler.tab_leaving(A, SIZE, ms(1_499)),
         Err(Skip::TooSoon)
     );
-    let second = ok(scheduler.tab_leaving(A, SIZE, ms(1_100)));
+    let second = ok(scheduler.tab_leaving(A, SIZE, ms(1_500)));
     assert_eq!(second.reason(), CaptureReason::Leaving);
 }
 
@@ -244,18 +244,18 @@ fn too_soon_inside_a_second_of_the_last_capture() {
 fn on_demand_has_no_too_soon_but_still_needs_a_new_frame() {
     let mut scheduler = Sched::new();
     quiet_frame(&mut scheduler, A, ms(0));
-    let first = ok(scheduler.capture_now(A, SIZE, ms(100)));
+    let first = ok(scheduler.capture_now(A, SIZE, ms(500)));
     assert_eq!(first.reason(), CaptureReason::OnDemand);
-    assert!(scheduler.capture_succeeded(&first, ms(100)));
+    assert!(scheduler.capture_succeeded(&first, ms(500)));
 
     assert_eq!(
-        scheduler.capture_now(A, SIZE, ms(200)),
+        scheduler.capture_now(A, SIZE, ms(600)),
         Err(Skip::NoNewFrame)
     );
-    quiet_frame(&mut scheduler, A, ms(300));
+    quiet_frame(&mut scheduler, A, ms(700));
     // The same state: leaving is too soon, on demand is not.
-    assert_eq!(scheduler.tab_leaving(A, SIZE, ms(400)), Err(Skip::TooSoon));
-    let second = ok(scheduler.capture_now(A, SIZE, ms(400)));
+    assert_eq!(scheduler.tab_leaving(A, SIZE, ms(800)), Err(Skip::TooSoon));
+    let second = ok(scheduler.capture_now(A, SIZE, ms(800)));
     assert_eq!(second.reason(), CaptureReason::OnDemand);
 }
 
@@ -351,7 +351,7 @@ fn forget_while_in_flight_discards_the_result_and_frees_the_slot() {
     let request = ok(scheduler.tab_leaving(A, SIZE, ms(1_000)));
     // B paints while A's request is still out, so B's request has to wait for it.
     quiet_frame(&mut scheduler, B, ms(1_050));
-    assert_eq!(scheduler.tab_leaving(B, SIZE, ms(1_060)), Err(Skip::Busy));
+    assert_eq!(scheduler.tab_leaving(B, SIZE, ms(1_460)), Err(Skip::Busy));
 
     scheduler.forget(A);
     assert_eq!(scheduler.known_tabs(), 1);
@@ -362,7 +362,7 @@ fn forget_while_in_flight_discards_the_result_and_frees_the_slot() {
     assert_eq!(scheduler.known_tabs(), 1);
 
     // The slot is free and there is no backoff: B can be captured at once.
-    let for_b = ok(scheduler.tab_leaving(B, SIZE, ms(1_200)));
+    let for_b = ok(scheduler.tab_leaving(B, SIZE, ms(1_500)));
     assert_eq!(for_b.key(), B);
     assert!(for_b.ticket() > request.ticket());
     assert!(scheduler.capture_succeeded(&for_b, ms(1_300)));
@@ -473,12 +473,13 @@ fn rendering_changed_discards_a_request_in_flight_and_forgets_the_frame() {
         Err(Skip::NoFrame)
     );
     quiet_frame(&mut scheduler, A, ms(1_300));
+    quiet_frame(&mut scheduler, A, ms(1_700)); // visible for 400 ms before the capture (option 1)
     // The slot is free and the discarded result left no backoff.
-    let again = ok(scheduler.tab_leaving(A, SIZE, ms(1_400)));
+    let again = ok(scheduler.tab_leaving(A, SIZE, ms(1_800)));
     assert!(again.ticket() > request.ticket());
     // The old request cannot be mistaken for the new one.
-    assert!(!scheduler.capture_succeeded(&request, ms(1_500)));
-    assert!(scheduler.capture_succeeded(&again, ms(1_500)));
+    assert!(!scheduler.capture_succeeded(&request, ms(1_900)));
+    assert!(scheduler.capture_succeeded(&again, ms(1_900)));
 }
 
 #[test]
@@ -492,7 +493,7 @@ fn rendering_changed_clears_a_backoff() {
     );
     scheduler.rendering_changed();
     quiet_frame(&mut scheduler, A, ms(2_100));
-    ok(scheduler.tab_leaving(A, SIZE, ms(2_200)));
+    ok(scheduler.tab_leaving(A, SIZE, ms(2_500)));
 }
 
 #[test]
@@ -503,28 +504,28 @@ fn a_closed_active_tab_gets_no_capture() {
     quiet_frame(&mut scheduler, A, ms(1_000));
     scheduler.forget(A);
     assert_eq!(
-        scheduler.tab_leaving(A, SIZE, ms(1_100)),
+        scheduler.tab_leaving(A, SIZE, ms(1_500)),
         Err(Skip::NoFrame)
     );
     assert_eq!(
-        scheduler.capture_now(A, SIZE, ms(1_100)),
+        scheduler.capture_now(A, SIZE, ms(1_500)),
         Err(Skip::NoFrame)
     );
     assert_eq!(scheduler.known_tabs(), 0);
 
     // The same with a request in flight when the tab is closed.
     quiet_frame(&mut scheduler, B, ms(2_000));
-    let request = ok(scheduler.tab_leaving(B, SIZE, ms(2_100)));
+    let request = ok(scheduler.tab_leaving(B, SIZE, ms(2_500)));
     scheduler.forget(B);
     assert_eq!(
-        scheduler.tab_leaving(B, SIZE, ms(2_200)),
+        scheduler.tab_leaving(B, SIZE, ms(2_600)),
         Err(Skip::NoFrame)
     );
-    assert!(!scheduler.capture_succeeded(&request, ms(2_300)));
+    assert!(!scheduler.capture_succeeded(&request, ms(2_700)));
 
     // The tab that takes over is captured normally.
     quiet_frame(&mut scheduler, C, ms(3_000));
-    ok(scheduler.tab_leaving(C, SIZE, ms(3_100)));
+    ok(scheduler.tab_leaving(C, SIZE, ms(3_500)));
 }
 
 #[test]
@@ -534,11 +535,11 @@ fn forgetting_another_tab_keeps_the_frame_and_the_request() {
     quiet_frame(&mut scheduler, B, ms(100));
     scheduler.forget(A);
     assert_eq!(scheduler.known_tabs(), 1);
-    let request = ok(scheduler.tab_leaving(B, SIZE, ms(200)));
+    let request = ok(scheduler.tab_leaving(B, SIZE, ms(500)));
     scheduler.forget(C); // never seen
     scheduler.forget(A); // already gone
     assert_eq!(scheduler.known_tabs(), 1);
-    assert!(scheduler.capture_succeeded(&request, ms(300)));
+    assert!(scheduler.capture_succeeded(&request, ms(600)));
 }
 
 #[test]
@@ -547,11 +548,14 @@ fn rapid_switching_captures_a_tab_at_most_once_a_second() {
     let tabs = [A, B];
     let mut captured_at: [Vec<Duration>; 2] = [Vec::new(), Vec::new()];
     let mut too_soon = 0;
+    let mut too_young = 0;
     let mut now = ms(0);
     let mut current = 0;
     quiet_frame(&mut scheduler, tabs[current], now);
     // 100 switches, A to B to A..., each tab active for 100 ms and presenting a frame (11 s in
-    // all, so the 30 s periodic capture never gets involved).
+    // all, so the 30 s periodic capture never gets involved). Each tab is left after 100 ms, which
+    // is under MIN_VISIBLE_TIME (400 ms), so a leaving capture is refused as too young: lead
+    // decision (polish-1 Task 6, option 1), the timeline stays and the expectation is TooYoung.
     for _ in 0..100 {
         now += ms(100);
         match scheduler.tab_leaving(tabs[current], SIZE, now) {
@@ -560,6 +564,7 @@ fn rapid_switching_captures_a_tab_at_most_once_a_second() {
                 captured_at[current].push(now);
                 assert!(scheduler.capture_succeeded(&request, now));
             }
+            Err(Skip::TooYoung) => too_young += 1,
             Err(Skip::TooSoon) => too_soon += 1,
             Err(other) => panic!("unexpected refusal {other:?} at {now:?}"),
         }
@@ -568,9 +573,13 @@ fn rapid_switching_captures_a_tab_at_most_once_a_second() {
         quiet_frame(&mut scheduler, tabs[current], now);
     }
 
-    assert!(too_soon > 0, "the one-second rule never applied");
+    // Every leaving capture here is under MIN_VISIBLE_TIME, so none is taken (lead decision,
+    // polish-1 Task 6, option 1). The one-second rule is never reached, so only the too-young
+    // refusal is counted.
+    assert_eq!(too_young, 100, "every 100 ms visit is too young");
+    assert_eq!(too_soon, 0);
     for (tab, times) in tabs.iter().zip(&captured_at) {
-        assert!(!times.is_empty(), "tab {tab} was never captured");
+        assert!(times.is_empty(), "tab {tab} was captured {times:?}");
         assert!(times.len() <= 12, "tab {tab} was captured {times:?}");
         for pair in times.windows(2) {
             assert!(
@@ -632,6 +641,52 @@ fn a_tab_that_stays_active_keeps_its_clock_when_the_frames_go_on() {
 }
 
 #[test]
+fn a_tab_left_before_it_has_been_visible_for_400_ms_is_too_young() {
+    // A pop-up left after 300 ms was a white picture (hands-on run 3): its capture is refused, so
+    // the tab keeps its placeholder instead.
+    let mut scheduler = Sched::new();
+    quiet_frame(&mut scheduler, A, ms(0));
+    quiet_frame(&mut scheduler, B, ms(1_000));
+    quiet_frame(&mut scheduler, A, ms(10_000));
+    quiet_frame(&mut scheduler, A, ms(10_300));
+    assert_eq!(
+        scheduler.tab_leaving(A, SIZE, ms(10_300)),
+        Err(Skip::TooYoung)
+    );
+    assert_eq!(
+        scheduler.capture_now(A, SIZE, ms(10_300)),
+        Err(Skip::TooYoung)
+    );
+}
+
+#[test]
+fn a_tab_is_captured_once_it_has_been_visible_for_400_ms() {
+    let mut scheduler = Sched::new();
+    quiet_frame(&mut scheduler, A, ms(0));
+    quiet_frame(&mut scheduler, B, ms(1_000));
+    quiet_frame(&mut scheduler, A, ms(10_000));
+    quiet_frame(&mut scheduler, A, ms(10_399));
+    assert_eq!(
+        scheduler.tab_leaving(A, SIZE, ms(10_399)),
+        Err(Skip::TooYoung)
+    );
+    quiet_frame(&mut scheduler, A, ms(10_400));
+    let request = ok(scheduler.tab_leaving(A, SIZE, ms(10_400)));
+    assert_eq!(request.reason(), CaptureReason::Leaving);
+}
+
+#[test]
+fn a_periodic_capture_is_not_held_back_by_the_400_ms_rule() {
+    let mut scheduler = Sched::new();
+    quiet_frame(&mut scheduler, A, ms(0));
+    quiet_frame(&mut scheduler, B, ms(1_000));
+    quiet_frame(&mut scheduler, A, ms(10_000));
+    quiet_frame(&mut scheduler, A, ms(39_999));
+    let request = ok(scheduler.frame_presented(A, SIZE, ms(40_000)));
+    assert_eq!(request.reason(), CaptureReason::Periodic);
+}
+
+#[test]
 fn rendering_changed_restarts_the_clock_of_the_next_frame() {
     let mut scheduler = Sched::new();
     quiet_frame(&mut scheduler, A, ms(0));
@@ -674,9 +729,10 @@ fn tickets_are_unique_and_increasing() {
             scheduler.forget(A);
         }
         // A frame, so that a decision after each of those events has one to work with (the
-        // whole test lasts 20 s, so the periodic capture is never due).
+        // whole test lasts 20 s, so the periodic capture is never due). The tab is visible for
+        // 400 ms before its capture (option 1).
         quiet_frame(&mut scheduler, A, now);
-        now += ms(1);
+        now += ms(400);
         let request = ok(scheduler.tab_leaving(A, SIZE, now));
         tickets.push(request.ticket());
         assert!(scheduler.capture_succeeded(&request, now));
@@ -726,36 +782,43 @@ fn refusals_are_checked_in_the_documented_order() {
 
     // TooSoon and NotDue before Busy: a request for B is in flight while A is asked about.
     quiet_frame(&mut scheduler, B, ms(1_200));
-    let for_b = ok(scheduler.tab_leaving(B, SIZE, ms(1_300)));
-    quiet_frame(&mut scheduler, A, ms(1_400)); // NotDue, not Busy
+    quiet_frame(&mut scheduler, B, ms(1_600)); // visible for 400 ms before the capture (option 1)
+    let for_b = ok(scheduler.tab_leaving(B, SIZE, ms(1_700)));
+    quiet_frame(&mut scheduler, A, ms(1_400)); // visible for 400 ms before the check (option 1)
+    quiet_frame(&mut scheduler, A, ms(1_800)); // NotDue, not Busy
     assert_eq!(
-        scheduler.tab_leaving(A, SIZE, ms(1_500)),
+        scheduler.tab_leaving(A, SIZE, ms(1_900)),
         Err(Skip::TooSoon)
     );
-    assert_eq!(scheduler.capture_now(A, SIZE, ms(1_500)), Err(Skip::Busy));
-    assert!(scheduler.capture_succeeded(&for_b, ms(1_600)));
+    assert_eq!(scheduler.capture_now(A, SIZE, ms(1_900)), Err(Skip::Busy));
+    assert!(scheduler.capture_succeeded(&for_b, ms(2_000)));
 
     // Backoff comes last: every other refusal is reported during one.
-    quiet_frame(&mut scheduler, C, ms(2_000));
-    fail_leaving(&mut scheduler, C, ms(2_100));
+    quiet_frame(&mut scheduler, C, ms(2_500));
+    fail_leaving(&mut scheduler, C, ms(3_000));
     assert_eq!(
-        scheduler.tab_leaving(A, SIZE, ms(2_200)),
+        scheduler.tab_leaving(A, SIZE, ms(3_100)),
         Err(Skip::WrongTab)
     );
     assert_eq!(
-        scheduler.tab_leaving(C, (5, 5), ms(2_200)),
+        scheduler.tab_leaving(C, (5, 5), ms(3_100)),
         Err(Skip::SizeChanged)
     );
-    quiet_frame(&mut scheduler, C, ms(2_300)); // NotDue, not Backoff
+    quiet_frame(&mut scheduler, C, ms(3_200)); // NotDue, not Backoff
     assert_eq!(
-        scheduler.tab_leaving(C, SIZE, ms(2_400)),
+        scheduler.tab_leaving(C, SIZE, ms(3_300)),
         Err(Skip::Backoff)
     );
 }
 
 #[test]
 fn time_going_backwards_never_panics() {
+    // Option 1 (lead decision, 2026-11-26): when time goes backwards no time has passed since the
+    // tab became active, so leaving and on-demand captures are refused as `TooYoung`, which is
+    // checked before `TooSoon`, `Busy` and `Backoff`. What this test guards is that no step panics
+    // or overflows.
     let mut scheduler = Sched::new();
+    quiet_frame(&mut scheduler, A, secs(100) - ms(400));
     quiet_frame(&mut scheduler, A, secs(100));
     let request = ok(scheduler.tab_leaving(A, SIZE, secs(100)));
 
@@ -764,18 +827,20 @@ fn time_going_backwards_never_panics() {
         scheduler.frame_presented(A, SIZE, secs(50)),
         Err(Skip::NotDue)
     );
-    assert_eq!(scheduler.capture_now(A, SIZE, secs(10)), Err(Skip::Busy));
+    assert_eq!(scheduler.capture_now(A, SIZE, secs(10)), Err(Skip::TooYoung));
     // A result stamped before the request and before the stored times.
     assert!(scheduler.capture_succeeded(&request, secs(20)));
 
-    // The last capture is at 20 s; asking at 1 s means no time has passed since it.
+    // Asking at 1 s, before the tab became active: no time has passed since it did.
     quiet_frame(&mut scheduler, A, secs(3));
-    assert_eq!(scheduler.tab_leaving(A, SIZE, secs(1)), Err(Skip::TooSoon));
-    let on_demand = ok(scheduler.capture_now(A, SIZE, secs(1)));
+    assert_eq!(scheduler.tab_leaving(A, SIZE, secs(1)), Err(Skip::TooYoung));
+    assert_eq!(scheduler.capture_now(A, SIZE, secs(1)), Err(Skip::TooYoung));
+    // A failure stamped at zero, before everything.
+    let on_demand = ok(scheduler.capture_now(A, SIZE, secs(100)));
     assert!(scheduler.capture_failed(&on_demand, Duration::ZERO));
     assert_eq!(
         scheduler.capture_now(A, SIZE, Duration::ZERO),
-        Err(Skip::Backoff)
+        Err(Skip::TooYoung)
     );
 
     // The extremes of the range do not overflow either.
@@ -783,7 +848,7 @@ fn time_going_backwards_never_panics() {
     assert_eq!(late.reason(), CaptureReason::Periodic);
     assert_eq!(
         scheduler.tab_leaving(A, SIZE, Duration::ZERO),
-        Err(Skip::TooSoon)
+        Err(Skip::TooYoung)
     );
     assert!(scheduler.capture_failed(&late, Duration::ZERO));
     let last = ok(scheduler.capture_now(A, SIZE, Duration::MAX));

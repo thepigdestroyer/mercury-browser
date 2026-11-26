@@ -159,12 +159,12 @@ fn an_on_demand_capture_is_stored_too() {
     quiet_frame(&mut registry, A, secs(5));
 
     let request = registry
-        .capture_now(A, SIZE, secs(5))
+        .capture_now(A, SIZE, secs(6))
         .expect("a frame was shown");
     assert_eq!(request.reason(), CaptureReason::OnDemand);
 
     assert_eq!(
-        registry.finish(request, Some(snapshot(10, 10, 1)), secs(5)),
+        registry.finish(request, Some(snapshot(10, 10, 1)), secs(6)),
         FinishOutcome::Stored { evicted: 0 }
     );
     assert!(registry.peek(A).is_some());
