@@ -29,6 +29,10 @@ pub(crate) enum MenuCommand {
     /// "View page source": the page's source in a new tab next to it; the engine's menu is
     /// dismissed (`view_source.rs`).
     ViewSource,
+    // url-clean
+    /// "Copy clean link": the link's address without its tracking parameters goes to the
+    /// clipboard once the menu is dismissed (`link_cleaning.rs`).
+    CopyCleanLink(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +146,38 @@ pub(crate) fn with_view_source(
             label: "View page source".to_owned(),
             enabled: true,
             command: MenuCommand::ViewSource,
+        },
+    );
+    MenuModel { rows, ..model }
+}
+
+// url-clean
+/// Puts "Copy clean link" right after "Copy link address" when the link under the pointer has
+/// tracking parameters (or a redirect or AMP wrapper) that `clean_copy` would remove. A link that
+/// is not `http(s)`, or one with nothing to remove, is left as it is.
+pub(crate) fn with_copy_clean_link(model: MenuModel, link_url: Option<&str>) -> MenuModel {
+    let Some(clean) = link_url.and_then(crate::link_cleaning::clean_copy) else {
+        return model;
+    };
+    let copy_link = model.rows.iter().position(|row| {
+        matches!(
+            row,
+            MenuRow::Item {
+                command: MenuCommand::Engine(ContextMenuAction::CopyLink),
+                ..
+            }
+        )
+    });
+    let Some(copy_link) = copy_link else {
+        return model;
+    };
+    let mut rows = model.rows;
+    rows.insert(
+        copy_link + 1,
+        MenuRow::Item {
+            label: "Copy clean link".to_owned(),
+            enabled: true,
+            command: MenuCommand::CopyCleanLink(clean),
         },
     );
     MenuModel { rows, ..model }
@@ -883,5 +919,57 @@ mod tests {
         let shown = labels(model.rows());
         assert_eq!(shown[0], "Fill login…");
         assert_eq!(shown.last().map(String::as_str), Some("View page source"));
+    }
+
+    // url-clean
+    fn link_menu(link_url: Option<&str>) -> MenuModel {
+        let rows = build_menu(&servo_items_for_linked_image(), link_url, None, PAGE);
+        with_copy_clean_link(MenuModel::new(rows), link_url)
+    }
+
+    #[test]
+    fn a_link_with_tracking_gets_copy_clean_link_after_copy_link_address() {
+        let model = link_menu(Some("https://a.test/p?utm_source=x&id=7"));
+        let shown = labels(model.rows());
+        let copy = shown
+            .iter()
+            .position(|label| label == "Copy link address")
+            .expect("the engine's row");
+        assert_eq!(shown[copy + 1], "Copy clean link");
+        assert_eq!(
+            model.rows()[copy + 1],
+            MenuRow::Item {
+                label: "Copy clean link".to_owned(),
+                enabled: true,
+                command: MenuCommand::CopyCleanLink("https://a.test/p?id=7".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_link_with_nothing_to_remove_gets_no_copy_clean_row() {
+        let shown = labels(link_menu(Some("https://a.test/page")).rows());
+        assert!(!shown.iter().any(|label| label == "Copy clean link"));
+    }
+
+    #[test]
+    fn a_script_or_data_link_gets_no_copy_clean_row() {
+        for link in [
+            "javascript:void(0)?utm_source=x",
+            "blob:https://a.test/1?utm_source=x",
+            "data:text/html,hi?utm_source=x",
+        ] {
+            let shown = labels(link_menu(Some(link)).rows());
+            assert!(
+                !shown.iter().any(|label| label == "Copy clean link"),
+                "{link}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_menu_without_a_link_gets_no_copy_clean_row() {
+        let shown = labels(page_menu().rows());
+        assert!(!shown.iter().any(|label| label == "Copy clean link"));
     }
 }

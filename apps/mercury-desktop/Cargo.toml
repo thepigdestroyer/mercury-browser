@@ -52,6 +52,8 @@ i-slint-backend-winit = { version = "=1.17.1", default-features = false, feature
 mercury-a11y = { path = "../../crates/mercury-a11y" }
 # tab-snapshots lane: small pictures of tabs for the Orbit view (`src/tab_snapshots.rs`).
 mercury-tab-snapshots = { path = "../../crates/mercury-tab-snapshots" }
+# url-clean: the rules for "Copy clean link" and for links other apps hand over (`src/link_cleaning.rs`).
+mercury-url-clean = { path = "../../crates/mercury-url-clean" }
 mercury-ui = { path = "../../crates/mercury-ui" }
 rusqlite.workspace = true
 serde_json.workspace = true
