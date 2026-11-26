@@ -33,3 +33,36 @@ pub(crate) fn requester_info(_document: &Document) -> RequesterInfo {
 
 /// Sends the identity of `document` to the embedder. Stub: does nothing.
 pub(crate) fn announce(_document: &Document) {}
+
+#[cfg(test)]
+mod tests {
+    use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
+    use servo_url::{ImmutableOrigin, ServoUrl};
+
+    use super::*;
+
+    fn origin_of(input: &str) -> ImmutableOrigin {
+        ServoUrl::parse(input).unwrap().origin()
+    }
+
+    #[test]
+    fn origin_string_is_null_for_opaque() {
+        PipelineNamespace::install(PipelineNamespaceId(1));
+        assert_eq!(origin_string(&ImmutableOrigin::new_opaque()), "null");
+    }
+
+    #[test]
+    fn origin_string_is_ascii_serialisation() {
+        assert_eq!(
+            origin_string(&origin_of("https://example.com:8443/path")),
+            "https://example.com:8443"
+        );
+    }
+
+    #[test]
+    fn origin_string_is_capped() {
+        let host = "a".repeat(3 * 1024);
+        let origin = origin_of(&format!("https://{host}.example/"));
+        assert_eq!(origin_string(&origin), "null");
+    }
+}
