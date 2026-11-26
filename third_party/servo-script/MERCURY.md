@@ -475,6 +475,16 @@ lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
 
+### 23. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
+
+- **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` gain arms for the variants T1 added:
+  `DateTimePicker`/`ValidationMessage` (not shown, as before) and `CopyImage`/`Media` (ignored, as before). Each arm is empty,
+  with a `// Mercury:` comment and `txt-2 T6/T7 fills this`. No `todo!()` and no `unimplemented!()`.
+- **Why:** without them the crate does not compile against the new `servo-embedder-traits` variants. The arms keep today's
+  behaviour; T6 and T7 replace them.
+- **Tested by:** `cargo check -p servo-script`; the behaviour is unchanged, so no new test.
+- **Drop when:** T6 and T7 replace the arms (then this entry goes too).
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release

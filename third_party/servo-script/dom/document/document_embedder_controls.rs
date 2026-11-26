@@ -147,6 +147,9 @@ impl DocumentEmbedderControls {
             EmbedderControlRequest::ContextMenu(..) => self
                 .window
                 .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
+            // Mercury: not shown yet, as before the text lane. txt-2 T6/T7 fills this.
+            EmbedderControlRequest::DateTimePicker(..) |
+            EmbedderControlRequest::ValidationMessage(..) => {},
             EmbedderControlRequest::FilePicker(file_picker_request) => {
                 let main_thread_sender = self.window.main_thread_script_chan().clone();
                 let callback =
@@ -493,6 +496,8 @@ impl ContextMenuNodes {
                 let editing_context = document.editing_context(cx.no_gc(), &self.node);
                 editing_context.select_all(cx);
             },
+            // Mercury: ignored, as before the text lane. txt-2 T6/T7 fills this.
+            ContextMenuAction::CopyImage | ContextMenuAction::Media(..) => {},
         }
     }
 }
