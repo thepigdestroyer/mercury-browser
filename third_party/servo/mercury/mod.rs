@@ -45,6 +45,17 @@ use crate::webview::WebView;
 /// view is gone. `webview_id` is only used for the log line about a vanished web view.
 ///
 /// The message is never printed in full: its `Debug` output is only the variant path.
+// Mercury: text lane, TXT-2 T2. The one public entry the engine test crate uses to reach `deliver`.
+#[doc(hidden)]
+pub fn deliver_for_test(
+    webview_id: Option<WebViewId>,
+    webview: Option<WebView>,
+    servo_delegate: &Rc<dyn ServoDelegate>,
+    message: MercuryEmbedderMsg,
+) {
+    deliver(webview_id, webview, servo_delegate, message)
+}
+
 pub(crate) fn deliver(
     webview_id: Option<WebViewId>,
     webview: Option<WebView>,
@@ -112,10 +123,7 @@ impl Servo {
 mod tests {
     use std::cell::RefCell;
 
-    use embedder_traits::{
-        ClipboardOrigin, ClipboardRefusal, ClipboardSource, ClipboardWrite, ClipboardWriteMsg,
-        ClipboardWriteReply, CoreMsg, TextMsg,
-    };
+    use embedder_traits::CoreMsg;
     use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId};
 
     use super::*;
@@ -153,38 +161,4 @@ mod tests {
         assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
     }
 
-    #[test]
-    fn deliver_refuses_a_clipboard_request_without_a_web_view() {
-        let recording = Rc::new(RecordingDelegate::default());
-        let delegate: Rc<dyn ServoDelegate> = recording.clone();
-        let (reply, receiver) = servo_base::generic_channel::GenericCallback::new_blocking()
-            .expect("a callback");
-        let write = ClipboardWriteMsg {
-            write: ClipboardWrite {
-                origin: ClipboardOrigin {
-                    origin: "https://a.test".to_owned(),
-                    top_level_origin: None,
-                    is_top_level: true,
-                    same_origin_with_top: true,
-                    had_transient_activation: true,
-                },
-                source: ClipboardSource::AsyncApi,
-                clear_first: true,
-                items: Vec::new(),
-                image: None,
-            },
-            reply: Some(reply),
-        };
-        deliver(
-            None,
-            None,
-            &delegate,
-            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(Box::new(write))),
-        );
-        assert!(recording.seen.borrow().is_empty());
-        assert!(matches!(
-            receiver.recv(),
-            Ok(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed))
-        ));
-    }
 }
