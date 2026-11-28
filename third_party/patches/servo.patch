@@ -1522,7 +1522,7 @@ diff --git a/webview.rs b/webview.rs
 diff --git a/webview_delegate.rs b/webview_delegate.rs
 --- a/webview_delegate.rs
 +++ b/webview_delegate.rs
-@@ -10,9 +10,10 @@
+@@ -10,14 +10,18 @@
      ConfirmResponse, ConsoleLogLevel, ContextMenuAction, ContextMenuElementInformation,
      ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlResponse, FilePickerRequest,
      FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus, MediaSessionEvent,
@@ -1536,7 +1536,42 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  };
  use paint_api::rendering_context::RenderingContext;
  use servo_base::generic_channel::{GenericCallback, GenericSender, SendError};
-@@ -277,6 +278,21 @@
+ use servo_base::id::PipelineId;
+-use servo_constellation_traits::EmbedderToConstellationMessage;
++use servo_constellation_traits::{
++    CoreEmbedderMsg, EmbedderToConstellationMessage, MercuryEmbedderToConstellation,
++};
++use servo_url::ServoUrl;
+ use tokio::sync::mpsc::UnboundedSender as TokioSender;
+ use tokio::sync::oneshot::Sender;
+ use url::Url;
+@@ -56,6 +60,25 @@
+             ));
+         self.response_sent = true;
+     }
++
++    // Mercury: url-clean. Replaces the URL of this navigation, then allows it. The constellation
++    // keeps the rewrite only for an approved top-level GET between http(s) addresses.
++    /// Allow this navigation request to proceed, to `url` instead of the requested address.
++    pub fn allow_rewritten(mut self, url: Url) {
++        self.constellation_proxy
++            .send(EmbedderToConstellationMessage::Mercury(
++                MercuryEmbedderToConstellation::Core(CoreEmbedderMsg::RewriteNavigation(
++                    self.pipeline_id,
++                    ServoUrl::from_url(url),
++                )),
++            ));
++        self.constellation_proxy
++            .send(EmbedderToConstellationMessage::AllowNavigationResponse(
++                self.pipeline_id,
++                true,
++            ));
++        self.response_sent = true;
++    }
+ }
+
+ impl Drop for NavigationRequest {
+@@ -277,6 +300,21 @@
              error_sender: self.error_sender,
          }
      }
@@ -1558,7 +1593,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  }
 
  /// An intercepted web resource load. This struct allows the client to send an alternative response
-@@ -1073,6 +1089,13 @@
+@@ -1073,6 +1111,13 @@
      /// <https://developer.mozilla.org/en-US/docs/Web/API/Console_API>
      fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, _message: String) {}
 
@@ -1572,7 +1607,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
      /// There is a new accessibility tree update from this [`WebView`].
      ///
      /// Generally the impl should send this update to an AccessKit adapter, but it may need to queue
-@@ -1223,6 +1246,10 @@
+@@ -1223,6 +1268,10 @@
              referrer_url: None,
              is_for_main_frame: false,
              is_redirect: false,
@@ -1583,7 +1618,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
          };
          let web_resource_response = || {
              WebResourceResponse::new(
-@@ -1299,4 +1326,66 @@
+@@ -1299,4 +1348,66 @@
          drop(request);
          assert!(errors.try_recv().is_none());
      }

@@ -128,7 +128,7 @@ diff --git a/mercury/core.rs b/mercury/core.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/core.rs
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,54 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -139,6 +139,8 @@ new file mode 100644
 +use std::fmt;
 +
 +use serde::{Deserialize, Serialize};
++use servo_base::id::PipelineId;
++use servo_url::ServoUrl;
 +use strum::IntoStaticStr;
 +
 +/// Messages from a script thread to the constellation that belong to no feature lane.
@@ -168,6 +170,11 @@ new file mode 100644
 +    /// and routed in tests while every lane's enum is still empty. The constellation only traces
 +    /// it.
 +    Probe(u64),
++    // Mercury: url-clean. Changes the URL of the navigation that the pipeline asked to make and
++    // that is waiting for `NavigationRequest::allow`. The constellation applies it only where
++    // `may_rewrite` allows (servo-constellation `mercury/core.rs`).
++    /// Replace the URL of a pending top-level navigation before it is allowed.
++    RewriteNavigation(PipelineId, ServoUrl),
 +}
 +
 +impl fmt::Debug for CoreEmbedderMsg {
