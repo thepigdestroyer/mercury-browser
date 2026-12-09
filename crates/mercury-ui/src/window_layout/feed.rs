@@ -13,11 +13,13 @@ use crate::corner_dial::{
     DialFan, DialGeometry, corner_from_slint, corner_to_slint, dial_label, step_focus,
 };
 use crate::group_dock::{DockData, DockFrame, DockModels, DockOptions};
+use crate::orbit_view::data::{Options as OrbitOptions, OrbitData, OrbitModels};
+use crate::orbit_view::{OrbitInput, Stage, View};
 use crate::ring_bands::{RingBandsData, RingBandsModels, RingColours, RingOptions};
 use crate::ring_geometry::{GlyphMetrics, Point};
 use crate::{
-    DialBridge, DialPlacement, DockBridge, DockHit, GroupRow, MainWindow, RingDropTarget, RingHit,
-    TabRow,
+    DialBridge, DialPlacement, DockBridge, DockHit, GroupRow, MainWindow, OrbitBridge,
+    RingDropTarget, RingHit, TabRow,
 };
 
 /// The dial's rest face: the active tab's page and group.
@@ -97,11 +99,12 @@ struct State {
     area: (f32, f32),
 }
 
-/// Fills the dock and dial bridges once and only on change.
+/// Fills the dock, dial and Orbit bridges once and only on change.
 pub struct WindowFeed {
     metrics: Box<dyn GlyphMetrics>,
     dock_models: Rc<DockModels>,
     ring_models: Rc<RingBandsModels>,
+    orbit_models: OrbitModels,
     state: Rc<RefCell<State>>,
 }
 
@@ -110,6 +113,7 @@ impl WindowFeed {
     pub fn install(window: &MainWindow, metrics: Box<dyn GlyphMetrics>) -> WindowFeed {
         let dock_models = Rc::new(DockModels::default());
         let ring_models = Rc::new(RingBandsModels::default());
+        let orbit_models = OrbitModels::new();
         let state = Rc::new(RefCell::new(State {
             rows: WindowRows::default(),
             key: None,
@@ -136,10 +140,18 @@ impl WindowFeed {
         dial.set_label_glyphs(ring_models.label_glyphs());
         dial.set_flags(ring_models.flags());
 
+        let orbit = window.global::<OrbitBridge>();
+        orbit.set_planets(orbit_models.planets());
+        orbit.set_previews(orbit_models.previews());
+        orbit.set_chips(orbit_models.chips());
+        orbit.set_neighbours(orbit_models.neighbours());
+        orbit.set_crumbs(orbit_models.crumbs());
+
         let feed = WindowFeed {
             metrics,
             dock_models,
             ring_models,
+            orbit_models,
             state,
         };
         feed.wire(window);
@@ -329,5 +341,40 @@ impl WindowFeed {
     /// The dock was shrunk or expanded (by the user or the desktop).
     pub fn dock_state_changed(&self, window: &MainWindow, shrunk: bool) {
         window.global::<DockBridge>().set_shrunk(shrunk);
+    }
+
+    /// Builds Orbit's models from the rows, as if Orbit were open at level 1. The desktop's
+    /// Orbit glue uses its own `OrbitModels`; this one is for the headless renders and tests of
+    /// the layout, so that the same `hub_ring::rows` output fills both.
+    pub fn set_orbit_rows(&self, window: &MainWindow, rows: &WindowRows) {
+        let stage = Stage::new(rows.area.0.max(1.0), rows.area.1.max(1.0));
+        let input = OrbitInput::new(
+            &rows.groups,
+            &rows.tabs,
+            "",
+            "",
+            rows.tabs
+                .iter()
+                .find(|tab| tab.active)
+                .map_or(-1, |tab| tab.id),
+            rows.dark,
+        );
+        let data = OrbitData::build(
+            stage,
+            &input,
+            &View::default(),
+            &|_| None,
+            &OrbitOptions::default(),
+        );
+        self.orbit_models.update(&data);
+        let orbit = window.global::<OrbitBridge>();
+        orbit.set_more_previews(self.orbit_models.more_previews());
+        orbit.set_has_centre(self.orbit_models.has_centre());
+        orbit.set_more_previews(self.orbit_models.more_previews());
+        orbit.set_card(self.orbit_models.card());
+        orbit.set_sun(self.orbit_models.sun());
+        orbit.set_new_group(self.orbit_models.new_group());
+        orbit.set_drag(self.orbit_models.drag());
+        orbit.set_popover(self.orbit_models.popover());
     }
 }

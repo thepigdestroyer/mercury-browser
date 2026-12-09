@@ -21,7 +21,8 @@ use mercury_ui::ring_bands::fixtures::{mockup_groups, mockup_tabs};
 use mercury_ui::ring_geometry::ApproxMetrics;
 use mercury_ui::{
     DialBridge, DialCornerKind, DialPlacement, DockBridge, DockHit, DockHitKind,
-    LayoutHostsPreview, MainWindow, RingHit, RingHitKind,
+    LayoutHostsPreview, MainWindow, OrbitBridge, OrbitLevel, RingHit, RingHitKind,
+    SwitcherBridge,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -391,4 +392,70 @@ fn the_dial_host_asks_the_bridge_for_the_ring_hit_while_the_fan_is_open() {
         move_to(&window, 1200.0 - step as f32 * 30.0, 700.0);
     }
     assert!(asked.get() > 0, "the fan's hit test is the bridge's");
+}
+
+// ---- slice B: Orbit and the key card ---------------------------------------------------------
+
+#[test]
+fn orbit_bridge_state_properties_hold_what_rust_sets() {
+    let window = main_window();
+    let bridge = window.global::<OrbitBridge>();
+    bridge.set_level(OrbitLevel::Group);
+    bridge.set_container_label("Orbit, Research, 10 tabs".into());
+    bridge.set_search_placeholder("Search 40 tabs".into());
+    bridge.set_pinch_progress(0.4);
+    bridge.set_reduce_motion(true);
+    assert_eq!(bridge.get_level(), OrbitLevel::Group);
+    assert_eq!(bridge.get_container_label(), "Orbit, Research, 10 tabs");
+    assert_eq!(bridge.get_search_placeholder(), "Search 40 tabs");
+    assert!((bridge.get_pinch_progress() - 0.4).abs() < 0.001);
+    assert!(bridge.get_reduce_motion());
+}
+
+#[test]
+fn orbit_bridge_callbacks_reach_rust_with_their_arguments() {
+    let window = main_window();
+    let bridge = window.global::<OrbitBridge>();
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+
+    let log = Rc::clone(&heard);
+    bridge.on_planet_clicked(move |group| log.borrow_mut().push(format!("planet {group}")));
+    let log = Rc::clone(&heard);
+    bridge.on_back_clicked(move || log.borrow_mut().push("back".into()));
+    let log = Rc::clone(&heard);
+    bridge.on_key_pressed(move |text, command, _, _, _| {
+        log.borrow_mut().push(format!("key {text} {command}"));
+        true
+    });
+
+    bridge.invoke_planet_clicked(7);
+    bridge.invoke_back_clicked();
+    assert!(bridge.invoke_key_pressed("n".into(), true, false, false, false));
+    assert_eq!(*heard.borrow(), ["planet 7", "back", "key n true"]);
+}
+
+#[test]
+fn switcher_bridge_holds_the_card_and_reports_its_clicks() {
+    let window = main_window();
+    let bridge = window.global::<SwitcherBridge>();
+    bridge.set_shown(true);
+    bridge.set_selected_group(3);
+    bridge.set_selected_tab(2);
+    bridge.set_chosen_name("Research".into());
+    assert!(bridge.get_shown());
+    assert_eq!(bridge.get_selected_group(), 3);
+    assert_eq!(bridge.get_selected_tab(), 2);
+    assert_eq!(bridge.get_chosen_name(), "Research");
+
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = Rc::clone(&heard);
+    bridge.on_tile_clicked(move |group| log.borrow_mut().push(format!("tile {group}")));
+    let log = Rc::clone(&heard);
+    bridge.on_chip_clicked(move |digit| log.borrow_mut().push(format!("chip {digit}")));
+    let log = Rc::clone(&heard);
+    bridge.on_dismissed(move || log.borrow_mut().push("dismissed".into()));
+    bridge.invoke_tile_clicked(5);
+    bridge.invoke_chip_clicked(1);
+    bridge.invoke_dismissed();
+    assert_eq!(*heard.borrow(), ["tile 5", "chip 1", "dismissed"]);
 }

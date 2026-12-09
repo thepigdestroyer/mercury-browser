@@ -5,7 +5,9 @@
 
 import { GroupDockBar } from "../groups/dock.slint";
 import { CornerDial } from "../groups/corner-dial.slint";
-import { DockBridge, DialBridge } from "bridges.slint";
+import { OrbitView } from "../orbit/orbit.slint";
+import { KeySwitcher } from "../groups/key-switcher.slint";
+import { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "bridges.slint";
 
 export component DockHost inherits GroupDockBar {
     pills: DockBridge.pills;
@@ -84,6 +86,92 @@ export component DialHost inherits CornerDial {
     drop(group, index) => { DialBridge.drop(group, index); }
     drag-cancelled() => { DialBridge.drag-cancelled(); }
     focus-moved(tab) => { DialBridge.focus-moved(tab); }
+}
+
+// slice B: Orbit's view, bound member for member to `OrbitBridge`. The events go out through
+// the bridge's callbacks; the pure ones forward to it and return its answer.
+export component OrbitHost inherits OrbitView {
+    level: OrbitBridge.level;
+    planets: OrbitBridge.planets;
+    centre: OrbitBridge.centre;
+    has-centre: OrbitBridge.has-centre;
+    previews: OrbitBridge.previews;
+    more-previews: OrbitBridge.more-previews;
+    chips: OrbitBridge.chips;
+    neighbours: OrbitBridge.neighbours;
+    card: OrbitBridge.card;
+    sun: OrbitBridge.sun;
+    new-group: OrbitBridge.new-group;
+    drag: OrbitBridge.drag;
+    popover: OrbitBridge.popover;
+    crumbs: OrbitBridge.crumbs;
+    search-placeholder: OrbitBridge.search-placeholder;
+    search-text <=> OrbitBridge.search-text;
+    query-active: OrbitBridge.query-active;
+    focus-tab: OrbitBridge.focus-tab;
+    container-label: OrbitBridge.container-label;
+    notice: OrbitBridge.notice;
+    pinch-progress <=> OrbitBridge.pinch-progress;
+    pinch-live <=> OrbitBridge.pinch-live;
+    reduce-motion: OrbitBridge.reduce-motion;
+    animate-spinners: OrbitBridge.animate-spinners;
+
+    planet-hovered(group) => { OrbitBridge.planet-hovered(group); }
+    planet-clicked(group) => { OrbitBridge.planet-clicked(group); }
+    preview-hovered(tab) => { OrbitBridge.preview-hovered(tab); }
+    preview-clicked(tab) => { OrbitBridge.preview-clicked(tab); }
+    chip-clicked(group) => { OrbitBridge.chip-clicked(group); }
+    card-clicked() => { OrbitBridge.card-clicked(); }
+    neighbour-clicked(tab) => { OrbitBridge.neighbour-clicked(tab); }
+    backdrop-clicked() => { OrbitBridge.backdrop-clicked(); }
+    new-group-clicked() => { OrbitBridge.new-group-clicked(); }
+    back-clicked() => { OrbitBridge.back-clicked(); }
+    search-edited(text) => { OrbitBridge.search-edited(text); }
+    key-pressed(text, command, shift, alt, control) => { return OrbitBridge.key-pressed(text, command, shift, alt, control); }
+    pinch-started(x, y) => { OrbitBridge.pinch-started(x, y); }
+    pinch-updated(scale) => { OrbitBridge.pinch-updated(scale); }
+    pinch-ended() => { OrbitBridge.pinch-ended(); }
+    pinch-cancelled() => { OrbitBridge.pinch-cancelled(); }
+    ring-drag-started(group, tab) => { OrbitBridge.ring-drag-started(group, tab); }
+    ring-drag-moved(x, y) => { OrbitBridge.ring-drag-moved(x, y); }
+    ring-dropped(group, slot) => { OrbitBridge.ring-dropped(group, slot); }
+    ring-drag-cancelled() => { OrbitBridge.ring-drag-cancelled(); }
+    popover-name-edited(name) => { OrbitBridge.popover-name-edited(name); }
+    popover-colour-chosen(index) => { OrbitBridge.popover-colour-chosen(index); }
+    popover-confirmed() => { OrbitBridge.popover-confirmed(); }
+    popover-cancelled() => { OrbitBridge.popover-cancelled(); }
+    ring-hit-test(group, x, y, hovered) => { return OrbitBridge.ring-hit-test(group, x, y, hovered); }
+    ring-drop-target(group, x, y, dragging) => { return OrbitBridge.ring-drop-target(group, x, y, dragging); }
+    payload-for(kind, id) => { return OrbitBridge.payload-for(kind, id); }
+    payload-accepts(data, kind, id, slot) => { return OrbitBridge.payload-accepts(data, kind, id, slot); }
+    payload-dropped(data, kind, id, slot) => { return OrbitBridge.payload-dropped(data, kind, id, slot); }
+    drag-over(kind, id, x, y) => { OrbitBridge.drag-over(kind, id, x, y); }
+    drag-source-started(kind, id) => { OrbitBridge.drag-source-started(kind, id); }
+    drag-source-finished(accepted) => { OrbitBridge.drag-source-finished(accepted); }
+}
+
+// slice B: the "Switch group" card, bound member for member to `SwitcherBridge`.
+export component SwitcherHost inherits KeySwitcher {
+    shown: SwitcherBridge.shown;
+    reduce-motion: SwitcherBridge.reduce-motion;
+    tiles: SwitcherBridge.tiles;
+    chips: SwitcherBridge.chips;
+    metrics: SwitcherBridge.metrics;
+    selected-group: SwitcherBridge.selected-group;
+    selected-tab: SwitcherBridge.selected-tab;
+    chosen-name: SwitcherBridge.chosen-name;
+    hint-primary: SwitcherBridge.hint-primary;
+    hint-secondary: SwitcherBridge.hint-secondary;
+    empty-text: SwitcherBridge.empty-text;
+    card-width: SwitcherBridge.card-width;
+    card-height: SwitcherBridge.card-height;
+    tiles-left: SwitcherBridge.tiles-left;
+    tiles-top: SwitcherBridge.tiles-top;
+
+    tile-clicked(group) => { SwitcherBridge.tile-clicked(group); }
+    chip-clicked(digit) => { SwitcherBridge.chip-clicked(digit); }
+    change-keys() => { SwitcherBridge.change-keys(); }
+    dismissed() => { SwitcherBridge.dismissed(); }
 }
 
 // A window holding the dial over the page area and the dock in its 72 px band, for the lane's

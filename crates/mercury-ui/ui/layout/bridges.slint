@@ -9,6 +9,8 @@ import { DialCornerKind, DialPlacement, DialCaption } from "../groups/corner-dia
 import { RingHit, RingDropTarget } from "../groups/ring-bands.slint";
 import { GroupRow, TabRow, ArcSeg, ArcGlyph } from "../groups/models.slint";
 import { FlagPin } from "../groups/flags.slint";
+import { OrbitCard, OrbitChip, OrbitDragView, OrbitLevel, OrbitNeighbour, OrbitNewGroup, OrbitPlanet, OrbitPopover, OrbitPreviewCard, OrbitSun } from "../orbit/orbit-models.slint";
+import { KeyChip, KeyMetrics, KeyTile } from "../groups/key-switcher-models.slint";
 
 export global DockBridge {
     in property <[DockPill]> pills;
@@ -88,4 +90,89 @@ export global DialBridge {
     callback drop(int, int);
     callback drag-cancelled();
     callback focus-moved(int);
+}
+
+// slice B: Orbit's view, the members of `OrbitView` under the same names. `OrbitHost` binds them.
+export global OrbitBridge {
+    in property <OrbitLevel> level: OrbitLevel.groups;
+    in property <[OrbitPlanet]> planets;    in property <OrbitPlanet> centre;
+    in property <bool> has-centre;
+    in property <[OrbitPreviewCard]> previews;
+    in property <int> more-previews;
+    in property <[OrbitChip]> chips;
+    in property <[OrbitNeighbour]> neighbours;
+    in property <OrbitCard> card;
+    in property <OrbitSun> sun;
+    in property <OrbitNewGroup> new-group;
+    in property <OrbitDragView> drag;
+    in property <OrbitPopover> popover;
+    in property <[string]> crumbs;
+    in property <string> search-placeholder: "Search tabs";
+    in-out property <string> search-text;
+    in property <bool> query-active;
+    in property <int> focus-tab: -1;
+    in property <string> container-label: "Orbit";
+    in property <string> notice;
+    in-out property <float> pinch-progress: 0;
+    in-out property <bool> pinch-live: false;
+    in property <bool> reduce-motion: false;
+    in property <bool> animate-spinners: true;
+    out property <bool> text-field-focused;
+    out property <float> open-progress: 1;
+    out property <int> ring-drag-source: -1;
+    callback planet-hovered(int);
+    callback planet-clicked(int);
+    callback preview-hovered(int);
+    callback preview-clicked(int);
+    callback chip-clicked(int);
+    callback card-clicked();
+    callback neighbour-clicked(int);
+    callback backdrop-clicked();
+    callback new-group-clicked();
+    callback back-clicked();
+    callback search-edited(string);
+    callback key-pressed(string, bool, bool, bool, bool) -> bool;
+    callback pinch-started(length, length);
+    callback pinch-updated(float);
+    callback pinch-ended();
+    callback pinch-cancelled();
+    callback ring-drag-started(int, int);
+    callback ring-drag-moved(length, length);
+    callback ring-dropped(int, int);
+    callback ring-drag-cancelled();
+    callback popover-name-edited(string);
+    callback popover-colour-chosen(int);
+    callback popover-confirmed();
+    callback popover-cancelled();
+    pure callback ring-hit-test(int, length, length, int) -> RingHit;
+    pure callback ring-drop-target(int, length, length, int) -> RingDropTarget;
+    pure callback payload-for(string, int) -> data-transfer;
+    pure callback payload-accepts(data-transfer, string, int, int) -> bool;
+    callback payload-dropped(data-transfer, string, int, int) -> bool;
+    callback drag-over(string, int, length, length);
+    callback drag-source-started(string, int);
+    callback drag-source-finished(bool);
+}
+
+// slice B: the "Switch group" card, the members of `KeySwitcher` under the same names.
+export global SwitcherBridge {    in property <bool> shown;
+    in property <bool> reduce-motion;
+    in property <[KeyTile]> tiles;
+    in property <[KeyChip]> chips;
+    in property <KeyMetrics> metrics;
+    in property <int> selected-group: -1;
+    in property <int> selected-tab: -1;
+    in property <string> chosen-name;
+    in property <string> hint-primary;
+    in property <string> hint-secondary;
+    in property <string> empty-text;
+    in property <length> card-width: 760px;
+    in property <length> card-height: 330px;
+    in property <length> tiles-left: 30px;
+    in property <length> tiles-top: 66px;
+
+    callback tile-clicked(int);
+    callback chip-clicked(int);
+    callback change-keys();
+    callback dismissed();
 }

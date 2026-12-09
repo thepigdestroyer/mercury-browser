@@ -276,3 +276,41 @@ fn dock_state_changed_writes_the_shrunk_flag() {
     feed.dock_state_changed(&window, false);
     assert!(!window.global::<DockBridge>().get_shrunk());
 }
+
+// ---- slice B: the Orbit models ---------------------------------------------------------------
+
+/// The group and tab ids of Orbit's models, to compare their contents.
+fn orbit_ids(window: &MainWindow) -> (Vec<i32>, Vec<i32>) {
+    let bridge = window.global::<mercury_ui::OrbitBridge>();
+    let planets = bridge.get_planets();
+    let previews = bridge.get_previews();
+    (
+        planets.iter().map(|planet| planet.group).collect(),
+        previews.iter().map(|preview| preview.tab).collect(),
+    )
+}
+
+#[test]
+fn orbit_models_identity() {
+    let window = main_window();
+    let feed = feed(&window);
+    let bridge = window.global::<mercury_ui::OrbitBridge>();
+    let held_planets = bridge.get_planets();
+    let held_previews = bridge.get_previews();
+    assert_eq!(held_planets.row_count(), 0, "nothing before the first rows");
+
+    feed.set_orbit_rows(&window, &mockup_rows());
+
+    assert_eq!(
+        held_planets.row_count(),
+        bridge.get_planets().row_count(),
+        "the model set once at install is the one that changed"
+    );
+    assert_eq!(held_previews.row_count(), bridge.get_previews().row_count());
+    let (planets, previews) = orbit_ids(&window);
+    assert!(!planets.is_empty(), "the mockup has groups: {planets:?}");
+    assert!(
+        previews.is_empty(),
+        "level 1 shows planets only; previews come at level 2: {previews:?}"
+    );
+}

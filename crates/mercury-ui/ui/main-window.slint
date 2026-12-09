@@ -19,6 +19,7 @@ export { CornerDialPreview, DialCaption, DialCornerKind, DialPlacement } from "g
 // group-dock
 export { DockChip, DockGeometry, DockHit, DockHitKind, DockPill, DockSliver, DockStateKind } from "groups/dock-models.slint";
 export { DockStateDotPreview, GroupDockPreview } from "groups/dock-preview.slint";
+export { KeyChip, KeyMetrics, KeyRingSeg, KeySwitcherPreview, KeyTile } from "groups/key-switcher.slint"; // key-switcher (the KeySwitcher component is imported where it is embedded: only Window components get generated code)
 // hub-ring
 export { BeadRow, CentreMode, DonutArc, HubRingBridge, SearchRow } from "groups/hub-ring-bridge.slint";
 export { RingPopoverPreview } from "groups/hub-ring.slint";
@@ -64,7 +65,7 @@ import { PdfViewerModel } from "pdf/pdf-model.slint";
 export { PdfFitMode, PdfPageRow, PdfPointer, PdfRectRow, PdfScrollKey, PdfTileRow, PdfViewState, PdfViewerModel } from "pdf/pdf-model.slint";
 
 // layout-switch: the two layouts of the main window
-export { DockBridge, DialBridge } from "layout/bridges.slint";
+export { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "layout/bridges.slint";
 export { LayoutHostsPreview } from "layout/hosts.slint";
 import { DockHost, DialHost } from "layout/hosts.slint"; // layout-switch
 import { HubButton, RingPopover } from "groups/hub-ring.slint"; // layout-switch: hub button and ring popover
