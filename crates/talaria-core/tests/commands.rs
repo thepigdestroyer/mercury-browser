@@ -4,12 +4,20 @@
 
 use talaria_core::{
     Binding, COMMAND_REGISTRY, Command, CommandGroup, CommandRegistry, Conflict, Key, KeyChord,
-    Keymap, Modifiers, Platform,
+    Keymap, MAX_CHORDS_PER_COMMAND, MAX_COMMAND_ID_BYTES, MAX_KEYMAP_ENTRIES, Modifiers, Platform,
+    Platforms,
 };
 
 const fn chord(key: Key, modifiers: Modifiers) -> KeyChord {
     KeyChord::new(key, modifiers)
 }
+
+/// Commands that deliberately have no default chord.
+const UNBOUND_BY_DESIGN: &[&str] = &[
+    "tab.duplicate",
+    "session.restore-previous",
+    "view.exit-fullscreen",
+];
 
 /// Every `ShortcutAction` variant of `apps/mercury-desktop/src/shortcuts.rs` and the command ids
 /// it expands to. `talaria-core` cannot depend on the desktop, so the variants are listed by
@@ -77,19 +85,59 @@ fn the_table_has_unique_ids_and_complete_rows() {
     assert_eq!(ids.len(), count, "command ids are unique");
 
     for command in COMMAND_REGISTRY.commands() {
+        let id = command.id.as_str();
+        assert!(!command.title.is_empty(), "{id} has a title");
+        assert_eq!(
+            command.title,
+            command.title.trim(),
+            "{id}'s title has no stray space"
+        );
+        let mut title = command.title.chars();
         assert!(
-            !command.title.is_empty(),
-            "{} has a title",
-            command.id.as_str()
+            title.next().is_some_and(char::is_uppercase),
+            "{id}'s title starts uppercase"
+        );
+        assert!(
+            title.any(char::is_lowercase),
+            "{id}'s title is sentence case"
+        );
+        assert!(
+            !command.bindings.is_empty() || UNBOUND_BY_DESIGN.contains(&id),
+            "{id} binds something or is deliberately unbound"
         );
         for binding in command.bindings {
-            assert!(!binding.chord.label(Platform::MacOs).is_empty());
             assert!(
-                binding.platforms.includes(Platform::MacOs)
-                    || binding.platforms.includes(Platform::Other),
-                "{} binds something",
-                command.id.as_str()
+                !binding.chord.label(Platform::MacOs).is_empty(),
+                "{id} has a label"
             );
+            match binding.platforms {
+                Platforms::Both => assert!(
+                    binding.platforms.includes(Platform::MacOs)
+                        && binding.platforms.includes(Platform::Other),
+                    "{id} binds both platforms"
+                ),
+                Platforms::MacOs => assert!(
+                    binding.platforms.includes(Platform::MacOs)
+                        && !binding.platforms.includes(Platform::Other),
+                    "{id} binds macOS only"
+                ),
+                Platforms::Other => assert!(
+                    binding.platforms.includes(Platform::Other)
+                        && !binding.platforms.includes(Platform::MacOs),
+                    "{id} binds other platforms only"
+                ),
+            }
+            if let Key::Character(character) = binding.chord.key {
+                assert_eq!(
+                    character,
+                    character.to_ascii_lowercase(),
+                    "{id}'s character key is lowercase and unshifted"
+                );
+                assert!(
+                    !character.is_whitespace(),
+                    "{id}'s character key is not whitespace"
+                );
+            }
         }
     }
 }
