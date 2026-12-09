@@ -14,11 +14,11 @@
 
 use std::fmt;
 
-use crate::frame::{BYTES_PER_PIXEL, RgbaFrame};
+use crate::frame::{BYTES_PER_PIXEL, MAX_DIMENSION, RgbaFrame};
 
-/// The tallest full-page picture accepted, in rows. A page longer than this is refused rather
-/// than allocated.
-pub const MAX_OUTPUT_HEIGHT: u32 = 65_536;
+/// The tallest full-page picture accepted, in rows. The output is an [`RgbaFrame`], so its side
+/// limit is the real one: a page longer than this is refused rather than allocated.
+pub const MAX_OUTPUT_HEIGHT: u32 = MAX_DIMENSION;
 
 /// The most pixels a full-page picture may have (64 Mi pixels, 256 MiB of RGBA). An endless feed
 /// can be very tall; this keeps a bad plan from exhausting memory.

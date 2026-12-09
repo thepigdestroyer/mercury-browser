@@ -145,6 +145,15 @@ fn an_empty_page_is_refused() {
 }
 
 #[test]
+fn an_output_at_the_height_cap_is_accepted() {
+    let values: Vec<u8> = (0..MAX_OUTPUT_HEIGHT).map(|row| row as u8).collect();
+    let page = stitch(&[viewport(0, rows(1, &values))], MAX_OUTPUT_HEIGHT)
+        .expect("a page exactly at the cap");
+
+    assert_eq!(page.height(), MAX_OUTPUT_HEIGHT);
+}
+
+#[test]
 fn an_output_above_the_height_cap_is_refused() {
     let error = stitch(&[viewport(0, rows(1, &[1]))], MAX_OUTPUT_HEIGHT + 1)
         .expect_err("taller than the cap");
