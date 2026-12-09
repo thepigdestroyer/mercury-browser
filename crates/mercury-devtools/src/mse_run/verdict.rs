@@ -481,7 +481,10 @@ pub fn evaluate(inputs: &Inputs) -> Evaluation {
             Status::Fail,
             "no subtest ran: every WPT file failed to load or reported none".to_owned(),
         );
-    } else if share.subtests == 0 && missing_wpt.is_empty() && let Some(files) = &plan.wpt {
+    } else if share.subtests == 0
+        && missing_wpt.is_empty()
+        && let Some(files) = &plan.wpt
+    {
         // Brief 8.D F3 judges the share of subtests *run*: with none run there is no evidence. The
         // only plan that may pass without any is one whose every file is deliberately skipped.
         let all_skipped = !files.is_empty()
@@ -497,18 +500,12 @@ pub fn evaluate(inputs: &Inputs) -> Evaluation {
                 if files.is_empty() {
                     "the WPT plan is empty: the checkout lists no media-source test".to_owned()
                 } else {
-                    format!(
-                        "no WPT subtest ran for the {} planned file(s)",
-                        files.len()
-                    )
+                    format!("no WPT subtest ran for the {} planned file(s)", files.len())
                 },
             );
             note(
                 &mut incomplete,
-                format!(
-                    "wpt: no subtest ran; run `{}`",
-                    resume_hint(Phase::Wpt)
-                ),
+                format!("wpt: no subtest ran; run `{}`", resume_hint(Phase::Wpt)),
             );
         }
     } else if share.subtests > 0 && !share.meets_floor() {
@@ -1703,7 +1700,10 @@ mod tests {
         assert_eq!(evaluation.verdict, Verdict::NoGo);
         let details = evaluation.condition("F5").details.join("\n");
         assert!(details.contains("mse-quota.html"), "{details}");
-        assert!(details.contains("2.00 GiB") || details.contains("runaway"), "{details}");
+        assert!(
+            details.contains("2.00 GiB") || details.contains("runaway"),
+            "{details}"
+        );
     }
 
     #[test]

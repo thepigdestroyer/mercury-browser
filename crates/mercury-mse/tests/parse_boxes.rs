@@ -831,12 +831,8 @@ mod parse_boxes {
         // Review finding 8: `InitSegment::pssh` is "every pssh box, raw and untouched", so it never
         // holds a truncated stand-in; `pssh_seen` is what says the segment carried one.
         use mercury_mse::parse::MAX_PSSH_BYTES;
-        let build = |boxes: &[Vec<u8>]| {
-            cat(&[
-                &ftyp(),
-                &moov_of(&[TrackSpec::video(1, 1000)], &[], boxes),
-            ])
-        };
+        let build =
+            |boxes: &[Vec<u8>]| cat(&[&ftyp(), &moov_of(&[TrackSpec::video(1, 1000)], &[], boxes)]);
         // One box over the cap: none of it is kept, yet the segment announces protection.
         let huge = bx("pssh", &payload(7, MAX_PSSH_BYTES + 1000));
         let init = only_init(&build(&[huge]));
@@ -851,7 +847,11 @@ mod parse_boxes {
             .collect();
         let init = only_init(&build(&boxes));
         assert!(init.pssh_seen);
-        assert_eq!(init.pssh.len(), 1, "the boxes past the cap are dropped whole");
+        assert_eq!(
+            init.pssh.len(),
+            1,
+            "the boxes past the cap are dropped whole"
+        );
         // No pssh at all.
         let init = only_init(&build(&[]));
         assert!(!init.pssh_seen);
