@@ -71,10 +71,15 @@ impl Store {
     }
 
     /// The recent searches whose term starts with `prefix` (ignoring case, and with white space
-    /// normalised as in [`Store::record_search`]; an empty prefix matches all), newest first.
+    /// normalised as in [`Store::record_search`]; an empty prefix matches all, one that cannot be
+    /// normalised matches nothing), newest first.
     /// At most 20 are returned. `%` and `_` are ordinary characters.
     pub fn recent_searches(&self, prefix: &str, limit: u32) -> Result<Vec<RecentSearch>> {
-        let key = normalise(prefix).unwrap_or_default().to_lowercase();
+        let key = match normalise(prefix) {
+            Some(term) => term.to_lowercase(),
+            None if prefix.trim().is_empty() => String::new(),
+            None => return Ok(Vec::new()),
+        };
         let end = prefix_end(&key);
         let mut stmt = self.conn.prepare_cached(RECENT_SQL)?;
         let rows = stmt

@@ -103,6 +103,19 @@ fn a_prefix_matches_the_start_of_a_term_ignoring_case() {
 }
 
 #[test]
+fn a_prefix_that_cannot_be_normalised_lists_nothing() {
+    let mut f = Fixture::new("searches-refused-prefix");
+    f.store.record_search("Rust Book", None, NOW).unwrap();
+
+    let too_long = "a".repeat(257);
+    for prefix in [too_long.as_str(), "a\u{0}b"] {
+        assert!(terms(&f.store, prefix).is_empty(), "{prefix:?}");
+    }
+    assert_eq!(terms(&f.store, "   "), ["Rust Book"], "blank lists all");
+    assert_eq!(terms(&f.store, "ru"), ["Rust Book"]);
+}
+
+#[test]
 fn prefixes_are_text_and_not_patterns() {
     let mut f = Fixture::new("searches-wildcards");
     f.store.record_search("Rust Book", None, NOW).unwrap();
