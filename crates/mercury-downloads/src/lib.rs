@@ -14,6 +14,7 @@ mod error;
 mod manager;
 pub mod naming;
 mod quarantine;
+pub mod safety;
 mod transfer;
 
 pub use disposition::{

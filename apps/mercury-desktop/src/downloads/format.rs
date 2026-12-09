@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! Text the downloads list shows, and which files get an "Open" button.
 
-use std::path::Path;
-
 use mercury_downloads::format_bytes;
 
 /// "12 s left", "3 min left", "2 h left"; `None` without a known total or speed.
@@ -49,88 +47,9 @@ pub(crate) fn progress_line(received: u64, total: Option<u64>, bytes_per_second:
 
 /// Files that run code, change the system or open an address when opened, and documents that
 /// run scripts in a browser. The list offers only "Show in Finder" for them, never a direct
-/// "Open", so a download is never one click from running.
-pub(crate) fn is_unsafe_to_open(path: &Path) -> bool {
-    const EXECUTABLE: &[&str] = &[
-        // macOS applications, scripts and installers.
-        "app",
-        "command",
-        "tool",
-        "terminal",
-        "pkg",
-        "mpkg",
-        "scpt",
-        "scptd",
-        "applescript",
-        "workflow",
-        "action",
-        "prefpane",
-        "kext",
-        "osx",
-        "dylib",
-        "bundle",
-        "plugin",
-        "service",
-        "shortcut",
-        "mobileconfig",
-        // Address files that open whatever they point at.
-        "fileloc",
-        "inetloc",
-        "webloc",
-        "url",
-        // Documents that run scripts when a browser opens them.
-        "html",
-        "htm",
-        "xhtml",
-        "shtml",
-        "svg",
-        // Scripts any system runs.
-        "sh",
-        "bash",
-        "zsh",
-        "csh",
-        "ksh",
-        "fish",
-        "py",
-        "pyw",
-        "pl",
-        "rb",
-        "php",
-        "jar",
-        "jnlp",
-        // Linux.
-        "appimage",
-        "desktop",
-        "run",
-        "deb",
-        "rpm",
-        "flatpak",
-        "snap",
-        // Windows (harmless here, but never one click from running anywhere).
-        "exe",
-        "msi",
-        "bat",
-        "cmd",
-        "com",
-        "scr",
-        "ps1",
-        "vbs",
-        "vbe",
-        "wsf",
-        "hta",
-        "lnk",
-        "reg",
-        "cpl",
-        "msc",
-    ];
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            EXECUTABLE
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(extension))
-        })
-}
+/// "Open", so a download is never one click from running. The rule and its list live in
+/// `mercury-downloads`, shared with its dangerous-download warning.
+pub(crate) use mercury_downloads::safety::is_unsafe_to_open;
 
 #[cfg(test)]
 mod tests {
@@ -169,54 +88,5 @@ mod tests {
         );
         assert_eq!(progress_line(2048, None, 1024), "2.0 KB — 1.0 KB/s");
         assert_eq!(progress_line(0, Some(10), 0), "0 B of 10 B");
-    }
-
-    #[test]
-    fn programs_and_installers_are_executable_types() {
-        for name in [
-            "Setup.app",
-            "run.command",
-            "install.sh",
-            "tool.PKG",
-            "x.mpkg",
-            "game.exe",
-            "a.msi",
-            "b.bat",
-            "c.jar",
-            "d.scpt",
-            "e.workflow",
-            "f.AppImage",
-            "g.desktop",
-            "h.py",
-            "i.ps1",
-            "j.vbs",
-            "k.terminal",
-            "l.fileloc",
-            "m.inetloc",
-            "n.webloc",
-            "o.mobileconfig",
-            "p.dylib",
-            "q.bundle",
-            "r.plugin",
-            "s.service",
-            "t.shortcut",
-            "u.jnlp",
-            "v.url",
-            "page.html",
-            "page.HTM",
-            "drawing.svg",
-        ] {
-            assert!(is_unsafe_to_open(Path::new(name)), "{name}");
-        }
-        for name in [
-            "report.pdf",
-            "photo.png",
-            "archive.zip",
-            "disk.dmg",
-            "notes.txt",
-            "no-extension",
-        ] {
-            assert!(!is_unsafe_to_open(Path::new(name)), "{name}");
-        }
     }
 }
