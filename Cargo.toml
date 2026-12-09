@@ -29,6 +29,7 @@ members = [
     "crates/mercury-tab-snapshots",
     "crates/mercury-ui",
     "crates/mercury-view-source",
+    "crates/mercury-workspaces",
     "crates/talaria-core",
     "crates/talaria-servo",
 ]

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-workspaces"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Workspaces ("spaces") inside one window, the Essentials pins shared by all of them, and the
+# pure mapping between that model and the saved session. No engine, no Slint, no clock and no
+# file: the application owns those and hands times and paths in.
+[dependencies]
+mercury-settings = { path = "../mercury-settings" }
+serde = { workspace = true, features = ["derive"] }
+url.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

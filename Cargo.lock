@@ -6301,6 +6301,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-workspaces"
+version = "0.2.0"
+dependencies = [
+ "mercury-settings",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
