@@ -45,6 +45,7 @@ mod text_messages;
 mod web_view;
 // site security
 mod certificate_exceptions;
+mod reader_protocol;
 mod resources;
 mod site_information;
 mod site_security;
