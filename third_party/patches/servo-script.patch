@@ -12535,16 +12535,24 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -3717,6 +3723,8 @@
+@@ -3717,7 +3723,6 @@
          self.documents
              .borrow_mut()
              .insert(incomplete.pipeline_id, &document);
+-
+         // Step 10. Set window's associated Document to document.
+         window.init_document(&document);
+
+@@ -3767,6 +3772,8 @@
+             window_proxy.stop_delaying_load_events_mode();
+         }
+         window.init_window_proxy(&window_proxy);
 +        // Mercury: the page lane's identity and main-document response (H4).
 +        crate::mercury_page::document_committed(&window, Some(metadata));
 
-         // Step 10. Set window's associated Document to document.
-         window.init_document(&document);
-@@ -4170,7 +4178,8 @@
+         if let Some(parent_pipeline) = parent_info {
+             if iframe_in_this_script_thread {
+@@ -4170,7 +4177,8 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -12554,7 +12562,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4319,17 @@
+@@ -4310,6 +4318,17 @@
          }
      }
 
@@ -12572,7 +12580,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4352,8 @@
+@@ -4332,7 +4351,8 @@
                  metadata.final_url.clone(),
              ));
 
@@ -12627,16 +12635,16 @@ diff --git a/mercury_page/identity.rs b/mercury_page/identity.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/identity.rs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,82 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
-+// Mercury: the page lane's document identity. Stub: returns defaults until the lane's tasks fill it.
++// Mercury: the page lane's document identity. Read after the window proxy is set up (H4).
 +
-+use embedder_traits::{MAX_ORIGIN_BYTES, RequesterInfo};
-+use servo_base::id::{BrowsingContextId, PipelineId};
++use embedder_traits::{EmbedderMsg, MAX_ORIGIN_BYTES, MercuryEmbedderMsg, PageMsg, RequesterInfo};
 +use servo_url::ImmutableOrigin;
++use servo_url::origin::DomainComparable;
 +
 +use crate::dom::document::Document;
 +
@@ -12650,19 +12658,33 @@ new file mode 100644
 +    serialised.into_owned()
 +}
 +
-+/// The identity of `document`. Stub: returns an empty identity.
-+pub(crate) fn requester_info(_document: &Document) -> RequesterInfo {
++/// The identity of `document`, read after its window proxy is set up.
++pub(crate) fn requester_info(document: &Document) -> RequesterInfo {
++    let window = document.window();
++    let window_proxy = window.window_proxy();
++    let top_level_origin = window_proxy
++        .top()
++        .document()
++        .map(|top| origin_string(&top.origin().immutable()))
++        .unwrap_or_else(|| "null".to_owned());
++
 +    RequesterInfo {
-+        pipeline_id: PipelineId::new(),
-+        browsing_context_id: BrowsingContextId::new(),
-+        origin: "null".to_owned(),
-+        top_level_origin: "null".to_owned(),
-+        is_top_level: false,
++        pipeline_id: document.window().pipeline_id(),
++        browsing_context_id: window_proxy.browsing_context_id(),
++        origin: origin_string(&document.origin().immutable()),
++        top_level_origin,
++        is_top_level: window.is_top_level(),
 +    }
 +}
 +
-+/// Sends the identity of `document` to the embedder. Stub: does nothing.
-+pub(crate) fn announce(_document: &Document) {}
++/// Sends the identity of `document` to the embedder, once per document.
++pub(crate) fn announce(document: &Document) {
++    let identity = requester_info(document);
++    document.send_to_embedder(EmbedderMsg::Mercury(
++        Some(document.window().webview_id()),
++        MercuryEmbedderMsg::Page(PageMsg::DocumentIdentity(identity)),
++    ));
++}
 +
 +#[cfg(test)]
 +mod tests {
@@ -12700,7 +12722,7 @@ diff --git a/mercury_page/mod.rs b/mercury_page/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/mod.rs
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,38 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12720,6 +12742,7 @@ new file mode 100644
 +use net_traits::Metadata;
 +use script_traits::MercuryScriptThreadMsg;
 +
++use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 +use crate::dom::window::Window;
 +
 +/// Handle a message from the constellation that belongs to the page lane. Stub: warns only.
@@ -12727,8 +12750,17 @@ new file mode 100644
 +    warn!("page lane: {message:?} not handled yet");
 +}
 +
-+/// Called once a document is committed to its window. Stub: does nothing.
-+pub(crate) fn document_committed(_window: &Window, _metadata: Option<&Metadata>) {}
++/// Called once a document is committed to its window: announces the document's identity to
++/// the embedder always, and its main-document response when it is the top-level document.
++pub(crate) fn document_committed(window: &Window, metadata: Option<&Metadata>) {
++    let document = window.Document();
++    identity::announce(&document);
++    if window.is_top_level() {
++        if let Some(metadata) = metadata {
++            response::announce(&document, metadata);
++        }
++    }
++}
 diff --git a/mercury_page/open.rs b/mercury_page/open.rs
 new file mode 100644
 --- /dev/null

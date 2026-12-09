@@ -2,11 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Mercury: the page lane's document identity. Stub: returns defaults until the lane's tasks fill it.
+// Mercury: the page lane's document identity. Read after the window proxy is set up (H4).
 
-use embedder_traits::{MAX_ORIGIN_BYTES, RequesterInfo};
-use servo_base::id::{BrowsingContextId, PipelineId};
+use embedder_traits::{EmbedderMsg, MAX_ORIGIN_BYTES, MercuryEmbedderMsg, PageMsg, RequesterInfo};
 use servo_url::ImmutableOrigin;
+use servo_url::origin::DomainComparable;
 
 use crate::dom::document::Document;
 
@@ -20,19 +20,33 @@ pub(crate) fn origin_string(origin: &ImmutableOrigin) -> String {
     serialised.into_owned()
 }
 
-/// The identity of `document`. Stub: returns an empty identity.
-pub(crate) fn requester_info(_document: &Document) -> RequesterInfo {
+/// The identity of `document`, read after its window proxy is set up.
+pub(crate) fn requester_info(document: &Document) -> RequesterInfo {
+    let window = document.window();
+    let window_proxy = window.window_proxy();
+    let top_level_origin = window_proxy
+        .top()
+        .document()
+        .map(|top| origin_string(&top.origin().immutable()))
+        .unwrap_or_else(|| "null".to_owned());
+
     RequesterInfo {
-        pipeline_id: PipelineId::new(),
-        browsing_context_id: BrowsingContextId::new(),
-        origin: "null".to_owned(),
-        top_level_origin: "null".to_owned(),
-        is_top_level: false,
+        pipeline_id: document.window().pipeline_id(),
+        browsing_context_id: window_proxy.browsing_context_id(),
+        origin: origin_string(&document.origin().immutable()),
+        top_level_origin,
+        is_top_level: window.is_top_level(),
     }
 }
 
-/// Sends the identity of `document` to the embedder. Stub: does nothing.
-pub(crate) fn announce(_document: &Document) {}
+/// Sends the identity of `document` to the embedder, once per document.
+pub(crate) fn announce(document: &Document) {
+    let identity = requester_info(document);
+    document.send_to_embedder(EmbedderMsg::Mercury(
+        Some(document.window().webview_id()),
+        MercuryEmbedderMsg::Page(PageMsg::DocumentIdentity(identity)),
+    ));
+}
 
 #[cfg(test)]
 mod tests {
