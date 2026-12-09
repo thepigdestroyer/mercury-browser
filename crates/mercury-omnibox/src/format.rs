@@ -26,8 +26,22 @@ fn plain(value: f64) -> String {
     if !(1e-6..1e15).contains(&magnitude) {
         return scientific(value);
     }
-    let decimals = usize::try_from((11 - decimal_exponent(magnitude)).max(0)).unwrap_or(0);
-    trim_zeros(&format!("{value:.decimals$}"))
+    let exponent = decimal_exponent(magnitude);
+    if exponent <= 11 {
+        let decimals = usize::try_from(11 - exponent).unwrap_or(0);
+        return trim_zeros(&format!("{value:.decimals$}"));
+    }
+    if value.fract() == 0.0 {
+        return trim_zeros(&format!("{value:.0}"));
+    }
+    // A fraction with more integer digits than the 12-significant-digit budget: round to the
+    // budget instead of printing digits D3 does not allow (an integral value keeps all its digits).
+    let scale = 10f64.powi(11 - exponent);
+    let rounded = (value * scale).round() / scale;
+    if rounded.abs() >= 1e15 {
+        return scientific(rounded);
+    }
+    trim_zeros(&format!("{rounded:.0}"))
 }
 
 fn decimal_exponent(magnitude: f64) -> i32 {
