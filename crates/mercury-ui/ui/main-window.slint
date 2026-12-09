@@ -54,6 +54,8 @@ export { BookmarkRowKind, BookmarksManager, BookmarksPreview } from "bookmarks/b
 export { ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow } from "import/import-window.slint";
 // session
 import { SessionBar } from "session/session-bar.slint";
+// ML08: the first-run sheet
+import { FirstRun } from "onboarding/first-run.slint";
 import { FindBar } from "find/find-bar.slint";
 // site-security
 import { HttpsOnlyInterstitial, SecurityIndicatorButton, SiteInfo, SiteInfoPopover, SiteSecurityIcon } from "site-security/site-security.slint";
@@ -214,6 +216,8 @@ export component MainWindow inherits Window {
     in property <[string]> recovery-sessions;
     // A one-time message about the saved session, shown in the same bar.
     in property <string> session-notice;
+    // Crash reports saved by the last run (ML04), shown in the same bar; nothing is sent.
+    in property <int> crash-reports;
     // Whether "Restore previous session" and "Reopen closed tab" have anything to do.
     in property <bool> can-restore-previous-session;
     in property <bool> can-reopen-closed-tab;
@@ -221,7 +225,18 @@ export component MainWindow inherits Window {
     callback dismiss-recovered-sessions();
     callback dismiss-session-notice();
     callback restore-previous-session();
+    callback show-crash-report();
+    callback discard-crash-reports();
     // --- end session ---
+    // --- first run (ML08) ---
+    // The sheet a new profile sees once, over the window; the browser decides when to show it.
+    in property <bool> first-run-open;
+    // Whether "Set as Default Browser" is offered (the platform can do it).
+    in property <bool> can-set-default-browser;
+    callback first-run-import();
+    callback first-run-set-default-browser();
+    callback first-run-finished();
+    // --- end first run ---
     // --- media-session ---
     // Mute or unmute a tab. The argument is the tab's id (`BrowserTab.id`), not its index in the
     // strip, so it still means that tab if the strip changed since the click.
@@ -1003,9 +1018,10 @@ export component MainWindow inherits Window {
         }
 
         // session: the offer to restore tabs after a crash
-        if !root.chrome-hidden && (root.recovery-sessions.length > 0 || root.session-notice != ""): SessionBar {
+        if !root.chrome-hidden && (root.recovery-sessions.length > 0 || root.session-notice != "" || root.crash-reports > 0): SessionBar {
             sessions: root.recovery-sessions;
             notice: root.session-notice;
+            crash-reports: root.crash-reports;
             restore(index) => {
                 root.restore-recovered-session(index);
             }
@@ -1014,6 +1030,12 @@ export component MainWindow inherits Window {
             }
             dismiss-notice => {
                 root.dismiss-session-notice();
+            }
+            show-crash-report => {
+                root.show-crash-report();
+            }
+            discard-crash-reports => {
+                root.discard-crash-reports();
             }
         }
 
@@ -1621,6 +1643,22 @@ export component MainWindow inherits Window {
         }
         keep => {
             root.quit-prompt-keep();
+        }
+    }
+
+    // ML08: the first-run sheet is the last child, so it covers everything.
+    if root.first-run-open: FirstRun {
+        width: root.width;
+        height: root.height;
+        can-set-default-browser: root.can-set-default-browser;
+        import-data => {
+            root.first-run-import();
+        }
+        set-default-browser => {
+            root.first-run-set-default-browser();
+        }
+        finished => {
+            root.first-run-finished();
         }
     }
 }

@@ -186,6 +186,9 @@ export component SettingsWindow inherits Window {
     // Shown at the top while the settings cannot be saved (newer file, or unreadable).
     in property <string> save-problem;
 
+    // The "Reset All Settings" button was clicked once: the explanation and Reset/Cancel show.
+    property <bool> reset-confirming: false;
+
     callback toggled(string, bool);
     callback chosen(string, int);
     // A text field's value, given when the user presses Return or leaves the field. The
@@ -204,6 +207,8 @@ export component SettingsWindow inherits Window {
     callback clear-browsing-data();
     callback close-settings();
     callback quit-browser();
+    // Puts every setting back to its default (tabs, bookmarks, history and passwords stay).
+    callback reset-all-settings();
 
     // --- blocklists ---
     in-out property <bool> update-filter-lists: true;
@@ -861,6 +866,51 @@ export component SettingsWindow inherits Window {
 
                         Note {
                             text: "Kept for later: Mercury Browser is only in English for now.";
+                        }
+
+                        GroupTitle {
+                            text: "Reset";
+                        }
+
+                        Note {
+                            text: "This puts every setting back to its default. Tabs, bookmarks, history, passwords and open sessions are kept.";
+                        }
+
+                        if !root.reset-confirming: Button {
+                            text: "Reset All Settings…";
+                            accessible-label: "Reset all settings";
+                            clicked => {
+                                root.reset-confirming = true;
+                            }
+                        }
+
+                        if root.reset-confirming: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: "Reset every setting?";
+                                color: Palette.foreground;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                text: "Reset";
+                                accessible-label: "Confirm reset of all settings";
+                                clicked => {
+                                    root.reset-confirming = false;
+                                    root.reset-all-settings();
+                                }
+                            }
+
+                            Button {
+                                text: "Cancel";
+                                accessible-label: "Cancel reset of all settings";
+                                clicked => {
+                                    root.reset-confirming = false;
+                                }
+                            }
                         }
                     }
                 }

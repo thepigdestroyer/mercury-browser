@@ -18,8 +18,11 @@ slint::slint! {
     export component SessionBarPreview inherits Window {
         in property <[string]> sessions;
         in property <string> notice;
+        in property <int> crash-reports;
         out property <int> restored: -1;
         out property <bool> dismissed;
+        out property <int> reports-shown: 0;
+        out property <bool> reports-discarded;
         width: 1000px;
         height: 260px;
         background: ChromePalette.content-background;
@@ -32,14 +35,25 @@ slint::slint! {
             bar.choose(index);
         }
 
+        public function show-report() {
+            bar.show-crash-report();
+        }
+
+        public function discard-reports() {
+            bar.discard-crash-reports();
+        }
+
         VerticalLayout {
             alignment: start;
             Rectangle { height: 108px; background: ChromePalette.toolbar-background; }
             bar := SessionBar {
                 sessions: root.sessions;
                 notice: root.notice;
+                crash-reports: root.crash-reports;
                 restore(index) => { root.restored = index; }
                 dismiss => { root.dismissed = true; }
+                show-crash-report => { root.reports-shown += 1; }
+                discard-crash-reports => { root.reports-discarded = true; }
             }
         }
     }
@@ -142,4 +156,19 @@ fn the_session_bar_renders_its_offer_its_chooser_and_its_notice() {
         );
         render(&window, &format!("session-bar-notice-{name}"));
     }
+
+    // Crash reports (ML04) are offered beside the sessions, and alone when there are none,
+    // and their two buttons report.
+    preview.set_notice(SharedString::new());
+    preview.set_sessions(labels(&[]));
+    preview.set_crash_reports(2);
+    render(&window, "session-bar-crash-reports");
+    preview.invoke_show_report();
+    preview.invoke_discard_reports();
+    assert_eq!(preview.get_reports_shown(), 1);
+    assert!(preview.get_reports_discarded());
+
+    // The same bar shows the crash offer under the restore offer.
+    preview.set_sessions(labels(&["Session Alpha (1 tab)"]));
+    render(&window, "session-bar-crash-and-restore");
 }

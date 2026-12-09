@@ -693,6 +693,10 @@ fn settings_log(window: &SettingsWindow) -> Log {
         let log = Rc::clone(&log);
         move || log.borrow_mut().push("update-filter-lists-now".into())
     });
+    window.on_reset_all_settings({
+        let log = Rc::clone(&log);
+        move || log.borrow_mut().push("reset-all-settings".into())
+    });
     log
 }
 
@@ -1019,6 +1023,21 @@ fn the_downloads_and_advanced_sections_are_frozen_with_their_fields_labelled() {
     assert_eq!(find(&nodes, Role::TextInput, "Language").value, "en-GB");
     find(&nodes, Role::Checkbox, "Experimental web features");
     find(&nodes, Role::Checkbox, "Draw canvases on the GPU");
+}
+
+#[test]
+fn resetting_all_settings_asks_first_and_only_the_confirmation_reports() {
+    let window = settings_window(section::ADVANCED);
+    let log = settings_log(&window);
+
+    press(&window, Role::Button, "Reset all settings");
+    assert!(entries(&log).is_empty(), "the first press only asks");
+    press(&window, Role::Button, "Cancel reset of all settings");
+    assert!(entries(&log).is_empty(), "cancel resets nothing");
+
+    press(&window, Role::Button, "Reset all settings");
+    press(&window, Role::Button, "Confirm reset of all settings");
+    assert_eq!(entries(&log), ["reset-all-settings"]);
 }
 
 #[test]

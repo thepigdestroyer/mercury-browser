@@ -18,3 +18,6 @@ text | Draw canvases on the GPU | |
 text | These two apply the next time Mercury Browser starts. The command-line options --disable-experimental-web-features and --disable-gpu-canvas turn them off for that run, whatever is chosen here. | |
 text-input | Language | | placeholder "Follow the system (for example en-GB)", value "en-GB"
 text | Kept for later: Mercury Browser is only in English for now. | |
+text | Reset | |
+text | This puts every setting back to its default. Tabs, bookmarks, history, passwords and open sessions are kept. | |
+button | Reset all settings | |

@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// ML08: what a new profile sees once, over the first window: the privacy note, importing from
+// another browser and making Mercury the default browser, then the way in. Colours come from
+// `ChromePalette`, so it follows the appearance setting like the rest of the chrome.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    callback clicked;
+
+    // Lets the sheet put the keyboard on this button when it opens.
+    public function take-focus() {
+        focus.focus();
+    }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    width: label-text.preferred-width + 28px;
+    height: 30px;
+    border-radius: 7px;
+    border-width: focus.has-focus ? 2px : root.primary ? 0px : 1px;
+    border-color: focus.has-focus ? ChromePalette.focus-ring : ChromePalette.field-border;
+    background: root.primary
+        ? (touch.pressed
+            ? ChromePalette.primary-button-pressed
+            : touch.has-hover
+                ? ChromePalette.primary-button-hover
+                : ChromePalette.primary-button-background)
+        : (touch.pressed
+            ? ChromePalette.button-pressed
+            : touch.has-hover ? ChromePalette.button-hover : ChromePalette.field-background);
+
+    label-text := Text {
+        text: root.label;
+        color: root.primary ? ChromePalette.primary-button-text : ChromePalette.text;
+        font-size: 13px;
+        font-weight: root.primary ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component FirstRun inherits Rectangle {
+    // False where making Mercury the default browser is not offered (not macOS).
+    in property <bool> can-set-default-browser: true;
+    callback import-data();
+    callback set-default-browser();
+    callback finished();
+
+    background: ChromePalette.scrim;
+    accessible-role: groupbox;
+    accessible-label: "Welcome to Mercury Browser";
+    // a11y-base: the two notes are read here, once, rather than as loose text.
+    accessible-description: "Mercury Browser keeps your browsing on this Mac. It sends nothing about you: no telemetry, and crash reports stay here until you discard them. Bring your bookmarks, history and open tabs from another browser whenever you like.";
+
+    // A click outside the card is not an answer.
+    TouchArea { }
+
+    // The way in has the focus from the start, so Return starts browsing.
+    init => {
+        start-button.take-focus();
+    }
+
+    card := Rectangle {
+        width: Math.min(440px, parent.width - 48px);
+        height: card-layout.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: Math.max(24px, (parent.height - self.height) / 2 - 40px);
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: ChromePalette.popup-border;
+        background: ChromePalette.popup-background;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: ChromePalette.shadow;
+
+        card-layout := VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+
+            Text {
+                text: "Welcome to Mercury Browser";
+                color: ChromePalette.text;
+                font-size: 20px;
+                font-weight: 650;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Mercury Browser keeps your browsing on this Mac. It sends nothing about you: no telemetry, and crash reports stay here until you discard them.";
+                color: ChromePalette.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+
+            Text {
+                text: "Bring your bookmarks, history and open tabs from another browser whenever you like.";
+                color: ChromePalette.text-secondary;
+                font-size: 13px;
+                wrap: word-wrap;
+                accessible-role: none;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                ActionButton {
+                    label: "Import Browser Data…";
+                    clicked => {
+                        root.import-data();
+                    }
+                }
+
+                if root.can-set-default-browser: ActionButton {
+                    label: "Set as Default Browser";
+                    clicked => {
+                        root.set-default-browser();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: ChromePalette.separator;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+
+                start-button := ActionButton {
+                    label: "Start Browsing";
+                    primary: true;
+                    clicked => {
+                        root.finished();
+                    }
+                }
+            }
+        }
+    }
+}
