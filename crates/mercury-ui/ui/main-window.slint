@@ -68,6 +68,7 @@ export { PdfFitMode, PdfPageRow, PdfPointer, PdfRectRow, PdfScrollKey, PdfTileRo
 export { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "layout/bridges.slint";
 export { LayoutHostsPreview } from "layout/hosts.slint";
 import { DockHost, DialHost } from "layout/hosts.slint"; // layout-switch
+import { OrbitHost, SwitcherHost } from "layout/hosts.slint"; // layout-switch: slice B
 import { HubButton, RingPopover } from "groups/hub-ring.slint"; // layout-switch: hub button and ring popover
 import { HubRingBridge } from "groups/hub-ring-bridge.slint"; // layout-switch
 export enum WindowLayout {
@@ -674,9 +675,25 @@ export component MainWindow inherits Window {
     // The height reserved under the page for the dock: the SETTLED value (the web view is resized once).
     in property <length> dock-band: 0px;
     in property <bool> dial-shown: false;
+    // slice B: Orbit is open (its opaque overlay covers the window).
+    in property <bool> orbit-open: false;
     // Empty chrome was pressed or double-clicked while the traffic lights are inside it.
     callback window-drag-requested();
     callback window-zoom-requested();
+    // F6 region entry points (input-hooks FocusHost): each moves the keyboard to its region.
+    public function focus-toolbar() {
+        address-input.focus();
+    }
+    public function focus-tabs() {
+        if (root.tab-row-shown) {
+            tab-strip.focus-keys();
+        }
+    }
+    public function focus-dock() {
+        if (root.dock-shown) {
+            dock-host.focus-keys();
+        }
+    }
     public function show-tab-ring() {
         tab-ring.show();
     }
@@ -1113,7 +1130,7 @@ export component MainWindow inherits Window {
                 height: parent.height;
             }
 
-            if root.web-view-visible: Image {
+            if root.web-view-visible && !root.orbit-open: Image {
                 width: parent.width;
                 height: parent.height;
                 source: root.web-view-texture;
@@ -1269,6 +1286,8 @@ export component MainWindow inherits Window {
                 focus-on-click: false;
                 focus-on-tab-navigation: false;
                 accessible-role: main; // a11y-base
+                // slice B: Orbit is opaque over the page, so the page node leaves the tree.
+                visible: !root.orbit-open;
                 // a11y-1: the desktop app finds the page node by this exact role and label
                 // (`apps/mercury-desktop/src/accessibility.rs`, `PAGE_LABEL`). Rename or translate it
                 // there too, or the web page stops being read; `a11y_page_node.rs` pins both.
@@ -1484,13 +1503,63 @@ export component MainWindow inherits Window {
             background: ChromePalette.window-background;
             clip: true;
 
-            DockHost {
+            dock-host := DockHost {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
                 height: parent.height;
             }
         }
+    }
+
+    // slice B: Orbit's overlay, opaque over the whole window (title bar included).
+    orbit-host := OrbitHost {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.orbit-open;
+    }
+
+    // The Orbit functions, for the glue (Rust can call only public functions of the window).
+    out property <bool> orbit-text-field-focused: orbit-host.text-field-focused;
+    public function orbit-set-search-text(text: string) {
+        if (root.orbit-open) {
+            orbit-host.search-text = text;
+        }
+    }
+    public function orbit-set-pinch-progress(progress: float) {
+        if (root.orbit-open) {
+            orbit-host.pinch-progress = progress;
+        }
+    }
+    public function orbit-focus-search() {
+        if (root.orbit-open) {
+            orbit-host.focus-search();
+        }
+    }
+    public function orbit-focus-view() {
+        if (root.orbit-open) {
+            orbit-host.focus-view();
+        }
+    }
+    public function orbit-play-open() {
+        if (root.orbit-open) {
+            orbit-host.play-open();
+        }
+    }
+    public function orbit-cancel-ring-drag() {
+        if (root.orbit-open) {
+            orbit-host.cancel-ring-drag();
+        }
+    }
+
+    // slice B: the "Switch group" card over everything.
+    switcher-host := SwitcherHost {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 
     // controls

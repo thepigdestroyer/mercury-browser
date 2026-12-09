@@ -585,6 +585,12 @@ export component GroupDock inherits Rectangle {
     // Bumped by ⌘⌫; the focused expanded pill closes its active chip's tab.
     property <int> close-request: 0;
     property <duration> duration-move: root.reduce-motion ? 0ms : 120ms;
+
+    // layout-switch: the F6 entry point of this region (input-hooks FocusHost).
+    public function focus-keys() {
+        fs.focus();
+    }
+
     // Adds what is missing between this component's height and the box `hit` measures in.
     property <length> y-shift: DockGeometry.box-height - root.height;
     property <DockHit> hover-hit: touch.has-hover ? root.hit(touch.mouse-x, touch.mouse-y + root.y-shift) : { kind: DockHitKind.none, group: -1, tab: -1 };
@@ -935,6 +941,16 @@ export component GroupDockBar inherits Rectangle {
     callback shrunk-changed(bool);
     callback shrink-requested();
     callback expand-requested();
+
+    // layout-switch: the F6 entry point of this region (input-hooks FocusHost): the bar's key
+    // scope, or the capsule's while shrunk.
+    public function focus-keys() {
+        if root.shrunk {
+            capsule.focus-keys();
+        } else {
+            dock.focus-keys();
+        }
+    }
 
     dock := GroupDock {
         width: parent.width;

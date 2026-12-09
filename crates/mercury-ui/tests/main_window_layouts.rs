@@ -346,3 +346,42 @@ fn show_tab_ring_opens_the_popover() {
         "show-tab-ring opens the popover, which reports opened()"
     );
 }
+
+// ---- slice B: Orbit and the key card cover the window ---------------------------------------
+
+#[test]
+fn orbit_covers_the_window() {
+    let window = layout_window(WIDTH, HEIGHT);
+    show_mercury(&window);
+    window.set_is_new_tab(false);
+    window.set_web_view_visible(true);
+    node_in(&reading_order(&window), Role::Main, "Page content");
+
+    window.set_orbit_open(true);
+    let nodes = reading_order(&window);
+    let orbit = node_in(&nodes, Role::List, "Orbit");
+    let rect = orbit.rect();
+    assert!(
+        close(rect.x, 0.0) && close(rect.y, 0.0) && close(rect.width, WIDTH) && close(rect.height, HEIGHT),
+        "Orbit is opaque over the whole window: {rect:?}"
+    );
+    assert!(
+        nodes.iter().all(|node| node.role != Role::Main),
+        "the page node is not in the reading order under Orbit"
+    );
+
+    window.set_orbit_open(false);
+    node_in(&reading_order(&window), Role::Main, "Page content");
+}
+
+#[test]
+fn the_key_card_covers_the_window_while_the_switcher_bridge_says_so() {
+    let window = layout_window(WIDTH, HEIGHT);
+    show_mercury(&window);
+    let bridge = window.global::<mercury_ui::SwitcherBridge>();
+    assert!(!reading_order(&window).iter().any(|node| node.label == "Change keys"));
+    bridge.set_shown(true);
+    node_in(&reading_order(&window), Role::Button, "Change keys");
+    bridge.set_shown(false);
+    assert!(!reading_order(&window).iter().any(|node| node.label == "Change keys"));
+}
