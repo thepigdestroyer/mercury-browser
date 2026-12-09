@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+use std::time::SystemTime;
+
 use crate::page_request::PageRequests;
 use crate::site_security::TabSiteSecurity;
 use crate::{BrowserCommand, BrowserEvent, BrowserState, GroupId};
@@ -51,6 +53,13 @@ pub struct Tab {
     crashed: bool,
     /// The controller's activation count when the tab was last the active tab (0: never).
     last_shown: u64,
+    // tab-organise-1
+    /// The user unloaded the tab: no web view until it is selected again.
+    unloaded: bool,
+    /// When the tab last became active (or was restored); `None` until the window stamps it.
+    last_active_at: Option<SystemTime>,
+    /// The tab that opened it (a link's opener, or the tab that was active for a new tab).
+    opener: Option<TabId>,
 }
 
 impl Tab {
@@ -69,6 +78,9 @@ impl Tab {
             unread: false,
             crashed: false,
             last_shown: 0,
+            unloaded: false,
+            last_active_at: None,
+            opener: None,
         }
     }
 
@@ -197,8 +209,53 @@ impl Tab {
         self.last_shown
     }
 
+    // tab-organise-1
+    /// When the tab last became active, as the activation count; 0 if it never was.
+    pub const fn activation_count(&self) -> u64 {
+        self.last_shown
+    }
+
     pub(crate) fn set_group(&mut self, group: Option<GroupId>) {
         self.group = group;
+    }
+
+    // tab-organise-1
+    /// True for a tab the user unloaded: its web view is gone, its address, title, icon, zoom,
+    /// group and pinned state stay, and selecting it loads the page again.
+    pub const fn is_unloaded(&self) -> bool {
+        self.unloaded
+    }
+
+    /// Drops the tab's page but keeps everything the strip shows; the engine closes the web
+    /// view the way it does for a restored tab that was never selected.
+    pub(crate) fn mark_unloaded(&mut self) {
+        self.unloaded = true;
+        self.load_deferred = true;
+        self.engine_ready = false;
+    }
+
+    /// The tab is selected again: its page is created at its address.
+    pub(crate) fn mark_reloaded(&mut self) {
+        self.unloaded = false;
+        self.load_deferred = false;
+    }
+
+    /// When the tab last became active, if the window ever stamped it.
+    pub const fn last_active_at(&self) -> Option<SystemTime> {
+        self.last_active_at
+    }
+
+    pub(crate) fn set_last_active(&mut self, now: SystemTime) {
+        self.last_active_at = Some(now);
+    }
+
+    /// The tab that opened this one, if it is still known.
+    pub const fn opener(&self) -> Option<TabId> {
+        self.opener
+    }
+
+    pub(crate) fn set_opener(&mut self, opener: Option<TabId>) {
+        self.opener = opener;
     }
 
     pub(crate) fn set_unread(&mut self, unread: bool) {

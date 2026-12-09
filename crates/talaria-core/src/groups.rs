@@ -467,6 +467,19 @@ impl GroupBook {
         Ok(GroupId(id))
     }
 
+    /// The group as a spec to make it again later (R13 MA25: a saved group reopened from a
+    /// menu). The id is not kept, so restoring twice never collides; the key comes back only
+    /// if it is still free.
+    pub fn saved_group(&self, id: GroupId) -> Option<RestoredGroup> {
+        let group = self.get(id)?;
+        Some(RestoredGroup {
+            id_hint: None,
+            name: Some(group.name.clone()),
+            colour: Some(group.colour),
+            key: group.key,
+        })
+    }
+
     /// Takes a group out; its key is free again.
     pub fn remove(&mut self, id: GroupId) -> Option<TabGroup> {
         let index = self.position(id)?;

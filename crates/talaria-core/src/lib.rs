@@ -25,6 +25,7 @@ mod site_images;
 mod site_security;
 mod tab;
 // tab-organise-1
+mod tab_organise;
 mod tab_selection;
 // txt-1: IME input and the focused editable's text state
 mod text_input;
@@ -94,6 +95,10 @@ pub use site_security::{
 };
 pub use tab::{RestoredTab, Tab, TabActivation, TabCommand, TabEvent, TabId};
 // tab-organise-1
+pub use tab_organise::{
+    AutoCloseTab, CloseSide, NewTabPosition, StripTab, auto_close_targets, close_side_targets,
+    duplicate_targets, insertion_index, same_page,
+};
 pub use tab_selection::TabSelection;
 // txt-1
 pub use text_input::{

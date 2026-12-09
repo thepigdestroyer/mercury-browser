@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::collections::{BTreeSet, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::address::{AddressResolutionError, NavigationTarget, SearchUrlBuilder, resolve_address};
 use crate::browser::LoadState;
@@ -11,7 +11,9 @@ use crate::visits::{NavigationOrigin, VisitTracker, VisitUpdate};
 use crate::CaptureAccess;
 use crate::{
     ColorScheme, ControlAnswer, ControlId, ControlRequest, DEFAULT_ZOOM_PERCENT, RestoredTab, Tab,
-    TabActivation, TabCommand, TabId, ZOOM_STEPS, TabSelection,
+    TabActivation, TabCommand, TabId, TabSelection, ZOOM_STEPS,
+    AutoCloseTab, CloseSide, NewTabPosition, TabAudio, auto_close_targets, close_side_targets,
+    duplicate_targets, insertion_index, same_page,
 };
 use crate::{
     PageRequestAnswer, PageRequestId, PageRequestReply, PendingPageRequest, PermissionDecisions,
@@ -77,6 +79,11 @@ pub struct BrowserController {
     // tab-organise-1
     /// The tabs selected in the strip, in strip order; see `tab_selection`.
     selection: TabSelection,
+    /// Where a new tab goes, whether a background tab is selected at once, and whether closing
+    /// the active tab returns to its opener (the Tabs settings).
+    new_tab_position: NewTabPosition,
+    switch_to_new_tab: bool,
+    return_to_opener: bool,
 }
 
 impl BrowserController {
@@ -102,6 +109,9 @@ impl BrowserController {
             groups: GroupBook::new(),
             activation_clock: 0,
             selection: TabSelection::new(),
+            new_tab_position: NewTabPosition::default(),
+            switch_to_new_tab: false,
+            return_to_opener: false,
         };
         // groups-core: the first tab is the one shown
         controller.activate(initial_tab_id);
@@ -317,12 +327,20 @@ impl BrowserController {
         }
 
         let was_active = self.active_tab_id == tab_id;
+        // tab-organise-1: the tab that opened this one, if it is still open
+        let opener = self.tabs[index]
+            .opener()
+            .filter(|opener| *opener != tab_id && self.tabs.iter().any(|tab| tab.id() == *opener));
         self.tabs.remove(index);
         self.forget_closed_tab(tab_id);
 
         if was_active {
             let replacement_index = index.saturating_sub(1).min(self.tabs.len() - 1);
-            let replacement = self.tabs[replacement_index].id();
+            let replacement = if self.return_to_opener {
+                opener.unwrap_or(self.tabs[replacement_index].id())
+            } else {
+                self.tabs[replacement_index].id()
+            };
             self.activate(replacement); // groups-core
         }
 
@@ -365,6 +383,160 @@ impl BrowserController {
         self.selection = selection;
         let strip = self.tabs.iter().map(Tab::id).collect::<Vec<_>>();
         self.selection.retain_in(&strip);
+    }
+
+    /// Closes each tab in turn through the one close path. Stops at the last tab, which never
+    /// closes. Returns what happened to each id, in the order given.
+    pub fn close_tabs(&mut self, ids: &[TabId]) -> Vec<(TabId, CloseTabOutcome)> {
+        let mut outcomes = Vec::new();
+        for id in ids {
+            let outcome = self.close_tab(*id);
+            let last_tab = outcome == CloseTabOutcome::LastTab;
+            outcomes.push((*id, outcome));
+            if last_tab {
+                break;
+            }
+        }
+        outcomes
+    }
+
+    /// Closes the tabs of `target`'s run on one side (see `close_side_targets`) and returns the
+    /// ids that closed.
+    pub fn close_side(&mut self, target: TabId, side: CloseSide) -> Vec<TabId> {
+        let targets = {
+            let strip = self
+                .tabs
+                .iter()
+                .map(|tab| (tab.id(), tab.is_pinned(), tab.group()))
+                .collect::<Vec<_>>();
+            close_side_targets(&strip, target, side)
+        };
+        self.close_and_report(&targets)
+    }
+
+    /// Closes every tab after the first one of its address (fragment ignored; new-tab pages are
+    /// never duplicates) and returns the ids that closed, in strip order.
+    pub fn close_duplicates(&mut self) -> Vec<TabId> {
+        let targets = {
+            let strip = self
+                .tabs
+                .iter()
+                .map(|tab| (tab.id(), tab.state().url()))
+                .collect::<Vec<_>>();
+            duplicate_targets(&strip)
+        };
+        self.close_and_report(&targets)
+    }
+
+    /// The earlier tab this one duplicates, if any (for the strip's duplicate mark).
+    pub fn tab_duplicate_of(&self, tab_id: TabId) -> Option<TabId> {
+        let index = self.tabs.iter().position(|tab| tab.id() == tab_id)?;
+        let url = self.tabs[index].state().url();
+        self.tabs[..index]
+            .iter()
+            .find(|tab| same_page(tab.state().url(), url))
+            .map(Tab::id)
+    }
+
+    fn close_and_report(&mut self, ids: &[TabId]) -> Vec<TabId> {
+        self.close_tabs(ids)
+            .into_iter()
+            .filter(|(_, outcome)| *outcome == CloseTabOutcome::Closed)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// Whether the tab's page is unloaded (no web view until it is selected).
+    pub fn is_tab_unloaded(&self, tab_id: TabId) -> bool {
+        self.tabs
+            .iter()
+            .any(|tab| tab.id() == tab_id && tab.is_unloaded())
+    }
+
+    /// Unloads one tab: its web view goes, its row stays. Refused for a pinned tab, the only
+    /// tab, an already unloaded tab, or one with a pending request. The active tab is left
+    /// first (the next one is selected, or the previous at the end).
+    pub fn unload_tab(&mut self, tab_id: TabId) -> bool {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id() == tab_id) else {
+            return false;
+        };
+        let (pinned, unloaded, busy) = {
+            let tab = &self.tabs[index];
+            (
+                tab.is_pinned(),
+                tab.is_unloaded(),
+                tab.page_requests().front().is_some(),
+            )
+        };
+        if pinned || unloaded || busy || self.tabs.len() == 1 {
+            return false;
+        }
+        if self.active_tab_id == tab_id {
+            let neighbour = if index + 1 < self.tabs.len() {
+                index + 1
+            } else {
+                index - 1
+            };
+            let neighbour_id = self.tabs[neighbour].id();
+            self.select_tab(neighbour_id);
+        }
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.mark_unloaded();
+        }
+        true
+    }
+
+    /// Unloads each eligible tab and returns how many were.
+    pub fn unload_tabs(&mut self, ids: &[TabId]) -> usize {
+        ids.iter().filter(|id| self.unload_tab(**id)).count()
+    }
+
+    /// Records that the active tab is active now, for the auto-close sweep. The window calls it
+    /// with its clock, like `GroupBook::stamp_activity`.
+    pub fn stamp_activity(&mut self, now: SystemTime) {
+        let active = self.active_tab_id;
+        if let Some(tab) = self.tab_mut(active) {
+            tab.set_last_active(now);
+        }
+    }
+
+    /// Closes the tabs older than `after` unless the user would miss them (see
+    /// `auto_close_targets`). Returns the ids that closed.
+    pub fn auto_close_idle_tabs(&mut self, after: Duration, now: SystemTime) -> Vec<TabId> {
+        let active = self.active_tab_id;
+        let targets = {
+            let tabs = self
+                .tabs
+                .iter()
+                .map(|tab| AutoCloseTab {
+                    id: tab.id(),
+                    last_active: tab.last_active_at().unwrap_or(now),
+                    pinned: tab.is_pinned(),
+                    active: tab.id() == active,
+                    audible: !matches!(tab.state().audio_indicator(), TabAudio::Silent),
+                    grouped: tab.group().is_some(),
+                    has_pending_request: tab.page_requests().front().is_some(),
+                })
+                .collect::<Vec<_>>();
+            auto_close_targets(&tabs, after, now)
+        };
+        self.close_and_report(&targets)
+    }
+
+    // tab-organise-1 settings
+    /// Where a new tab is inserted (the "Open new tabs" setting).
+    pub fn set_new_tab_position(&mut self, position: NewTabPosition) {
+        self.new_tab_position = position;
+    }
+
+    /// Whether a tab opened in the background is selected at once.
+    pub fn set_switch_to_new_tab(&mut self, switch: bool) {
+        self.switch_to_new_tab = switch;
+    }
+
+    /// Whether closing the active tab returns to the tab that opened it.
+    pub fn set_return_to_opener(&mut self, return_to_opener: bool) {
+        self.return_to_opener = return_to_opener;
     }
 
     pub fn queue_command(&mut self, command: BrowserCommand) {
@@ -842,7 +1014,24 @@ impl BrowserController {
         self.next_tab_id += 1;
         let mut state = BrowserState::default();
         state.set_zoom_percent(self.default_zoom_percent);
-        self.insert_tab(self.tabs.len(), Tab::new(tab_id, state)); // tabs-plus
+        // tab-organise-1: the opener is the tab the user is on; the position setting places
+        // the new tab, and "switch at once" turns a background open into a foreground one.
+        let opener = self.active_tab_id;
+        let opener_index = self.tabs.iter().position(|tab| tab.id() == opener);
+        let index = insertion_index(
+            self.new_tab_position,
+            self.tabs.len(),
+            opener_index,
+            self.pinned_tab_count(),
+        );
+        let mut tab = Tab::new(tab_id, state);
+        tab.set_opener(Some(opener));
+        self.insert_tab(index, tab); // tabs-plus
+        let activation = if self.switch_to_new_tab {
+            TabActivation::Foreground
+        } else {
+            activation
+        };
         if activation == TabActivation::Foreground {
             self.activate(tab_id); // groups-core
         }
