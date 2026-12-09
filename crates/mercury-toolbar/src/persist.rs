@@ -74,15 +74,9 @@ impl StoredToolbar {
             &mut notes,
         );
         let mut leading = cap_region(leading, ToolbarRegion::Leading, &mut notes);
-        let trailing = cap_region(trailing, ToolbarRegion::Trailing, &mut notes);
+        let mut trailing = cap_region(trailing, ToolbarRegion::Trailing, &mut notes);
 
-        if let Some(index) = leading
-            .iter()
-            .position(|item| *item == ToolbarItem::BrowserMenu)
-        {
-            leading.remove(index);
-            notes.push(ToolbarNote::BrowserMenuMovedToTrailing);
-        }
+        move_leading_menu(&mut leading, &mut trailing, &mut notes);
 
         finish(leading, trailing, notes)
     }
@@ -95,15 +89,38 @@ fn finish(
     mut notes: Vec<ToolbarNote>,
 ) -> (ToolbarLayout, Vec<ToolbarNote>) {
     if !trailing.contains(&ToolbarItem::BrowserMenu) {
-        if trailing.len() >= MAX_ITEMS_PER_REGION
-            && let Some(displaced) = trailing.pop()
-        {
-            notes.push(ToolbarNote::BrowserMenuDisplaced { item: displaced });
-        }
+        make_room(&mut trailing, &mut notes);
         trailing.push(ToolbarItem::BrowserMenu);
         notes.push(ToolbarNote::BrowserMenuRestored);
     }
     (ToolbarLayout::from_regions(leading, trailing), notes)
+}
+
+/// Moves a browser menu found in leading to the end of trailing: one change, one note.
+fn move_leading_menu(
+    leading: &mut Vec<ToolbarItem>,
+    trailing: &mut Vec<ToolbarItem>,
+    notes: &mut Vec<ToolbarNote>,
+) {
+    let Some(index) = leading
+        .iter()
+        .position(|item| *item == ToolbarItem::BrowserMenu)
+    else {
+        return;
+    };
+    leading.remove(index);
+    notes.push(ToolbarNote::BrowserMenuMovedToTrailing);
+    make_room(trailing, notes);
+    trailing.push(ToolbarItem::BrowserMenu);
+}
+
+/// Frees the last place of a full region for the browser menu, noting the item it drops.
+fn make_room(trailing: &mut Vec<ToolbarItem>, notes: &mut Vec<ToolbarNote>) {
+    if trailing.len() >= MAX_ITEMS_PER_REGION
+        && let Some(displaced) = trailing.pop()
+    {
+        notes.push(ToolbarNote::BrowserMenuDisplaced { item: displaced });
+    }
 }
 
 /// Reads one region's ids, dropping the unknown and repeated ones and noting each drop.
@@ -280,6 +297,44 @@ mod tests {
         );
         assert_eq!(kept.len(), MAX_ITEMS_PER_REGION);
         assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn moving_the_leading_menu_is_one_change_with_one_note() {
+        let mut leading = vec![ToolbarItem::BrowserMenu, ToolbarItem::Back];
+        let mut trailing = vec![ToolbarItem::Downloads];
+        let mut notes = Vec::new();
+        move_leading_menu(&mut leading, &mut trailing, &mut notes);
+        assert_eq!(leading, [ToolbarItem::Back]);
+        assert_eq!(
+            trailing,
+            [
+                ToolbarItem::Downloads,
+                ToolbarItem::BrowserMenu
+            ]
+        );
+        assert_eq!(notes, [ToolbarNote::BrowserMenuMovedToTrailing]);
+    }
+
+    #[test]
+    fn moving_the_leading_menu_into_a_full_region_displaces_one_item() {
+        let mut leading = vec![ToolbarItem::BrowserMenu];
+        let mut trailing = vec![ToolbarItem::Space; MAX_ITEMS_PER_REGION];
+        trailing[0] = ToolbarItem::Downloads;
+        let mut notes = Vec::new();
+        move_leading_menu(&mut leading, &mut trailing, &mut notes);
+        assert!(leading.is_empty());
+        assert_eq!(trailing.len(), MAX_ITEMS_PER_REGION);
+        assert_eq!(trailing.last(), Some(&ToolbarItem::BrowserMenu));
+        assert_eq!(
+            notes,
+            [
+                ToolbarNote::BrowserMenuMovedToTrailing,
+                ToolbarNote::BrowserMenuDisplaced {
+                    item: ToolbarItem::Space
+                },
+            ]
+        );
     }
 
     #[test]

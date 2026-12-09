@@ -196,14 +196,8 @@ fn a_browser_menu_in_leading_moves_to_trailing() {
     let (layout, notes) = stored(&["browser_menu", "back"], &[]).into_layout();
     assert_eq!(layout.leading(), [ToolbarItem::Back]);
     assert_eq!(layout.trailing(), [ToolbarItem::BrowserMenu]);
-    assert_eq!(
-        notes,
-        [
-            ToolbarNote::BrowserMenuMovedToTrailing,
-            ToolbarNote::BrowserMenuRestored,
-        ]
-    );
-    assert_eq!(notes[1].field(), "appearance.toolbar.trailing");
+    assert_eq!(notes, [ToolbarNote::BrowserMenuMovedToTrailing]);
+    assert_eq!(notes[0].field(), "appearance.toolbar.trailing");
 }
 
 #[test]
