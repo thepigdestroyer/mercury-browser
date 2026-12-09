@@ -3723,9 +3723,6 @@ impl ScriptThread {
         self.documents
             .borrow_mut()
             .insert(incomplete.pipeline_id, &document);
-        // Mercury: the page lane's identity and main-document response (H4).
-        crate::mercury_page::document_committed(&window, Some(metadata));
-
         // Step 10. Set window's associated Document to document.
         window.init_document(&document);
 
@@ -3775,6 +3772,8 @@ impl ScriptThread {
             window_proxy.stop_delaying_load_events_mode();
         }
         window.init_window_proxy(&window_proxy);
+        // Mercury: the page lane's identity and main-document response (H4).
+        crate::mercury_page::document_committed(&window, Some(metadata));
 
         if let Some(parent_pipeline) = parent_info {
             if iframe_in_this_script_thread {
