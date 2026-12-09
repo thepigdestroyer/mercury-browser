@@ -50,7 +50,8 @@ impl Snapshot {
 /// `profile` namespaces every item identifier (see [`ProfileKey`]), so two profiles' snapshots
 /// never share an identifier. Pages that may not be indexed ([`is_indexable`]) are skipped, and
 /// a URL that is in both lists appears once, as its bookmark: the user chose to keep it, and one
-/// result is enough.
+/// result is enough. Bookmarks are not capped below the total, so a full bookmark list can leave
+/// no room for history.
 pub fn snapshot(profile: &ProfileKey, bookmarks: &[Page<'_>], history: &[Page<'_>]) -> Snapshot {
     let mut items = Vec::new();
     let mut seen = HashSet::new();

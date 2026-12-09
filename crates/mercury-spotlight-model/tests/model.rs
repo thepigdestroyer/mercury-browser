@@ -146,7 +146,10 @@ fn titles_are_trimmed_collapsed_and_capped() {
     // The cap counts grapheme clusters: a combining mark and a ZWJ emoji stay whole.
     let combining = "e\u{301}";
     let capped = item(Some(&combining.repeat(300)), "https://a.test/");
-    assert_eq!(capped, format!("{}…", combining.repeat(MAX_TITLE_CHARS - 1)));
+    assert_eq!(
+        capped,
+        format!("{}…", combining.repeat(MAX_TITLE_CHARS - 1))
+    );
     let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
     let capped = item(Some(&family.repeat(300)), "https://a.test/");
     assert_eq!(capped, format!("{}…", family.repeat(MAX_TITLE_CHARS - 1)));
@@ -154,7 +157,9 @@ fn titles_are_trimmed_collapsed_and_capped() {
 
 #[test]
 fn bookmarks_come_first_and_a_url_appears_once() {
-    let snapshot = snapshot(&profile(), &[
+    let snapshot = snapshot(
+        &profile(),
+        &[
             titled("https://a.test/x", "Bookmark"),
             titled("https://a.test/x", "Again"),
         ],
@@ -181,7 +186,9 @@ fn history_is_capped_at_a_thousand() {
 }
 
 #[test]
-fn the_total_is_capped_and_bookmarks_keep_their_room() {
+fn bookmarks_can_fill_the_total_cap() {
+    // Bookmarks are filled first, so a full bookmark list leaves no room for history (the spec
+    // allows it; the name says what actually happens).
     let bookmark_urls: Vec<String> = (0..MAX_ITEMS + 5)
         .map(|index| format!("https://b.test/{index}"))
         .collect();
@@ -197,6 +204,28 @@ fn the_total_is_capped_and_bookmarks_keep_their_room() {
             .items()
             .iter()
             .all(|item| item.domain == Domain::Bookmarks)
+    );
+}
+
+#[test]
+fn history_uses_the_room_bookmarks_leave() {
+    let bookmark_urls: Vec<String> = (0..10)
+        .map(|index| format!("https://b.test/{index}"))
+        .collect();
+    let bookmarks: Vec<Page> = bookmark_urls.iter().map(|url| Page::new(url)).collect();
+    let history_urls: Vec<String> = (0..MAX_HISTORY_ITEMS + 5)
+        .map(|index| format!("https://h.test/{index}"))
+        .collect();
+    let history: Vec<Page> = history_urls.iter().map(|url| Page::new(url)).collect();
+    let snapshot = snapshot(&profile(), &bookmarks, &history);
+    assert_eq!(snapshot.len(), 10 + MAX_HISTORY_ITEMS);
+    assert_eq!(
+        snapshot
+            .items()
+            .iter()
+            .filter(|item| item.domain == Domain::History)
+            .count(),
+        MAX_HISTORY_ITEMS
     );
 }
 
@@ -229,7 +258,9 @@ fn an_unchanged_snapshot_changes_nothing() {
 #[test]
 fn a_new_page_is_upserted() {
     let before = snapshot(&profile(), &[titled("https://a.test/x", "A")], &[]);
-    let after = snapshot(&profile(), &[
+    let after = snapshot(
+        &profile(),
+        &[
             titled("https://a.test/x", "A"),
             titled("https://b.test/", "B"),
         ],
@@ -246,7 +277,9 @@ fn a_removed_page_is_deleted_in_identifier_order() {
     let key = profile();
     let first = format!("{}.{}", key.as_str(), stable_id("https://a.test/x"));
     let second = format!("{}.{}", key.as_str(), stable_id("https://b.test/"));
-    let before = snapshot(&profile(), &[
+    let before = snapshot(
+        &profile(),
+        &[
             titled("https://b.test/", "B"),
             titled("https://a.test/x", "A"),
         ],
@@ -346,9 +379,6 @@ fn the_index_name_carries_the_bundle_and_the_profile() {
     let key = profile_key("/tmp/profile");
     assert_eq!(
         index_name("io.github.thepigdestroyer.mercury-browser", &key),
-        format!(
-            "io.github.thepigdestroyer.mercury-browser.{}",
-            key.as_str()
-        )
+        format!("io.github.thepigdestroyer.mercury-browser.{}", key.as_str())
     );
 }
