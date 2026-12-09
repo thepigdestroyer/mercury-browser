@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-boosts"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Boosts (per-site page tweaks), user styles and user scripts as data: records, matching,
+# validation, limits and the JSON form. No engine, no Slint, no I/O. Builds in the light pool.
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true
