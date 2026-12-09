@@ -16,6 +16,7 @@ use js::context::JSContext;
 use net_traits::Metadata;
 use script_traits::{MercuryScriptThreadMsg, PageThreadMsg};
 
+use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::window::Window;
 
 /// Handle a message from the constellation that belongs to the page lane.
