@@ -28,12 +28,15 @@ mod clipboard;
 // controls
 mod controls;
 mod crash_handler;
+mod crash_report;
+mod default_browser;
 #[cfg(target_os = "macos")]
 mod dock_icon; // themes: the Dock icon follows the theme
 mod downloads; // downloads-ui lane
 mod engine;
 mod filter_lists; // blocklists
 mod find;
+mod first_run;
 mod geolocation;
 mod history_ui;
 mod ime; // txt-1: the IME composition state machine
@@ -194,6 +197,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     };
     // From here on a terminate, interrupt or hang-up signal quits in order.
     signals::install();
+    // ML04: from here on a crash or panic leaves a report in the profile (the hooks were
+    // installed before the profile was known; content processes have none and only print).
+    if let Some(paths) = &profile.paths {
+        crash_report::set_profile_root(&paths.root);
+    }
     // settings-ui: loaded under the profile's lock; GPU canvas and experimental features apply now.
     let settings =
         settings::SettingsHandle::start(profile.paths.as_ref().map(|p| p.root.as_path()));
@@ -234,6 +242,12 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &profile,
         &settings,
         options.window_size.is_some(),
+    );
+    // ML08: the first-run sheet, if this profile has not answered it yet, over the window.
+    first_run::start(
+        &window,
+        profile.paths.as_ref().map(|paths| paths.root.as_path()),
+        options.is_automated(),
     );
     let web_view_focused = Rc::new(Cell::new(false));
     // clipboard: automated runs never touch the system clipboard

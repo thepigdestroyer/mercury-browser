@@ -73,6 +73,8 @@ struct Session {
     previous: Option<SessionSnapshot>,
     /// Sessions that did not quit in order, newest first, as the bar lists them.
     recovery: Vec<SessionSnapshot>,
+    /// Crash reports the last run left, newest first (ML04), as the bar offers them.
+    crash_reports: Vec<mercury_settings::CrashReport>,
     controller: Rc<RefCell<BrowserController>>,
     window: slint::Weak<MainWindow>,
     final_save_begun: bool,
@@ -134,7 +136,7 @@ pub(crate) fn start(
     if let Some(saved) = geometry_from
         && !window_size_given
     {
-        let geometry = apply_window_geometry(window, saved);
+        let geometry = apply_window_geometry(window, WindowGeometry::from_saved(saved));
         tracker.observe_geometry(geometry);
     }
 
@@ -145,6 +147,12 @@ pub(crate) fn start(
     }
 
     window.set_recovery_sessions(labels(&startup.recovery));
+    // ML04: reports the last run left; the bar offers them beside the sessions, and nothing
+    // is sent anywhere.
+    let crash_reports = crate::crash_report::reports()
+        .map(|reports| reports.pending())
+        .unwrap_or_default();
+    window.set_crash_reports(i32::try_from(crash_reports.len()).unwrap_or(i32::MAX));
     window.set_can_restore_previous_session(previous.is_some());
     window.set_can_reopen_closed_tab(tracker.has_closed_tabs());
     connect_callbacks(window, controller);
@@ -157,6 +165,7 @@ pub(crate) fn start(
             tracker,
             previous,
             recovery: startup.recovery,
+            crash_reports,
             controller: Rc::clone(controller),
             window: window.as_weak(),
             final_save_begun: false,
@@ -288,7 +297,7 @@ pub(crate) fn restore_previous_session(
         let snapshot = session.previous.take()?;
         session.saving.set_holding_previous(false);
         let plan = plan_restore(&snapshot, &controller.borrow(), true);
-        session.restore(controller, plan, None);
+        session.restore(window, controller, plan, None);
         Some(())
     });
     // Busy (`None`): nothing happened, and the command stays available.
@@ -318,7 +327,7 @@ fn answer_recovery(
         }
         let snapshot = session.recovery.remove(index);
         let plan = plan_restore(&snapshot, &controller.borrow(), true);
-        session.restore(controller, plan, Some(Resolve::Entry(snapshot)));
+        session.restore(window, controller, plan, Some(Resolve::Entry(snapshot)));
         true
     });
     let Some(restored) = answered else {
@@ -331,6 +340,41 @@ fn answer_recovery(
     });
     if restored {
         sync_ui(window, &controller.borrow());
+    }
+}
+
+/// "Show Crash Report": opens the newest saved report in the system's viewer.
+fn show_crash_report() {
+    let newest = with_session(|session| {
+        session
+            .crash_reports
+            .first()
+            .map(|report| report.path().to_path_buf())
+    });
+    if let Some(path) = newest.flatten() {
+        crate::crash_report::open_report(&path);
+    }
+}
+
+/// "Discard": removes every saved crash report and takes the offer out of the bar.
+fn discard_crash_reports(window: &MainWindow) {
+    let discarded = with_session(|session| {
+        let Some(reports) = crate::crash_report::reports() else {
+            return false;
+        };
+        match reports.discard_all() {
+            Ok(_) => {
+                session.crash_reports.clear();
+                true
+            }
+            Err(error) => {
+                log::warn!("could not remove the crash reports: {error}");
+                false
+            }
+        }
+    });
+    if discarded.unwrap_or(false) {
+        window.set_crash_reports(0);
     }
 }
 
@@ -369,15 +413,32 @@ fn connect_callbacks(window: &MainWindow, controller: &Rc<RefCell<BrowserControl
             window.set_session_notice(SharedString::new());
         }
     });
+
+    let show_window = window.as_weak();
+    window.on_show_crash_report(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if show_window.upgrade().is_some() {
+            show_crash_report();
+        }
+    });
+
+    let discard_window = window.as_weak();
+    window.on_discard_crash_reports(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if let Some(window) = discard_window.upgrade() {
+            discard_crash_reports(&window);
+        }
+    });
 }
 
 /// Opens the planned tabs at the end of the strip, selects the planned one and closes the
-/// blank tab they replace (only if at least one tab opened).
+/// blank tab they replace. Returns whether any tab opened (a session whose every address was
+/// unusable leaves the window as it was).
 fn apply_plan(
     controller: &RefCell<BrowserController>,
     tracker: &mut SessionTracker,
     plan: RestorePlan,
-) {
+) -> bool {
     let mut controller = controller.borrow_mut();
     let mut opened = Vec::with_capacity(plan.tabs.len());
     for tab in &plan.tabs {
@@ -391,7 +452,7 @@ fn apply_plan(
         }
     }
     if !opened.iter().any(Option::is_some) {
-        return;
+        return false;
     }
     // The groups are made once their tabs are open, before the blank start tab goes.
     restore_planned_groups(
@@ -417,17 +478,22 @@ fn apply_plan(
         log::warn!("the blank start tab could not be replaced");
     }
     tracker.append_closed(&plan.closed_tabs);
+    true
 }
 
-/// Puts the window where the saved session had it, before it is shown. Returns what was
-/// applied, as the session's starting geometry.
-fn apply_window_geometry(window: &MainWindow, saved: &WindowSnapshot) -> WindowGeometry {
+/// Puts the window where the saved session had it (at start-up before it is shown, or when the
+/// user asks for a restore). Returns what was applied, as the session's geometry.
+fn apply_window_geometry(window: &MainWindow, saved: WindowGeometry) -> WindowGeometry {
     let native = window.window();
     let mut geometry = WindowGeometry {
         bounds: None,
         maximized: saved.maximized,
         fullscreen: saved.fullscreen,
     };
+    // The saved state replaces the current one: a maximised or full-screen window is left
+    // first, or the bounds below would not stick. (Before the first show this does nothing.)
+    native.set_maximized(false);
+    native.set_fullscreen(false);
     if let Some(bounds) = saved.bounds {
         let placement = place_window(bounds, &screens::screen_areas());
         if let Some((x, y)) = placement.position {
@@ -463,15 +529,24 @@ impl Session {
         }
     }
 
-    /// Puts a session's tabs back and queues them to be written; `resolve` touches the recovery
-    /// list only once they are on disk.
+    /// Puts a session's tabs back, at the window it had, and queues them to be written;
+    /// `resolve` touches the recovery list only once they are on disk.
     fn restore(
         &mut self,
+        window: &MainWindow,
         controller: &RefCell<BrowserController>,
         plan: RestorePlan,
         resolve: Option<Resolve>,
     ) {
-        apply_plan(controller, &mut self.tracker, plan);
+        let geometry = plan.geometry;
+        if apply_plan(controller, &mut self.tracker, plan)
+            && let Some(saved) = geometry
+        {
+            // The user asked for this session: the window goes where it was, and the next save
+            // keeps it there.
+            let applied = apply_window_geometry(window, saved);
+            self.tracker.observe_geometry(applied);
+        }
         let now = now_ms();
         let snapshot = {
             let controller = controller.borrow();
@@ -575,4 +650,41 @@ fn now_ms() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_user_restore_puts_the_saved_size_on_the_window_and_records_it() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().expect("a window");
+        let saved = WindowGeometry {
+            bounds: Some(WindowBounds {
+                x: 12,
+                y: 34,
+                width: 901,
+                height: 702,
+            }),
+            maximized: false,
+            fullscreen: false,
+        };
+
+        let applied = apply_window_geometry(&window, saved);
+
+        // The testing backend has no screens: the size is applied, the position is left to
+        // the system, and what is recorded is what the window now is.
+        let size = window.window().size();
+        assert_eq!((size.width, size.height), (901, 702));
+        assert_eq!(
+            applied.bounds,
+            Some(WindowBounds {
+                x: 12,
+                y: 34,
+                width: 901,
+                height: 702,
+            })
+        );
+    }
 }

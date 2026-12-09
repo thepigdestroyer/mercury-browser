@@ -201,6 +201,13 @@ impl SettingsHandle {
         }
     }
 
+    /// Puts every setting back to its default and applies it like any other change (the window
+    /// refreshes, the browser re-reads it and a save is scheduled). Tabs, bookmarks, history,
+    /// passwords and the saved sessions are not settings and stay.
+    pub(crate) fn reset_to_defaults(&self) {
+        self.update(|settings| *settings = Settings::default());
+    }
+
     /// Calls `listener` after every change.
     pub(crate) fn subscribe(&self, listener: impl Fn() + 'static) {
         self.subscribe_while(move || {
@@ -837,6 +844,27 @@ pub(crate) mod tests {
 
         assert!(handle.worker.borrow().is_none());
         assert!(handle.notice().is_some());
+    }
+
+    #[test]
+    fn resetting_puts_every_setting_back_to_its_default_and_saves_it() {
+        init_slint();
+        let directory = tempfile::tempdir().expect("a directory");
+        let handle = SettingsHandle::start(Some(directory.path()));
+        handle.update(|settings| {
+            settings.appearance.theme = Theme::Light;
+            settings.startup = StartupBehavior::RestoreSession;
+        });
+        assert_ne!(handle.settings(), Settings::default());
+
+        handle.reset_to_defaults();
+        handle.finish_run(deadline());
+
+        assert_eq!(handle.settings(), Settings::default());
+        let loaded = mercury_settings::SettingsStore::new(directory.path())
+            .load()
+            .expect("the saved file loads");
+        assert_eq!(loaded.value(), &Settings::default());
     }
 
     #[test]

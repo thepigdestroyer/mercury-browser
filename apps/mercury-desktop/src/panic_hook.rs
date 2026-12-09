@@ -50,6 +50,9 @@ pub(crate) fn panic_hook(info: &PanicHookInfo) {
     }
     drop(stderr);
 
+    // ML04: the report on disk, read and offered by the next start (nothing is sent).
+    crate::crash_report::write_panic(msg, info);
+
     if !should_panic_hook_suppress_termination() {
         if hard_fail_in_single_process() {
             // When we are exiting due to a hard-failure mode, we trigger a segfault so that crash

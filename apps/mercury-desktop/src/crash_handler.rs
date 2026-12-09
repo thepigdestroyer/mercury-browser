@@ -12,6 +12,9 @@
 //   dispatcher with `SA_RESTART | SA_SIGINFO` but not `SA_ONSTACK`, so on a stack overflow the
 //   handler runs on the exhausted stack, faults again, and the process dies without Rust's
 //   "has overflowed its stack" message.
+// - The crash report it writes (ML04) is written with the same ordinary file and formatting
+//   code as the backtrace, so it is best effort in exactly the same way; the terminal output
+//   is printed whether or not the file can be written.
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -41,16 +44,23 @@ pub(crate) fn install() {
             // practice will often segfault (see below).
             let stderr = std::io::stderr();
             let mut stderr = stderr.lock();
-            let _ = write!(&mut stderr, "Caught signal {}", siginfo.si_signo);
+            // ML04: the same text goes into a crash report the next start offers; a handler
+            // that cannot make the file still prints (the report half drops its errors).
+            let mut report = crate::crash_report::open_signal_report();
+            let mut out = Tee {
+                shown: &mut stderr,
+                saved: report.as_mut(),
+            };
+            let _ = write!(&mut out, "Caught signal {}", siginfo.si_signo);
             if let Some(name) = thread::current().name() {
-                let _ = write!(&mut stderr, " in thread \"{name}\"");
+                let _ = write!(&mut out, " in thread \"{name}\"");
             }
-            let _ = writeln!(&mut stderr);
+            let _ = writeln!(&mut out);
 
             // This call always allocates, which in practice will segfault if
             // we’re handling a non-main-thread (e.g. layout) segfault. Strictly
             // speaking in POSIX terms, this is also undefined behaviour.
-            let _ = backtrace::print(&mut stderr);
+            let _ = backtrace::print(&mut out);
         }
 
         // Outside the BEEN_HERE_BEFORE check, we must only call functions we
@@ -77,6 +87,33 @@ pub(crate) fn install() {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn raise_signal_or_exit_with_error(_signal: i32) {
     std::process::exit(1);
+}
+
+/// Writes to the terminal and, when a crash report could be opened, to it too. The report half
+/// is best effort: its errors are dropped, so a failing file never costs the terminal output.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+struct Tee<'a, S: std::io::Write, R: std::io::Write> {
+    shown: &'a mut S,
+    saved: Option<&'a mut R>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl<S: std::io::Write, R: std::io::Write> std::io::Write for Tee<'_, S, R> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.shown.write(buf)?;
+        if let Some(saved) = self.saved.as_mut() {
+            let _ = saved.write_all(&buf[..written]);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let flushed = self.shown.flush();
+        if let Some(saved) = self.saved.as_mut() {
+            let _ = saved.flush();
+        }
+        flushed
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

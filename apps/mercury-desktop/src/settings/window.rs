@@ -295,6 +295,14 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
         }
     });
 
+    let reset_handle = handle.clone();
+    window.on_reset_all_settings(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if let Some(handle) = reset_handle.upgrade() {
+            handle.reset_to_defaults();
+        }
+    });
+
     let add_handle = handle.clone();
     let add_window = window.as_weak();
     window.on_add_engine(move || {

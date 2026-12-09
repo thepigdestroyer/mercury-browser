@@ -115,6 +115,16 @@ pub(crate) struct WindowGeometry {
 }
 
 impl WindowGeometry {
+    /// The geometry a saved window had, for a restore the user asks for: the same fields
+    /// `update` keeps while the window is in its normal state.
+    pub(crate) fn from_saved(window: &WindowSnapshot) -> Self {
+        Self {
+            bounds: window.bounds,
+            maximized: window.maximized,
+            fullscreen: window.fullscreen,
+        }
+    }
+
     /// Takes in what the window reports now. The bounds are only taken while the window is in
     /// its normal state; `fullscreen` counts only full screen the user chose, not a page's.
     pub(crate) fn update(
@@ -493,6 +503,8 @@ pub(crate) struct RestorePlan {
     /// The saved group counter (the highest of the windows'): the controller's next group id
     /// is raised to it, so an id of a group that is gone is not given to a new one.
     pub next_group_id: u64,
+    /// The first window's place and state, put back when the user restores this session.
+    pub geometry: Option<WindowGeometry>,
 }
 
 /// A group to make from a saved session, and its members.
@@ -610,6 +622,8 @@ pub(crate) fn plan_restore(
             .map(|window| window.next_group_id)
             .max()
             .unwrap_or(0),
+        // One window today: the first is the one the restored tabs belong to.
+        geometry: snapshot.windows.first().map(WindowGeometry::from_saved),
     }
 }
 
@@ -1413,6 +1427,46 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_plan_carries_the_first_windows_geometry() {
+        let controller = BrowserController::default();
+        let mut first = window(vec![saved_tab("https://a.test/", "A")], 0);
+        first.bounds = Some(WindowBounds {
+            x: 10,
+            y: 20,
+            width: 800,
+            height: 600,
+        });
+        first.maximized = true;
+        let mut second = window(vec![saved_tab("https://b.test/", "B")], 0);
+        second.bounds = Some(WindowBounds {
+            x: 99,
+            y: 99,
+            width: 500,
+            height: 400,
+        });
+
+        let plan = plan_restore(&session(vec![first.clone(), second]), &controller, true);
+
+        assert_eq!(
+            plan.geometry,
+            Some(WindowGeometry {
+                bounds: first.bounds,
+                maximized: true,
+                fullscreen: false,
+            })
+        );
+    }
+
+    #[test]
+    fn a_session_with_no_window_carries_no_geometry_to_restore() {
+        let controller = BrowserController::default();
+
+        let plan = plan_restore(&SessionSnapshot::default(), &controller, true);
+
+        assert_eq!(plan.geometry, None);
+    }
+
+    #[test]
     fn restoring_on_request_beside_open_pages_keeps_them_and_selects_the_sessions_tab() {
         let mut controller = BrowserController::default();
         page(&mut controller, "https://open.test/", "Open");
@@ -1471,6 +1525,7 @@ mod tests {
                 closed_tabs: Vec::new(),
                 groups: Vec::new(),
                 next_group_id: 0,
+                geometry: None,
             }
         );
     }
