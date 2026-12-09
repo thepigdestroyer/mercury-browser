@@ -47,17 +47,38 @@ pub(crate) struct HandlerTable {
 
 impl HandlerTable {
     /// The table for `rows`, and how many rows were ignored because they no longer validate.
-    pub(crate) fn from_rows(rows: Vec<ProtocolHandlerRow>) -> (Self, usize) {
+    /// Rows whose origin is stored in another spelling are folded to the canonical one: the old
+    /// row is journaled for removal and the canonical row is written.
+    pub(crate) fn from_rows(
+        rows: Vec<ProtocolHandlerRow>,
+        journal: &mut Vec<SiteSettingChange>,
+    ) -> (Self, usize) {
         let mut table = Self::default();
         let mut ignored = 0;
         for row in rows {
-            let Some(handler) = handler_from_row(row) else {
+            let Some(handler) = handler_from_row(&row) else {
                 ignored += 1;
                 continue;
             };
-            table
-                .handlers
-                .insert((handler.scheme.clone(), handler.origin.clone()), handler);
+            let canonical = handler.origin.to_string();
+            let key = (handler.scheme.clone(), handler.origin.clone());
+            if table.handlers.contains_key(&key) {
+                if row.origin != canonical {
+                    journal.push(SiteSettingChange::RemoveHandler {
+                        scheme: row.scheme,
+                        origin: row.origin,
+                    });
+                }
+                continue;
+            }
+            if row.origin != canonical {
+                journal.push(SiteSettingChange::RemoveHandler {
+                    scheme: row.scheme.clone(),
+                    origin: row.origin,
+                });
+                journal.push(SiteSettingChange::PutHandler(row_from_handler(&handler)));
+            }
+            table.handlers.insert(key, handler);
         }
         (table, ignored)
     }
@@ -242,7 +263,7 @@ fn template_is_valid(template: &str, origin: &Origin) -> bool {
     Origin::from_url(&url).as_ref() == Some(origin)
 }
 
-fn handler_from_row(row: ProtocolHandlerRow) -> Option<ProtocolHandler> {
+fn handler_from_row(row: &ProtocolHandlerRow) -> Option<ProtocolHandler> {
     if !is_registrable_scheme(&row.scheme) {
         return None;
     }
@@ -254,10 +275,10 @@ fn handler_from_row(row: ProtocolHandlerRow) -> Option<ProtocolHandler> {
         return None;
     }
     Some(ProtocolHandler {
-        scheme: row.scheme,
+        scheme: row.scheme.clone(),
         origin,
-        url_template: row.url_template,
-        title: row.title,
+        url_template: row.url_template.clone(),
+        title: row.title.clone(),
         added_at: row.added_at,
         last_used_at: row.last_used_at,
         is_default: row.is_default,

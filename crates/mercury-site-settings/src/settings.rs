@@ -238,18 +238,53 @@ impl SiteSettings {
 
     /// Builds the model from the rows the store holds. Rows this build cannot use are ignored
     /// (and counted), never turned into rules; timed rules that ended are dropped and their
-    /// removal is journaled.
+    /// removal is journaled. Rows of one key written in different spellings are folded to the
+    /// canonical one (the extra spellings are journaled for removal, the canonical row is
+    /// written back when it is missing).
     pub fn load(snapshot: SiteSettingsSnapshot, now: UnixMillis) -> (Self, LoadReport) {
         let mut model = Self::new();
         let mut report = LoadReport::default();
+        // Every stored spelling of each loaded key, so the file ends with exactly one row per key.
+        let mut spellings: BTreeMap<RuleKey, Vec<String>> = BTreeMap::new();
         for row in snapshot.rows {
             match model.load_row(&row, now) {
-                LoadedRow::Loaded => report.loaded += 1,
+                LoadedRow::Loaded(key) => {
+                    report.loaded += 1;
+                    spellings.entry(key).or_default().push(row.pattern);
+                }
+                LoadedRow::Duplicate(key) => spellings.entry(key).or_default().push(row.pattern),
                 LoadedRow::Expired => report.expired += 1,
                 LoadedRow::Ignored => report.ignored += 1,
             }
         }
-        let (handlers, ignored_handlers) = HandlerTable::from_rows(snapshot.handlers);
+        for (key, raws) in spellings {
+            let canonical = key.pattern.to_string();
+            let mut rewritten = false;
+            for raw in raws {
+                if raw == canonical {
+                    continue;
+                }
+                rewritten = true;
+                model.journal.push(SiteSettingChange::Remove {
+                    pattern: raw,
+                    axis: key.axis.id().to_owned(),
+                    qualifier: key.qualifier.clone(),
+                });
+            }
+            if rewritten {
+                if let Some(record) = model
+                    .rules
+                    .get(&key)
+                    .and_then(|slot| slot.persistent.as_ref())
+                {
+                    model
+                        .journal
+                        .push(SiteSettingChange::Put(row_for(&key, record)));
+                }
+            }
+        }
+        let (handlers, ignored_handlers) =
+            HandlerTable::from_rows(snapshot.handlers, &mut model.journal);
         model.handlers = handlers;
         model.meta = snapshot.meta.into_iter().collect();
         model.unknown_rows = report.ignored;
@@ -277,7 +312,10 @@ impl SiteSettings {
             qualifier: row.qualifier.clone(),
             pattern,
         };
-        if self.rules.contains_key(&key) || self.rules.len() >= MAX_RULES {
+        if self.rules.contains_key(&key) {
+            return LoadedRow::Duplicate(key);
+        }
+        if self.rules.len() >= MAX_RULES {
             return LoadedRow::Ignored;
         }
         let lifetime = match row.expires_at {
@@ -300,13 +338,13 @@ impl SiteSettings {
             revoke_exempt: row.revoke_exempt,
         };
         self.rules.insert(
-            key,
+            key.clone(),
             Slot {
                 persistent: Some(record),
                 ephemeral: None,
             },
         );
-        LoadedRow::Loaded
+        LoadedRow::Loaded(key)
     }
 
     // ---- queries ----
@@ -610,7 +648,8 @@ impl SiteSettings {
 }
 
 enum LoadedRow {
-    Loaded,
+    Loaded(RuleKey),
+    Duplicate(RuleKey),
     Expired,
     Ignored,
 }

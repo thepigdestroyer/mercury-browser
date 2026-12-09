@@ -6,7 +6,9 @@ use mercury_site_settings::{
     AutoplayPolicy, Axis, DataRule, Error, HOUR_MS, Lifetime, LoadReport, MAX_RULES, Origin,
     OriginPattern, Setting, SiteSettings, Source, Value,
 };
-use mercury_store::{ProtocolHandlerRow, SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot};
+use mercury_store::{
+    ProtocolHandlerRow, SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot, Store,
+};
 
 const NOW: i64 = 1_700_000_000_000;
 
@@ -648,6 +650,104 @@ fn set_over_the_cap_is_an_error_and_replacing_is_not() {
     model
         .set(&existing, Axis::Camera, block(), Lifetime::Permanent, NOW)
         .expect("replacing a rule at the cap");
+}
+
+#[test]
+fn a_non_canonical_spelling_of_a_rule_is_rewritten() {
+    let mut store = Store::open_in_memory().expect("store");
+    store
+        .apply_site_setting_changes(&[
+            SiteSettingChange::Put(row("*.a.com", "camera", "allow")),
+            SiteSettingChange::Put(row("https://b.com:443", "camera", "allow")),
+        ])
+        .expect("apply");
+    let (mut model, report) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert_eq!(report.loaded, 2);
+    assert_eq!(
+        model.permission(Some(&origin("https://x.a.com")), Axis::Camera, NOW),
+        Setting::Allow
+    );
+
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply the rewrite");
+    let patterns: Vec<String> = store
+        .site_settings_snapshot()
+        .expect("snap")
+        .rows
+        .into_iter()
+        .map(|row| row.pattern)
+        .collect();
+    assert_eq!(patterns, ["https://b.com", "site:a.com"]);
+
+    assert!(model.remove(&pattern("site:a.com"), Axis::Camera, ""));
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply the removal");
+    let (reloaded, _) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert_eq!(
+        reloaded.permission(Some(&origin("https://x.a.com")), Axis::Camera, NOW),
+        Setting::Ask,
+        "a removed rule must not come back from its old spelling"
+    );
+}
+
+#[test]
+fn a_duplicate_spelling_of_a_key_is_removed() {
+    let mut store = Store::open_in_memory().expect("store");
+    store
+        .apply_site_setting_changes(&[
+            SiteSettingChange::Put(row("*.a.com", "camera", "allow")),
+            SiteSettingChange::Put(row("site:a.com", "camera", "block")),
+        ])
+        .expect("apply");
+    let (mut model, _) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert_eq!(model.rules(NOW).len(), 1);
+    assert_eq!(
+        model.permission(Some(&origin("https://a.com")), Axis::Camera, NOW),
+        Setting::Allow,
+        "the first spelling keeps its value"
+    );
+
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply");
+    let rows = store.site_settings_snapshot().expect("snap").rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].pattern, "site:a.com");
+    assert_eq!(rows[0].value, "allow");
+}
+
+#[test]
+fn a_non_canonical_spelling_of_a_handler_origin_is_rewritten() {
+    let mut store = Store::open_in_memory().expect("store");
+    store
+        .apply_site_setting_changes(&[SiteSettingChange::PutHandler(ProtocolHandlerRow {
+            scheme: "mailto".into(),
+            origin: "https://mail.a.com:443".into(),
+            url_template: "https://mail.a.com:443/?to=%s".into(),
+            title: "Mail".into(),
+            added_at: NOW,
+            last_used_at: None,
+            is_default: true,
+        })])
+        .expect("apply");
+    let (mut model, report) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert_eq!(report.ignored, 0);
+    let canonical = origin("https://mail.a.com");
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply the rewrite");
+
+    assert!(model.remove_handler("mailto", &canonical));
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply the removal");
+    let (reloaded, _) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert!(
+        reloaded.handlers_for("mailto").is_empty(),
+        "a removed handler must not come back from its old origin spelling"
+    );
 }
 
 #[test]
