@@ -794,6 +794,7 @@ pub fn parse_arguments(
     let mut journal: Option<PathBuf> = None;
     let mut report: Option<PathBuf> = None;
     let mut expect = repo.join("tests/wpt/media-source.expect.toml");
+    let mut tests_root = repo.join("tests");
     let mut engine_gaps: Option<PathBuf> = None;
     let mut tools_dir = environment.tools_dir.clone();
     let mut gates_green = false;
@@ -823,6 +824,9 @@ pub fn parse_arguments(
                 engine_gaps = Some(PathBuf::from(value(arguments, &mut index, name, inline)?))
             }
             "--tools-dir" => tools_dir = PathBuf::from(value(arguments, &mut index, name, inline)?),
+            "--tests-root" => {
+                tests_root = PathBuf::from(value(arguments, &mut index, name, inline)?)
+            }
             other => return Err(UsageError(format!("unknown argument {other:?}"))),
         }
         index += 1;
@@ -834,7 +838,7 @@ pub fn parse_arguments(
         journal,
         report,
         expect,
-        tests_root: repo.join("tests"),
+        tests_root,
         tools_dir,
         engine_gaps: engine_gaps.unwrap_or_else(|| out_dir.join("engine-gaps.md")),
         out_dir,
@@ -1724,10 +1728,13 @@ mod tests {
             "--allow-engine-gap",
             "hls.js",
             "--allow-engine-gap=shaka",
+            "--tests-root",
+            "/t",
             "--journal=/j.jsonl",
         ])
         .unwrap();
         assert_eq!(config.out_dir, Path::new("/o"));
+        assert_eq!(config.tests_root, Path::new("/t"));
         assert_eq!(config.journal, Path::new("/j.jsonl"));
         assert_eq!(
             config.report,

@@ -11,7 +11,8 @@ use super::runner::Config;
 
 pub const USAGE: &str =
     "usage: mse-run <pages|players|wpt|all> [--resume] [--timeout SECONDS] [--only TEXT] [--list]
-               [--browser PATH] [--browser-arg ARG]... [--tools-dir DIR] [--expect FILE]
+               [--browser PATH] [--browser-arg ARG]... [--tools-dir DIR] [--tests-root DIR]
+               [--expect FILE]
                [--out DIR] [--journal FILE] [--report FILE] [--ioreg PATH | --no-lock-check]";
 
 pub fn help_text() -> String {
@@ -36,6 +37,7 @@ options:
   --browser PATH      the browser (default target/release/mercury-browser); a stub script works too
   --browser-arg ARG   an extra argument for the browser, before the URL (repeatable)
   --tools-dir DIR     where scripts/dev/fetch-mse-tools.sh put the tools (default $MSE_TOOLS_DIR or the cache directory)
+  --tests-root DIR    the tests tree (default <repo>/tests)
   --expect FILE       the expectations (default tests/wpt/media-source.expect.toml)
   --out DIR           browser logs, journal and report (default $MSE_RUN_OUT or a temporary directory)
   --journal FILE      the journal (default <out>/journal.jsonl)
@@ -122,6 +124,7 @@ pub fn parse_arguments(
     let mut only = None;
     let mut list = false;
     let mut tools_dir = environment.tools_dir.clone();
+    let mut tests_root = repo.join("tests");
     let mut expect = repo.join("tests/wpt/media-source.expect.toml");
     let mut out_dir = environment.out_dir.clone();
     let mut journal: Option<PathBuf> = None;
@@ -156,6 +159,9 @@ pub fn parse_arguments(
             "--browser" => browser = PathBuf::from(value(arguments, &mut index, name, inline)?),
             "--browser-arg" => browser_args.push(value(arguments, &mut index, name, inline)?),
             "--tools-dir" => tools_dir = PathBuf::from(value(arguments, &mut index, name, inline)?),
+            "--tests-root" => {
+                tests_root = PathBuf::from(value(arguments, &mut index, name, inline)?)
+            }
             "--expect" => expect = PathBuf::from(value(arguments, &mut index, name, inline)?),
             "--out" => out_dir = PathBuf::from(value(arguments, &mut index, name, inline)?),
             "--journal" => {
@@ -176,7 +182,7 @@ pub fn parse_arguments(
     let report =
         report.unwrap_or_else(|| out_dir.join(format!("window-run-{}.md", environment.now_stamp)));
     let config = Config {
-        tests_root: repo.join("tests"),
+        tests_root,
         tools_dir,
         browser,
         browser_args,
@@ -267,6 +273,7 @@ mod tests {
             "--verbose",
             "--browser-arg=--x",
             "--no-lock-check",
+            "--tests-root=/t",
             "--journal",
             "/j.jsonl",
         ]);
@@ -277,6 +284,7 @@ mod tests {
         assert_eq!(config.browser, Path::new("/b/stub.sh"));
         assert_eq!(config.browser_args, ["--verbose", "--x"]);
         assert_eq!(config.ioreg, None);
+        assert_eq!(config.tests_root, Path::new("/t"));
         assert_eq!(config.journal, Path::new("/j.jsonl"));
     }
 
@@ -309,6 +317,7 @@ mod tests {
             "--browser ",
             "--browser-arg",
             "--tools-dir",
+            "--tests-root",
             "--expect",
             "--out",
             "--journal",

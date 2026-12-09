@@ -23,13 +23,32 @@ impl Rig {
         let dir = tempfile::tempdir().expect("temporary directory");
         let rig = Rig { dir };
         let tests = rig.path("tests");
-        for page in ["mse-basic.html", "mse-seek.html"] {
+        // The whole plan of the brief: F1/F2 require all 11 pages and F4 all three players
+        // whatever the checkout holds, so a verdict of this rig can be GO.
+        for page in [
+            "mse-basic.html",
+            "mse-split-av.html",
+            "mse-switch.html",
+            "mse-seek.html",
+            "mse-remove.html",
+            "mse-quota.html",
+            "mse-object-url.html",
+            "mse-abort.html",
+            "mse-tracks.html",
+            "mse-underrun.html",
+            "mse-quality.html",
+            // Only in the rig: its presence in the plan (12 pages, not 11) proves the verdict
+            // reads --tests-root and not the repository.
+            "mse-rig-only.html",
+        ] {
             write(&tests.join("pages").join(page), "<!doctype html>");
         }
-        write(
-            &tests.join("pages/mse-players/dashjs.html"),
-            "<!doctype html>",
-        );
+        for player in ["dashjs.html", "shaka.html", "hlsjs.html"] {
+            write(
+                &tests.join("pages/mse-players").join(player),
+                "<!doctype html>",
+            );
+        }
         let tools = rig.path("tools");
         for player in ["dash.all.min.js", "shaka-player.compiled.js", "hls.min.js"] {
             write(&tools.join("players").join(player), "//");
@@ -56,6 +75,8 @@ impl Rig {
             .arg(self.path("stub-browser.sh"))
             .arg("--tools-dir")
             .arg(self.path("tools"))
+            .arg("--tests-root")
+            .arg(self.path("tests"))
             .arg("--expect")
             .arg(self.path("expect.toml"))
             .arg("--out")
@@ -81,6 +102,8 @@ impl Rig {
             .arg(self.path("expect.toml"))
             .arg("--tools-dir")
             .arg(self.path("tools"))
+            .arg("--tests-root")
+            .arg(self.path("tests"))
             .args(extra)
             .env_remove("STUB_CANNED")
             .env_remove("STUB_LOG")
@@ -118,11 +141,16 @@ fn verdict_reads_a_dry_run_journal_and_writes_the_report() {
     let rig = Rig::new();
     rig.dry_run();
     let (code, stdout, stderr) = rig.verdict(&["--gates-green", "--review-ok"]);
-    assert!(
-        matches!(code, Some(0 | 1 | 3)),
-        "exit status {code:?}\n{stdout}\n{stderr}"
+    assert_eq!(
+        code,
+        Some(0),
+        "a complete clean rig is GO\n{stdout}\n{stderr}"
     );
-    assert!(stdout.contains("FLIP: "), "{stdout}");
+    assert!(stdout.contains("FLIP: GO"), "{stdout}");
+    assert!(
+        stdout.contains("12 of 12 pages pass"),
+        "the rig's plan, not the repository's: {stdout}"
+    );
     assert!(stdout.contains("## Conditions"), "{stdout}");
     let reports = rig.report_files();
     assert_eq!(reports.len(), 1, "{reports:?}");
