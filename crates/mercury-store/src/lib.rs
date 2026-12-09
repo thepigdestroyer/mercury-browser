@@ -20,6 +20,7 @@ mod frecency;
 mod history;
 mod import;
 mod limits;
+mod reading_list;
 mod schema;
 mod search;
 mod suggest;
@@ -36,6 +37,9 @@ pub use import::{BOOKMARK_IMPORT_MAX_DEPTH, BookmarkImport, VisitImport};
 pub use limits::{
     MAX_ERROR_CHARS, MAX_MIME_TYPE_CHARS, MAX_PATH_BYTES, MAX_TITLE_CHARS, MAX_URL_BYTES,
     MAX_VALIDATOR_BYTES,
+};
+pub use reading_list::{
+    NewReadingListEntry, ReadingListEntry, ReadingListEntryId, ReadingListFilter,
 };
 pub use search::{MAX_SEARCH_INPUT_BYTES, MAX_SEARCH_WORDS};
 pub use suggest::{
@@ -153,6 +157,7 @@ mod tests {
             include_str!("frecency.rs"),
             include_str!("history.rs"),
             include_str!("import.rs"),
+            include_str!("reading_list.rs"),
             include_str!("schema.rs"),
             include_str!("search.rs"),
             include_str!("suggest.rs"),

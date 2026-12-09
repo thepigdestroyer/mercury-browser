@@ -108,6 +108,20 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO bookmarks (guid, kind, parent_id, position, title, place_id, added_at, modified_at)
     VALUES ('toolbar_____', 2, NULL, 0, 'Bookmarks Bar', NULL, 0, 0),
            ('menu________', 2, NULL, 1, 'Other Bookmarks', NULL, 0, 0);",
+    // Version 2 (reading, W2-8): the reading list, one row per URL, with the reader
+    // page saved beside it so an article can be read offline.
+    "CREATE TABLE reading_list (
+        id          INTEGER PRIMARY KEY,
+        url         TEXT NOT NULL,
+        title       TEXT,
+        excerpt     TEXT,
+        content     TEXT,
+        added_at    INTEGER NOT NULL,
+        read_at     INTEGER,
+        archived_at INTEGER
+    ) STRICT;
+    CREATE UNIQUE INDEX reading_list_by_url ON reading_list(url);
+    CREATE INDEX reading_list_by_added ON reading_list(added_at);",
 ];
 
 /// The newest schema version this build understands.
