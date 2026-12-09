@@ -37,8 +37,27 @@ impl ContainerId {
     pub const DEFAULT: Self = Self(0);
 
     /// An id from its stored number.
+    ///
+    /// This does not validate: it is for constants such as [`Self::DEFAULT`]
+    /// and for callers that already checked the number. Stored or untrusted ids
+    /// (a corrupt session) go through [`Self::try_new`], so D7's fallback is
+    /// decided against a validated id rather than a raw number.
     pub const fn new(value: u64) -> Self {
         Self(value)
+    }
+
+    /// Whether `value` can be a container id (at most [`MAX_CONTAINER_ID`]).
+    pub const fn is_valid(value: u64) -> bool {
+        value <= MAX_CONTAINER_ID
+    }
+
+    /// An id from its stored number, or `None` when it is out of range.
+    pub const fn try_new(value: u64) -> Option<Self> {
+        if Self::is_valid(value) {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     /// The stored number.
@@ -494,6 +513,17 @@ mod tests {
             book.add("none", ContainerKind::Custom),
             Err(ContainerError::NoMoreIds)
         );
+    }
+
+    #[test]
+    fn ids_above_the_slint_int_are_rejected() {
+        assert!(ContainerId::is_valid(MAX_CONTAINER_ID));
+        assert!(!ContainerId::is_valid(MAX_CONTAINER_ID + 1));
+        assert_eq!(
+            ContainerId::try_new(MAX_CONTAINER_ID).map(ContainerId::value),
+            Some(MAX_CONTAINER_ID)
+        );
+        assert_eq!(ContainerId::try_new(MAX_CONTAINER_ID + 1), None);
     }
 
     #[test]
