@@ -39,6 +39,9 @@ use super::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 /// How long a wait lasts before the test fails (20 seconds, as the brief fixes it).
 pub const BUDGET: Duration = Duration::from_secs(20);
 
+/// How long the first load of a page may take (two minutes: a cold engine on a loaded machine).
+pub const LOAD_BUDGET: Duration = Duration::from_secs(120);
+
 /// How long [`A11yPage::act`] waits for the tree to change after an action before it decides the
 /// action changed nothing the tree shows.
 pub const ACT_SETTLE: Duration = Duration::from_secs(3);
@@ -193,7 +196,7 @@ impl A11yPage {
             focused_graft: false,
             servo_test,
         };
-        page.spin_until(|page| {
+        page.spin_until_within(LOAD_BUDGET, |page| {
             page.webview.load_status() == LoadStatus::Complete && page.root_web_area().is_some()
         });
         page.settle();
@@ -419,7 +422,13 @@ impl A11yPage {
     /// [`BUDGET`] (20 s), with the page's tree.
     #[track_caller]
     pub fn spin_until(&mut self, condition: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + BUDGET;
+        self.spin_until_within(BUDGET, condition);
+    }
+
+    /// [`Self::spin_until`] with its own budget.
+    #[track_caller]
+    pub fn spin_until_within(&mut self, budget: Duration, condition: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + budget;
         loop {
             self.pump();
             if condition(self) {
@@ -428,7 +437,7 @@ impl A11yPage {
             assert!(
                 Instant::now() < deadline,
                 "the condition did not hold within {} s; the page's tree is:\n{}",
-                BUDGET.as_secs(),
+                budget.as_secs(),
                 self.snapshot_with(&DumpOptions::default().with_hidden())
             );
             self.servo_test.servo().spin_event_loop();

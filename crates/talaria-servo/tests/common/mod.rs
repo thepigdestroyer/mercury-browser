@@ -17,6 +17,12 @@
 
 pub mod a11y_harness;
 
+// Mercury: a11y-2 Task 0.1. The patched `servo-default-resources` does not register its reader (the
+// browser registers its own, `talaria-servo/src/resources.rs`). A test binary registers Servo's
+// default one, or the engine panics with "No resource reader registered" and the test hangs (as in
+// `third_party/servo/tests/common/mod.rs`).
+servo::submit_resource_reader!(&servo_default_resources::DefaultResourceReader);
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
