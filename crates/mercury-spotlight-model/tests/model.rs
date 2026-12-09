@@ -36,6 +36,7 @@ fn only_web_pages_are_indexable() {
         "HTTPS://A.TEST/X",
         "https://a.test/@user",
         "https://a.test/?next=@x",
+        "https://[::1]:8080/x",
     ] {
         assert!(is_indexable(url), "{url}");
     }
@@ -56,6 +57,14 @@ fn only_web_pages_are_indexable() {
         "https://user@a.test/",
         "https://a.test/x\u{0}y",
         "https://a.test/\ny",
+        // Non-empty authorities that do not name a host.
+        "https://:8080/",
+        "https:// a.test/",
+        "https://[::1",
+        "https://[::1]x/",
+        "https://./",
+        "https://a.test:/",
+        "https://a.test:abc/",
     ] {
         assert!(!is_indexable(url), "{url:?}");
     }

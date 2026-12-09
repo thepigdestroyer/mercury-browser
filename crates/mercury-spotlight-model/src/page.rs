@@ -115,8 +115,52 @@ pub fn is_indexable(url: &str) -> bool {
         return false;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    has_a_host(authority)
+}
+
+/// Whether `authority` (`host`, `host:port`, `[ipv6]` or `[ipv6]:port`) names a host: not empty,
+/// no user info, no whitespace, a non-empty host whose labels are non-empty, balanced brackets
+/// and a numeric port.
+///
+/// `mercury-store` already validated the URL; this is the last check before a page enters an
+/// index that is readable outside Mercury, so it refuses the shapes a bare non-empty check lets
+/// through (`https://:8080/`, `https:// a.test/`, `https://[::1`).
+fn has_a_host(authority: &str) -> bool {
     // `user:password@host` would put the credential in the index.
-    !authority.is_empty() && !authority.contains('@')
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority
+            .chars()
+            .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return false;
+    }
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((inside, after)) = bracketed.split_once(']') else {
+            return false;
+        };
+        return !inside.is_empty()
+            && (after.is_empty() || after.strip_prefix(':').is_some_and(is_a_port));
+    }
+    if authority.contains('[') || authority.contains(']') {
+        return false;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if host.is_empty() || host.contains(':') {
+        return false;
+    }
+    if port.is_some_and(|port| !is_a_port(port)) {
+        return false;
+    }
+    host.split('.').all(|label| !label.is_empty())
+}
+
+/// Whether `port` is a non-empty run of ASCII digits.
+fn is_a_port(port: &str) -> bool {
+    !port.is_empty() && port.chars().all(|character| character.is_ascii_digit())
 }
 
 /// The title an item shows: `title` cleaned (control characters become spaces, whitespace
