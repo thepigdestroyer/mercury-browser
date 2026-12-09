@@ -4,11 +4,12 @@
 //! invariant.
 
 use mercury_workspaces::{
-    MAX_WORKSPACES, RestoredWorkspace, WindowWorkspaces, WorkspaceError, WorkspaceIcon, WorkspaceId,
+    MAX_WORKSPACE_ID, MAX_WORKSPACES, RestoredWorkspace, WindowWorkspaces, WorkspaceError,
+    WorkspaceIcon, WorkspaceId,
 };
 
 fn ws(n: u64) -> WorkspaceId {
-    WorkspaceId::new(n)
+    WorkspaceId::new(n).expect("a workspace id")
 }
 
 fn ids(set: &WindowWorkspaces) -> Vec<u64> {
@@ -229,6 +230,52 @@ fn restoring_honours_id_hints_and_keeps_the_counter_above_them() {
     );
     assert_eq!(set.get(ws(13)).expect("there").name(), "Saved");
     assert_eq!(set.get(ws(13)).expect("there").icon(), WorkspaceIcon::Star);
+}
+
+#[test]
+fn the_next_id_is_free_after_the_counter_is_clamped() {
+    let mut set = WindowWorkspaces::new();
+    set.restore(RestoredWorkspace {
+        id_hint: Some(MAX_WORKSPACE_ID),
+        name: None,
+        icon: None,
+    })
+    .expect("restored");
+    set.raise_next_id(MAX_WORKSPACE_ID);
+
+    let next = set.next_id();
+    assert!(
+        set.get(ws(next)).is_none(),
+        "the next id {next} is already taken"
+    );
+    let created = set.create(None, None).expect("created");
+    assert_ne!(created.value(), MAX_WORKSPACE_ID);
+
+    let mut ids: Vec<u64> = ids(&set);
+    let count = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), count, "every workspace id is unique");
+}
+
+#[test]
+fn an_essential_cannot_take_a_tab_that_is_in_a_workspace() {
+    let mut set = WindowWorkspaces::new();
+    let pin = set
+        .essentials_mut()
+        .add("https://example.com/", "")
+        .expect("added");
+    let workspace = set.active();
+    set.assign_tab(9, workspace).expect("assigned");
+
+    assert_eq!(
+        set.essentials_mut().attach_tab(pin, 9),
+        Err(WorkspaceError::TabInWorkspace),
+        "a pin may not hold a workspace tab"
+    );
+
+    assert_eq!(set.essentials().get(pin).expect("there").tab(), None);
+    assert_eq!(set.workspace_of_tab(9), Some(workspace));
 }
 
 #[test]

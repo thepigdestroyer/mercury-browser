@@ -81,9 +81,11 @@ impl Workspace {
         self.active
     }
 
-    /// Adds `tab` at `index` (clamped), assuming it is not here yet.
+    /// Adds `tab` at `index` (clamped), unless it is already here.
     pub(crate) fn insert(&mut self, tab: u64, index: usize) {
-        debug_assert!(!self.contains(tab));
+        if self.contains(tab) {
+            return;
+        }
         let index = index.min(self.tabs.len());
         self.tabs.insert(index, tab);
         if self.active.is_none() {
@@ -147,11 +149,11 @@ impl WindowWorkspaces {
     pub fn new() -> Self {
         Self {
             workspaces: vec![Workspace::new(
-                WorkspaceId::new(1),
+                WorkspaceId::FIRST,
                 "Workspace 1".to_owned(),
                 WorkspaceIcon::default(),
             )],
-            active: WorkspaceId::new(1),
+            active: WorkspaceId::FIRST,
             next_id: 2,
             essentials: EssentialsBook::new(),
         }
@@ -192,8 +194,14 @@ impl WindowWorkspaces {
         &self.essentials
     }
 
-    /// The Essentials, to add or edit a pin.
+    /// The Essentials, to add or edit a pin. A pin cannot take a tab that is in a workspace.
     pub fn essentials_mut(&mut self) -> &mut EssentialsBook {
+        let tabs: Vec<u64> = self
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.tabs.iter().copied())
+            .collect();
+        self.essentials.reserve_tabs(tabs);
         &mut self.essentials
     }
 
@@ -233,22 +241,23 @@ impl WindowWorkspaces {
             return Err(WorkspaceError::TooManyWorkspaces);
         }
         // Ids start at 1 (0 is no workspace), stay within Slint's `int`, and are never shared.
-        let hint = id_hint.filter(|hint| {
-            (1..=MAX_WORKSPACE_ID).contains(hint) && self.get(WorkspaceId::new(*hint)).is_none()
-        });
+        let hint = id_hint
+            .and_then(WorkspaceId::new)
+            .filter(|id| self.get(*id).is_none());
         let id = match hint {
-            Some(hint) => hint,
-            None if self.next_id <= MAX_WORKSPACE_ID => self.next_id,
-            None => return Err(WorkspaceError::IdsExhausted),
+            Some(id) => id,
+            None => self.free_id().ok_or(WorkspaceError::IdsExhausted)?,
         };
         let name = name.unwrap_or_else(|| self.default_name());
         let icon = icon.unwrap_or_default();
-        self.workspaces
-            .push(Workspace::new(WorkspaceId::new(id), name, icon));
+        self.workspaces.push(Workspace::new(id, name, icon));
         // A hint below the counter (an id that was freed) leaves it alone; one above raises it.
-        self.next_id = self.next_id.max(id + 1);
+        self.next_id = self
+            .next_id
+            .max(id.value().saturating_add(1))
+            .min(MAX_WORKSPACE_ID);
         self.debug_check();
-        Ok(WorkspaceId::new(id))
+        Ok(id)
     }
 
     /// `Workspace N` for the smallest positive N that no workspace has as its exact name.
@@ -391,14 +400,29 @@ impl WindowWorkspaces {
         true
     }
 
-    /// The id the next workspace without a hint gets (at least 1).
+    /// The id the next workspace without a hint gets: a free id in `1..=MAX_WORKSPACE_ID`.
     pub fn next_id(&self) -> u64 {
-        self.next_id
+        self.free_id().map_or(MAX_WORKSPACE_ID, WorkspaceId::value)
     }
 
     /// Makes sure the next id is at least `floor`, but never above [`MAX_WORKSPACE_ID`].
     pub fn raise_next_id(&mut self, floor: u64) {
-        self.next_id = self.next_id.max(floor.min(MAX_WORKSPACE_ID));
+        self.next_id = self.next_id.max(floor).clamp(1, MAX_WORKSPACE_ID);
+    }
+
+    /// The first id no workspace has, from the counter on and wrapping to 1 after
+    /// [`MAX_WORKSPACE_ID`]. `None` only when every id is taken.
+    fn free_id(&self) -> Option<WorkspaceId> {
+        let start = self.next_id.clamp(1, MAX_WORKSPACE_ID);
+        (start..=MAX_WORKSPACE_ID)
+            .chain(1..start)
+            .find(|id| {
+                !self
+                    .workspaces
+                    .iter()
+                    .any(|workspace| workspace.id.value() == *id)
+            })
+            .and_then(WorkspaceId::new)
     }
 
     /// Builds a set from parts the mapping has already checked: at least one workspace with
@@ -413,13 +437,12 @@ impl WindowWorkspaces {
         let set = Self {
             workspaces,
             active,
-            next_id,
+            next_id: next_id.clamp(1, MAX_WORKSPACE_ID),
             essentials,
         };
-        if set.workspaces.is_empty() || set.get(set.active).is_none() {
+        if !set.is_valid() {
             return None;
         }
-        set.debug_check();
         Some(set)
     }
 
@@ -428,28 +451,40 @@ impl WindowWorkspaces {
         self.essentials.essential_of_tab(tab)
     }
 
-    /// The invariants every public method keeps; checked in debug builds and tests.
-    fn debug_check(&self) {
-        debug_assert!(!self.workspaces.is_empty(), "a window keeps a workspace");
-        debug_assert!(
-            self.get(self.active).is_some(),
-            "the active workspace exists"
-        );
-        let mut seen = HashSet::new();
+    /// The invariants every public method keeps. A real check (not a debug assertion), so the
+    /// parts handed to [`assemble`] are refused in release builds too.
+    fn is_valid(&self) -> bool {
+        if self.workspaces.is_empty()
+            || self.get(self.active).is_none()
+            || !(1..=MAX_WORKSPACE_ID).contains(&self.next_id)
+        {
+            return false;
+        }
+        let mut workspace_ids = HashSet::new();
+        let mut tab_ids = HashSet::new();
         for workspace in &self.workspaces {
-            for tab in &workspace.tabs {
-                debug_assert!(seen.insert(*tab), "tab {tab} is in two workspaces");
-                debug_assert!(
-                    self.essentials.essential_of_tab(*tab).is_none(),
-                    "tab {tab} is a shared pin"
-                );
+            if !workspace_ids.insert(workspace.id) {
+                return false;
             }
-            if let Some(active) = workspace.active {
-                debug_assert!(
-                    workspace.tabs.contains(&active),
-                    "the active tab is a member"
-                );
+            for tab in &workspace.tabs {
+                if !tab_ids.insert(*tab) {
+                    return false;
+                }
+                if self.essentials.essential_of_tab(*tab).is_some() {
+                    return false;
+                }
+            }
+            if let Some(active) = workspace.active
+                && !workspace.tabs.contains(&active)
+            {
+                return false;
             }
         }
+        true
+    }
+
+    /// Panics in debug builds when an invariant is broken; see [`is_valid`](Self::is_valid).
+    fn debug_check(&self) {
+        debug_assert!(self.is_valid(), "the workspace set keeps its invariants");
     }
 }
