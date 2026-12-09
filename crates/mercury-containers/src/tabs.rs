@@ -7,7 +7,9 @@
 //! the default container, and an assignment back to the default removes the
 //! entry. Entries keep insertion order, so the tab list a caller builds from the
 //! map is deterministic. The key is any `Copy + Eq + Hash` value (the app uses
-//! `TabId`).
+//! `TabId`); a caller must [`TabContainers::forget`] a tab when it closes or
+//! [`TabContainers::retain`] the live ones, because a reused key would otherwise
+//! inherit the closed tab's container.
 //!
 //! This is the model behind the tab colour line, the address-bar chip and the
 //! "reopen in container" command: the desktop layer rebuilds a tab's web view
@@ -117,6 +119,25 @@ impl<K: Copy + Eq + Hash> TabContainers<K> {
     /// the one it had.
     pub fn forget(&mut self, tab: K) -> Option<ContainerId> {
         self.index_of(tab).map(|index| self.entries.remove(index).1)
+    }
+
+    /// Keeps only assignments whose tab is still open and returns the dropped
+    /// tabs, in insertion order.
+    ///
+    /// Call this when tabs close (or with the window's live tab list): a key is
+    /// only a number, so a reused id would otherwise inherit the closed tab's
+    /// container. [`Self::forget`] does the same for one tab.
+    pub fn retain(&mut self, mut keep: impl FnMut(K) -> bool) -> Vec<K> {
+        let mut removed = Vec::new();
+        self.entries.retain(|(tab, _)| {
+            if keep(*tab) {
+                true
+            } else {
+                removed.push(*tab);
+                false
+            }
+        });
+        removed
     }
 
     /// Drops every tab of `container` and returns them in insertion order.
@@ -230,6 +251,18 @@ mod tests {
         assert_eq!(map.forget('a'), None);
         assert_eq!(map.forget_all_in(shopping), vec!['b', 'c']);
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn retaining_live_tabs_clears_entries_for_reused_keys() {
+        let mut map = TabContainers::<u32>::new(ContainerId::DEFAULT);
+        let work = ContainerId::new(1);
+        map.assign(7, work);
+        map.assign(8, work);
+        assert_eq!(map.retain(|tab| tab == 8), vec![7]);
+        assert_eq!(map.assigned_container_of(7), None);
+        // 7 is a recycled id: it must not inherit the old container.
+        assert_eq!(map.assign(7, ContainerId::new(2)), None);
     }
 
     #[test]
