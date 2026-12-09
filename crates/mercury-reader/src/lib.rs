@@ -22,8 +22,10 @@ pub mod extract;
 pub mod html;
 pub mod render;
 pub mod sanitize;
+pub mod text_fragment;
 
 pub use extract::{Article, Heading, extract};
 pub use html::{Document, Element, Node, parse};
 pub use render::{ReaderFont, ReaderPage, ReaderStyle, ReaderTheme};
 pub use sanitize::{SanitizeOptions, sanitize};
+pub use text_fragment::{TextFragment, match_fragment, parse_fragment_directives};
