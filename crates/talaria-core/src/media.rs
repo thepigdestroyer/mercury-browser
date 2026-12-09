@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+//! Web platform features: the engine's media state, and where its commands go.
+
+use crate::TabId;
+
 /// What the engine last said about a page's media: from Servo's media session, which every
 /// `<audio>` and `<video>` element reports to, whether or not the page uses the Media Session API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,6 +92,20 @@ pub enum MediaSessionAction {
     SeekBackward,
     SeekForward,
     Stop,
+}
+
+/// One tab in the browser's media controls: a tab whose media is playing, as the panel lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaOverviewEntry {
+    pub tab_id: TabId,
+    /// The page's media title when it gave one, else the page's title.
+    pub title: String,
+    /// The site the tab shows, as the address bar names it ("example.com"); empty if unknown.
+    pub site: String,
+    /// The tab's media can be heard: playing, not muted, and not shown to be silent.
+    pub audible: bool,
+    /// The user muted the tab.
+    pub muted: bool,
 }
 
 /// The tab strip's sound indicator.
@@ -179,5 +197,92 @@ impl MediaState {
 
     pub(crate) fn set_probe(&mut self, probe: MediaProbe) {
         self.probe = Some(probe);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BrowserEvent, BrowserState, MediaMetadata, MediaPlaybackState, TabId};
+
+    const TAB: TabId = TabId::new(7);
+
+    fn state_playing() -> BrowserState {
+        let mut state = BrowserState::default();
+        state.apply(BrowserEvent::AddressChanged {
+            url: "https://song.test/watch/1".to_owned(),
+        });
+        state.apply(BrowserEvent::PageTitleChanged {
+            title: Some("A song - song.test".to_owned()),
+        });
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::Playing,
+        });
+        state
+    }
+
+    #[test]
+    fn a_playing_tab_is_listed_with_the_page_title_when_media_gives_none() {
+        let entry = state_playing()
+            .media_overview_entry(TAB)
+            .expect("a playing tab is listed");
+        assert_eq!(entry.tab_id, TAB);
+        assert_eq!(entry.title, "A song - song.test");
+        assert_eq!(entry.site, "song.test");
+        assert!(entry.audible && !entry.muted);
+    }
+
+    #[test]
+    fn the_media_title_wins_over_the_page_title_and_blank_ones_do_not() {
+        let mut state = state_playing();
+        let metadata = |title: &str| BrowserEvent::MediaMetadataChanged {
+            metadata: MediaMetadata {
+                title: title.to_owned(),
+                artist: "An artist".to_owned(),
+                album: String::new(),
+            },
+        };
+        state.apply(metadata("The media title"));
+        assert_eq!(
+            state.media_overview_entry(TAB).map(|entry| entry.title),
+            Some("The media title".to_owned())
+        );
+        state.apply(metadata("   "));
+        assert_eq!(
+            state.media_overview_entry(TAB).map(|entry| entry.title),
+            Some("A song - song.test".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_muted_tab_is_listed_as_muted_and_not_audible() {
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaProbed {
+            probe: crate::MediaProbe {
+                playing: 1,
+                audible: 1,
+                unseen: false,
+                fullscreen_video: false,
+            },
+        });
+        state.set_audio_muted(true);
+
+        let entry = state.media_overview_entry(TAB).expect("still listed");
+        assert!(entry.muted);
+        assert!(!entry.audible, "a muted tab makes no sound");
+    }
+
+    #[test]
+    fn a_paused_or_stopped_tab_is_not_listed() {
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::Paused,
+        });
+        assert_eq!(state.media_overview_entry(TAB), None);
+
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::None,
+        });
+        assert_eq!(state.media_overview_entry(TAB), None);
     }
 }

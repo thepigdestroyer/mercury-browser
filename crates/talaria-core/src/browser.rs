@@ -574,6 +574,34 @@ impl BrowserState {
             TabAudio::Silent
         }
     }
+    /// The tab's row in the media controls, while its media is playing. The list itself (which
+    /// rows, in what order) is ordered by the media session, which knows when each tab started.
+    pub fn media_overview_entry(&self, tab_id: crate::TabId) -> Option<crate::MediaOverviewEntry> {
+        if !self.media.is_playing() {
+            return None;
+        }
+        let title = self
+            .media
+            .metadata()
+            .map(|metadata| metadata.title.trim())
+            .filter(|title| !title.is_empty())
+            .unwrap_or(self.page_title.trim())
+            .to_owned();
+        Some(crate::MediaOverviewEntry {
+            tab_id,
+            title,
+            site: display_origin(&self.url).map_or_else(String::new, |origin| {
+                // The scheme adds nothing to a site name in a list of tabs.
+                origin
+                    .strip_prefix("https://")
+                    .or_else(|| origin.strip_prefix("http://"))
+                    .unwrap_or(&origin)
+                    .to_owned()
+            }),
+            audible: !self.audio_muted && self.media.is_audible(),
+            muted: self.audio_muted,
+        })
+    }
     pub(crate) fn set_audio_muted(&mut self, muted: bool) {
         self.audio_muted = muted;
     }

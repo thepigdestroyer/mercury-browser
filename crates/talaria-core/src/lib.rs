@@ -70,8 +70,8 @@ pub use input::{
 };
 // media session
 pub use media::{
-    MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction, MediaState,
-    TabAudio,
+    MediaMetadata, MediaOverviewEntry, MediaPlaybackState, MediaPosition, MediaProbe,
+    MediaSessionAction, MediaState, TabAudio,
 };
 // passwords
 pub use login_fill::LoginFill;
