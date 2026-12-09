@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 mod chromium;
+mod export;
 mod firefox;
 mod model;
 mod netscape;
@@ -24,6 +25,7 @@ mod safari_export;
 mod snapshot;
 
 pub use chromium::{find_chromium_profiles, read_chromium_bookmarks, read_chromium_history};
+pub use export::{write_history_csv, write_safari_history_json};
 pub use firefox::{find_firefox_profiles, read_firefox_bookmarks, read_firefox_history};
 pub use model::{
     BrowserProfile, ImportError, ImportedNode, ImportedVisit, MAX_DATABASE_BYTES,
