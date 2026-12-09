@@ -226,7 +226,9 @@ pub fn is_registrable_scheme(scheme: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
-/// Whether `template` is a valid URL template for `origin`'s app.
+/// Whether `template` is a valid URL template for `origin`'s app: `http(s)`, no user info, and
+/// same-origin with the registering page (a page on one origin cannot register a handler for
+/// another, including a different port or a loopback host).
 fn template_is_valid(template: &str, origin: &Origin) -> bool {
     if template.len() > MAX_TEMPLATE_BYTES || !template.contains("%s") {
         return false;
@@ -237,15 +239,7 @@ fn template_is_valid(template: &str, origin: &Origin) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
         return false;
     }
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
-    match url.scheme() {
-        "https" => host == origin.host() || loopback,
-        "http" => loopback,
-        _ => false,
-    }
+    Origin::from_url(&url).as_ref() == Some(origin)
 }
 
 fn handler_from_row(row: ProtocolHandlerRow) -> Option<ProtocolHandler> {

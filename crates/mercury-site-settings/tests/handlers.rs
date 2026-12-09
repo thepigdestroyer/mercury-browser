@@ -78,6 +78,16 @@ fn register_refuses_a_bad_template_or_scheme() {
             "http://mail.a.com/compose?to=%s",
             Error::TemplateNotAllowed,
         ),
+        (
+            "mailto",
+            "https://mail.a.com:8443/compose?to=%s",
+            Error::TemplateNotAllowed,
+        ),
+        (
+            "mailto",
+            "https://localhost/compose?to=%s",
+            Error::TemplateNotAllowed,
+        ),
         ("mailto", "javascript:alert(%s)", Error::TemplateNotAllowed),
         (
             "mailto",
@@ -106,13 +116,38 @@ fn register_refuses_a_bad_template_or_scheme() {
 }
 
 #[test]
-fn a_loopback_http_template_is_accepted_for_any_origin() {
+fn a_loopback_http_template_is_accepted_only_for_a_loopback_origin() {
+    let mut s = SiteSettings::new();
+    assert_eq!(
+        s.register_handler(
+            "mailto",
+            &origin("https://mail.a.com"),
+            "http://localhost:3000/x?u=%s",
+            "Local",
+            NOW,
+        ),
+        Err(Error::TemplateNotAllowed),
+        "a non-loopback page cannot register a loopback template"
+    );
+    s.register_handler(
+        "mailto",
+        &origin("http://localhost:3000"),
+        "http://localhost:3000/x?u=%s",
+        "Local",
+        NOW,
+    )
+    .expect("register");
+    assert_eq!(s.handlers_for("mailto").len(), 1);
+}
+
+#[test]
+fn a_default_port_spelling_is_the_same_origin() {
     let mut s = SiteSettings::new();
     s.register_handler(
         "mailto",
-        &origin("https://mail.a.com"),
-        "http://localhost:3000/x?u=%s",
-        "Local",
+        &origin("https://mail.a.com:443"),
+        "https://mail.a.com/compose?to=%s",
+        "Mail",
         NOW,
     )
     .expect("register");
