@@ -89,10 +89,12 @@ fn embedded_ipv4_is_classified_as_the_ipv4_address() {
         ("::ffff:7f00:1", Loopback),
         ("::ffff:10.0.0.1", Private),
         ("::ffff:8.8.8.8", Public),
+        ("::ffff:0:127.0.0.1", Loopback),
         ("::127.0.0.1", Loopback),
         ("64:ff9b::7f00:1", Loopback),
         ("64:ff9b::a00:1", Private),
-        ("64:ff9b:1::7f00:1", Loopback),
+        ("64:ff9b:1:7f00:0:100::", Loopback),
+        ("64:ff9b:1:a00:0:100::", Private),
         ("2002:7f00:1::", Loopback),
         ("2002:c0a8:1::1", Private),
     ];

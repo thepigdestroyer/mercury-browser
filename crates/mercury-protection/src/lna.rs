@@ -102,7 +102,8 @@ pub enum LnaDecision {
     Ask,
 }
 
-/// Classifies an IP address. Embedded IPv4 (mapped, compatible, NAT64, 6to4) is classified as the IPv4 address.
+/// Classifies an IP address. Embedded IPv4 (mapped, translated, compatible, NAT64, 6to4) is classified as the IPv4
+/// address.
 pub fn classify_ip(ip: IpAddr) -> AddressClass {
     match ip {
         IpAddr::V4(address) => classify_v4(u32::from(address)),
@@ -219,7 +220,7 @@ fn classify_v6(v: u128) -> AddressClass {
         return AddressClass::Unspecified;
     }
     let high96 = v >> 32;
-    if high96 == 0xffff || high96 == 0 || high96 == NAT64_WELL_KNOWN {
+    if high96 == 0xffff || high96 == 0xffff_0000 || high96 == 0 || high96 == NAT64_WELL_KNOWN {
         return classify_v4(v as u32);
     }
     if v >> 80 == NAT64_LOCAL_USE {
