@@ -13,7 +13,10 @@ pub const USAGE: &str =
     "usage: mse-run <pages|players|wpt|all> [--resume] [--timeout SECONDS] [--only TEXT] [--list]
                [--browser PATH] [--browser-arg ARG]... [--tools-dir DIR] [--tests-root DIR]
                [--expect FILE]
-               [--out DIR] [--journal FILE] [--report FILE] [--ioreg PATH | --no-lock-check]";
+               [--out DIR] [--journal FILE] [--report FILE] [--ioreg PATH | --no-lock-check]
+       mse-run verdict [--out-dir DIR] [--journal FILE] [--report FILE] [--expect FILE]
+               [--tests-root DIR] [--tools-dir DIR] [--engine-gaps FILE]
+               [--gates-green] [--review-ok] [--allow-engine-gap NAME]...";
 
 pub fn help_text() -> String {
     format!(
@@ -21,6 +24,8 @@ pub fn help_text() -> String {
 
 Runs the MSE window checks of Mercury Browser (docs/developer-guide/mse-testing.md): one
 browser process per test, a watchdog for each, a journal line after each, and a report.
+`mse-run verdict` reads that journal afterwards and judges the flip conditions F1 to F5
+(F6/F7 are flags); it writes flip-verdict-<UTC>.md and never changes the preference.
 
 phases:
   pages      tests/pages/mse-*.html
@@ -324,6 +329,7 @@ mod tests {
             "--report",
             "--ioreg",
             "--no-lock-check",
+            "verdict",
         ] {
             assert!(help.contains(option), "{option}");
         }
