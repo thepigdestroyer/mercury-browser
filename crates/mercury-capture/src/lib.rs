@@ -31,4 +31,5 @@ pub use qr::{QrCorrection, QrError, QrMatrix};
 pub use recognize::{FakeRecognizer, RecognizeError, TextBlock, TextRecognizer, reading_order};
 pub use stitch::{
     MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PlanError, StitchError, Viewport, plan_scrolls, stitch,
+    stitch_with_fixed,
 };

@@ -5,7 +5,7 @@
 
 use mercury_capture::{
     FrameError, MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PixelRect, PlanError, RgbaFrame, StitchError,
-    Viewport, plan_scrolls, stitch,
+    Viewport, plan_scrolls, stitch, stitch_with_fixed,
 };
 
 /// A frame `width` by `height` where every pixel of row `y` is the byte `rows[y]`.
@@ -215,6 +215,54 @@ fn a_frame_repeated_at_the_same_offset_adds_nothing() {
 
     assert_eq!(page.height(), 2);
     assert_eq!(row_values(&page, 1), vec![2, 2]);
+}
+
+#[test]
+fn a_fixed_header_is_masked_across_its_whole_height() {
+    // Page 6, viewport 4, overlap 2: offsets 0 and 2. The header is 2 rows, so the second
+    // picture's first two rows (page rows 2 and 3) are the sticky header again.
+    let frames = [
+        viewport(0, rows(1, &[10, 11, 12, 13])),
+        viewport(2, rows(1, &[99, 99, 14, 15])),
+    ];
+    let page = stitch_with_fixed(&frames, 6, 2).expect("the header rows were already covered");
+
+    assert_eq!(
+        (0..6).map(|y| row_values(&page, y)[0]).collect::<Vec<_>>(),
+        vec![10, 11, 12, 13, 14, 15]
+    );
+}
+
+#[test]
+fn a_fixed_header_taller_than_the_overlap_is_not_painted_over_the_page() {
+    // Page 5, viewport 4, overlap 1: offsets 0 and 1. The second picture's rows 0..4 hide page
+    // rows 1..5, and page row 4 is below the first picture's coverage.
+    let frames = [
+        viewport(0, rows(1, &[10, 11, 12, 13])),
+        viewport(1, rows(1, &[99, 99, 99, 99])),
+    ];
+    assert_eq!(
+        stitch_with_fixed(&frames, 5, 4),
+        Err(StitchError::Gap { row: 4 }),
+        "rows hidden by the header were never captured"
+    );
+    assert!(
+        stitch(&frames, 5).is_ok(),
+        "without knowing about the header it is taken as page content"
+    );
+}
+
+#[test]
+fn a_fixed_header_with_no_overlap_is_masked_not_painted() {
+    // Page 4, viewport 2, overlap 0: offsets 0 and 2. The second picture's first row is the
+    // header again, and with no overlap it hides page row 2, which nothing else captured.
+    let frames = [viewport(0, rows(1, &[1, 2])), viewport(2, rows(1, &[9, 4]))];
+    assert!(stitch(&frames, 4).is_ok(), "the header is taken as content");
+    assert_eq!(
+        stitch_with_fixed(&frames, 4, 1),
+        Err(StitchError::Gap { row: 2 }),
+        "the header is not page content, even with no overlap"
+    );
 }
 
 #[test]

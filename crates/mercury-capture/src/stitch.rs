@@ -97,6 +97,19 @@ impl std::error::Error for StitchError {}
 /// for a page shorter than the viewport is `viewport_height` rows tall: crop it to the page
 /// bottom ([`RgbaFrame::crop`]) before stitching.
 pub fn stitch(frames: &[Viewport], page_height: u32) -> Result<RgbaFrame, StitchError> {
+    stitch_with_fixed(frames, page_height, 0)
+}
+
+/// [`stitch`] for a page with fixed chrome: `fixed_top` rows at the top of every viewport picture
+/// after the first are a sticky header (or another fixed element), not page content, and are left
+/// out. The page rows they hide must already be covered by an earlier picture - the scroll plan's
+/// overlap should be at least `fixed_top` - or those rows were never captured and the result is a
+/// [`StitchError::Gap`]. `fixed_top` 0 is exactly [`stitch`].
+pub fn stitch_with_fixed(
+    frames: &[Viewport],
+    page_height: u32,
+    fixed_top: u32,
+) -> Result<RgbaFrame, StitchError> {
     if page_height == 0 {
         return Err(StitchError::EmptyPage);
     }
@@ -147,8 +160,18 @@ pub fn stitch(frames: &[Viewport], page_height: u32) -> Result<RgbaFrame, Stitch
     let mut pixels = vec![0; width as usize * page_height as usize * BYTES_PER_PIXEL];
     let stride = width as usize * BYTES_PER_PIXEL;
     let mut covered = 0_u32;
-    for view in frames {
+    for (index, view) in frames.iter().enumerate() {
         if view.top > covered {
+            return Err(StitchError::Gap { row: covered });
+        }
+        // Fixed chrome at the top of a later picture is the sticky header again, not page
+        // content; the rows it hides were captured by an earlier picture or are lost.
+        let fixed = if index == 0 {
+            0
+        } else {
+            fixed_top.min(view.frame.height())
+        };
+        if view.top + fixed > covered {
             return Err(StitchError::Gap { row: covered });
         }
         // Rows of this picture above `covered` were drawn by an earlier one; keep those.
