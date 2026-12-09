@@ -40,6 +40,7 @@ use servo_url::ServoUrl;
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
 use crate::http_loader::HttpState;
+use crate::mercury_partitions::{CookieAccess, CookieScope};
 use crate::net_policy::{
     NetPolicy, Party, RequestParts, RequestSites, site_key_of_origin, site_key_of_url,
 };
@@ -87,6 +88,15 @@ impl RequestContext {
             same_site: is_same_site_request(parts, &sites),
             safe_method: is_safe_method(parts.method),
             sites,
+        }
+    }
+
+    /// Which cookies the request may use, and the partition of its top-level site. Counts a withheld request
+    /// once, in [`NetPolicy::stats`]; call it once per request.
+    pub(crate) fn scope(&self, policy: &NetPolicy) -> CookieScope {
+        CookieScope {
+            access: policy.cookie_access(&self.sites),
+            partition: self.sites.top_level.clone().filter(|site| !site.is_empty()),
         }
     }
 }
@@ -162,7 +172,7 @@ pub(crate) fn cookie_may_be_sent(
         Restriction::Strict => context.same_site,
         Restriction::Lax => {
             context.same_site || (context.sites.top_level_navigation && context.safe_method)
-        },
+        }
     }
 }
 
@@ -174,6 +184,9 @@ pub(crate) fn accept_set_cookie(
     context: &RequestContext,
     cookie: &Cookie<'_>,
 ) -> bool {
+    if !accept_partitioned(cookie) {
+        return false;
+    }
     if !policy.same_site_enforcement() {
         return true;
     }
@@ -185,8 +198,13 @@ pub(crate) fn accept_set_cookie(
         // Same-site, or a navigation of the top-level page (which may set a cookie for the site it is going to).
         Restriction::Strict | Restriction::Lax => {
             context.same_site || context.sites.top_level_navigation
-        },
+        }
     }
+}
+
+/// CHIPS (EC7): a `Partitioned` cookie is stored only with `Secure`. Any other cookie passes.
+pub(crate) fn accept_partitioned(cookie: &Cookie<'_>) -> bool {
+    cookie.partitioned() != Some(true) || cookie.secure().unwrap_or(false)
 }
 
 /// The `Cookie` header text for a `GET` that the **browser** makes for a top-level page of its own, outside the
@@ -204,9 +222,7 @@ pub fn cookies_for_browser_navigation(
 ) -> Option<String> {
     let site = site_key_of_url(url);
     let context = RequestContext {
-        same_site: earlier_hops
-            .iter()
-            .all(|hop| site_key_of_url(hop) == site),
+        same_site: earlier_hops.iter().all(|hop| site_key_of_url(hop) == site),
         safe_method: true,
         sites: RequestSites {
             top_level: Some(site.clone()),
@@ -216,17 +232,19 @@ pub fn cookies_for_browser_navigation(
             party: Party::First,
         },
     };
-    if !policy.cookies_allowed(&context.sites) {
+    let scope = context.scope(policy);
+    if scope.access == CookieAccess::Nothing {
         return None;
     }
     cookie_jar.remove_expired_cookies_for_url(url);
-    cookie_jar.cookies_for_request(url, CookieSource::HTTP, &|cookie| {
+    cookie_jar.cookies_for_scope(url, CookieSource::HTTP, &scope, &|cookie| {
         cookie_may_be_sent(policy, &context, cookie)
     })
 }
 
-/// `document.cookie` read: the cookie string the document may see, or `None`. A third-party document (or one
-/// whose top-level site is unknown) sees nothing while third-party cookies are blocked.
+/// `document.cookie` read: the cookie string the document may see, or `None`. A third-party document sees only
+/// its partitioned cookies while CHIPS is on, and nothing while it is off (or when its top-level site is
+/// unknown).
 pub(crate) fn document_cookie_string(
     state: &HttpState,
     url: &ServoUrl,
@@ -235,18 +253,19 @@ pub(crate) fn document_cookie_string(
 ) -> Option<String> {
     let policy = &state.net_policy;
     let context = RequestContext::of_document(policy, url, partition_key);
-    if !policy.cookies_allowed(&context.sites) {
+    let scope = context.scope(policy);
+    if scope.access == CookieAccess::Nothing {
         return None;
     }
     let mut cookie_jar = state.cookie_jar.write();
     cookie_jar.remove_expired_cookies_for_url(url);
-    cookie_jar.cookies_for_request(url, source, &|cookie| {
+    cookie_jar.cookies_for_scope(url, source, &scope, &|cookie| {
         cookie_may_be_sent(policy, &context, cookie)
     })
 }
 
 /// `document.cookie` write: the cookies the document may store. A third-party document's writes are dropped
-/// while third-party cookies are blocked.
+/// while third-party cookies are blocked, except partitioned ones (`Secure`) while CHIPS is on.
 pub(crate) fn store_document_cookies(
     state: &HttpState,
     url: &ServoUrl,
@@ -256,7 +275,8 @@ pub(crate) fn store_document_cookies(
 ) {
     let policy = &state.net_policy;
     let context = RequestContext::of_document(policy, url, partition_key);
-    if !policy.cookies_allowed(&context.sites) {
+    let scope = context.scope(policy);
+    if scope.access == CookieAccess::Nothing {
         return;
     }
     let mut cookie_jar = state.cookie_jar.write();
@@ -266,7 +286,7 @@ pub(crate) fn store_document_cookies(
             continue;
         }
         if let Some(cookie) = ServoCookie::new_wrapped(cookie, url, source) {
-            cookie_jar.push(cookie, url, source);
+            cookie_jar.push_scoped(cookie, url, source, &scope);
         }
     }
 }
@@ -280,25 +300,20 @@ pub(crate) fn async_cookie_messages_refused(state: &HttpState) -> bool {
 
 /// For the WebSocket handshake (`websocket_loader.rs`): the `Cookie` header value to send, or `None`. The
 /// caller builds the context once, with [`RequestContext::of_builder`], and passes it to
-/// [`websocket_may_store_cookies`] and [`accept_set_cookie`] for the response.
+/// [`accept_set_cookie`] for the response (through `mercury_ws::ResponseCookies`).
 pub(crate) fn websocket_cookie_header(
     state: &HttpState,
     context: &RequestContext,
     url: &ServoUrl,
 ) -> Option<String> {
     let policy = &state.net_policy;
-    if !policy.cookies_allowed(&context.sites) {
+    let scope = context.scope(policy);
+    if scope.access == CookieAccess::Nothing {
         return None;
     }
     let mut cookie_jar = state.cookie_jar.write();
     cookie_jar.remove_expired_cookies_for_url(url);
-    cookie_jar.cookies_for_request(url, CookieSource::HTTP, &|cookie| {
+    cookie_jar.cookies_for_scope(url, CookieSource::HTTP, &scope, &|cookie| {
         cookie_may_be_sent(policy, context, cookie)
     })
-}
-
-/// For the WebSocket handshake response: whether the `Set-Cookie` headers that came with it may be looked at
-/// at all (third-party blocking). Each cookie must then pass [`accept_set_cookie`].
-pub(crate) fn websocket_may_store_cookies(state: &HttpState, context: &RequestContext) -> bool {
-    state.net_policy.cookies_allowed(&context.sites)
 }

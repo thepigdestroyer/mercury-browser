@@ -49,6 +49,7 @@ use crate::connector::ProxyConnector;
 use crate::cookie::ServoCookie;
 use crate::http_loader::HttpState;
 use crate::mercury_cookies::{self, RequestContext};
+use crate::mercury_partitions::{CookieAccess, CookieScope};
 // Mercury: re-exported so that the integration tests (which see only the public API) build the handshake
 // request the way `resource_thread.rs` does.
 pub use crate::websocket_loader::create_handshake_request;
@@ -105,21 +106,26 @@ pub(crate) fn handshake_cookie_header(
 /// (so after redirects, which a WebSocket does not follow, and with the web view's record).
 pub(crate) struct ResponseCookies {
     context: RequestContext,
-    may_store: bool,
+    scope: CookieScope,
 }
 
 impl ResponseCookies {
     pub(crate) fn of_request(state: &HttpState, request: &Request) -> ResponseCookies {
         let context = RequestContext::of_request(&state.net_policy, request);
-        let may_store = mercury_cookies::websocket_may_store_cookies(state, &context);
-        ResponseCookies { context, may_store }
+        let scope = context.scope(&state.net_policy);
+        ResponseCookies { context, scope }
     }
 
     /// Whether this `Set-Cookie` of the answer is stored: third-party blocking first, then the `SameSite`
     /// storage rules.
     pub(crate) fn accepts(&self, state: &HttpState, cookie: &ServoCookie) -> bool {
-        self.may_store
+        self.scope.access != CookieAccess::Nothing
             && mercury_cookies::accept_set_cookie(&state.net_policy, &self.context, &cookie.cookie)
+    }
+
+    /// Where an accepted `Set-Cookie` of the answer goes (`CookieStorage::push_scoped`).
+    pub(crate) fn scope(&self) -> &CookieScope {
+        &self.scope
     }
 }
 

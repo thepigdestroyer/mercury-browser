@@ -55,6 +55,7 @@ use parking_lot::RwLock;
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 
 use crate::mercury_auth::AuthLimiter;
+pub use crate::mercury_partitions::CookieAccess;
 
 /// A site: the scheme-less registrable domain, in lower case. An IP literal or a single-label host is its
 /// own key (an IPv6 literal keeps its brackets). The empty string stands for an opaque origin, which has no
@@ -67,7 +68,7 @@ pub fn site_key_of_origin(origin: &ImmutableOrigin) -> SiteKey {
         ImmutableOrigin::Opaque(_) => SiteKey::new(),
         ImmutableOrigin::Tuple(_, Host::Domain(domain), _) => {
             reg_suffix(domain).to_ascii_lowercase()
-        },
+        }
         ImmutableOrigin::Tuple(_, host, _) => host.to_string().to_ascii_lowercase(),
     }
 }
@@ -226,6 +227,8 @@ impl<'a> RequestParts<'a> {
 
 struct Inner {
     block_third_party_cookies: AtomicBool,
+    // Mercury: partitioned cookies in third-party contexts (CHIPS, EC7).
+    chips_enabled: AtomicBool,
     same_site_enforcement: AtomicBool,
     same_site_lax_default: AtomicBool,
     global_privacy_control: AtomicBool,
@@ -271,6 +274,7 @@ impl NetPolicy {
     pub fn new() -> NetPolicy {
         NetPolicy(Arc::new(Inner {
             block_third_party_cookies: AtomicBool::new(false),
+            chips_enabled: AtomicBool::new(false),
             same_site_enforcement: AtomicBool::new(false),
             same_site_lax_default: AtomicBool::new(false),
             global_privacy_control: AtomicBool::new(false),
@@ -374,21 +378,54 @@ impl NetPolicy {
         }
     }
 
-    /// Whether cookies may go with, and come from, a request with these sites. Counts a withheld request in
-    /// [`NetPolicy::stats`].
-    pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
+    /// Partitioned cookies (CHIPS) in third-party contexts. Off in [`NetPolicy::new`].
+    pub fn set_chips_enabled(&self, on: bool) {
+        self.0.chips_enabled.store(on, Ordering::Relaxed);
+    }
+
+    pub fn chips_enabled(&self) -> bool {
+        self.0.chips_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is
+    /// counted in [`NetPolicy::stats`]. With third-party blocking on, a third-party request may use the
+    /// partition of its top-level site when CHIPS is on, and nothing when its top-level site is unknown.
+    pub fn cookie_access(&self, sites: &RequestSites) -> CookieAccess {
         if !self.block_third_party_cookies() || sites.party == Party::First {
-            return true;
+            return CookieAccess::Full;
         }
         if let Some(top_level) = sites.top_level.as_deref()
             && !top_level.is_empty()
             && self.0.cookies_allowed_on.read().contains(top_level)
         {
-            return true;
+            return CookieAccess::Full;
+        }
+        if self.pair_allows(sites) {
+            return CookieAccess::Full;
+        }
+        if let Some(top_level) = sites.top_level.as_deref()
+            && !top_level.is_empty()
+            && self.chips_enabled()
+        {
+            self.0
+                .third_party_cookies_blocked
+                .fetch_add(1, Ordering::Relaxed);
+            return CookieAccess::PartitionedOnly;
         }
         self.0
             .third_party_cookies_blocked
             .fetch_add(1, Ordering::Relaxed);
+        CookieAccess::Nothing
+    }
+
+    /// Whether cookies may go with, and come from, a request with these sites. Counts a withheld request in
+    /// [`NetPolicy::stats`].
+    pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
+        self.cookie_access(sites) == CookieAccess::Full
+    }
+
+    // Mercury: the sign-in exception (EC7 pairs) is added in NET-2 task 3; until then no pair allows cookies.
+    fn pair_allows(&self, _sites: &RequestSites) -> bool {
         false
     }
 
@@ -492,7 +529,7 @@ fn party_of(top_level: Option<&str>, request: &str) -> Party {
         None => Party::Unknown,
         Some(top_level) if !top_level.is_empty() && !request.is_empty() && top_level == request => {
             Party::First
-        },
+        }
         Some(_) => Party::Third,
     }
 }

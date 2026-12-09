@@ -99,12 +99,8 @@ fn a_partitioned_cookie_needs_secure_and_a_key() {
     let mut jar = CookieStorage::new(150);
     let url = ServoUrl::parse("https://embed.test/x").unwrap();
     let a = scope(CookieAccess::Full, "a.test");
-    let without_secure = ServoCookie::from_cookie_string(
-        "sid=1; Partitioned",
-        &url,
-        CookieSource::HTTP,
-    )
-    .unwrap();
+    let without_secure =
+        ServoCookie::from_cookie_string("sid=1; Partitioned", &url, CookieSource::HTTP).unwrap();
     jar.push_scoped(without_secure, &url, CookieSource::HTTP, &a);
     assert_eq!(jar.partition_count(), 0);
     assert_eq!(read(&mut jar, &url, &a), None);
@@ -113,7 +109,12 @@ fn a_partitioned_cookie_needs_secure_and_a_key() {
         access: CookieAccess::Full,
         partition: None,
     };
-    jar.push_scoped(partitioned("sid=2", &url), &url, CookieSource::HTTP, &no_key);
+    jar.push_scoped(
+        partitioned("sid=2", &url),
+        &url,
+        CookieSource::HTTP,
+        &no_key,
+    );
     assert_eq!(jar.partition_count(), 0);
     assert_eq!(read(&mut jar, &url, &no_key), None);
 }
@@ -170,4 +171,41 @@ fn a_jar_with_partitions_round_trips_through_serialisation() {
     let mut back: CookieStorage = postcard::from_bytes(&bytes).unwrap();
     assert_eq!(back.partition_count(), 1);
     assert_eq!(read(&mut back, &url, &a).as_deref(), Some("sid=1"));
+}
+
+#[test]
+fn a_jar_with_partitions_round_trips_through_json_and_an_old_jar_without_the_field_loads() {
+    // `cookie_jar.json` is read and written with `servo_base`'s serde_json helpers (resource_thread.rs), so this
+    // is the file path, not a serialisation of our own.
+    let dir = std::env::temp_dir().join(format!("mercury-partitions-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let url = ServoUrl::parse("https://embed.test/x").unwrap();
+    let a = scope(CookieAccess::Full, "a.test");
+
+    // A new file with a partition loads back with it, and with the unpartitioned cookies.
+    let mut jar = CookieStorage::new(150);
+    jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
+    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
+    servo_base::write_json_to_file(&jar, &dir, "cookie_jar.json");
+    let mut back = CookieStorage::new(1);
+    servo_base::read_json_from_file(&mut back, &dir, "cookie_jar.json");
+    assert_eq!(back.partition_count(), 1);
+    assert_eq!(read(&mut back, &url, &a).as_deref(), Some("keep=1; sid=1"));
+
+    // The file the code before partitions wrote has no `partitions` field: a jar with no partitions, written,
+    // with that field removed, still loads (serde default) and keeps its cookies.
+    let mut plain_jar = CookieStorage::new(150);
+    plain_jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
+    servo_base::write_json_to_file(&plain_jar, &dir, "old_cookie_jar.json");
+    let path = dir.join("old_cookie_jar.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let old_format = text.replace(",\n  \"partitions\": {}", "");
+    assert_ne!(old_format, text, "the partitions field was in the file");
+    std::fs::write(&path, old_format).unwrap();
+    let mut old = CookieStorage::new(1);
+    servo_base::read_json_from_file(&mut old, &dir, "old_cookie_jar.json");
+    assert_eq!(old.partition_count(), 0);
+    assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }
