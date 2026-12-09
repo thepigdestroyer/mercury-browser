@@ -4,15 +4,18 @@
 
 use mercury_settings::MAX_URL_BYTES;
 use mercury_workspaces::{
-    MAX_WORKSPACE_NAME_BYTES, WorkspaceError, WorkspaceIcon, WorkspaceId, clean_home_url,
-    clean_workspace_name,
+    MAX_WORKSPACE_ID, MAX_WORKSPACE_NAME_BYTES, WorkspaceError, WorkspaceIcon, WorkspaceId,
+    clean_home_url, clean_workspace_name,
 };
 
 #[test]
-fn workspace_ids_round_trip_their_number() {
-    for value in [0, 1, 7, u64::MAX] {
-        assert_eq!(WorkspaceId::new(value).value(), value);
+fn workspace_ids_are_positive_and_bounded() {
+    for value in [1, 7, MAX_WORKSPACE_ID] {
+        assert_eq!(WorkspaceId::new(value).map(WorkspaceId::value), Some(value));
     }
+    assert_eq!(WorkspaceId::new(0), None);
+    assert_eq!(WorkspaceId::new(MAX_WORKSPACE_ID + 1), None);
+    assert_eq!(WorkspaceId::new(u64::MAX), None);
 }
 
 #[test]

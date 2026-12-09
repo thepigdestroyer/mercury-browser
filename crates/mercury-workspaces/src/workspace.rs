@@ -21,9 +21,17 @@ pub const MAX_WORKSPACE_ID: u64 = i32::MAX as u64;
 pub struct WorkspaceId(u64);
 
 impl WorkspaceId {
-    /// The id with `value` (the browser core's number for it).
-    pub const fn new(value: u64) -> Self {
-        Self(value)
+    /// The first workspace id.
+    pub(crate) const FIRST: Self = Self(1);
+
+    /// The id with `value` (the browser core's number for it), or `None` when `value` is not a
+    /// workspace id: 0 names no workspace and ids stay within [`MAX_WORKSPACE_ID`].
+    pub const fn new(value: u64) -> Option<Self> {
+        if value != 0 && value <= MAX_WORKSPACE_ID {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     /// The number stored in the session file.
@@ -119,6 +127,8 @@ pub enum WorkspaceError {
     IdsExhausted,
     /// The tab belongs to an Essentials pin, which is shared by every workspace.
     TabAlreadyPinned,
+    /// The tab belongs to a workspace, so an Essentials pin cannot hold it.
+    TabInWorkspace,
     /// There is no such Essentials pin.
     EssentialNotFound,
     /// A window holds at most 32 Essentials pins.
@@ -147,6 +157,7 @@ impl fmt::Display for WorkspaceError {
             Self::TabAlreadyPinned => {
                 formatter.write_str("the tab of an Essentials pin is shared by every workspace")
             }
+            Self::TabInWorkspace => formatter.write_str("the tab belongs to a workspace"),
             Self::EssentialNotFound => formatter.write_str("there is no such Essentials pin"),
             Self::TooManyEssentials => formatter.write_str("too many Essentials pins"),
             Self::EmptyUrl => formatter.write_str("a pin needs a home URL"),
