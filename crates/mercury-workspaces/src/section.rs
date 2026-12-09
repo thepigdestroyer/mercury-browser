@@ -100,6 +100,10 @@ impl WorkspacesSection {
             workspace.active_tab = workspace
                 .active_tab
                 .filter(|&index| index < tab_count && workspace_of_tab(index) == workspace.id);
+            if workspace.active_tab.is_none() {
+                workspace.active_tab =
+                    (0..tab_count).find(|index| workspace_of_tab(*index) == workspace.id);
+            }
         }
         let active = if ids.contains(&self.active) {
             self.active

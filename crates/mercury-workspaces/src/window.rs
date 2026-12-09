@@ -26,7 +26,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    fn new(id: WorkspaceId, name: String, icon: WorkspaceIcon) -> Self {
+    pub(crate) fn new(id: WorkspaceId, name: String, icon: WorkspaceIcon) -> Self {
         Self {
             id,
             name,
@@ -82,7 +82,7 @@ impl Workspace {
     }
 
     /// Adds `tab` at `index` (clamped), assuming it is not here yet.
-    fn insert(&mut self, tab: u64, index: usize) {
+    pub(crate) fn insert(&mut self, tab: u64, index: usize) {
         debug_assert!(!self.contains(tab));
         let index = index.min(self.tabs.len());
         self.tabs.insert(index, tab);
@@ -106,7 +106,7 @@ impl Workspace {
     }
 
     /// Shows `tab`; false when it is not here.
-    fn set_active(&mut self, tab: u64) -> bool {
+    pub(crate) fn set_active(&mut self, tab: u64) -> bool {
         if self.contains(tab) {
             self.active = Some(tab);
             true
@@ -399,6 +399,28 @@ impl WindowWorkspaces {
     /// Makes sure the next id is at least `floor`, but never above [`MAX_WORKSPACE_ID`].
     pub fn raise_next_id(&mut self, floor: u64) {
         self.next_id = self.next_id.max(floor.min(MAX_WORKSPACE_ID));
+    }
+
+    /// Builds a set from parts the mapping has already checked: at least one workspace with
+    /// unique ids, each tab in at most one workspace and no Essentials tab in one. `None` when
+    /// the parts are not a valid set (the caller falls back to a fresh window).
+    pub(crate) fn assemble(
+        workspaces: Vec<Workspace>,
+        active: WorkspaceId,
+        next_id: u64,
+        essentials: EssentialsBook,
+    ) -> Option<Self> {
+        let set = Self {
+            workspaces,
+            active,
+            next_id,
+            essentials,
+        };
+        if set.workspaces.is_empty() || set.get(set.active).is_none() {
+            return None;
+        }
+        set.debug_check();
+        Some(set)
     }
 
     /// The pin of an Essentials tab, for the caller that opens one.

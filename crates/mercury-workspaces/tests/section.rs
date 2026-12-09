@@ -50,7 +50,9 @@ fn an_empty_section_is_empty() {
 
     let one = section(vec![workspace(1, "One")], vec![1]);
     assert!(!one.is_empty());
-    assert_eq!(settled(&one, 1), one, "a clean section is unchanged");
+    let clean = settled(&one, 1);
+    assert_eq!(clean.workspaces[0].active_tab, Some(0));
+    assert_eq!(settled(&clean, 1), clean, "a clean section is unchanged");
 }
 
 #[test]
@@ -191,11 +193,12 @@ fn the_active_tab_must_belong_to_its_workspace() {
     let clean = settled(&dirty, 2);
 
     assert_eq!(
-        clean.workspaces[0].active_tab, None,
-        "tab 1 is in workspace 2"
+        clean.workspaces[0].active_tab,
+        Some(0),
+        "tab 0 is its first tab"
     );
     assert_eq!(clean.workspaces[1].active_tab, Some(1));
-    assert_eq!(clean.workspaces[2].active_tab, None, "there is no tab 9");
+    assert_eq!(clean.workspaces[2].active_tab, None, "it has no tab");
 }
 
 #[test]

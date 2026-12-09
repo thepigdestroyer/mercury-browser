@@ -9,8 +9,9 @@
 //! no clock, no file. It keeps its own invariants, so the application can hand it tabs and ids
 //! without checking them first.
 //!
-//! The saved form is a section of the session file ([`mercury_settings`]): [`plan_window`] reads
-//! a saved window into what restore opens, and [`section_for`] writes the model back.
+//! The saved form is the workspace section of a window ([`WorkspacesSection`], carried beside
+//! the session until the window lanes add the field): [`plan_window`] reads a saved window into
+//! what restore opens, and [`section_for`] writes the model back.
 //!
 //! Tab ids are the browser core's `TabId` values (`u64`), so this crate needs no dependency on
 //! the core.
@@ -19,6 +20,7 @@
 
 mod essentials;
 mod section;
+mod session;
 mod window;
 mod workspace;
 
@@ -26,6 +28,7 @@ pub use essentials::{Essential, EssentialId, EssentialsBook, MAX_ESSENTIALS, Res
 pub use section::{
     EssentialSnapshot, MAX_WORKSPACE_ICON_BYTES, WorkspaceSnapshot, WorkspacesSection,
 };
+pub use session::{PlannedWindow, PlannedWorkspace, plan_window, restore_window, section_for};
 pub use window::{RestoredWorkspace, WindowWorkspaces, Workspace};
 pub use workspace::{
     MAX_WORKSPACE_ID, MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACES, WorkspaceError, WorkspaceIcon,
