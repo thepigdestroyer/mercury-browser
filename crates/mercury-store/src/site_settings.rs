@@ -106,7 +106,12 @@ pub struct SiteSettingsSnapshot {
 
 impl Store {
     /// Every stored row, handler and meta value.
+    ///
+    /// The text bounds of [`SiteSettingChange`] are enforced here too: a hand-edited row over
+    /// its bound is refused with [`StoreError::InvalidArgument`] instead of being copied into
+    /// memory, and stays in the file.
     pub fn site_settings_snapshot(&self) -> Result<SiteSettingsSnapshot> {
+        self.check_stored_site_settings()?;
         let rows = self
             .conn
             .prepare_cached(
@@ -244,6 +249,44 @@ impl Store {
                 "DELETE FROM site_settings WHERE expires_at IS NOT NULL AND expires_at <= ?1",
             )?
             .execute([now_ms])?)
+    }
+
+    /// Refuses to read the tables when one stored text is over its bound. The lengths are
+    /// counted in SQL, so an oversized value is never copied into the process.
+    fn check_stored_site_settings(&self) -> Result<()> {
+        let over: bool = self.conn.query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM site_settings
+                  WHERE length(CAST(pattern AS BLOB)) > ?1
+                     OR length(CAST(axis AS BLOB)) > ?2
+                     OR length(CAST(qualifier AS BLOB)) > ?2
+                     OR length(CAST(value AS BLOB)) > ?2
+                 UNION ALL
+                 SELECT 1 FROM protocol_handlers
+                  WHERE length(CAST(scheme AS BLOB)) > ?2
+                     OR length(CAST(origin AS BLOB)) > ?1
+                     OR length(CAST(url_template AS BLOB)) > ?3
+                     OR length(title) > ?4
+                 UNION ALL
+                 SELECT 1 FROM site_settings_meta
+                  WHERE length(CAST(key AS BLOB)) > ?2
+                     OR length(CAST(value AS BLOB)) > ?5
+             )",
+            params![
+                MAX_SITE_PATTERN_BYTES as i64,
+                MAX_SITE_FIELD_BYTES as i64,
+                MAX_HANDLER_TEMPLATE_BYTES as i64,
+                MAX_HANDLER_TITLE_CHARS as i64,
+                MAX_SITE_META_VALUE_BYTES as i64,
+            ],
+            |row| row.get(0),
+        )?;
+        if over {
+            return Err(StoreError::InvalidArgument(
+                "a stored site setting exceeds its bound",
+            ));
+        }
+        Ok(())
     }
 }
 

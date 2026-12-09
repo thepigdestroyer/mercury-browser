@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 mod common;
 
-use common::{NOW, TempDir};
+use common::{Fixture, NOW, TempDir};
 use mercury_store::{
     MAX_HANDLER_TEMPLATE_BYTES, MAX_HANDLER_TITLE_CHARS, MAX_SITE_FIELD_BYTES,
     MAX_SITE_META_VALUE_BYTES, MAX_SITE_PATTERN_BYTES, ProtocolHandlerRow, SiteSettingChange,
@@ -482,6 +482,52 @@ fn a_failing_row_in_a_batch_rolls_back_earlier_changes() {
     ]);
     assert!(result.is_err());
     assert_eq!(keys(&store).len(), 1);
+}
+
+#[test]
+fn a_stored_row_over_its_bound_is_refused_on_read() {
+    let oversized_pattern = "p".repeat(MAX_SITE_PATTERN_BYTES + 1);
+    let oversized_template = "t".repeat(MAX_HANDLER_TEMPLATE_BYTES + 1);
+    let oversized_meta = "m".repeat(MAX_SITE_META_VALUE_BYTES + 1);
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "site setting pattern",
+            "INSERT INTO site_settings (pattern, axis, qualifier, value, set_at)
+             VALUES (?1, 'camera', '', 'allow', 0)",
+            &oversized_pattern,
+        ),
+        (
+            "handler template",
+            "INSERT INTO protocol_handlers (scheme, origin, url_template, title, added_at)
+             VALUES ('mailto', 'https://a.com', ?1, 'Mail', 0)",
+            &oversized_template,
+        ),
+        (
+            "meta value",
+            "INSERT INTO site_settings_meta (key, value) VALUES ('k', ?1)",
+            &oversized_meta,
+        ),
+    ];
+    for (index, (what, sql, value)) in cases.iter().enumerate() {
+        let fixture = Fixture::new(&format!("site-settings-oversized-read-{index}"));
+        fixture.raw.execute(sql, [value]).expect("insert raw row");
+        let result = fixture.store.site_settings_snapshot();
+        assert!(
+            matches!(result, Err(StoreError::InvalidArgument(_))),
+            "{what} was read without its bound"
+        );
+        // The row is still in the file: reading refused, it was not deleted.
+        let kept_sql = match index {
+            0 => "SELECT count(*) FROM site_settings WHERE pattern = ?1",
+            1 => "SELECT count(*) FROM protocol_handlers WHERE url_template = ?1",
+            _ => "SELECT count(*) FROM site_settings_meta WHERE value = ?1",
+        };
+        let kept: i64 = fixture
+            .raw
+            .query_row(kept_sql, [value], |row| row.get(0))
+            .expect("count the kept row");
+        assert_eq!(kept, 1, "{what} was kept");
+    }
 }
 
 #[test]
