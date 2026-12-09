@@ -354,10 +354,9 @@ fn the_web_page_node_only_speaks_when_no_pdf_is_shown() {
     window.set_web_view_visible(true);
     let nodes = reading_order(&window);
     let page = node_in(&nodes, Role::Main, "Page content");
-    assert_eq!(
-        page.description,
-        "Mercury doesn't pass web page content to assistive technology yet."
-    );
+    // a11y-1: the page node has no description of its own; the engine's tree hangs from it
+    // (`a11y_page_node.rs` pins that, and `main-window.slint` no longer sets one).
+    assert_eq!(page.description, "");
     assert!(
         nodes
             .iter()
