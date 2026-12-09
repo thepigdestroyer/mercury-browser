@@ -38,8 +38,12 @@ pub struct LegacyReport {
     /// A permanent pop-up default was written (only when pop-ups are allowed, as the default is
     /// blocked).
     pub popups_default_written: bool,
+    /// The pop-up default was left alone because the user already has one.
+    pub popups_default_skipped: bool,
     /// A zoom default was written (only when it is not the built-in 100%).
     pub zoom_default_written: bool,
+    /// The zoom default was left alone because the user already has one.
+    pub zoom_default_skipped: bool,
 }
 
 impl SiteSettings {
@@ -84,16 +88,24 @@ impl SiteSettings {
             }
         }
         if !sources.block_popups {
-            report.popups_default_written = self
-                .set_default(Axis::Popups, Value::Permission(Setting::Allow), now)
-                .is_ok();
+            if self.has_record(&OriginPattern::AllSites, Axis::Popups, now) {
+                report.popups_default_skipped = true;
+            } else {
+                report.popups_default_written = self
+                    .set_default(Axis::Popups, Value::Permission(Setting::Allow), now)
+                    .is_ok();
+            }
         }
         if sources.default_zoom_percent != 100 {
             let zoom = sources
                 .default_zoom_percent
                 .clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
-            report.zoom_default_written =
-                self.set_default(Axis::Zoom, Value::Zoom(zoom), now).is_ok();
+            if self.has_record(&OriginPattern::AllSites, Axis::Zoom, now) {
+                report.zoom_default_skipped = true;
+            } else {
+                report.zoom_default_written =
+                    self.set_default(Axis::Zoom, Value::Zoom(zoom), now).is_ok();
+            }
         }
         self.meta.insert(DONE_KEY.to_owned(), "1".to_owned());
         self.journal.push(SiteSettingChange::SetMeta {

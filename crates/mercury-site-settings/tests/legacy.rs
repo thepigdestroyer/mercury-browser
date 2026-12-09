@@ -104,6 +104,37 @@ fn an_existing_rule_is_never_overwritten() {
 }
 
 #[test]
+fn the_import_never_overwrites_a_stored_default() {
+    let mut s = SiteSettings::new();
+    s.set_default(Axis::Popups, Value::Permission(Setting::Block), NOW)
+        .expect("popups default");
+    s.set_default(Axis::Zoom, Value::Zoom(90), NOW)
+        .expect("zoom default");
+    s.take_changes();
+
+    let report = s.import_legacy(&sources(&[], false, 125), NOW);
+
+    assert!(!report.popups_default_written);
+    assert!(report.popups_default_skipped);
+    assert!(!report.zoom_default_written);
+    assert!(report.zoom_default_skipped);
+    assert_eq!(
+        s.default_for(Axis::Popups, NOW),
+        Value::Permission(Setting::Block)
+    );
+    assert_eq!(s.default_for(Axis::Zoom, NOW), Value::Zoom(90));
+    let default_puts: Vec<_> = s
+        .take_changes()
+        .into_iter()
+        .filter(|change| matches!(change, SiteSettingChange::Put(row) if row.pattern == "*"))
+        .collect();
+    assert!(
+        default_puts.is_empty(),
+        "the user's defaults must not be rewritten: {default_puts:?}"
+    );
+}
+
+#[test]
 fn block_popups_true_and_zoom_100_write_nothing() {
     let mut s = SiteSettings::new();
 
