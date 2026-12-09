@@ -1,8 +1,40 @@
 // SPDX-License-Identifier: MPL-2.0
 use talaria_core::{
-    BrowserEvent, BrowserState, LoadState, PageIcon, PointerCursor, display_origin,
+    BrowserEvent, BrowserState, ConsoleLevel, LoadState, PageIcon, PointerCursor, display_origin,
     placeholder_title,
 };
+
+#[test]
+fn a_console_message_leaves_the_tab_state_alone() {
+    let mut state = BrowserState::default();
+    state.apply(BrowserEvent::AddressChanged {
+        url: "https://example.com".to_owned(),
+    });
+    let before = state.clone();
+
+    state.apply(BrowserEvent::ConsoleMessage {
+        level: ConsoleLevel::Error,
+        message: "Uncaught TypeError: x is not a function".to_owned(),
+    });
+
+    assert_eq!(state, before);
+}
+
+#[test]
+fn only_the_error_level_is_an_error() {
+    assert!(ConsoleLevel::Error.is_error());
+    for level in [
+        ConsoleLevel::Log,
+        ConsoleLevel::Debug,
+        ConsoleLevel::Info,
+        ConsoleLevel::Warn,
+        ConsoleLevel::Trace,
+        ConsoleLevel::Dir,
+        ConsoleLevel::Table,
+    ] {
+        assert!(!level.is_error(), "{level:?}");
+    }
+}
 
 #[test]
 fn default_state_describes_the_initial_page() {

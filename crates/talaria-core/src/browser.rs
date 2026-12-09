@@ -90,6 +90,29 @@ pub enum LoadState {
     Failed { message: String },
 }
 
+/// The severity of a line a page wrote to its JavaScript console (`console.log`, an uncaught
+/// error, ...), as the engine reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleLevel {
+    Log,
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Trace,
+    /// `console.dir`: an object, shown as its listing.
+    Dir,
+    /// `console.table`.
+    Table,
+}
+
+impl ConsoleLevel {
+    /// Whether the level is an error (an uncaught exception, `console.error`).
+    pub const fn is_error(self) -> bool {
+        matches!(self, Self::Error)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerButton {
     Left,
@@ -322,6 +345,13 @@ pub enum BrowserEvent {
     PageRequested(PageRequest),
     /// A new document started loading in the tab (not a same-document navigation).
     PageLoadStarted,
+    // console
+    /// A line the page wrote to its JavaScript console (`console.log`, an uncaught error, ...).
+    /// Not part of what the tab shows: the console window keeps it.
+    ConsoleMessage {
+        level: ConsoleLevel,
+        message: String,
+    },
     // media-capture
     /// The page's content process crashed (sent after the crash's `LoadStateChanged`). Unlike a
     /// `Failed` load state alone, which also reports an address the browser could not use, it
@@ -703,6 +733,8 @@ impl BrowserState {
             BrowserEvent::PageRequested(_) => {}
             // A new document has no focused editable element yet; txt-1: its text state goes.
             BrowserEvent::PageLoadStarted => self.text_input = None,
+            // console: the console window keeps it, not the tab's state.
+            BrowserEvent::ConsoleMessage { .. } => {}
             // media-capture: kept by the tab's page requests.
             BrowserEvent::PageCrashed => {}
             // history: read by the controller's visit tracker, not shown.

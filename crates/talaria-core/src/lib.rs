@@ -36,8 +36,8 @@ pub use address::{
     AddressResolutionError, NavigationTarget, SearchUrlBuilder, classify_address, resolve_address,
 };
 pub use browser::{
-    BrowserCommand, BrowserEvent, BrowserState, DownloadOffer, DownloadSignal, LoadState,
-    PointerButton, PointerButtonAction, display_origin, placeholder_title,
+    BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal,
+    LoadState, PointerButton, PointerButtonAction, display_origin, placeholder_title,
 };
 // media-capture
 pub use capture::CaptureAccess;
