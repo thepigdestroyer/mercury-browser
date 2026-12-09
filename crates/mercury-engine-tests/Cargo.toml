@@ -65,3 +65,8 @@ test = false
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
 test = false
+
+[[test]]
+name = "mercury_context_menu"
+path = "../../third_party/servo/tests/mercury_context_menu.rs"
+test = false
