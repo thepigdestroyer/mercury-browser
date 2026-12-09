@@ -12,46 +12,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::frame::RgbaFrame;
-
-/// A rectangle in picture pixels: `x` and `y` are the left and top edges, from the picture's
-/// top-left corner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PixelRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-impl PixelRect {
-    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    /// The column just past the right edge.
-    pub const fn right(self) -> u32 {
-        self.x.saturating_add(self.width)
-    }
-
-    /// The row just past the bottom edge.
-    pub const fn bottom(self) -> u32 {
-        self.y.saturating_add(self.height)
-    }
-
-    /// True if the whole rectangle is inside a picture of `frame`'s size.
-    pub fn is_inside(self, frame: &RgbaFrame) -> bool {
-        self.width > 0
-            && self.height > 0
-            && self.right() <= frame.width()
-            && self.bottom() <= frame.height()
-    }
-}
+use crate::frame::{PixelRect, RgbaFrame};
 
 /// One piece of recognised text.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +23,29 @@ pub struct TextBlock {
     pub confidence: f32,
     /// Where it is in the picture, if the recogniser says.
     pub bounds: Option<PixelRect>,
+}
+
+/// The text of `blocks` in reading order: blocks with bounds from the top down and, on one row,
+/// left to right; blocks without bounds after those, in the order given. Each text is trimmed,
+/// empty ones are skipped, and the pieces are joined by one newline each - what "Copy text from
+/// image" puts on the clipboard.
+pub fn reading_order(blocks: &[TextBlock]) -> String {
+    let mut placed: Vec<&TextBlock> = blocks
+        .iter()
+        .filter(|block| block.bounds.is_some())
+        .collect();
+    placed.sort_by_key(|block| {
+        let bounds = block.bounds.expect("filtered to those with bounds");
+        (bounds.y, bounds.x)
+    });
+    let unplaced = blocks.iter().filter(|block| block.bounds.is_none());
+    placed
+        .into_iter()
+        .chain(unplaced)
+        .map(|block| block.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Why text could not be read from a picture.
@@ -136,26 +120,48 @@ mod tests {
         RgbaFrame::filled(width, height, [0, 0, 0, 255]).expect("a picture")
     }
 
-    #[test]
-    fn a_rectangle_is_inside_a_picture() {
-        let frame = picture(10, 5);
-        assert!(PixelRect::new(0, 0, 10, 5).is_inside(&frame));
-        assert!(PixelRect::new(9, 4, 1, 1).is_inside(&frame));
-        assert!(!PixelRect::new(0, 0, 11, 5).is_inside(&frame), "too wide");
-        assert!(!PixelRect::new(0, 0, 10, 6).is_inside(&frame), "too tall");
-        assert!(
-            !PixelRect::new(5, 0, 6, 1).is_inside(&frame),
-            "right edge out"
-        );
-        assert!(!PixelRect::new(0, 0, 0, 1).is_inside(&frame), "empty");
+    fn block(text: &str, x: u32, y: u32) -> TextBlock {
+        TextBlock {
+            text: text.to_owned(),
+            confidence: 0.9,
+            bounds: Some(PixelRect::new(x, y, 10, 5)),
+        }
     }
 
     #[test]
-    fn a_rectangle_does_not_overflow_at_the_edge_of_the_world() {
-        let rect = PixelRect::new(u32::MAX, u32::MAX, 10, 10);
-        assert_eq!(rect.right(), u32::MAX);
-        assert_eq!(rect.bottom(), u32::MAX);
-        assert!(!rect.is_inside(&picture(10, 10)));
+    fn text_is_put_in_reading_order() {
+        let blocks = [
+            block("third", 0, 20),
+            block("second", 40, 10),
+            block("first", 10, 10),
+        ];
+
+        assert_eq!(reading_order(&blocks), "first\nsecond\nthird");
+    }
+
+    #[test]
+    fn blocks_without_bounds_come_last_in_the_order_given() {
+        let loose = |text: &str| TextBlock {
+            text: text.to_owned(),
+            confidence: 0.5,
+            bounds: None,
+        };
+        let blocks = [loose("z"), block("a", 0, 0), loose("y")];
+
+        assert_eq!(reading_order(&blocks), "a\nz\ny");
+    }
+
+    #[test]
+    fn empty_texts_are_skipped_and_each_text_is_trimmed() {
+        let blocks = [
+            block("  Hello  ", 0, 0),
+            block("   ", 0, 10),
+            block("", 0, 20),
+            block("world", 0, 30),
+        ];
+
+        assert_eq!(reading_order(&blocks), "Hello\nworld");
+        assert_eq!(reading_order(&[]), "");
     }
 
     #[test]

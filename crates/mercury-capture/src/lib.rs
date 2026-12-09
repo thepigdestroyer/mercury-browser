@@ -25,10 +25,10 @@ pub mod recognize;
 pub mod stitch;
 
 pub use export::{CaptureExport, ExportError, ExportFormat, ExportRecord, RecordingExport};
-pub use frame::{FrameError, MAX_DIMENSION, RgbaFrame};
+pub use frame::{CropError, FrameError, MAX_DIMENSION, PixelRect, RgbaFrame};
 pub use pasteboard::{CapturePasteboard, MemoryPasteboard, PasteboardError};
 pub use qr::{QrCorrection, QrError, QrMatrix};
-pub use recognize::{FakeRecognizer, PixelRect, RecognizeError, TextBlock, TextRecognizer};
+pub use recognize::{FakeRecognizer, RecognizeError, TextBlock, TextRecognizer, reading_order};
 pub use stitch::{
     MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PlanError, StitchError, Viewport, plan_scrolls, stitch,
 };

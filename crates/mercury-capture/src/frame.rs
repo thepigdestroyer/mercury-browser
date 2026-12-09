@@ -52,6 +52,77 @@ impl std::error::Error for FrameError {}
 /// Bytes per pixel: red, green, blue, alpha.
 pub(crate) const BYTES_PER_PIXEL: usize = 4;
 
+/// A rectangle in picture pixels: `x` and `y` are the left and top edges, from the picture's
+/// top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PixelRect {
+    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// The column just past the right edge.
+    pub const fn right(self) -> u32 {
+        self.x.saturating_add(self.width)
+    }
+
+    /// The row just past the bottom edge.
+    pub const fn bottom(self) -> u32 {
+        self.y.saturating_add(self.height)
+    }
+
+    /// True if the whole rectangle is inside a picture of `frame`'s size.
+    pub fn is_inside(self, frame: &RgbaFrame) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.right() <= frame.width()
+            && self.bottom() <= frame.height()
+    }
+}
+
+/// Why a rectangle is not a piece of a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CropError {
+    /// The rectangle has no pixels.
+    Empty,
+    /// The rectangle reaches outside the picture.
+    Outside {
+        rect: PixelRect,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl fmt::Display for CropError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => formatter.write_str("the rectangle has no pixels"),
+            Self::Outside {
+                rect,
+                width,
+                height,
+            } => write!(
+                formatter,
+                "the rectangle at {},{} sized {}x{} reaches outside the {width}x{height} picture",
+                rect.x, rect.y, rect.width, rect.height
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CropError {}
+
 impl RgbaFrame {
     /// Wraps `pixels` (RGBA8, top row first) as a picture of `width` by `height` pixels.
     pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, FrameError> {
@@ -111,6 +182,32 @@ impl RgbaFrame {
     /// Gives the pixel buffer back, for example to hand it to an image library.
     pub fn into_pixels(self) -> Vec<u8> {
         self.pixels
+    }
+
+    /// The part of the picture inside `rect` (an area or an element of a screenshot).
+    pub fn crop(&self, rect: PixelRect) -> Result<Self, CropError> {
+        if rect.width == 0 || rect.height == 0 {
+            return Err(CropError::Empty);
+        }
+        if !rect.is_inside(self) {
+            return Err(CropError::Outside {
+                rect,
+                width: self.width,
+                height: self.height,
+            });
+        }
+        let mut pixels =
+            Vec::with_capacity(rect.width as usize * rect.height as usize * BYTES_PER_PIXEL);
+        for y in rect.y..rect.bottom() {
+            let start = (y as usize * self.width as usize + rect.x as usize) * BYTES_PER_PIXEL;
+            let end = start + rect.width as usize * BYTES_PER_PIXEL;
+            pixels.extend_from_slice(&self.pixels[start..end]);
+        }
+        Self::new(rect.width, rect.height, pixels).map_err(|_| CropError::Outside {
+            rect,
+            width: self.width,
+            height: self.height,
+        })
     }
 
     /// The size of the pixel buffer in bytes.
@@ -217,6 +314,88 @@ mod tests {
             }
             .to_string()
             .contains("15 bytes")
+        );
+    }
+
+    #[test]
+    fn a_rectangle_is_inside_a_picture() {
+        let frame = RgbaFrame::filled(10, 5, [0; 4]).expect("a picture");
+        assert!(PixelRect::new(0, 0, 10, 5).is_inside(&frame));
+        assert!(PixelRect::new(9, 4, 1, 1).is_inside(&frame));
+        assert!(!PixelRect::new(0, 0, 11, 5).is_inside(&frame), "too wide");
+        assert!(!PixelRect::new(0, 0, 10, 6).is_inside(&frame), "too tall");
+        assert!(
+            !PixelRect::new(5, 0, 6, 1).is_inside(&frame),
+            "right edge out"
+        );
+        assert!(!PixelRect::new(0, 0, 0, 1).is_inside(&frame), "empty");
+    }
+
+    #[test]
+    fn a_rectangle_does_not_overflow_at_the_edge_of_the_world() {
+        let rect = PixelRect::new(u32::MAX, u32::MAX, 10, 10);
+        assert_eq!(rect.right(), u32::MAX);
+        assert_eq!(rect.bottom(), u32::MAX);
+        assert!(!rect.is_inside(&RgbaFrame::filled(10, 10, [0; 4]).expect("a picture")));
+    }
+
+    /// 3 by 2, the pixel at column x row y is `[x, y, 0, 255]`.
+    fn marked() -> RgbaFrame {
+        let mut pixels = Vec::new();
+        for y in 0..2u8 {
+            for x in 0..3u8 {
+                pixels.extend_from_slice(&[x, y, 0, 255]);
+            }
+        }
+        RgbaFrame::new(3, 2, pixels).expect("a picture")
+    }
+
+    #[test]
+    fn cropping_keeps_the_rectangle() {
+        let frame = marked();
+        let cropped = frame.crop(PixelRect::new(1, 0, 2, 2)).expect("inside");
+
+        assert_eq!((cropped.width(), cropped.height()), (2, 2));
+        assert_eq!(cropped.row(0), &[1, 0, 0, 255, 2, 0, 0, 255][..]);
+        assert_eq!(cropped.row(1), &[1, 1, 0, 255, 2, 1, 0, 255][..]);
+        assert_eq!(
+            frame.crop(PixelRect::new(0, 0, 3, 2)).expect("all of it"),
+            frame
+        );
+        assert_eq!(
+            frame.crop(PixelRect::new(2, 1, 1, 1)).expect("one pixel"),
+            RgbaFrame::new(1, 1, vec![2, 1, 0, 255]).expect("a picture")
+        );
+    }
+
+    #[test]
+    fn an_empty_or_outside_rectangle_is_not_cropped() {
+        let frame = marked();
+        assert_eq!(
+            frame.crop(PixelRect::new(0, 0, 0, 1)),
+            Err(CropError::Empty)
+        );
+        assert_eq!(
+            frame.crop(PixelRect::new(0, 0, 1, 0)),
+            Err(CropError::Empty)
+        );
+        let outside = PixelRect::new(2, 0, 2, 1);
+        assert_eq!(
+            frame.crop(outside),
+            Err(CropError::Outside {
+                rect: outside,
+                width: 3,
+                height: 2
+            })
+        );
+        assert_eq!(
+            CropError::Outside {
+                rect: outside,
+                width: 3,
+                height: 2
+            }
+            .to_string(),
+            "the rectangle at 2,0 sized 2x1 reaches outside the 3x2 picture"
         );
     }
 }
