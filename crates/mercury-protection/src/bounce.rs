@@ -190,16 +190,16 @@ impl BounceTracker {
         self.close(tab, now_ms);
     }
 
-    /// The sites whose bounce is past the grace period, sorted, and that are not `exempt`. Pure: a due site stays
-    /// due until [`BounceTracker::purged`].
+    /// The sites whose bounce is past the grace period, sorted, and that are not `exempt`. A site with an
+    /// activation after its bounce is not due. Pure: a due site stays due until [`BounceTracker::purged`].
     pub fn due(&self, now_ms: i64, exempt: &dyn Fn(&Site) -> bool) -> Vec<Site> {
         self.sites
             .values()
             .filter(|record| {
-                record
-                    .bounced_at_ms
-                    .is_some_and(|at| now_ms.saturating_sub(at) >= self.cfg.grace_period_ms)
-                    && !exempt(&record.site)
+                record.bounced_at_ms.is_some_and(|at| {
+                    now_ms.saturating_sub(at) >= self.cfg.grace_period_ms
+                        && record.last_activation_ms.is_none_or(|act| act <= at)
+                }) && !exempt(&record.site)
             })
             .map(|record| record.site.clone())
             .collect()

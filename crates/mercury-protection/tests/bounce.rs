@@ -168,6 +168,16 @@ fn the_activation_lifetime_boundary_is_inclusive() {
 }
 
 #[test]
+fn a_stored_activation_after_the_bounce_keeps_the_site_from_being_due() {
+    // A row from a newer build, a hand-edited database or a merge can hold an activation newer
+    // than the bounce; the spec requires no activation after the bounce before a purge.
+    let cfg = BounceConfig::for_setting(Setting::Standard);
+    let rebuilt = BounceTracker::from_records(cfg, [record("b.example", Some(T0 + 10), Some(T0))]);
+
+    assert!(due(&rebuilt, T0 + HOUR).is_empty());
+}
+
+#[test]
 fn a_chain_that_returns_to_its_first_site_still_bounces_the_middle_one() {
     let mut t = tracker();
     t.navigated(TAB, Some(site("a.example")), NavKind::User, T0);
