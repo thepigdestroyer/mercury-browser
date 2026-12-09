@@ -189,8 +189,12 @@ mod tests {
 
     #[test]
     fn a_row_is_the_pixels_of_one_line() {
-        let frame = RgbaFrame::new(2, 2, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-            .expect("2x2");
+        let frame = RgbaFrame::new(
+            2,
+            2,
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        .expect("2x2");
 
         assert_eq!(frame.row(0), &[1, 2, 3, 4, 5, 6, 7, 8][..]);
         assert_eq!(frame.row(1), &[9, 10, 11, 12, 13, 14, 15, 16][..]);
