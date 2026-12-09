@@ -19,3 +19,4 @@ pub mod registry;
 pub mod request;
 pub mod runtime;
 pub mod schema;
+pub mod storage;
