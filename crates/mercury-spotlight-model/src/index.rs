@@ -23,8 +23,12 @@
 //! # Recursive deletion
 //!
 //! `deleteSearchableItemsWithDomainIdentifiers:` deletes every item whose domain identifier is a
-//! `.`-separated prefix of what it is given. A bare `"history"` would delete every profile's
-//! history, so [`profile_domains`] is the only thing the app deletes with.
+//! `.`-separated prefix of what it is given. Apple's `CSSearchableIndex.h` (macOS SDK) says: "The
+//! delete is recursive so if domain identifiers are of the form <account-id>.<mailbox-id>, for
+//! example, calling delete with <account-id> will delete all the searchable items with that
+//! account and any mailbox." `CSSearchableItem.h` documents the same of `domainIdentifier`. A
+//! bare `"history"` would delete every profile's history, so [`profile_domains`] is the only
+//! thing the app deletes with.
 
 use std::fmt;
 
