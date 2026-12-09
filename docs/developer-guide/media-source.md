@@ -7,7 +7,7 @@ description: How Mercury implements MediaSource and SourceBuffer on its own back
 
 Media Source Extensions (MSE) let a page build a media stream from segments it fetches itself: `new MediaSource()`, `URL.createObjectURL(mediaSource)` or `video.srcObject = mediaSource`, `addSourceBuffer(type)`, `appendBuffer(bytes)`. DASH players (dash.js, Shaka) and hls.js depend on it, and so do YouTube and most large video sites.
 
-**State: written, compiled, tested in pieces, not yet run in a browser window, and off for everyone.** The preference `dom_media_source_enabled` stays pinned off in `crates/talaria-servo/src/engine_prefs.rs`. The first action of the next round is to run the pages below in a real window and then decide when to flip the pin.
+**State: written, compiled, tested in pieces, not yet run in a browser window, and off for everyone.** The preference `dom_media_source_enabled` is off by default: `MSE_ON_BY_DEFAULT` in `crates/talaria-servo/src/engine_prefs.rs` is `false` (it is not a pin). The first action of the next round is to run the pages below in a real window and then decide when to flip that constant.
 
 ## How it is built
 
@@ -44,7 +44,7 @@ The preference is off. To try the DOM, start the browser with the environment va
 MERCURY_DEV_MSE=1 ./target/release/mercury-browser http://127.0.0.1:<port>/pages/mse-basic.html
 ```
 
-`engine_prefs::apply` reads it once at start-up (only the value `1` counts) and sets `dom_media_source_enabled` after the pins. Without it the interfaces do not exist (`typeof MediaSource` is `"undefined"`), which the pages report as their first failure. The tests `media_source_is_off_by_default_and_pinned` and `the_development_switch_turns_media_source_on_and_nothing_else` in `engine_prefs.rs` hold both sides.
+`engine_prefs::apply` reads it once at start-up (`1` turns MSE on, `0` turns it off, anything else leaves the default) and sets `dom_media_source_enabled`. Without it the interfaces do not exist (`typeof MediaSource` is `"undefined"`), which the pages report as their first failure. The tests `media_source_follows_the_product_default`, `mse_enabled_is_the_request_or_else_the_default` and `the_switch_turns_media_source_on_or_off_and_nothing_else` in `engine_prefs.rs` hold both sides.
 
 ## The test pages
 
