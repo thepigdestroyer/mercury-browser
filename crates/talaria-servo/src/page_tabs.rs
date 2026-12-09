@@ -50,6 +50,8 @@ pub(crate) struct PageTabs {
     pub(crate) content_blocker: Rc<ContentBlocker>,
     pub(crate) screen_metrics: Rc<Cell<Option<ScreenMetrics>>>,
     pub(crate) user_content: Rc<servo::UserContentManager>,
+    /// nav-basics: a handle to Servo, for the hard reload's cache clear (see `nav_interim`).
+    pub(crate) servo: servo::Servo,
     pub(crate) after_engine_cleanup: Option<Rc<AfterEngineCleanup>>,
     // clipboard: the clipboard and activation check every tab's delegate uses.
     pub(crate) clipboard: Rc<crate::clipboard::ClipboardAccess>,

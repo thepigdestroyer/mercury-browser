@@ -29,9 +29,11 @@ use crate::find_in_page;
 use crate::frame_ready::FrameReadySignal;
 use crate::geolocation::WebViewGeolocation;
 // media session
+// nav-basics: the interim stop and hard reload
 use crate::media_session::{
     ActionRoute, agent_key, mute_script, probe_from_js, probe_script, route_action,
 };
+use crate::nav_interim;
 use crate::page_feedback::{DOCUMENT_TITLE_SCRIPT, PageFeedback};
 use crate::page_requests::{ClosesOnDrop, EngineRequest, Navigation, ServoPageRequest};
 use crate::session_data::{AfterEngineCleanup, HandleThenCleanup};
@@ -61,6 +63,8 @@ pub struct ServoWebView {
     /// Where script results (the media probe, the find script's answers) are reported, as
     /// events of this web view's tab.
     browser_event_sender: Sender<TabEvent>,
+    // nav-basics: the hard reload clears the engine's HTTP cache through Servo's network manager
+    servo: servo::Servo,
 }
 
 /// What a tab's web view shares with its delegate.
@@ -75,6 +79,8 @@ pub(crate) struct TabParts {
     pub(crate) geolocation: Option<Rc<WebViewGeolocation>>,
     // media session
     pub(crate) browser_event_sender: Sender<TabEvent>,
+    /// nav-basics: a handle to Servo, for the hard reload's cache clear.
+    pub(crate) servo: servo::Servo,
 }
 
 impl ServoWebView {
@@ -93,6 +99,7 @@ impl ServoWebView {
             clipboard,
             geolocation,
             browser_event_sender,
+            servo,
         } = parts;
         Self {
             inner,
@@ -106,6 +113,7 @@ impl ServoWebView {
             clipboard,
             geolocation,
             browser_event_sender,
+            servo,
         }
     }
 
@@ -258,6 +266,41 @@ impl TalariaWebView for ServoWebView {
     fn reload(&mut self) -> Result<(), Self::Error> {
         self.arm_document_start(Navigation::Reload); // dialogs
         self.inner.reload();
+        Ok(())
+    }
+
+    // nav-basics
+    fn traverse_history(&mut self, steps: i32) -> Result<(), Self::Error> {
+        if steps == 0 {
+            return Ok(());
+        }
+        self.arm_document_start(Navigation::Traverse); // dialogs
+        let _traversal_id = if steps < 0 {
+            self.inner.go_back(steps.unsigned_abs() as usize)
+        } else {
+            self.inner.go_forward(steps as usize)
+        };
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), Self::Error> {
+        nav_interim::stop_loading(&self.inner);
+        Ok(())
+    }
+
+    fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
+        self.arm_document_start(Navigation::Reload); // dialogs
+        nav_interim::reload_bypassing_cache(&self.inner, &self.servo);
+        Ok(())
+    }
+
+    fn read_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.evaluate_for_find(find_in_page::begin_script(), move |result| {
+            Some(BrowserEvent::SelectionRead {
+                request_id,
+                text: find_in_page::selection_read(result).map(|selection| selection.text),
+            })
+        });
         Ok(())
     }
 

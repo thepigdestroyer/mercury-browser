@@ -18,6 +18,14 @@ pub(crate) fn page_committed(entries: &[Url], current: usize) -> Option<BrowserE
     })
 }
 
+/// `HistoryEntries`: every session-history entry's URL, oldest first, and the current position.
+pub(crate) fn history_entries(entries: &[Url], current: usize) -> BrowserEvent {
+    BrowserEvent::HistoryEntries {
+        urls: entries.iter().map(display_url).collect(),
+        current,
+    }
+}
+
 /// `PageTitleAt` for a title reported while the web view showed `url`.
 pub(crate) fn page_title_at(url: Option<&Url>, title: Option<String>) -> BrowserEvent {
     BrowserEvent::PageTitleAt {
@@ -32,6 +40,49 @@ mod tests {
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_history_lists_every_entry_with_the_current_position() {
+        let entries = [
+            url("https://a.test/"),
+            url("https://b.test/"),
+            url("https://c.test/"),
+        ];
+
+        assert_eq!(
+            history_entries(&entries, 1),
+            BrowserEvent::HistoryEntries {
+                urls: vec![
+                    "https://a.test/".to_owned(),
+                    "https://b.test/".to_owned(),
+                    "https://c.test/".to_owned(),
+                ],
+                current: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn the_new_tab_page_entry_is_an_empty_address_in_the_list() {
+        assert_eq!(
+            history_entries(&[url("about:blank"), url("https://b.test/")], 0),
+            BrowserEvent::HistoryEntries {
+                urls: vec![String::new(), "https://b.test/".to_owned()],
+                current: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_position_is_passed_on_for_the_core_to_clamp() {
+        assert_eq!(
+            history_entries(&[url("https://a.test/")], 5),
+            BrowserEvent::HistoryEntries {
+                urls: vec!["https://a.test/".to_owned()],
+                current: 5,
+            }
+        );
     }
 
     #[test]

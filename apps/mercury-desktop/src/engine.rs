@@ -898,6 +898,10 @@ mod tests {
     #[derive(Default)]
     struct CountingWebView {
         reload_count: usize,
+        traverse_history_count: usize,
+        stop_count: usize,
+        reload_bypassing_cache_count: usize,
+        read_selection_count: usize,
     }
 
     impl TalariaWebView for CountingWebView {
@@ -914,6 +918,22 @@ mod tests {
         }
         fn reload(&mut self) -> Result<(), Self::Error> {
             self.reload_count += 1;
+            Ok(())
+        }
+        fn traverse_history(&mut self, _steps: i32) -> Result<(), Self::Error> {
+            self.traverse_history_count += 1;
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), Self::Error> {
+            self.stop_count += 1;
+            Ok(())
+        }
+        fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
+            self.reload_bypassing_cache_count += 1;
+            Ok(())
+        }
+        fn read_selection(&mut self, _request_id: u64) -> Result<(), Self::Error> {
+            self.read_selection_count += 1;
             Ok(())
         }
         fn pointer_moved(&mut self, _x: f32, _y: f32) -> Result<(), Self::Error> {
