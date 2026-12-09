@@ -18,10 +18,14 @@
 #![warn(missing_docs)]
 
 mod essentials;
+mod section;
 mod window;
 mod workspace;
 
 pub use essentials::{Essential, EssentialId, EssentialsBook, MAX_ESSENTIALS, RestoredEssential};
+pub use section::{
+    EssentialSnapshot, MAX_WORKSPACE_ICON_BYTES, WorkspaceSnapshot, WorkspacesSection,
+};
 pub use window::{RestoredWorkspace, WindowWorkspaces, Workspace};
 pub use workspace::{
     MAX_WORKSPACE_ID, MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACES, WorkspaceError, WorkspaceIcon,

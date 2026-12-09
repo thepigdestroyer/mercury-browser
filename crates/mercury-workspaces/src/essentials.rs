@@ -236,7 +236,7 @@ impl EssentialsBook {
 }
 
 /// A pin's default title: the URL's host, or the URL itself when it has none (`file:`).
-fn default_title(home_url: &str) -> String {
+pub(crate) fn default_title(home_url: &str) -> String {
     url::Url::parse(home_url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_owned))
