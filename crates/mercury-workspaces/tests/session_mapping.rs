@@ -5,8 +5,9 @@
 
 use mercury_settings::{TabSnapshot, WindowSnapshot};
 use mercury_workspaces::{
-    EssentialId, EssentialSnapshot, PlannedWorkspace, WindowWorkspaces, WorkspaceIcon,
-    WorkspaceSnapshot, WorkspacesSection, plan_window, restore_window, section_for,
+    EssentialId, EssentialSnapshot, MAX_WORKSPACE_ID, PlannedWindow, PlannedWorkspace,
+    RestoredWorkspace, WindowWorkspaces, WorkspaceIcon, WorkspaceSnapshot, WorkspacesSection,
+    plan_window, restore_window, section_for,
 };
 
 fn tab(n: usize) -> TabSnapshot {
@@ -280,12 +281,132 @@ fn section_for_keeps_the_active_tab_of_each_workspace() {
 }
 
 #[test]
-fn a_tab_in_no_workspace_is_saved_in_the_first() {
+fn a_tab_in_no_workspace_is_not_saved_in_the_first() {
     let mut model = WindowWorkspaces::new();
     let active = model.active();
     model.assign_tab(10, active).expect("assigned");
 
     let saved = section_for(&model, &[10, 99]);
 
-    assert_eq!(saved.tab_workspaces, vec![1, 1]);
+    assert_eq!(saved.tab_workspaces, vec![1, 0]);
+}
+
+#[test]
+fn a_pin_tab_is_not_saved_in_the_first_workspace() {
+    let mut model = WindowWorkspaces::new();
+    let active = model.active();
+    model.assign_tab(10, active).expect("assigned");
+    let pin = model
+        .essentials_mut()
+        .add("https://pin.example/", "")
+        .expect("added");
+    model
+        .essentials_mut()
+        .attach_tab(pin, 20)
+        .expect("attached");
+
+    let saved = section_for(&model, &[10, 20]);
+
+    assert_eq!(saved.tab_workspaces, vec![active.value(), 0]);
+}
+
+#[test]
+fn section_for_bounds_the_next_workspace_id() {
+    let mut model = WindowWorkspaces::new();
+    model
+        .restore(RestoredWorkspace {
+            id_hint: Some(MAX_WORKSPACE_ID),
+            name: None,
+            icon: None,
+        })
+        .expect("restored");
+
+    let saved = section_for(&model, &[]);
+
+    assert!(saved.next_workspace_id <= MAX_WORKSPACE_ID);
+    assert!(saved.workspaces.iter().all(|w| w.id <= MAX_WORKSPACE_ID));
+}
+
+#[test]
+fn restoring_skips_a_live_tab_that_is_already_in_a_workspace() {
+    let saved = section(
+        vec![workspace(1, "One", None), workspace(2, "Two", None)],
+        vec![1, 2],
+        1,
+    );
+    let planned = plan_window(&window(2, 0), Some(&saved));
+
+    let model = restore_window(&planned, &[Some(100), Some(100)], &[]);
+
+    assert_eq!(model.workspaces()[0].tabs(), vec![100]);
+    assert!(model.workspaces()[1].tabs().is_empty());
+}
+
+#[test]
+fn restoring_keeps_a_pins_tab_out_of_a_workspace() {
+    let saved = WorkspacesSection {
+        workspaces: vec![workspace(1, "One", None)],
+        essentials: vec![EssentialSnapshot {
+            id: 7,
+            home_url: "https://pin.example/".to_owned(),
+            title: "Pin".to_owned(),
+        }],
+        tab_workspaces: vec![1, 1],
+        active: 1,
+        ..WorkspacesSection::default()
+    };
+    let planned = plan_window(&window(2, 0), Some(&saved));
+
+    let model = restore_window(&planned, &[Some(100), Some(900)], &[Some(900)]);
+
+    assert_eq!(model.workspaces()[0].tabs(), vec![100]);
+    assert_eq!(model.essential_of_tab(900), Some(EssentialId::new(7)));
+    assert_eq!(model.workspace_of_tab(900), None);
+}
+
+#[test]
+fn restoring_remaps_an_out_of_range_workspace_id() {
+    let planned = PlannedWindow {
+        essentials: Vec::new(),
+        workspaces: vec![PlannedWorkspace {
+            id: MAX_WORKSPACE_ID + 1,
+            name: "Too big".to_owned(),
+            icon: WorkspaceIcon::Circle,
+            tabs: Vec::new(),
+            active_tab: None,
+        }],
+        active_workspace: 0,
+        next_workspace_id: MAX_WORKSPACE_ID + 1,
+        next_essential_id: 1,
+    };
+
+    let model = restore_window(&planned, &[], &[]);
+
+    let id = model.workspaces()[0].id().value();
+    assert!(
+        (1..=MAX_WORKSPACE_ID).contains(&id),
+        "id {id} is out of range"
+    );
+    assert!(model.next_id() <= MAX_WORKSPACE_ID);
+}
+
+#[test]
+fn an_empty_workspace_list_keeps_the_essentials() {
+    let saved = WorkspacesSection {
+        workspaces: Vec::new(),
+        essentials: vec![EssentialSnapshot {
+            id: 4,
+            home_url: "https://pin.example/".to_owned(),
+            title: "Pin".to_owned(),
+        }],
+        next_essential_id: 5,
+        ..WorkspacesSection::default()
+    };
+
+    let planned = plan_window(&window(2, 0), Some(&saved));
+
+    assert_eq!(planned.workspaces.len(), 1);
+    assert_eq!(planned.essentials.len(), 1);
+    assert_eq!(planned.essentials[0].id_hint, Some(4));
+    assert_eq!(planned.next_essential_id, 5);
 }

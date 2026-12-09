@@ -55,7 +55,7 @@ pub fn plan_window(window: &WindowSnapshot, section: Option<&WorkspacesSection>)
     };
     let section = section.sanitized(tab_count);
     if section.workspaces.is_empty() {
-        return legacy_plan(window);
+        return legacy_plan_with(window, &section);
     }
 
     let first = section.workspaces[0].id;
@@ -127,6 +127,17 @@ fn legacy_plan(window: &WindowSnapshot) -> PlannedWindow {
     }
 }
 
+/// A section with no workspace left: the legacy single workspace, but its Essentials and
+/// counters are kept.
+fn legacy_plan_with(window: &WindowSnapshot, section: &WorkspacesSection) -> PlannedWindow {
+    let mut planned = legacy_plan(window);
+    let (highest_workspace, highest_essential) = planned_ids(section);
+    planned.essentials = plan_essentials(section);
+    planned.next_workspace_id = next_counter(section.next_workspace_id, highest_workspace);
+    planned.next_essential_id = next_counter(section.next_essential_id, highest_essential);
+    planned
+}
+
 /// The Essentials of a section, with their saved hints.
 fn plan_essentials(section: &WorkspacesSection) -> Vec<RestoredEssential> {
     section
@@ -151,10 +162,6 @@ fn next_counter(saved: u64, highest: Option<u64>) -> u64 {
 
 /// The section to save for a window whose tabs, in strip order, are `tabs`.
 pub fn section_for(model: &WindowWorkspaces, tabs: &[u64]) -> WorkspacesSection {
-    let first = model
-        .workspaces()
-        .first()
-        .map_or(0, |workspace| workspace.id().value());
     WorkspacesSection {
         workspaces: model
             .workspaces()
@@ -180,15 +187,11 @@ pub fn section_for(model: &WindowWorkspaces, tabs: &[u64]) -> WorkspacesSection 
             .collect(),
         tab_workspaces: tabs
             .iter()
-            .map(|tab| {
-                model
-                    .workspace_of_tab(*tab)
-                    .map_or(first, WorkspaceId::value)
-            })
+            .map(|tab| model.workspace_of_tab(*tab).map_or(0, WorkspaceId::value))
             .collect(),
         active: model.active().value(),
-        next_workspace_id: model.next_id(),
-        next_essential_id: model.essentials().next_id(),
+        next_workspace_id: model.next_id().min(MAX_WORKSPACE_ID),
+        next_essential_id: model.essentials().next_id().min(MAX_WORKSPACE_ID),
     }
 }
 
@@ -210,25 +213,29 @@ pub fn restore_window(
     essentials.raise_next_id(plan.next_essential_id);
 
     let mut used = HashSet::new();
-    let mut counter = 1u64;
+    let mut assigned = HashSet::new();
     let mut workspaces = Vec::new();
     for planned in &plan.workspaces {
-        let id = if planned.id != 0 && !used.contains(&planned.id) {
-            planned.id
-        } else {
-            while used.contains(&counter) {
-                counter += 1;
+        let id = match WorkspaceId::new(planned.id) {
+            Some(id) if !used.contains(&id.value()) => id,
+            _ => {
+                let Some(id) = free_workspace_id(&used) else {
+                    continue;
+                };
+                id
             }
-            counter
         };
-        used.insert(id);
-        counter = counter.max(id.saturating_add(1));
-        let mut workspace =
-            Workspace::new(WorkspaceId::new(id), planned.name.clone(), planned.icon);
+        used.insert(id.value());
+        let mut workspace = Workspace::new(id, planned.name.clone(), planned.icon);
         for index in &planned.tabs {
-            if let Some(Some(tab)) = opened.get(*index) {
-                workspace.insert(*tab, usize::MAX);
+            let Some(Some(tab)) = opened.get(*index) else {
+                continue;
+            };
+            // A live id is one tab: never in two workspaces, and never a pin's shared tab.
+            if essentials.essential_of_tab(*tab).is_some() || !assigned.insert(*tab) {
+                continue;
             }
+            workspace.insert(*tab, usize::MAX);
         }
         if let Some(active) = planned
             .active_tab
@@ -243,12 +250,24 @@ pub fn restore_window(
             plan.active_workspace
                 .min(workspaces.len().saturating_sub(1)),
         )
-        .map_or(WorkspaceId::new(1), Workspace::id);
+        .map_or(WorkspaceId::FIRST, Workspace::id);
+    let above = used
+        .iter()
+        .copied()
+        .max()
+        .map_or(1, |highest| highest.saturating_add(1));
     WindowWorkspaces::assemble(
         workspaces,
         active,
-        counter.max(plan.next_workspace_id).min(MAX_WORKSPACE_ID),
+        plan.next_workspace_id.max(above).clamp(1, MAX_WORKSPACE_ID),
         essentials,
     )
     .unwrap_or_default()
+}
+
+/// The first workspace id no workspace has; `None` only when every id is taken.
+fn free_workspace_id(used: &HashSet<u64>) -> Option<WorkspaceId> {
+    (1..=MAX_WORKSPACE_ID)
+        .find(|id| !used.contains(id))
+        .and_then(WorkspaceId::new)
 }
