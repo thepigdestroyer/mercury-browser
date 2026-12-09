@@ -456,13 +456,13 @@ impl ContainerBook {
     }
 
     /// Marks a container temporary (removed with its last tab) or not. The
-    /// default cannot be temporary.
+    /// default cannot become temporary; clearing the flag on it is a no-op.
     pub fn set_temporary(
         &mut self,
         id: ContainerId,
         temporary: bool,
     ) -> Result<(), ContainerError> {
-        if id.is_default() {
+        if id.is_default() && temporary {
             return Err(ContainerError::ReservedContainer);
         }
         let container = self
@@ -562,6 +562,8 @@ mod tests {
             book.set_temporary(ContainerId::DEFAULT, true),
             Err(ContainerError::ReservedContainer)
         );
+        // Clearing a flag the default can never have is harmless.
+        assert!(book.set_temporary(ContainerId::DEFAULT, false).is_ok());
         let style = Style::new(ContainerColor::Mint, ContainerIcon::Globe);
         assert!(book.set_style(ContainerId::DEFAULT, style).is_ok());
         assert_eq!(book.get(ContainerId::DEFAULT).unwrap().style(), style);
