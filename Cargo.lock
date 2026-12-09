@@ -6147,6 +6147,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-spotlight-model"
+version = "0.2.0"
+
+[[package]]
 name = "mercury-store"
 version = "0.2.0"
 dependencies = [

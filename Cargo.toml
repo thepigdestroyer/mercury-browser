@@ -18,6 +18,7 @@ members = [
     "crates/mercury-servo-patches",
     "crates/mercury-settings",
     "crates/mercury-site-security",
+    "crates/mercury-spotlight-model",
     "crates/mercury-store",
     "crates/mercury-tab-snapshots",
     "crates/mercury-ui",

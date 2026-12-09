@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-spotlight-model"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The CoreSpotlight model for history and bookmarks (R13c 3.5, MM11), with no platform inside:
+# which pages may be indexed, how a page becomes a searchable item, the snapshot with its caps,
+# the smallest set of index changes between two snapshots, and the per-profile index and domain
+# names. `apps/mercury-desktop/src/platform/spotlight*.rs` feeds it from `mercury-store` and
+# applies its changes to a `CSSearchableIndex`.
+#
+# No dependencies: the identifier is a stable FNV-1a hash written here, so nothing here needs a
+# clock, the disk, a thread or a URL parser (the callers pass URLs the store already validated).
