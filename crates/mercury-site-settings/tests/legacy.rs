@@ -54,7 +54,7 @@ fn invalid_entries_are_skipped_and_counted() {
         "",
         "not a url",
         "ftp://x.com",
-        "https://a.com/path",
+        "https://b.com/path",
         "HTTPS://A.COM",
     ]);
 

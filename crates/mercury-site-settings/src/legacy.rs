@@ -59,7 +59,7 @@ impl SiteSettings {
         let mut report = LegacyReport::default();
         let mut seen = std::collections::BTreeSet::new();
         for text in sources.never_save_password_origins {
-            let Ok(origin) = Origin::parse(text) else {
+            let Some(origin) = legacy_origin(text) else {
                 report.never_save_skipped += 1;
                 continue;
             };
@@ -131,5 +131,14 @@ impl SiteSettings {
             slot.persistent.as_ref().is_some_and(|r| r.is_live(now))
                 || slot.ephemeral.as_ref().is_some_and(|r| r.is_live(now))
         })
+    }
+}
+
+/// The origin a legacy "never save" entry names, if the whole text is one: a page URL with a
+/// path, query or fragment is not an origin and is skipped.
+fn legacy_origin(text: &str) -> Option<Origin> {
+    match OriginPattern::parse(text) {
+        Ok(OriginPattern::Origin(origin)) => Some(origin),
+        _ => None,
     }
 }

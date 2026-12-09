@@ -790,6 +790,146 @@ fn resetting_one_pattern_consumes_only_its_unknown_rows() {
 }
 
 #[test]
+fn every_pair_of_specificities_resolves_to_the_more_specific() {
+    let site = origin("https://x.y.shop.a.com");
+    let ladder = [
+        OriginPattern::AllSites,
+        pattern("site:a.com"),
+        pattern("*.shop.a.com"),
+        pattern("*.y.shop.a.com"),
+        pattern("https://x.y.shop.a.com"),
+    ];
+    for (low_index, low) in ladder.iter().enumerate() {
+        for high in ladder.iter().skip(low_index + 1) {
+            let mut model = SiteSettings::new();
+            model
+                .set(low, Axis::Camera, block(), Lifetime::Permanent, NOW)
+                .expect("less specific");
+            model
+                .set(high, Axis::Camera, allow(), Lifetime::Permanent, NOW)
+                .expect("more specific");
+            assert_eq!(
+                model.permission(Some(&site), Axis::Camera, NOW),
+                Setting::Allow,
+                "{low} vs {high}"
+            );
+            match model.resolve(Some(&site), Axis::Camera, NOW).source {
+                Source::Rule(view) => assert_eq!(view.pattern, *high, "{low} vs {high}"),
+                Source::Builtin => panic!("{low} vs {high}: no rule answered"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wildcard_and_a_site_pattern_are_one_key() {
+    let mut model = SiteSettings::new();
+    let wildcard = pattern("*.a.com");
+    let site = pattern("site:a.com");
+    assert_eq!(wildcard, site);
+    model
+        .set(&wildcard, Axis::Camera, block(), Lifetime::Permanent, NOW)
+        .expect("wildcard");
+    model
+        .set(&site, Axis::Camera, allow(), Lifetime::Permanent, NOW)
+        .expect("site");
+    assert_eq!(model.rules(NOW).len(), 1);
+    assert_eq!(
+        model.permission(Some(&origin("https://x.a.com")), Axis::Camera, NOW),
+        Setting::Allow
+    );
+}
+
+#[test]
+fn a_clock_moved_back_pauses_a_timed_rule() {
+    let mut model = SiteSettings::new();
+    let site = origin("https://example.com");
+    model
+        .set(
+            &pattern("site:example.com"),
+            Axis::Camera,
+            allow(),
+            Lifetime::Until(NOW + 2 * HOUR_MS),
+            NOW + HOUR_MS,
+        )
+        .expect("timed rule");
+    assert_eq!(
+        model.permission(Some(&site), Axis::Camera, NOW),
+        Setting::Ask,
+        "before set_at the rule is paused, not extended"
+    );
+    assert_eq!(
+        model.permission(Some(&site), Axis::Camera, NOW + HOUR_MS),
+        Setting::Allow
+    );
+    assert_eq!(
+        model.permission(Some(&site), Axis::Camera, NOW + 2 * HOUR_MS),
+        Setting::Ask
+    );
+}
+
+#[test]
+fn a_rules_snapshot_round_trip_through_the_store_gives_equal_rules() {
+    let mut model = SiteSettings::new();
+    model
+        .set(
+            &pattern("site:a.com"),
+            Axis::Camera,
+            allow(),
+            Lifetime::Permanent,
+            NOW,
+        )
+        .expect("camera");
+    model
+        .set(
+            &pattern("*.x.a.com"),
+            Axis::Zoom,
+            Value::Zoom(125),
+            Lifetime::Until(NOW + HOUR_MS),
+            NOW,
+        )
+        .expect("zoom");
+    model
+        .set(
+            &pattern("https://b.com"),
+            Axis::Microphone,
+            block(),
+            Lifetime::Permanent,
+            NOW,
+        )
+        .expect("microphone");
+    let mut store = Store::open_in_memory().expect("store");
+    store
+        .apply_site_setting_changes(&model.take_changes())
+        .expect("apply");
+    let (reloaded, report) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    assert_eq!(report.loaded, 3);
+    assert_eq!(reloaded.rules(NOW), model.rules(NOW));
+}
+
+#[test]
+#[ignore = "benchmark: run by hand"]
+fn resolve_over_50_000_rules_is_fast() {
+    let mut model = SiteSettings::new();
+    for i in 0..MAX_RULES {
+        let pattern = pattern(&format!("https://h{i}.example"));
+        model
+            .set(&pattern, Axis::Camera, allow(), Lifetime::Permanent, NOW)
+            .expect("rule");
+    }
+    let probe = origin("https://h25000.example");
+    let runs = 100;
+    let mut total = std::time::Duration::ZERO;
+    for _ in 0..runs {
+        let start = std::time::Instant::now();
+        let resolved = model.resolve(Some(&probe), Axis::Camera, NOW);
+        total += start.elapsed();
+        assert!(matches!(resolved.source, Source::Rule(_)));
+    }
+    println!("mean resolve over {MAX_RULES} rules: {:?}", total / runs);
+}
+
+#[test]
 fn restored_changes_go_back_ahead_of_newer_ones() {
     let mut model = SiteSettings::new();
     let first = SiteSettingChange::RemoveAll;
