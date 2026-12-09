@@ -3,6 +3,9 @@
 //! Place words and zone abbreviations as IANA zone ids, and the `UTC+h:mm` offset form.
 
 /// `(word, IANA id, display)`: the lower-case words a time question may name.
+///
+/// `EST`, `EDT` and `ET` mean the region's clock all year, not a fixed offset: people type `EST`
+/// in July and mean New York's time.
 const PLACES: &[(&str, &str, &str)] = &[
     ("utc", "UTC", "UTC"),
     ("gmt", "UTC", "GMT"),

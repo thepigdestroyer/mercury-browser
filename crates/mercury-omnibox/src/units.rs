@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! Unit conversion: `<expression> <unit> to <unit>` for length, area, volume, mass, temperature,
 //! time, speed and data (spec D5). The factors are physical constants, written out by hand.
+//!
+//! Names are case-insensitive except where case matters: `b` is bit and `B` is byte. `MB` and
+//! `mb` both mean megabyte (there is no megabit spelling).
 
 use crate::calc;
 
