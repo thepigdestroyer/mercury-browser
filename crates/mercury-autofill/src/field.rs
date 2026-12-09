@@ -989,6 +989,22 @@ mod tests {
     }
 
     #[test]
+    fn a_second_password_named_old_is_never_relabelled() {
+        // The current/old guard: a change-password form's second control is the new one, but a
+        // control whose own words say "old" is not. Removing the guard (mutation M3) turns this
+        // into `NewPassword`.
+        let fields = [
+            FieldDescriptor::new(InputKind::Password).named("password"),
+            FieldDescriptor::new(InputKind::Password).named("old_password"),
+        ];
+
+        let classified = classify_form(&fields);
+
+        assert_eq!(classified[0].purpose, FieldPurpose::Password);
+        assert_eq!(classified[1].purpose, FieldPurpose::Password);
+    }
+
+    #[test]
     fn an_explicit_current_password_is_never_relabelled() {
         let fields = [
             FieldDescriptor::new(InputKind::Password)
