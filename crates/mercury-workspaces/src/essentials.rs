@@ -5,6 +5,8 @@
 //! A pin has a home URL (where clicking it goes), a title and at most one tab. The pin's tab
 //! belongs to no workspace: it is shared by all of them, so the window refuses to put it in one.
 
+use std::collections::HashSet;
+
 use mercury_settings::MAX_TITLE_BYTES;
 
 use crate::workspace::{MAX_WORKSPACE_ID, WorkspaceError, clean_home_url, clean_text};
@@ -75,6 +77,9 @@ pub struct RestoredEssential {
 pub struct EssentialsBook {
     items: Vec<Essential>,
     next_id: u64,
+    /// Tabs that belong to a workspace; a pin may not hold one. The window keeps it current
+    /// before handing out [`essentials_mut`](crate::WindowWorkspaces::essentials_mut).
+    reserved: HashSet<u64>,
 }
 
 impl Default for EssentialsBook {
@@ -89,6 +94,7 @@ impl EssentialsBook {
         Self {
             items: Vec::new(),
             next_id: 1,
+            reserved: HashSet::new(),
         }
     }
 
@@ -180,10 +186,13 @@ impl EssentialsBook {
         Ok(())
     }
 
-    /// Gives the pin `tab`; a pin that had it loses it.
+    /// Gives the pin `tab`; a pin that had it loses it. A tab that is in a workspace is refused.
     pub fn attach_tab(&mut self, id: EssentialId, tab: u64) -> Result<(), WorkspaceError> {
         if self.position(id).is_none() {
             return Err(WorkspaceError::EssentialNotFound);
+        }
+        if self.reserved.contains(&tab) {
+            return Err(WorkspaceError::TabInWorkspace);
         }
         for item in &mut self.items {
             if item.tab == Some(tab) {
@@ -232,6 +241,11 @@ impl EssentialsBook {
     /// Makes sure the next id is at least `floor`, but never above [`MAX_WORKSPACE_ID`].
     pub fn raise_next_id(&mut self, floor: u64) {
         self.next_id = self.next_id.max(floor.min(MAX_WORKSPACE_ID));
+    }
+
+    /// Replaces the tabs a pin may not hold (the tabs of the window's workspaces).
+    pub(crate) fn reserve_tabs(&mut self, tabs: impl IntoIterator<Item = u64>) {
+        self.reserved = tabs.into_iter().collect();
     }
 }
 
