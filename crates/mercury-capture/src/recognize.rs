@@ -88,8 +88,8 @@ pub trait TextRecognizer {
     fn recognize(&self, image: &RgbaFrame) -> Result<Vec<TextBlock>, RecognizeError>;
 }
 
-/// A recogniser for tests: hands out the results it was given, in order, and records the size
-/// of every picture it saw.
+/// A recogniser for tests: hands out the results it was given, in order, records the size of
+/// every picture it saw, and refuses a result whose block bounds are outside the picture.
 #[derive(Debug, Default)]
 pub struct FakeRecognizer {
     results: RefCell<VecDeque<Result<Vec<TextBlock>, RecognizeError>>>,
@@ -120,10 +120,24 @@ impl FakeRecognizer {
 impl TextRecognizer for FakeRecognizer {
     fn recognize(&self, image: &RgbaFrame) -> Result<Vec<TextBlock>, RecognizeError> {
         self.seen.borrow_mut().push((image.width(), image.height()));
-        self.results
+        let blocks = self
+            .results
             .borrow_mut()
             .pop_front()
-            .unwrap_or(Ok(Vec::new()))
+            .unwrap_or(Ok(Vec::new()))?;
+        for block in &blocks {
+            if let Some(bounds) = block.bounds
+                && !bounds.is_inside(image)
+            {
+                return Err(RecognizeError::Failed(format!(
+                    "the block {:?} is at {bounds:?}, outside the {}x{} picture",
+                    block.text,
+                    image.width(),
+                    image.height()
+                )));
+            }
+        }
+        Ok(blocks)
     }
 }
 
@@ -204,6 +218,25 @@ mod tests {
         );
         assert_eq!(fake.recognize(&picture(1, 1)), Ok(Vec::new()), "then empty");
         assert_eq!(fake.seen(), vec![(4, 4), (2, 3), (1, 1)]);
+    }
+
+    #[test]
+    fn the_fake_refuses_bounds_outside_the_picture() {
+        let fake = FakeRecognizer::new();
+        fake.returning(vec![TextBlock {
+            text: "out".to_owned(),
+            confidence: 0.9,
+            bounds: Some(PixelRect::new(3, 0, 2, 1)),
+        }]);
+
+        let error = fake
+            .recognize(&picture(4, 4))
+            .expect_err("2 pixels at x 3 reach past a 4-pixel width");
+        assert!(
+            matches!(&error, RecognizeError::Failed(reason) if reason.contains("outside")),
+            "{error:?}"
+        );
+        assert_eq!(fake.seen(), vec![(4, 4)], "the picture was still recorded");
     }
 
     #[test]
