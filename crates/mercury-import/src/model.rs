@@ -3,6 +3,7 @@
 //! The neutral values every reader returns, the errors they report, and the rule for which
 //! addresses may be imported at all.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +40,29 @@ pub struct ImportedVisit {
     /// Milliseconds since the Unix epoch.
     pub visited_at_ms: i64,
 }
+
+/// One open tab read from another browser's session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedTab {
+    pub url: String,
+    pub title: Option<String>,
+    /// 0 for the first window, 1 for the next, in the order the source lists them.
+    pub window: usize,
+    pub pinned: bool,
+}
+
+/// One search engine read from another browser's profile, ready for Mercury's engine list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedEngine {
+    pub name: String,
+    /// The address-bar keyword, if the source has one (`@ddg` in Firefox, `ddg` in Chromium).
+    pub keyword: Option<String>,
+    /// The results page, with `{searchTerms}` where the query goes.
+    pub url_template: String,
+}
+
+/// The most open tabs one import returns.
+pub const MAX_IMPORTED_TABS: usize = 1_000;
 
 /// The most visits one history import returns, whatever `limit` the caller passes.
 ///
@@ -379,3 +403,29 @@ fn same_directory(a: &Path, b: &Path) -> bool {
 /// Folders nested deeper than this are opened into their parent. Real browsers nest a handful of
 /// levels; a hostile file cannot exhaust the stack of the code that walks the tree.
 pub(crate) const MAX_TREE_DEPTH: usize = 48;
+
+/// Reads a whole file, refusing anything over `limit` bytes and anything that is not a regular
+/// file (links are never followed). Bounded while reading too, since a growing file or a pipe
+/// can give more than its size says.
+pub(crate) fn read_file_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, ImportError> {
+    let too_large = || ImportError::TooLarge {
+        path: path.to_owned(),
+        limit,
+    };
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| ImportError::io(path, error))?;
+    if !metadata.file_type().is_file() {
+        return Err(ImportError::NotARegularFile(path.to_owned()));
+    }
+    if metadata.len() > limit {
+        return Err(too_large());
+    }
+    let file = std::fs::File::open(path).map_err(|error| ImportError::io(path, error))?;
+    let mut bytes = Vec::with_capacity(metadata.len().min(1 << 20) as usize);
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| ImportError::io(path, error))?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}

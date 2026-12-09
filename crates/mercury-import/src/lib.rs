@@ -20,16 +20,22 @@ mod chromium;
 mod export;
 mod firefox;
 mod model;
+mod mozlz4;
 mod netscape;
+mod open_tabs;
 mod safari_export;
+mod search_engines;
 mod snapshot;
 
 pub use chromium::{find_chromium_profiles, read_chromium_bookmarks, read_chromium_history};
 pub use export::{write_history_csv, write_safari_history_json};
 pub use firefox::{find_firefox_profiles, read_firefox_bookmarks, read_firefox_history};
 pub use model::{
-    BrowserProfile, ImportError, ImportedNode, ImportedVisit, MAX_DATABASE_BYTES,
-    MAX_IMPORTED_VISITS, MAX_TITLE_CHARS, MAX_URL_BYTES, ReadContext,
+    BrowserProfile, ImportError, ImportedEngine, ImportedNode, ImportedTab, ImportedVisit,
+    MAX_DATABASE_BYTES, MAX_IMPORTED_TABS, MAX_IMPORTED_VISITS, MAX_TITLE_CHARS, MAX_URL_BYTES,
+    ReadContext,
 };
 pub use netscape::{parse_netscape_bookmarks, write_netscape_bookmarks};
+pub use open_tabs::read_firefox_open_tabs;
 pub use safari_export::{SafariExport, read_safari_export};
+pub use search_engines::{read_chromium_search_engines, read_firefox_search_engines};
