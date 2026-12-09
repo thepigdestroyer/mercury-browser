@@ -62,6 +62,10 @@ Prefer adding a core test when the behavior can be expressed without Servo.
 
 Adapter tests cover mappings between Talaria and Servo types, favicon conversion, load metrics, history state, content-filter decisions, runtime options, and content-process argument parsing.
 
+### Content sandbox
+
+`crates/mercury-sandbox` has no engine and no Slint. The profile text and parameter tests (`tests/profile_text.rs`, `tests/profile_params.rs`) and the environment allow-list run on macOS and Linux; the `process_*` targets confine real child processes with the real Seatbelt profile, on macOS only, each in a temporary directory and never against the test runner (a runner that is itself sandboxed gets a loud `SKIP` and a failure unless `MERCURY_SANDBOX_TEST_ALLOW_SKIP=1`). `make test TEST_ARGS="content_sandbox"` runs the launch setting, the adapter and the `--sandbox`/`--no-sandbox` command line; the engine hook's two unit tests run in `make vendored-tests`. The profile stays unfinished until the real-Mac evidence exists; see [Content sandbox](sandbox.md) and `deferred-hands-on.md` section K.
+
 ### Desktop composition
 
 Desktop tests exercise event routing, bounded command dispatch, shortcuts, key conversion, IME composition ownership, settings, profiles and the quit sequence without opening the full application where possible.

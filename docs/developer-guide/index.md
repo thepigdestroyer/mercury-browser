@@ -24,8 +24,9 @@ Work happens on the `mercury` branch. Each feature is developed on its own branc
 11. [Camera and microphone](media-capture.md): how pages get them, and testing with fake devices only.
 12. [PDF viewer](pdf.md): how a PDF reaches the viewer, where PDFium comes from and how it is pinned, the helper process and its protocol, and the limits.
 13. [Media Source Extensions](media-source.md): how `MediaSource` and `SourceBuffer` run on Mercury's own backend, the development switch, and the test pages.
-14. [Releases](releases.md): the macOS disk image, the Linux archive, the update manifest and the documentation site.
-15. [Contributing](contributing.md): how to prepare a focused, reviewable change.
+14. [Content sandbox](sandbox.md): the macOS Seatbelt confinement of content processes, staged off, and how to finish and verify its profile.
+15. [Releases](releases.md): the macOS disk image, the Linux archive, the update manifest and the documentation site.
+16. [Contributing](contributing.md): how to prepare a focused, reviewable change.
 
 ## Repository map
 

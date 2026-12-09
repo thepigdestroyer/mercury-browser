@@ -167,6 +167,7 @@ path = [
   "docs/developer-guide/contributing.md",
   "docs/developer-guide/index.md",
   "docs/developer-guide/releases.md",
+  "docs/developer-guide/sandbox.md",
   "docs/developer-guide/servo-integration.md",
   "docs/developer-guide/setup.md",
   "docs/developer-guide/testing.md",

@@ -107,6 +107,8 @@ The removal commit should say which upstream release absorbed the patch.
 
 The gaol and Surfman patches date from before the fork and Mercury continues to carry them ([Origins and credits](origins.md)). Mercury added the servo-canvas and servo-default-resources patches and the Servo engine patches (`servo-script` and the three crates vendored with it, see [The Servo engine patches](#the-servo-engine-patches-servo-script-and-friends)). The `gaol` and Surfman patches concern Linux. The `gaol` patch adjusts the Linux sandbox profile (its seccomp allow-list and file-size limit), which takes effect only when Servo's `sandbox` option is on; Mercury keeps it off on every platform (see [Process isolation](servo-integration.md#process-isolation)). The Surfman patch changes how Mesa's GPU is chosen.
 
+The macOS content sandbox is a separate set of hooks in `servo`, `servo-constellation` and `servo-embedder-traits` (the child enters the sandbox itself, registered by the embedder), not a gaol change; each crate's `MERCURY.md` lists its hooks and [Content sandbox](sandbox.md) explains the profile and the staged default.
+
 ## Validate the gaol patch
 
 ```bash
