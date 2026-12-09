@@ -13,6 +13,8 @@ mod find;
 // groups-core
 mod groups;
 mod input;
+// site-settings-ui
+mod initials;
 mod media;
 // openurl
 mod navigation_policy;
@@ -64,6 +66,8 @@ pub use groups::{
     GroupPreset, GroupSummary, MAX_GROUP_ID, MAX_GROUP_NAME_BYTES, MAX_GROUPS, RestoredGroup,
     TabGroup, TabStatus, clean_group_name, load_progress_estimate,
 };
+// site-settings-ui
+pub use initials::tab_initials;
 pub use input::{
     ClipboardCommand, CompositionState, ImeInput, KeyLocation, KeyState, KeyboardInput,
     KeyboardModifiers,

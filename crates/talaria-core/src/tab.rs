@@ -126,6 +126,15 @@ impl Tab {
         self.page_requests.forget_all();
     }
 
+    /// The initial URL waiting for the engine, if any (`site-settings-ui`: per-site rules for a
+    /// tab whose page does not exist yet).
+    pub(crate) const fn pending_initial_url(&self) -> Option<&String> {
+        match &self.initial_url {
+            InitialUrl::Pending(Some(url)) => Some(url),
+            InitialUrl::Pending(None) | InitialUrl::Taken => None,
+        }
+    }
+
     /// Hands the initial URL to the engine, which creates a fresh web view for it; that web
     /// view has reported nothing yet, so the tab is no longer engine-ready.
     pub(crate) fn take_initial_url(&mut self) -> Option<String> {
