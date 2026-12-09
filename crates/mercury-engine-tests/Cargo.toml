@@ -65,3 +65,9 @@ test = false
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
 test = false
+
+# Mercury: the clipboard engine tests of the text lane (TXT-2 T3).
+[[test]]
+name = "mercury_clipboard"
+path = "../../third_party/servo/tests/mercury_clipboard.rs"
+test = false

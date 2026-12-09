@@ -23,7 +23,6 @@ use script_bindings::dom::UnrootedDom;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use script_bindings::str::DOMString;
-use servo_base::generic_channel::GenericCallback;
 
 use crate::dom::clipboardevent::ClipboardEventType;
 use crate::dom::event::{EventBubbles, EventCancelable};
@@ -113,6 +112,24 @@ impl Document {
         editing_context: &EditingContext,
         action: ClipboardAction,
     ) -> InputEventResult {
+        // Mercury: the action comes from the browser's own menu or shortcut.
+        self.handle_clipboard_action_from(
+            cx,
+            editing_context,
+            action,
+            embedder_traits::ClipboardSource::UserAction,
+        )
+    }
+
+    /// <https://www.w3.org/TR/clipboard-apis/#clipboard-actions>
+    // Mercury: `source` tells the browser what started the action (EB13).
+    pub(crate) fn handle_clipboard_action_from(
+        &self,
+        cx: &mut JSContext,
+        editing_context: &EditingContext,
+        action: ClipboardAction,
+        source: embedder_traits::ClipboardSource,
+    ) -> InputEventResult {
         let clipboard_event_type = match action {
             ClipboardAction::Copy => ClipboardEventType::Copy,
             ClipboardAction::Cut => ClipboardEventType::Cut,
@@ -145,10 +162,17 @@ impl Document {
                     // Implementations should create alternate text/html and text/plain
                     // clipboard formats when content in a web page is selected.
                     if let Some(selection) = editing_context.selection_content(cx) {
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            selection,
-                        ));
+                        // Mercury: a copy carries its source and origin (EB13).
+                        crate::dom::mercury_clipboard::write_user_content(
+                            self.window(),
+                            source,
+                            vec![embedder_traits::ClipboardItem {
+                                mime: "text/plain".to_owned(),
+                                bytes: selection.into_bytes(),
+                            }],
+                            None,
+                            true,
+                        );
                     }
                     // Step 3.2. Fire a clipboard event named clipboardchange
                     self.fire_clipboard_event(cx, &event_target, ClipboardEventType::Change);
@@ -170,10 +194,17 @@ impl Document {
                         // Step 3.1.1. Copy the selected contents, if any, to the clipboard.
                         // Implementations should create alternate text/html and text/plain
                         // clipboard formats when content in a web page is selected.
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            selection,
-                        ));
+                        // Mercury: a cut carries its source and origin (EB13).
+                        crate::dom::mercury_clipboard::write_user_content(
+                            self.window(),
+                            source,
+                            vec![embedder_traits::ClipboardItem {
+                                mime: "text/plain".to_owned(),
+                                bytes: selection.into_bytes(),
+                            }],
+                            None,
+                            true,
+                        );
 
                         // Step 3.1.2. Remove the contents of the selection from the document
                         // and collapse the selection.
@@ -289,12 +320,11 @@ impl Document {
                 drag_data_store.set_mode(Mode::ReadWrite);
             },
             ClipboardEventType::Paste => {
-                let (callback, receiver) =
-                    GenericCallback::new_blocking().expect("Could not create callback");
-                self.send_to_embedder(EmbedderMsg::GetClipboardText(self.webview_id(), callback));
-                let text_contents = receiver
-                    .recv()
-                    .map(Result::unwrap_or_default)
+                // Mercury: the paste reads through the clipboard request with its source (EB13).
+                let text_contents = crate::dom::mercury_clipboard::read_for_paste(self.window())
+                    .into_iter()
+                    .find(|item| item.mime == "text/plain")
+                    .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                     .unwrap_or_default();
 
                 // Step 7.1.1
@@ -345,19 +375,19 @@ impl Document {
     fn write_content_to_the_clipboard(&self, drag_data_store: &DragDataStore) {
         // Step 1
         if drag_data_store.list_len() > 0 {
-            // Step 1.1 Clear the clipboard.
-            self.send_to_embedder(EmbedderMsg::ClearClipboard(self.webview_id()));
-            // Step 1.2
+            // Step 1.1 Clear the clipboard, and Step 1.2 write the text items, in one request
+            // with the source and origin of the copy (EB13).
+            let mut items = Vec::new();
             for item in drag_data_store.iter_item_list() {
                 match item {
-                    Kind::Text { data, .. } => {
+                    Kind::Text { data, type_ } => {
                         // Step 1.2.1.1 Ensure encoding is correct per OS and locale conventions
                         // Step 1.2.1.2 Normalize line endings according to platform conventions
                         // Step 1.2.1.3
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            data.to_string(),
-                        ));
+                        items.push(embedder_traits::ClipboardItem {
+                            mime: type_.to_string(),
+                            bytes: data.to_string().into_bytes(),
+                        });
                     },
                     Kind::File { .. } => {
                         // Step 1.2.2 If data is of a type listed in the mandatory data types list, then
@@ -366,6 +396,13 @@ impl Document {
                     },
                 }
             }
+            crate::dom::mercury_clipboard::write_user_content(
+                self.window(),
+                embedder_traits::ClipboardSource::UserAction,
+                items,
+                None,
+                true,
+            );
         } else {
             // Step 2.1
             if drag_data_store.clear_was_called {

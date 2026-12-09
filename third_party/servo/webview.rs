@@ -865,6 +865,10 @@ impl WebView {
             EmbedderControlRequest::FilePicker { .. } => {
                 unreachable!("This message should be routed through the FileManagerThread")
             },
+            // Mercury: no control yet for these two kinds; the picker and the validation bubble
+            // are shown in TXT-2 T7. Never `todo!()`: that would crash the engine.
+            EmbedderControlRequest::DateTimePicker(_) |
+            EmbedderControlRequest::ValidationMessage(_) => return,
         };
 
         self.delegate()
