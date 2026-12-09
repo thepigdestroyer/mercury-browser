@@ -22,6 +22,8 @@ use crate::accessibility::AccessibilitySink; // a11y-1
 use crate::adblocker::ContentBlocker;
 use crate::clipboard::{ClipboardRead, TabClipboard, UserActivationCheck};
 use crate::document_starts::DocumentStarts;
+// devtools
+use crate::devtools::DevtoolsHandle;
 use crate::embedder_controls::{ControlIds, EmbedderControls};
 use crate::exit_clearing::{EngineSwitches, ExitClearing, clear_at_exit};
 use crate::frame_ready::FrameReadySignal;
@@ -133,6 +135,10 @@ pub struct RuntimeOptions {
     /// The network policy at start: Global Privacy Control is read now (a change applies at the next
     /// start), third-party cookie blocking also live through `ServoRuntime::switches`.
     pub net_policy: crate::net_policy::NetPolicySetup,
+    // devtools
+    /// Start Servo's remote-debugging devtools server (the Develop menu), loopback only and
+    /// behind a prompt for every client. Read at start only.
+    pub remote_debugging: bool,
 }
 
 impl Default for RuntimeOptions {
@@ -149,6 +155,8 @@ impl Default for RuntimeOptions {
             single_process: false, // sh-pages
             // net: the owner's defaults, third-party cookies blocked and GPC on.
             net_policy: crate::net_policy::NetPolicySetup::default(),
+            // devtools: off until the Develop menu turns it on.
+            remote_debugging: false,
         }
     }
 }
@@ -179,6 +187,9 @@ pub struct ServoRuntime {
     site_images: SiteImagesHandle,
     /// HTTPS-only mode as the `view-source:` fetch reads it (a copy of the tabs' policy).
     view_source_https: crate::view_source::SharedHttpsPolicy,
+    // devtools
+    /// The remote-debugging server's state, shared with the engine's delegate.
+    devtools: DevtoolsHandle,
 }
 
 impl ServoRuntime {
@@ -262,8 +273,10 @@ impl ServoRuntime {
             info!("Servo single-process mode enabled; operating-system sandbox disabled");
         }
         let content_blocker = Rc::new(ContentBlocker::new(switches.clone()));
+        let devtools = DevtoolsHandle::default(); // devtools
         inner.set_delegate(Rc::new(BrowserServoDelegate {
             content_blocker: Rc::clone(&content_blocker),
+            devtools: devtools.clone(), // devtools
         }));
         let user_content = page_defaults_user_content(&inner);
         let screen_metrics = Rc::default();
@@ -297,6 +310,7 @@ impl ServoRuntime {
             accepted_certificates,
             site_images: SiteImagesHandle::default(), // sh-pages
             view_source_https,                        // sh-pages
+            devtools,                                 // devtools
         }
     }
 
@@ -349,6 +363,13 @@ impl ServoRuntime {
     /// The network policy as the browser controls it: the state the network thread reads.
     pub fn net_policy_control(&self) -> crate::net_policy::NetPolicyControl {
         crate::net_policy::NetPolicyControl::process()
+    }
+
+    // devtools
+    /// The remote-debugging server's state: its port, and the clients waiting for the user's
+    /// answer. The browser reads it after every event-loop spin.
+    pub fn devtools(&self) -> DevtoolsHandle {
+        self.devtools.clone()
     }
 
     /// How many requests of the page `tab` shows were blocked as mixed content; 0 after the tab's
@@ -527,6 +548,8 @@ fn mercury_options(config_dir: Option<PathBuf>) -> Opts {
 
 struct BrowserServoDelegate {
     content_blocker: Rc<ContentBlocker>,
+    // devtools
+    devtools: DevtoolsHandle,
 }
 
 impl servo::ServoDelegate for BrowserServoDelegate {
@@ -545,6 +568,25 @@ impl servo::ServoDelegate for BrowserServoDelegate {
     // engine messages: Mercury's lane messages that name no web view, or whose web view has gone.
     fn notify_mercury_message(&self, message: servo::MercuryEmbedderMsg) {
         crate::mercury_messages::handle(None, message, &|_event| {});
+    }
+
+    // devtools
+    fn notify_devtools_server_started(&self, port: u16, token: String) {
+        // The token lets a client skip the prompt. It is not shown to the user: any process that
+        // could read it could connect without asking, which is what the prompt is for.
+        let _ = token;
+        self.devtools.server_started(Some(port));
+        log::info!("{}", crate::devtools::server_line(port));
+    }
+
+    fn request_devtools_connection(&self, request: servo::AllowOrDenyRequest) {
+        self.devtools.ask(move |allow| {
+            if allow {
+                request.allow();
+            } else {
+                request.deny();
+            }
+        });
     }
 }
 
@@ -593,6 +635,9 @@ fn mercury_preferences(runtime_options: &RuntimeOptions) -> Preferences {
     // Servo accept the paths it names without any file panel (`htmlinputelement.rs`); it exists
     // for Servo's own tests.
     preferences.dom_testing_html_input_element_select_files_enabled = false;
+    // devtools: remote debugging, on the loopback interface only, when the Develop menu turned it
+    // on (read at start).
+    crate::devtools::apply_preferences(&mut preferences, runtime_options.remote_debugging);
     // engine prefs: the product values and pins of the web-platform preferences, set for every
     // launch (not behind the experimental-features switch); see `engine_prefs.rs`.
     crate::engine_prefs::apply(&mut preferences);
@@ -916,6 +961,19 @@ impl servo::WebViewDelegate for BrowserDelegate {
         self.screen_metrics
             .get()
             .map(ScreenMetrics::to_servo_geometry)
+    }
+
+    // console: a line the page wrote to its JavaScript console, kept by the console window.
+    fn show_console_message(
+        &self,
+        _web_view: servo::WebView,
+        level: servo::ConsoleLogLevel,
+        message: String,
+    ) {
+        self.send_browser_event(BrowserEvent::ConsoleMessage {
+            level: console_level(level),
+            message,
+        });
     }
 
     fn load_web_resource(&self, web_view: servo::WebView, load: servo::WebResourceLoad) {
@@ -1382,6 +1440,20 @@ fn crash_feedback(
         // media-capture: the page is gone, and with it any camera or microphone access.
         BrowserEvent::PageCrashed,
     ]
+}
+
+fn console_level(level: servo::ConsoleLogLevel) -> talaria_core::ConsoleLevel {
+    use talaria_core::ConsoleLevel;
+    match level {
+        servo::ConsoleLogLevel::Log => ConsoleLevel::Log,
+        servo::ConsoleLogLevel::Debug => ConsoleLevel::Debug,
+        servo::ConsoleLogLevel::Info => ConsoleLevel::Info,
+        servo::ConsoleLogLevel::Warn => ConsoleLevel::Warn,
+        servo::ConsoleLogLevel::Error => ConsoleLevel::Error,
+        servo::ConsoleLogLevel::Trace => ConsoleLevel::Trace,
+        servo::ConsoleLogLevel::Dir => ConsoleLevel::Dir,
+        servo::ConsoleLogLevel::Table => ConsoleLevel::Table,
+    }
 }
 
 fn pointer_cursor_from_servo(cursor: Cursor) -> PointerCursor {

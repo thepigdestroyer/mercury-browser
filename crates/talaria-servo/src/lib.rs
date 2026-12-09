@@ -4,6 +4,8 @@ mod accessibility;
 mod adblocker;
 mod clipboard;
 mod content_process;
+// devtools: remote debugging and its connection prompt (the Develop menu).
+mod devtools;
 mod document_starts;
 mod download_offers;
 mod downloads;
@@ -61,6 +63,7 @@ pub use clipboard::{ActivationUse, UserActivationCheck};
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
+pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, server_line};
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};
