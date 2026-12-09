@@ -5,9 +5,10 @@
 //! not a setting: "Reset All Settings" keeps it, and a profile made before this feature does
 //! not see the sheet.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use mercury_ui::MainWindow;
+use slint::ComponentHandle;
 
 /// The marker file in the profile root: present once the sheet has been answered.
 const MARKER: &str = "first-run-finished";
@@ -78,7 +79,10 @@ mod tests {
         assert!(should_show(false, false, false));
         assert!(!should_show(true, false, false), "answered already");
         assert!(!should_show(false, true, false), "an upgraded profile");
-        assert!(!should_show(false, false, true), "automated runs never see it");
+        assert!(
+            !should_show(false, false, true),
+            "automated runs never see it"
+        );
         assert!(!should_show(true, true, true));
     }
 }

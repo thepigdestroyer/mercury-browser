@@ -7,6 +7,8 @@ description: Open pages and search from the address bar, choose a search engine,
 
 Mercury opens with a new tab. Its search field and the address bar at the top both take either a web address or words to search for.
 
+The first time a new profile starts, a welcome sheet offers to import data from another browser, to make Mercury the default browser, and says what Mercury does with your data: it keeps your browsing on this Mac and sends nothing about you. **Start Browsing** closes it; it is not shown again. Automated runs (a screenshot, a background run or an import) never show it.
+
 ![Mercury's new tab page in Dark mode, with a search field in the middle](../screenshots/mercury-new-tab.png)
 
 To open a particular page at start-up, give its address on the command line; each address opens in its own tab:
@@ -122,7 +124,9 @@ Open the settings window with ++cmd+comma++, from **Mercury Browser → Settings
 | Privacy and security | Blocking ads and trackers, and whether the filter lists update themselves (**Update now** checks at once); blocking pop-up windows; loading pages over HTTPS only; what to clear when Mercury quits (browsing and download history, cookies and site data, cached files), and the **Clear browsing data…** button |
 | Downloads | A folder and a question about where to save; neither does anything yet (see below) |
 | Passwords | Whether Mercury offers to save passwords, the sites it never offers for, and the saved logins themselves |
-| Advanced | Experimental web features and drawing canvases on the GPU; both take effect at the next start |
+| Advanced | Experimental web features and drawing canvases on the GPU; both take effect at the next start; **Reset All Settings…** puts every setting back to its default (tabs, bookmarks, history, passwords and saved sessions are kept) |
+
+When Mercury did not close properly, the bar under the toolbar also offers any crash reports the last run saved (see [Where your data is kept](#where-your-data-is-kept)): **Show Crash Report** opens the newest, **Discard** removes them.
 
 ### Layout, tab groups and their keys
 
@@ -157,3 +161,5 @@ Some settings are already in the window but do nothing yet, because the feature 
 ## Where your data is kept
 
 Your profile is `~/Library/Application Support/Mercury Browser/Default`: settings, your history, bookmarks and downloads list (`places.sqlite`), your open tabs for restoring (`session.json`), updated filter lists, cookies and site data. Saved logins are not in the profile; they are in your login keychain. The HTTP cache is in `~/Library/Caches/io.github.thepigdestroyer.mercury-browser/Default/http-cache`. Only one copy of Mercury can use a profile at a time.
+
+Crash reports are kept in the profile's `crash-reports` folder: at most ten short text files, written when Mercury crashes or panics, and never sent anywhere. The next start offers them in the bar under the toolbar, where you can read one or discard them; nothing is uploaded.

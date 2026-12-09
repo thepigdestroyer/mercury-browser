@@ -34,9 +34,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use mercury_settings::{
-    SessionSnapshot, SessionStore, StartupBehavior, WindowBounds, WindowSnapshot,
-};
+use mercury_settings::{SessionSnapshot, SessionStore, StartupBehavior, WindowBounds};
 use mercury_ui::MainWindow;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{
