@@ -168,6 +168,8 @@ pub(crate) fn connect_native_keyboard_input(
                 // settings-ui: the settings window closes with the browser window, so the
                 // event loop can end; import-ui lane: the import window too.
                 WindowEvent::CloseRequested => {
+                    // gestures: a swipe in progress ends with the window.
+                    crate::swipe::reset(&window, &mut swipe_state);
                     crate::settings::main_window_closing();
                     crate::import_ui::main_window_closing();
                 }
@@ -175,6 +177,8 @@ pub(crate) fn connect_native_keyboard_input(
                     // Key-ups that happen while another window has focus never arrive.
                     shortcut_keys.clear();
                     dismiss_composition(&controller);
+                    // gestures: a lost Ended must not leave the chip up or the swipe armed.
+                    crate::swipe::reset(&window, &mut swipe_state);
                 }
                 _ => {}
             }

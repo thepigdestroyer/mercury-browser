@@ -636,6 +636,37 @@ mod tests {
     }
 
     #[test]
+    fn a_committed_swipe_queues_go_back_after_the_address_draft_ends() {
+        use mercury_ui::MainWindow;
+
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the main window can be created");
+        let mut controller = BrowserController::default();
+        let tab_id = controller.active_tab_id();
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::HistoryChanged {
+                can_go_back: true,
+                can_go_forward: false,
+            },
+        );
+
+        window.set_address("half typed".into());
+        window.invoke_accept_address_draft();
+        assert_eq!(
+            window.get_synced_address(),
+            "half typed",
+            "the draft is accepted (synced) before the navigation"
+        );
+
+        queue_navigation(&mut controller, SwipeDirection::Back);
+        assert_eq!(
+            controller.next_command().map(|c| c.into_command()),
+            Some(BrowserCommand::GoBack)
+        );
+    }
+
+    #[test]
     fn the_wheel_state_reads_the_page_answers_of_the_active_tab() {
         let mut controller = BrowserController::default();
         let tab_id = controller.active_tab_id();

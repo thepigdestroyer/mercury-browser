@@ -87,6 +87,7 @@ mod session;
 mod settings;
 mod shortcuts;
 mod shutdown;
+mod swipe; // gestures: the trackpad swipe recogniser's desktop side
 // tabs
 mod tab_close;
 // tabs
