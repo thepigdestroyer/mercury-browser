@@ -26,21 +26,36 @@ pub struct TextBlock {
 }
 
 /// The text of `blocks` in reading order: blocks with bounds from the top down and, on one row,
-/// left to right; blocks without bounds after those, in the order given. Each text is trimmed,
-/// empty ones are skipped, and the pieces are joined by one newline each - what "Copy text from
-/// image" puts on the clipboard.
+/// left to right; blocks without bounds after those, in the order given. OCR bounds of one
+/// visual line differ by a pixel or two, so blocks whose tops are within half the median height
+/// count as one row. Each text is trimmed, empty ones are skipped, and the pieces are joined by
+/// one newline each - what "Copy text from image" puts on the clipboard.
 pub fn reading_order(blocks: &[TextBlock]) -> String {
+    let bounds = |block: &TextBlock| block.bounds.expect("filtered to those with bounds");
+
     let mut placed: Vec<&TextBlock> = blocks
         .iter()
         .filter(|block| block.bounds.is_some())
         .collect();
-    placed.sort_by_key(|block| {
-        let bounds = block.bounds.expect("filtered to those with bounds");
-        (bounds.y, bounds.x)
-    });
+    placed.sort_by_key(|block| bounds(block).y);
+    let mut heights: Vec<u32> = placed.iter().map(|block| bounds(block).height).collect();
+    heights.sort_unstable();
+    let tolerance = heights.get(heights.len() / 2).copied().unwrap_or(0) / 2;
+    let mut lines: Vec<Vec<&TextBlock>> = Vec::new();
+    for block in placed {
+        let y = bounds(block).y;
+        match lines.last_mut() {
+            Some(line) if y <= bounds(line[0]).y.saturating_add(tolerance) => line.push(block),
+            _ => lines.push(vec![block]),
+        }
+    }
+    for line in &mut lines {
+        line.sort_by_key(|block| bounds(block).x);
+    }
     let unplaced = blocks.iter().filter(|block| block.bounds.is_none());
-    placed
+    lines
         .into_iter()
+        .flatten()
         .chain(unplaced)
         .map(|block| block.text.trim())
         .filter(|text| !text.is_empty())
@@ -137,6 +152,13 @@ mod tests {
         ];
 
         assert_eq!(reading_order(&blocks), "first\nsecond\nthird");
+    }
+
+    #[test]
+    fn blocks_on_one_line_are_ordered_left_to_right_despite_a_pixel_of_y() {
+        let blocks = [block("right", 100, 10), block("left", 0, 11)];
+
+        assert_eq!(reading_order(&blocks), "left\nright");
     }
 
     #[test]
