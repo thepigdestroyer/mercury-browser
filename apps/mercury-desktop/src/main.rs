@@ -266,6 +266,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     filter_lists::start(&options, &profile, &settings);
     // settings-ui
     settings::connect(&settings, &window, &controller);
+    // layout-switch: Orbit's glue and the input-hooks seams (slice B)
+    layout_switch::orbit_glue::connect(
+        &window,
+        Rc::clone(&controller),
+        Rc::clone(&web_view_focused),
+        &settings,
+    );
     // openurl
     openurl::attach(&window, Rc::clone(&controller), options.is_automated());
     let handoff = openurl::listen_for_second_launches(&profile);

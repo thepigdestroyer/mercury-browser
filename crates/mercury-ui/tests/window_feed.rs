@@ -295,16 +295,22 @@ fn orbit_models_identity() {
     let window = main_window();
     let feed = feed(&window);
     let bridge = window.global::<mercury_ui::OrbitBridge>();
+    assert_eq!(
+        bridge.get_planets().row_count(),
+        0,
+        "nothing before the first rows"
+    );
+
+    feed.set_orbit_rows(&window, &mockup_rows());
     let held_planets = bridge.get_planets();
     let held_previews = bridge.get_previews();
-    assert_eq!(held_planets.row_count(), 0, "nothing before the first rows");
 
     feed.set_orbit_rows(&window, &mockup_rows());
 
     assert_eq!(
         held_planets.row_count(),
         bridge.get_planets().row_count(),
-        "the model set once at install is the one that changed"
+        "the model set once on the first rows is the one that changed"
     );
     assert_eq!(held_previews.row_count(), bridge.get_previews().row_count());
     let (planets, previews) = orbit_ids(&window);

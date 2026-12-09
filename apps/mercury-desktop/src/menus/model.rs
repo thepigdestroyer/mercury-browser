@@ -517,12 +517,17 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 // layout-switch: the tab ring, the dock ("Show Dock" while it is shrunk, see
                 // `dynamic_title`) and the corner dial
                 action("Show Tab Ring", None, Shortcut(A::ShowTabRing)),
+                action("Orbit", key('e', CMD), Shortcut(A::ToggleOrbit)),
                 action(
                     SHRINK_DOCK_TITLE,
                     key('b', CONTROL_CMD),
                     Shortcut(A::ToggleDock),
                 ),
-                action("Show Tab Dial", key('e', SHIFT_CMD), Shortcut(A::ToggleDial)),
+                action(
+                    "Show Tab Dial",
+                    key('e', SHIFT_CMD),
+                    Shortcut(A::ToggleDial),
+                ),
                 Separator,
                 // AppKit retitles it "Exit Full Screen" while the window is full screen.
                 action(
@@ -688,6 +693,8 @@ pub(crate) struct MenuSnapshot {
     // layout-switch (`layout_switch::menu_state`)
     /// The hub button is on screen: View ▸ "Show Tab Ring" has a ring to open.
     pub(crate) ring_available: bool,
+    /// Orbit is on in this window: View ▸ "Orbit" (⌘E) can open it.
+    pub(crate) orbit_enabled: bool,
     /// The dock is on screen: View ▸ "Shrink Dock" has a band to change.
     pub(crate) dock_available: bool,
     /// The dock is shrunk: the item reads "Show Dock".
@@ -701,6 +708,7 @@ impl MenuSnapshot {
     pub(crate) fn with_layout(self, layout: crate::layout_switch::LayoutMenuState) -> Self {
         Self {
             ring_available: layout.ring_available,
+            orbit_enabled: layout.orbit_enabled,
             dock_available: layout.dock_available,
             dock_shrunk: layout.dock_shrunk,
             dial_enabled: layout.dial_enabled,
@@ -750,6 +758,7 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
         Shortcut(ShortcutAction::ViewSource) => snapshot.can_view_source,
         // layout-switch: disabled, not hidden, while the window has nothing for them to act on
         Shortcut(ShortcutAction::ShowTabRing) => snapshot.ring_available,
+        Shortcut(ShortcutAction::ToggleOrbit) => snapshot.orbit_enabled,
         Shortcut(ShortcutAction::ToggleDock) => snapshot.dock_available,
         Shortcut(ShortcutAction::ToggleDial) => snapshot.dial_enabled,
         SiteImages { block: true } => {
@@ -1689,6 +1698,7 @@ mod tests {
 
     // layout-switch
     const RING: MenuCommand = MenuCommand::Shortcut(ShortcutAction::ShowTabRing);
+    const ORBIT: MenuCommand = MenuCommand::Shortcut(ShortcutAction::ToggleOrbit);
     const DOCK: MenuCommand = MenuCommand::Shortcut(ShortcutAction::ToggleDock);
     const DIAL: MenuCommand = MenuCommand::Shortcut(ShortcutAction::ToggleDial);
 
@@ -1715,7 +1725,9 @@ mod tests {
             let titled = |wanted: &str| {
                 items
                     .iter()
-                    .position(|item| matches!(item, MenuItem::Action { title, .. } if *title == wanted))
+                    .position(
+                        |item| matches!(item, MenuItem::Action { title, .. } if *title == wanted),
+                    )
                     .expect("the View menu has the title")
             };
 
@@ -1723,6 +1735,11 @@ mod tests {
                 title: "Show Tab Ring",
                 key: None,
                 command: RING,
+            };
+            let orbit = MenuItem::Action {
+                title: "Orbit",
+                key: Some(KeyEquivalent::new('e', CMD)),
+                command: ORBIT,
             };
             let dock = MenuItem::Action {
                 title: "Shrink Dock",
@@ -1738,17 +1755,19 @@ mod tests {
             // One section, in this order, after the zoom items and before Enter Full Screen,
             // set off from both sides by a separator.
             let first = position(ring);
-            assert_eq!(position(dock), first + 1);
-            assert_eq!(position(dial), first + 2);
+            assert_eq!(position(orbit), first + 1);
+            assert_eq!(position(dock), first + 2);
+            assert_eq!(position(dial), first + 3);
             assert!(titled("Zoom Out") < first, "after the zoom items");
             assert_eq!(items[first - 1], MenuItem::Separator);
-            assert_eq!(items[first + 3], MenuItem::Separator);
-            assert_eq!(first + 4, titled("Enter Full Screen"));
+            assert_eq!(items[first + 4], MenuItem::Separator);
+            assert_eq!(first + 5, titled("Enter Full Screen"));
         }
 
         #[test]
         fn the_new_keys_show_as_apple_writes_them_and_belong_to_the_window() {
             for (title, shown, key) in [
+                ("Orbit", "⌘E", Key::Character("e".into())),
                 ("Shrink Dock", "⌃⌘B", Key::Character("b".into())),
                 ("Show Tab Dial", "⇧⌘E", Key::Character("e".into())),
             ] {
@@ -1771,6 +1790,7 @@ mod tests {
             // The ring has no key.
             assert_eq!(shortcut_label(RING, Platform::MacOs), "");
             assert_eq!(shortcut_label(RING, Platform::Other), "");
+            assert_eq!(shortcut_label(ORBIT, Platform::MacOs), "⌘E");
             assert_eq!(shortcut_label(DOCK, Platform::MacOs), "⌃⌘B");
             assert_eq!(shortcut_label(DIAL, Platform::MacOs), "⇧⌘E");
         }
@@ -1779,9 +1799,10 @@ mod tests {
     mod enabled {
         use super::*;
 
-        fn states(snapshot: &MenuSnapshot) -> (bool, bool, bool) {
+        fn states(snapshot: &MenuSnapshot) -> (bool, bool, bool, bool) {
             (
                 is_enabled(RING, snapshot, EditTarget::None),
+                is_enabled(ORBIT, snapshot, EditTarget::None),
                 is_enabled(DOCK, snapshot, EditTarget::None),
                 is_enabled(DIAL, snapshot, EditTarget::None),
             )
@@ -1790,27 +1811,32 @@ mod tests {
         #[test]
         fn dock_item_follows_availability() {
             let nothing = MenuSnapshot::default();
-            assert!(is_available(RING) && is_available(DOCK) && is_available(DIAL));
+            assert!(
+                is_available(RING)
+                    && is_available(ORBIT)
+                    && is_available(DOCK)
+                    && is_available(DIAL)
+            );
             // A window that offers none of them: all three are disabled (shown, not hidden).
-            assert_eq!(states(&nothing), (false, false, false));
+            assert_eq!(states(&nothing), (false, false, false, false));
 
             let dock_only = MenuSnapshot {
                 dock_available: true,
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&dock_only), (false, true, false));
+            assert_eq!(states(&dock_only), (false, false, true, false));
             // Shrunk or not, the dock item stays enabled while the dock is there...
             let shrunk = MenuSnapshot {
                 dock_shrunk: true,
                 ..dock_only.clone()
             };
-            assert_eq!(states(&shrunk), (false, true, false));
+            assert_eq!(states(&shrunk), (false, false, true, false));
             // ...and a shrunk state without a dock does not enable it.
             let stale = MenuSnapshot {
                 dock_shrunk: true,
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&stale), (false, false, false));
+            assert_eq!(states(&stale), (false, false, false, false));
         }
 
         #[test]
@@ -1819,19 +1845,20 @@ mod tests {
                 ring_available: true,
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&ring), (true, false, false));
+            assert_eq!(states(&ring), (true, false, false, false));
             let dial = MenuSnapshot {
                 dial_enabled: true,
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&dial), (false, false, true));
+            assert_eq!(states(&dial), (false, false, false, true));
             let all = MenuSnapshot {
                 ring_available: true,
+                orbit_enabled: true,
                 dock_available: true,
                 dial_enabled: true,
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&all), (true, true, true));
+            assert_eq!(states(&all), (true, true, true, true));
             // Nothing else in the snapshot, nor the edit target, switches them on.
             let unrelated = MenuSnapshot {
                 can_go_back: true,
@@ -1839,7 +1866,7 @@ mod tests {
                 tab_titles: vec!["A".to_owned(), "B".to_owned()],
                 ..MenuSnapshot::default()
             };
-            assert_eq!(states(&unrelated), (false, false, false));
+            assert_eq!(states(&unrelated), (false, false, false, false));
             assert!(!is_enabled(
                 DOCK,
                 &MenuSnapshot::default(),
@@ -1848,7 +1875,7 @@ mod tests {
         }
 
         #[test]
-        fn the_layout_state_fills_the_four_fields_and_nothing_else() {
+        fn the_layout_state_fills_the_five_fields_and_nothing_else() {
             use crate::layout_switch::LayoutMenuState;
             let before = MenuSnapshot {
                 tab_titles: vec!["A".to_owned()],
@@ -1857,6 +1884,7 @@ mod tests {
             };
             let layout = LayoutMenuState {
                 ring_available: true,
+                orbit_enabled: true,
                 dock_available: true,
                 dock_shrunk: true,
                 dial_enabled: false,
@@ -1866,6 +1894,7 @@ mod tests {
                 after,
                 MenuSnapshot {
                     ring_available: true,
+                    orbit_enabled: true,
                     dock_available: true,
                     dock_shrunk: true,
                     dial_enabled: false,

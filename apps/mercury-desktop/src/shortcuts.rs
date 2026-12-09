@@ -95,6 +95,8 @@ pub(crate) enum ShortcutAction {
     // layout-switch
     /// View ▸ "Show Tab Ring": opens the hub's ring popover. No key.
     ShowTabRing,
+    /// Cmd+E on macOS, Ctrl+E elsewhere: opens or closes the Orbit overview (slice B).
+    ToggleOrbit,
     /// Ctrl+Cmd+B on macOS, Ctrl+Alt+B elsewhere: shrinks the dock to its small band, or opens it
     /// again.
     ToggleDock,
@@ -261,6 +263,7 @@ pub(crate) fn shortcut_action(
             (Some("g"), true) => Some(FindPrevious),
             // layout-switch
             (Some("e"), true) => Some(ToggleDial),
+            (Some("e"), false) => Some(ToggleOrbit),
             (Some(digit), false) => match digit.parse::<usize>() {
                 Ok(number @ 1..=8) => Some(SelectTab(number - 1)),
                 _ => None,
@@ -327,12 +330,8 @@ fn dock_shortcut(
         return None;
     }
     let chord = match platform {
-        Platform::MacOs => {
-            modifiers.super_key() && modifiers.control_key() && !modifiers.alt_key()
-        }
-        Platform::Other => {
-            modifiers.control_key() && modifiers.alt_key() && !modifiers.super_key()
-        }
+        Platform::MacOs => modifiers.super_key() && modifiers.control_key() && !modifiers.alt_key(),
+        Platform::Other => modifiers.control_key() && modifiers.alt_key() && !modifiers.super_key(),
     };
     chord.then_some(ShortcutAction::ToggleDock)
 }
@@ -543,6 +542,7 @@ pub(crate) fn run_shortcut(
         }
         // layout-switch
         ShortcutAction::ShowTabRing => crate::layout_switch::show_tab_ring(window, controller),
+        ShortcutAction::ToggleOrbit => crate::layout_switch::toggle_orbit(window, controller),
         ShortcutAction::ToggleDock => crate::layout_switch::toggle_dock(window, controller),
         ShortcutAction::ToggleDial => crate::layout_switch::toggle_dial(window, controller),
     }
@@ -836,8 +836,9 @@ mod tests {
             (Find, false),
             (FindNext, true),
             (FindPrevious, true),
-            (ViewSource, false), // sh-pages
+            (ViewSource, false),  // sh-pages
             (ShowTabRing, false), // layout-switch
+            (ToggleOrbit, false), // layout-switch
             (ToggleDock, false),  // layout-switch
             (ToggleDial, false),  // layout-switch
         ];
@@ -878,7 +879,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
-                ShowTabRing | ToggleDock | ToggleDial => {} // layout-switch
+                ShowTabRing | ToggleOrbit | ToggleDock | ToggleDial => {} // layout-switch
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1101,11 +1102,15 @@ mod tests {
         assert_eq!(mac(character("B"), CTRL | CMD), Some(ToggleDock));
         assert_eq!(mac(character("e"), CMD | SHIFT), Some(ToggleDial));
         assert_eq!(mac(character("E"), CMD | SHIFT), Some(ToggleDial));
+        assert_eq!(mac(character("e"), CMD), Some(ToggleOrbit));
+        assert_eq!(mac(character("E"), CMD), Some(ToggleOrbit));
         // Elsewhere: Ctrl+Alt+B and Ctrl+Shift+E.
         assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleDock));
         assert_eq!(other(character("B"), CTRL | ALT), Some(ToggleDock));
         assert_eq!(other(character("e"), CTRL | SHIFT), Some(ToggleDial));
         assert_eq!(other(character("E"), CTRL | SHIFT), Some(ToggleDial));
+        assert_eq!(other(character("e"), CTRL), Some(ToggleOrbit));
+        assert_eq!(other(character("E"), CTRL), Some(ToggleOrbit));
 
         // Another platform's chord, or an extra or missing modifier, is not one of these.
         assert_eq!(mac(character("b"), CTRL | ALT), None);
@@ -1113,18 +1118,21 @@ mod tests {
         assert_eq!(mac(character("b"), CTRL | CMD | SHIFT), None);
         assert_eq!(mac(character("b"), CTRL | CMD | ALT), None);
         assert_eq!(mac(character("e"), CTRL | SHIFT), None);
-        assert_eq!(mac(character("e"), CMD), None);
         assert_eq!(mac(character("e"), CMD | SHIFT | ALT), None);
         assert_eq!(other(character("b"), CTRL | CMD), None);
         assert_eq!(other(character("b"), CTRL | ALT | SHIFT), None);
         assert_eq!(other(character("b"), CTRL | ALT | CMD), None);
         assert_eq!(other(character("b"), ALT), None);
         assert_eq!(other(character("e"), CMD | SHIFT), None);
-        assert_eq!(other(character("e"), CTRL), None);
         assert_eq!(other(character("e"), CTRL | SHIFT | ALT), None);
 
         // Neither key runs more than once per press, and the ring has no key at all.
-        assert!(!ToggleDock.repeats() && !ToggleDial.repeats() && !ShowTabRing.repeats());
+        assert!(
+            !ToggleDock.repeats()
+                && !ToggleDial.repeats()
+                && !ToggleOrbit.repeats()
+                && !ShowTabRing.repeats()
+        );
         for platform in [Platform::MacOs, Platform::Other] {
             for (token, modifiers) in
                 (0..16_u32).flat_map(|bits| ["b", "e"].map(|token| (token, bits)))
@@ -1152,14 +1160,20 @@ mod tests {
         assert_eq!(mac(character("b"), CMD | ALT), Some(ShowBookmarksManager));
         assert_eq!(mac(character("a"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(mac(character("m"), CMD | SHIFT), Some(ToggleMute));
-        assert_eq!(other(character("b"), CTRL | SHIFT), Some(ToggleBookmarksBar));
-        assert_eq!(other(character("o"), CTRL | SHIFT), Some(ShowBookmarksManager));
+        assert_eq!(
+            other(character("b"), CTRL | SHIFT),
+            Some(ToggleBookmarksBar)
+        );
+        assert_eq!(
+            other(character("o"), CTRL | SHIFT),
+            Some(ShowBookmarksManager)
+        );
         assert_eq!(other(character("a"), CTRL | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("m"), CTRL), Some(ToggleMute));
-        // Cmd+E and Ctrl+E (Use Selection for Find, in a text field) stay with the page.
-        assert_eq!(mac(character("e"), CMD), None);
+        // Cmd+E is Orbit's now (slice B); Ctrl+E stays the page's on the Mac.
+        assert_eq!(mac(character("e"), CMD), Some(ToggleOrbit));
         assert_eq!(mac(character("e"), CTRL), None);
-        assert_eq!(other(character("e"), CTRL), None);
+        assert_eq!(other(character("e"), CTRL), Some(ToggleOrbit));
     }
 
     #[test]

@@ -13,6 +13,8 @@ use std::cell::Cell;
 pub(crate) struct LayoutMenuState {
     /// The hub button is on screen, so "Show Tab Ring" has a ring to open.
     pub(crate) ring_available: bool,
+    /// Orbit is on in this window, so "Orbit" (⌘E) can open it.
+    pub(crate) orbit_enabled: bool,
     /// The dock is on screen, so "Shrink Dock" / "Show Dock" has a band to change.
     pub(crate) dock_available: bool,
     /// The dock is shrunk to its small band (the menu item then reads "Show Dock").
@@ -24,6 +26,7 @@ pub(crate) struct LayoutMenuState {
 thread_local! {
     static STATE: Cell<LayoutMenuState> = const { Cell::new(LayoutMenuState {
         ring_available: false,
+        orbit_enabled: false,
         dock_available: false,
         dock_shrunk: false,
         dial_enabled: false,
@@ -50,6 +53,7 @@ mod tests {
         assert_eq!(menu_state(), LayoutMenuState::default());
         let state = menu_state();
         assert!(!state.ring_available);
+        assert!(!state.orbit_enabled);
         assert!(!state.dock_available);
         assert!(!state.dock_shrunk);
         assert!(!state.dial_enabled);
@@ -59,6 +63,7 @@ mod tests {
     fn the_last_state_set_is_the_one_read() {
         let first = LayoutMenuState {
             ring_available: true,
+            orbit_enabled: true,
             dock_available: true,
             dock_shrunk: false,
             dial_enabled: true,

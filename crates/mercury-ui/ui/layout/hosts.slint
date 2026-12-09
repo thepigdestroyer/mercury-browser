@@ -106,15 +106,19 @@ export component OrbitHost inherits OrbitView {
     popover: OrbitBridge.popover;
     crumbs: OrbitBridge.crumbs;
     search-placeholder: OrbitBridge.search-placeholder;
-    search-text <=> OrbitBridge.search-text;
     query-active: OrbitBridge.query-active;
     focus-tab: OrbitBridge.focus-tab;
     container-label: OrbitBridge.container-label;
     notice: OrbitBridge.notice;
-    pinch-progress <=> OrbitBridge.pinch-progress;
     pinch-live <=> OrbitBridge.pinch-live;
     reduce-motion: OrbitBridge.reduce-motion;
     animate-spinners: OrbitBridge.animate-spinners;
+
+    // Not overridden: `search-text` is two-way bound to the search field and `pinch-progress`
+    // is animated inside `OrbitView`, so the host mirrors them instead (see the comment in
+    // bridges.slint); `MainWindow`'s orbit functions write them back.
+    changed search-text => { OrbitBridge.search-text = self.search-text; }
+    changed pinch-progress => { OrbitBridge.pinch-progress = self.pinch-progress; }
 
     planet-hovered(group) => { OrbitBridge.planet-hovered(group); }
     planet-clicked(group) => { OrbitBridge.planet-clicked(group); }

@@ -340,7 +340,7 @@ fn ring_group_of(controller: &BrowserController, tab: &Tab) -> i32 {
 
 /// The group's colour in the appearance crate's terms: the preset of the same name, or the custom
 /// colour.
-fn palette_colour(colour: GroupColour) -> PaletteColour {
+pub(crate) fn palette_colour(colour: GroupColour) -> PaletteColour {
     match colour {
         GroupColour::Preset(preset) => {
             group_colour::preset(preset.name()).map_or_else(slate, PaletteColour::Preset)
@@ -367,7 +367,7 @@ fn slate() -> PaletteColour {
 /// where in the dark scheme a dark colour would not be read. So for the dark scheme `deep` is the
 /// colour lightened until it reads on the live surface at 4.5:1 (the colour itself when it
 /// already does). A name is not a bead mark: see [`mark_for`] for what white is drawn on.
-fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
+pub(crate) fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
     let surface = style.popup_background;
     let swatch = colour.swatch(surface, style.text);
     if !style.dark {
@@ -385,11 +385,11 @@ fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
 /// A fill that white text reads on at 4.5:1 in either scheme: the appearance crate's own `deep`
 /// of the colour (never the lightened one of [`swatch_for`]). The bead of a pinned tab is drawn
 /// with it, with a white initial.
-fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
+pub(crate) fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
     colour.swatch(style.popup_background, style.text).deep
 }
 
-fn slint_colour(colour: Colour) -> Color {
+pub(crate) fn slint_colour(colour: Colour) -> Color {
     Color::from_rgb_u8(colour.r, colour.g, colour.b)
 }
 

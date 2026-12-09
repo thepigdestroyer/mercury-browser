@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! The feed (task 4 of the layout-switch plan): the dock and the dial, fed from the rows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use mercury_settings::DialCorner;
@@ -105,6 +105,8 @@ pub struct WindowFeed {
     dock_models: Rc<DockModels>,
     ring_models: Rc<RingBandsModels>,
     orbit_models: OrbitModels,
+    /// The Orbit models were set on the bridge (once).
+    orbit_installed: Cell<bool>,
     state: Rc<RefCell<State>>,
 }
 
@@ -140,18 +142,12 @@ impl WindowFeed {
         dial.set_label_glyphs(ring_models.label_glyphs());
         dial.set_flags(ring_models.flags());
 
-        let orbit = window.global::<OrbitBridge>();
-        orbit.set_planets(orbit_models.planets());
-        orbit.set_previews(orbit_models.previews());
-        orbit.set_chips(orbit_models.chips());
-        orbit.set_neighbours(orbit_models.neighbours());
-        orbit.set_crumbs(orbit_models.crumbs());
-
         let feed = WindowFeed {
             metrics,
             dock_models,
             ring_models,
             orbit_models,
+            orbit_installed: Cell::new(false),
             state,
         };
         feed.wire(window);
@@ -368,6 +364,15 @@ impl WindowFeed {
         );
         self.orbit_models.update(&data);
         let orbit = window.global::<OrbitBridge>();
+        // Set once: the desktop's Orbit glue owns the bridge in the app (it sets the controller's
+        // models), so the feed writes them only for the harness, on its first rows.
+        if !self.orbit_installed.replace(true) {
+            orbit.set_planets(self.orbit_models.planets());
+            orbit.set_previews(self.orbit_models.previews());
+            orbit.set_chips(self.orbit_models.chips());
+            orbit.set_neighbours(self.orbit_models.neighbours());
+            orbit.set_crumbs(self.orbit_models.crumbs());
+        }
         orbit.set_more_previews(self.orbit_models.more_previews());
         orbit.set_has_centre(self.orbit_models.has_centre());
         orbit.set_more_previews(self.orbit_models.more_previews());

@@ -694,6 +694,11 @@ export component MainWindow inherits Window {
             dock-host.focus-keys();
         }
     }
+    public function focus-page() {
+        web-view-focus.focus();
+    }
+    // The page node's focus, read by F6's host.
+    out property <bool> page-focused: web-view-focus.has-focus;
     public function show-tab-ring() {
         tab-ring.show();
     }
