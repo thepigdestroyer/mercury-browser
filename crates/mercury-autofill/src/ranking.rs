@@ -179,6 +179,11 @@ fn score(context: &RankContext<'_>, candidate: &Candidate) -> Option<(i64, Vec<R
     if !serves_purpose && !generic_history {
         return None;
     }
+    // Remembered text is never a secret, whatever a stored row claims: this is the gate, not
+    // just the `KindFits` bonus (spec D6).
+    if candidate.kind == CandidateKind::FormHistory && is_secret_purpose(context.purpose) {
+        return None;
+    }
     if candidate.kind == CandidateKind::Login {
         // No origin, no login offer: the origin is the security boundary, not a hint.
         let page_origin = context.page_origin?;
@@ -271,23 +276,27 @@ fn kind_fits(purpose: FieldPurpose, kind: CandidateKind) -> bool {
                 | FieldPurpose::CardSecurityCode
                 | FieldPurpose::CardType
         ),
-        // Remembered text is useful for everything that is not a secret. A password, an OTP
-        // and every card field are secrets (spec D6), even when a row of history claims the
-        // purpose: the model back-stops the store.
-        CandidateKind::FormHistory => !matches!(
-            purpose,
-            FieldPurpose::Password
-                | FieldPurpose::NewPassword
-                | FieldPurpose::OneTimeCode
-                | FieldPurpose::CardholderName
-                | FieldPurpose::CardNumber
-                | FieldPurpose::CardExpiry
-                | FieldPurpose::CardExpiryMonth
-                | FieldPurpose::CardExpiryYear
-                | FieldPurpose::CardSecurityCode
-                | FieldPurpose::CardType
-        ),
+        // Remembered text is useful for everything that is not a secret.
+        CandidateKind::FormHistory => !is_secret_purpose(purpose),
     }
+}
+
+/// Whether a purpose is a secret that must never be remembered as plain text: a password, a
+/// one-time code or a payment-card field (spec D6).
+fn is_secret_purpose(purpose: FieldPurpose) -> bool {
+    matches!(
+        purpose,
+        FieldPurpose::Password
+            | FieldPurpose::NewPassword
+            | FieldPurpose::OneTimeCode
+            | FieldPurpose::CardholderName
+            | FieldPurpose::CardNumber
+            | FieldPurpose::CardExpiry
+            | FieldPurpose::CardExpiryMonth
+            | FieldPurpose::CardExpiryYear
+            | FieldPurpose::CardSecurityCode
+            | FieldPurpose::CardType
+    )
 }
 
 #[cfg(test)]
@@ -345,11 +354,11 @@ mod tests {
     #[test]
     fn a_login_for_the_page_origin_comes_before_history() {
         let history = Candidate::new("h", CandidateKind::FormHistory)
-            .for_purposes(&[FieldPurpose::Password])
+            .for_purposes(&[FieldPurpose::Username])
             .last_used(NOW)
             .used(9);
         let ranked = rank_candidates(
-            &context(FieldPurpose::Password, Some("https://bank.test")),
+            &context(FieldPurpose::Username, Some("https://bank.test")),
             &[history, login("l", "https://bank.test", "ann", 30)],
         );
 
@@ -443,6 +452,14 @@ mod tests {
                 "{purpose:?} must never rank a form-history candidate"
             );
         }
+        // The gate is about secrets only: ordinary remembered text still ranks.
+        let history =
+            Candidate::new("h", CandidateKind::FormHistory).for_purposes(&[FieldPurpose::Search]);
+        let ranked = rank_candidates(
+            &context(FieldPurpose::Search, Some("https://shop.test")),
+            &[history],
+        );
+        assert_eq!(ids(&ranked), vec!["h"]);
     }
 
     #[test]
