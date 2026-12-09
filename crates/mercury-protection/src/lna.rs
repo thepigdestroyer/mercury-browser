@@ -173,7 +173,7 @@ fn classify_name(name: &str) -> AddressClass {
     if single_label
         || [".local", ".internal", ".home.arpa", ".lan"]
             .iter()
-            .any(|suffix| name.ends_with(suffix))
+            .any(|suffix| name == suffix.trim_start_matches('.') || name.ends_with(suffix))
     {
         return AddressClass::Private;
     }

@@ -162,6 +162,7 @@ fn local_names_follow_their_rules() {
         ("Printer.LOCAL.", Private),
         ("nas.internal", Private),
         ("router.home.arpa", Private),
+        ("home.arpa", Private),
         ("box.lan", Private),
         ("intranet", Private),
         ("localhost.example.com", Public),
