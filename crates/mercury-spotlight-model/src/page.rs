@@ -165,13 +165,16 @@ fn one_line(text: &str) -> String {
 /// Clusters, not scalar values: a combining mark stays with its base, and a ZWJ emoji or a flag
 /// stays whole, so the ellipsis never lands inside a character the reader sees as one.
 fn cut(text: &str, max: usize) -> String {
-    let mut clusters = text.graphemes(true);
-    let head: String = clusters.by_ref().take(max.saturating_sub(1)).collect();
-    if clusters.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
+    if max == 0 {
+        return String::new();
     }
+    let clusters: Vec<&str> = text.graphemes(true).collect();
+    if clusters.len() <= max {
+        return text.to_owned();
+    }
+    let mut head: String = clusters[..max - 1].concat();
+    head.push('…');
+    head
 }
 
 /// The authority of an http(s) URL (`host` or `host:port`), for a title fallback.
@@ -195,10 +198,13 @@ mod tests {
     #[test]
     fn a_cut_keeps_the_limit_including_the_ellipsis() {
         assert_eq!(cut("abc", 5), "abc");
-        assert_eq!(cut("abcde", 5), "abcd…");
+        // Exactly the limit: nothing is lost.
+        assert_eq!(cut("abcde", 5), "abcde");
+        assert_eq!(cut("abcdef", 5), "abcd…");
         assert_eq!(cut("abcdef", 5).chars().count(), 5);
         assert_eq!(cut("", 5), "");
-        assert_eq!(cut("ééé", 3), "éé…");
+        assert_eq!(cut("ééé", 3), "ééé");
+        assert_eq!(cut("éééé", 3), "éé…");
     }
 
     #[test]
