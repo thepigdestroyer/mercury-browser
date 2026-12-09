@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-capture"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Screenshots, full-page stitching, QR codes and the seams the macOS code plugs into
+# (design W2-9): pure logic with no engine, no interface toolkit and no platform framework,
+# so it builds and tests in the light pool. The platform halves live in
+# `apps/mercury-desktop/src/capture/`; dependencies are added by the task that needs them,
+# each named here with the reason.
+[dependencies]
+# The QR encoder for MD24 (MIT OR Apache-2.0, both allowed by deny.toml). Only the matrix is
+# used; its picture rendering is off (`default-features = false`).
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Decodes the QR codes the tests encode, so the round trip is checked by an independent
+# implementation, not by reading back our own matrix (MIT).
+rqrr = { version = "0.11", default-features = false }
