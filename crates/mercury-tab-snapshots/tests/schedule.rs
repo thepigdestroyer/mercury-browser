@@ -24,6 +24,12 @@ const C: Tab = 3;
 /// The size of the rendering surface in most tests.
 const SIZE: (u32, u32) = (1000, 600);
 
+/// No time at all, for a result stamped before everything.
+const ZERO: Duration = Duration::ZERO;
+
+/// The end of the time range.
+const MAX: Duration = Duration::MAX;
+
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
@@ -827,7 +833,10 @@ fn time_going_backwards_never_panics() {
         scheduler.frame_presented(A, SIZE, secs(50)),
         Err(Skip::NotDue)
     );
-    assert_eq!(scheduler.capture_now(A, SIZE, secs(10)), Err(Skip::TooYoung));
+    assert_eq!(
+        scheduler.capture_now(A, SIZE, secs(10)),
+        Err(Skip::TooYoung)
+    );
     // A result stamped before the request and before the stored times.
     assert!(scheduler.capture_succeeded(&request, secs(20)));
 
@@ -837,21 +846,15 @@ fn time_going_backwards_never_panics() {
     assert_eq!(scheduler.capture_now(A, SIZE, secs(1)), Err(Skip::TooYoung));
     // A failure stamped at zero, before everything.
     let on_demand = ok(scheduler.capture_now(A, SIZE, secs(100)));
-    assert!(scheduler.capture_failed(&on_demand, Duration::ZERO));
-    assert_eq!(
-        scheduler.capture_now(A, SIZE, Duration::ZERO),
-        Err(Skip::TooYoung)
-    );
+    assert!(scheduler.capture_failed(&on_demand, ZERO));
+    assert_eq!(scheduler.capture_now(A, SIZE, ZERO), Err(Skip::TooYoung));
 
     // The extremes of the range do not overflow either.
-    let late = ok(scheduler.frame_presented(A, SIZE, Duration::MAX));
+    let late = ok(scheduler.frame_presented(A, SIZE, MAX));
     assert_eq!(late.reason(), CaptureReason::Periodic);
-    assert_eq!(
-        scheduler.tab_leaving(A, SIZE, Duration::ZERO),
-        Err(Skip::TooYoung)
-    );
-    assert!(scheduler.capture_failed(&late, Duration::ZERO));
-    let last = ok(scheduler.capture_now(A, SIZE, Duration::MAX));
+    assert_eq!(scheduler.tab_leaving(A, SIZE, ZERO), Err(Skip::TooYoung));
+    assert!(scheduler.capture_failed(&late, ZERO));
+    let last = ok(scheduler.capture_now(A, SIZE, MAX));
     assert_eq!(last.reason(), CaptureReason::OnDemand);
     assert!(last.ticket() > late.ticket());
 }
