@@ -14,5 +14,9 @@ license.workspace = true
 # names. `apps/mercury-desktop/src/platform/spotlight*.rs` feeds it from `mercury-store` and
 # applies its changes to a `CSSearchableIndex`.
 #
-# No dependencies: the identifier is a stable FNV-1a hash written here, so nothing here needs a
-# clock, the disk, a thread or a URL parser (the callers pass URLs the store already validated).
+# One dependency, `unicode-segmentation` (already in the lock through Servo): titles are cut on
+# grapheme-cluster boundaries, so a combining mark or a ZWJ emoji is never split. The identifier is
+# a stable FNV-1a hash written here, so nothing here needs a clock, the disk, a thread or a URL
+# parser (the callers pass URLs the store already validated).
+[dependencies]
+unicode-segmentation = "1"

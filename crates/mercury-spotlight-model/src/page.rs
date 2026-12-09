@@ -3,6 +3,8 @@
 
 //! What may be indexed, and what one indexed page looks like.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// The longest URL indexed, in characters. A page address is short; a data-carrying URL that
 /// happens to start with `http` is not something Spotlight should hold.
 pub const MAX_URL_CHARS: usize = 2_048;
@@ -158,11 +160,14 @@ fn one_line(text: &str) -> String {
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `text` cut to at most `max` characters, ending in an ellipsis when it was longer.
+/// `text` cut to at most `max` grapheme clusters, ending in an ellipsis when it was longer.
+///
+/// Clusters, not scalar values: a combining mark stays with its base, and a ZWJ emoji or a flag
+/// stays whole, so the ellipsis never lands inside a character the reader sees as one.
 fn cut(text: &str, max: usize) -> String {
-    let mut characters = text.chars();
-    let head: String = characters.by_ref().take(max.saturating_sub(1)).collect();
-    if characters.next().is_some() {
+    let mut clusters = text.graphemes(true);
+    let head: String = clusters.by_ref().take(max.saturating_sub(1)).collect();
+    if clusters.next().is_some() {
         format!("{head}…")
     } else {
         head
@@ -194,6 +199,24 @@ mod tests {
         assert_eq!(cut("abcdef", 5).chars().count(), 5);
         assert_eq!(cut("", 5), "");
         assert_eq!(cut("ééé", 3), "éé…");
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_grapheme_cluster() {
+        // `e` + combining acute is one cluster: a scalar cut would leave the mark dangling.
+        let combining = "e\u{301}";
+        let three = combining.repeat(3);
+        assert_eq!(cut(&three, 2), format!("{combining}…"));
+        assert_eq!(cut(&three, 3), three);
+        // A ZWJ family emoji is one cluster.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+        let families = family.repeat(3);
+        assert_eq!(cut(&families, 2), format!("{family}…"));
+        // A flag is one cluster (two regional indicators).
+        let germany = "\u{1f1e9}\u{1f1ea}";
+        let france = "\u{1f1eb}\u{1f1f7}";
+        let flags = format!("{germany}{france}{germany}");
+        assert_eq!(cut(&flags, 2), format!("{germany}…"));
     }
 
     #[test]
