@@ -76,6 +76,23 @@ fn ipv6_blocks_are_classified() {
         ("ff02::1", Multicast),
         ("2001:db8::1", Documentation),
         ("2606:4700::1111", Public),
+        // First and last address of each block, as the IPv4 table does.
+        ("fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", Public),
+        ("fc00::", UniqueLocal),
+        ("fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", UniqueLocal),
+        ("fe80::", LinkLocal),
+        ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", LinkLocal),
+        ("fec0::", SiteLocal),
+        ("fecf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", SiteLocal),
+        ("ff00::", Multicast),
+        ("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", Multicast),
+        ("2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", Public),
+        ("2001:db8::", Documentation),
+        ("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", Documentation),
+        ("2001:db9::", Public),
+        ("::ffff:0.0.0.0", Unspecified),
+        ("2002:0a00::", Private),
+        ("2002:0808:0808::", Public),
     ];
     for (text, class) in cases {
         assert_eq!(classify_ip(v6(text)), class, "{text}");
@@ -319,6 +336,16 @@ fn embedded_ipv4_classifies_as_the_address_it_embeds() {
             Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, hi, lo),
             Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, hi, lo),
             Ipv6Addr::new(0x2002, hi, lo, 0, 0, 0, 0, 0),
+            // NAT64 local use (RFC 8215): IPv4 bits 0..16 at 48..64, u octet zero, bits 16..32 at 72..88.
+            Ipv6Addr::from(
+                (0x0064_u128 << 112)
+                    | (0xff9b << 96)
+                    | (1 << 80)
+                    | (u128::from(hi) << 64)
+                    | (u128::from(lo) << 40),
+            ),
+            // IPv4-translated (RFC 2765): ::ffff:0:a.b.c.d
+            Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, hi, lo),
         ];
         for form in forms {
             assert_eq!(
