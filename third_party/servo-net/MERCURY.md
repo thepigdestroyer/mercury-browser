@@ -42,7 +42,7 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
   `user:password@` URLs reached it at `info`, and WebSocket message bodies at `trace`. Not changed: other URL logs outside
   these two files (the `fetch/` and `connector.rs` ones are at `debug`/`trace` and print what the page asked for; a
   follow-up if the log policy wants them redacted too).
-- **Tested by:** the unit tests in `mercury_log.rs` (the log helpers' tests and the SVG ones below), run by `make test-servo-net`: `tests/mercury_unit.rs` includes the two files with `#[path]` into the `main` test target, because the library has `test = false`. They are: redaction of each
+- **Tested by:** the unit tests in `mercury_log.rs` (the log helpers' tests and the SVG ones below), run by `make test-servo-net`: `tests/mercury_unit.rs` includes the files with `#[path]` into the `main` test target, because the library has `test = false`. They are: redaction of each
   name and of mixed case, other headers unchanged, an empty value, a full map with two `Set-Cookie` entries; and
   `include_str!` guards: `the_cookie_files_do_not_log_a_cookie_value` fails if a logging call in `cookie_storage.rs` or
   `cookie.rs` logs anything but the cookie's name, domain, path or the sent count;
@@ -354,6 +354,30 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   limiter with a fake clock; a `PromptGuard` that is dropped with its fetch future silences the pair instead of leaving it "in
   flight" for good).
 - **Drop when:** Servo sends WebSockets through its proxy and prompts for non-navigation 401s itself.
+
+### 8. Preloaded HSTS entries that are public suffixes cover their subdomains (FU-5) — `hsts.rs`, `lib.rs`, new `mercury_hsts.rs`
+
+- **What:** Mercury's own change, not a backport. `HstsPreloadList::is_host_secure` (0.8.0 line about 123) starts its walk
+  at `reg_suffix(host)` (the public suffix plus one label) and only adds labels from there, so a preloaded entry that is
+  itself a public suffix was matched for the bare host only: `dev` covered `dev` but not `example.dev`, and
+  `appspot.com` covered `appspot.com` but not `foo.appspot.com`. 75 of the 166,958 entries in Servo's list are public
+  suffixes (51 one-label ones such as `dev`, `app`, `google`, and 24 such as `appspot.com`, `blogspot.com`, `now.sh`).
+  Chromium walks every parent down to the last label, as Mercury's `hsts-preload` tool does
+  (`crates/mercury-devtools/src/hsts/fstmap.rs`, `Preload::is_secure`). New `mercury_hsts::is_listed_above(map,
+  base_domain)` checks the proper ancestors of the registrable domain (its parent, grandparent, ... to the last label)
+  with Servo's rule for a parent (an odd FST id, the include-subdomains parity). `hsts.rs` calls it right after
+  `let base_domain = reg_suffix(host);` and returns true when it matches; Servo's own loop below is unchanged and still
+  covers the registrable domain and every subdomain up to the host, so no lookup is done twice.
+- **Why:** a browser must not fetch `http://example.dev/` in the clear when Chromium's list says the whole of `dev` is
+  HTTPS-only. Without the flag an entry still covers its exact host only, as at any other domain.
+- **Tested by:** the unit tests in `mercury_hsts.rs`, run by `make test-servo-net` through `tests/mercury_unit.rs`
+  (`#[path]` into the `main` test target, because the library has `test = false`), all through the public
+  `HstsPreloadList::is_host_secure` with hand-built FST maps: a one-label public suffix with and without the flag
+  (`dev`, `example.dev`, `a.b.dev`), a multi-label one (`appspot.com`, `foo.appspot.com`, `a.b.appspot.com`), an entry
+  above the registrable domain (`com`), ordinary entries keeping Servo's behaviour (a flagged parent, an exact host
+  without the flag that does not cover its subdomains, unrelated hosts), and a source guard that `hsts.rs` still calls
+  `mercury_hsts::is_listed_above` from a walk that still starts at `reg_suffix`.
+- **Drop when:** Servo starts its preload walk at the last label itself.
 
 **`Cargo.lock` of this crate** (listed as `unmarked` in `third_party/vendor.toml`, a lock file takes no comments) now records `servo-net-traits` and `servo-embedder-traits` as path packages without a registry source or checksum, because `make test-servo-net` patches the vendored copies in (see below).
 

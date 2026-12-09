@@ -122,6 +122,10 @@ impl HstsPreloadList {
 
     pub fn is_host_secure(&self, host: &str) -> bool {
         let base_domain = reg_suffix(host);
+        // Mercury: an entry that is itself a public suffix covers its subdomains too (FU-5).
+        if crate::mercury_hsts::is_listed_above(&self.0, base_domain) {
+            return true;
+        }
         let parts = host[..host.len() - base_domain.len()].rsplit_terminator('.');
         let mut domain_to_test = base_domain.to_owned();
 
