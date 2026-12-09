@@ -349,33 +349,14 @@ pub fn field_bool(
     }
 }
 
-/// The state behind the API, as the shell provides it. Each namespace's accessor returns its
-/// state when that namespace is available in this context (a popup has no `tabs` model of its
-/// own, a worker has no popup), and `None` otherwise, which the dispatcher answers with
-/// `ApiError::NoHost` (Chrome's "not available in this context").
+/// The state behind the API, as the shell provides it: one [`ExtensionState`] per extension
+/// instance, and the context of the extension making the calls.
 pub trait ApiHost {
-    /// The storage areas.
-    fn storage(&mut self) -> Option<&mut super::storage::StorageAreaSet> {
-        None
-    }
-
-    /// The runtime state.
-    fn runtime(&mut self) -> Option<&mut super::runtime::RuntimeState> {
-        None
-    }
-
-    /// The tabs.
-    fn tabs(&mut self) -> Option<&mut super::tabs::TabModel> {
-        None
-    }
-
-    /// The windows.
-    fn windows(&mut self) -> Option<&mut super::windows::WindowModel> {
-        None
-    }
-
     /// The extension making the call.
     fn extension(&self) -> &ExtensionContext;
+
+    /// Everything the calls can touch.
+    fn state(&mut self) -> &mut super::host::ExtensionState;
 
     /// The current time, in unix milliseconds.
     fn now(&self) -> i64 {
@@ -414,23 +395,32 @@ pub fn dispatch(
         Err(error) => return ApiResponse::Error(error),
     };
     let now = host.now();
+    let state = host.state();
     match validated.namespace {
-        "storage" => match host.storage() {
-            Some(state) => super::storage::dispatch_storage(state, &ctx, &validated),
-            None => no_host(&validated),
-        },
-        "runtime" => match host.runtime() {
-            Some(state) => super::runtime::dispatch_runtime(state, &ctx, now, &validated),
-            None => no_host(&validated),
-        },
-        "tabs" => match host.tabs() {
-            Some(state) => super::tabs::dispatch_tabs(state, &ctx, now, &validated),
-            None => no_host(&validated),
-        },
-        "windows" => match host.windows() {
-            Some(state) => super::windows::dispatch_windows(state, &ctx, &validated),
-            None => no_host(&validated),
-        },
+        "storage" => super::storage::dispatch_storage(&mut state.storage, &ctx, &validated),
+        "runtime" => super::runtime::dispatch_runtime(&mut state.runtime, &ctx, now, &validated),
+        "tabs" => super::tabs::dispatch_tabs(&mut state.tabs, &ctx, now, &validated),
+        "windows" => super::windows::dispatch_windows(&mut state.windows, &ctx, &validated),
+        "alarms" => super::alarms::dispatch_alarms(&mut state.alarms, &ctx, &validated),
+        "i18n" => super::i18n::dispatch_i18n(&mut state.i18n, &ctx, &validated),
+        "permissions" => {
+            super::permissions_api::dispatch_permissions(&mut state.permissions, &ctx, &validated)
+        }
+        "declarativeNetRequest" => super::dnr::dispatch_dnr(&mut state.dnr, &ctx, &validated),
+        "action" => super::action::dispatch_action(&mut state.action, &ctx, &validated),
+        "contextMenus" | "menus" => {
+            super::menus::dispatch_menus(&mut state.menus, &ctx, &validated)
+        }
+        "extension" => super::extension::dispatch_extension(
+            &ctx,
+            &mut state.runtime,
+            &state.permissions,
+            &validated,
+        ),
+        "sidePanel" => super::views::dispatch_side_panel(&mut state.side_panel, &ctx, &validated),
+        "userScripts" => {
+            super::user_scripts::dispatch_user_scripts(&mut state.user_scripts, &ctx, &validated)
+        }
         _ => no_host(&validated),
     }
 }
@@ -575,26 +565,39 @@ mod tests {
         assert!(field_int(&object, "s").is_err());
     }
 
+    fn host(ctx: ExtensionContext) -> TestHost {
+        let permission = crate::permissions::ExtensionPermissionState::new(
+            ctx.id.clone(),
+            &ctx.manifest,
+            &crate::permissions::Defaults::default(),
+        );
+        let state = crate::api::host::ExtensionState::new(
+            &ctx,
+            permission,
+            crate::api::limits::Limits::default(),
+            0,
+        );
+        TestHost { state, ctx }
+    }
+
+    struct TestHost {
+        state: crate::api::host::ExtensionState,
+        ctx: ExtensionContext,
+    }
+
+    impl ApiHost for TestHost {
+        fn extension(&self) -> &ExtensionContext {
+            &self.ctx
+        }
+        fn state(&mut self) -> &mut crate::api::host::ExtensionState {
+            &mut self.state
+        }
+    }
+
     #[test]
     fn dispatch_routes_to_the_namespace_state() {
-        struct Host {
-            tabs: crate::api::tabs::TabModel,
-            ctx: ExtensionContext,
-        }
-        impl ApiHost for Host {
-            fn tabs(&mut self) -> Option<&mut crate::api::tabs::TabModel> {
-                Some(&mut self.tabs)
-            }
-            fn extension(&self) -> &ExtensionContext {
-                &self.ctx
-            }
-        }
-        let mut tabs = crate::api::tabs::TabModel::new(crate::api::limits::Limits::default());
-        tabs.add_window(1);
-        let mut host = Host {
-            tabs,
-            ctx: context(),
-        };
+        let mut host = host(context());
+        host.state.tabs.add_window(1);
         let request = ApiRequest::call(
             "tabs",
             "create",
@@ -602,47 +605,24 @@ mod tests {
         );
         let response = dispatch(&mut host, &ApiRegistry::new(), &request);
         assert!(!response.is_error());
-        assert_eq!(host.tabs.tabs.len(), 1);
+        assert_eq!(host.state.tabs.tabs.len(), 1);
     }
 
     #[test]
-    fn dispatch_refuses_a_namespace_without_a_handler() {
-        struct Host {
-            ctx: ExtensionContext,
-        }
-        impl ApiHost for Host {
-            fn extension(&self) -> &ExtensionContext {
-                &self.ctx
-            }
-        }
-        let mut host = Host { ctx: context() };
-        let request = ApiRequest::call("i18n", "getUILanguage", Vec::new());
+    fn dispatch_of_an_unknown_namespace_is_a_typed_error() {
+        let mut host = host(context());
+        let request = ApiRequest::call("nope", "nothing", Vec::new());
         let response = dispatch(&mut host, &ApiRegistry::new(), &request);
         assert!(matches!(
             response,
-            ApiResponse::Error(ApiError::NoHost { .. })
+            ApiResponse::Error(ApiError::UnknownMember { .. })
         ));
     }
 
     #[test]
     fn dispatch_refuses_a_missing_permission() {
-        struct Host {
-            storage: crate::api::storage::StorageAreaSet,
-            ctx: ExtensionContext,
-        }
-        impl ApiHost for Host {
-            fn storage(&mut self) -> Option<&mut crate::api::storage::StorageAreaSet> {
-                Some(&mut self.storage)
-            }
-            fn extension(&self) -> &ExtensionContext {
-                &self.ctx
-            }
-        }
         // The manifest of `context()` has no storage permission.
-        let mut host = Host {
-            storage: crate::api::storage::StorageAreaSet::new(crate::api::limits::Limits::default()),
-            ctx: context(),
-        };
+        let mut host = host(context());
         let response = dispatch(
             &mut host,
             &ApiRegistry::new(),

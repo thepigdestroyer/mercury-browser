@@ -1098,7 +1098,7 @@ fn bool_of(value: Option<&Value>) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::dispatch::{ApiHost, InstallType, dispatch};
+    use crate::api::dispatch::InstallType;
     use crate::api::registry::ApiRegistry;
     use crate::api::request::{ApiRequest, EventOp, validate};
     use crate::id::ExtensionId;
@@ -1613,35 +1613,6 @@ mod tests {
             )
             .is_error()
         );
-    }
-
-    #[test]
-    fn the_dispatch_router_reaches_tabs() {
-        struct Host {
-            tabs: TabModel,
-            ctx: ExtensionContext,
-        }
-        impl ApiHost for Host {
-            fn tabs(&mut self) -> Option<&mut TabModel> {
-                Some(&mut self.tabs)
-            }
-            fn extension(&self) -> &ExtensionContext {
-                &self.ctx
-            }
-            fn now(&self) -> i64 {
-                0
-            }
-        }
-        let mut host = Host {
-            tabs: model(),
-            ctx: ctx(),
-        };
-        let response = dispatch(
-            &mut host,
-            &ApiRegistry::new(),
-            &ApiRequest::call("tabs", "create", vec![object(&[])]),
-        );
-        assert!(!response.is_error());
     }
 
     #[test]

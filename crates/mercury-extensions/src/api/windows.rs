@@ -418,7 +418,7 @@ fn dispatch_windows_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::dispatch::{ApiHost, InstallType, dispatch};
+    use crate::api::dispatch::InstallType;
     use crate::api::registry::ApiRegistry;
     use crate::api::request::{ApiRequest, validate};
     use crate::id::ExtensionId;
@@ -640,33 +640,6 @@ mod tests {
         let mut m = model();
         assert!(call(&mut m, "getCurrent", vec![]).is_error());
         assert!(call(&mut m, "getLastFocused", vec![]).is_error());
-    }
-
-    #[test]
-    fn the_dispatch_router_reaches_windows() {
-        struct Host {
-            windows: WindowModel,
-            ctx: ExtensionContext,
-        }
-        impl ApiHost for Host {
-            fn windows(&mut self) -> Option<&mut WindowModel> {
-                Some(&mut self.windows)
-            }
-            fn extension(&self) -> &ExtensionContext {
-                &self.ctx
-            }
-        }
-        let mut host = Host {
-            windows: model(),
-            ctx: ctx(),
-        };
-        let response = dispatch(
-            &mut host,
-            &ApiRegistry::new(),
-            &ApiRequest::call("windows", "create", vec![object(&[])]),
-        );
-        assert!(!response.is_error());
-        assert_eq!(host.windows.windows.len(), 1);
     }
 
     #[test]

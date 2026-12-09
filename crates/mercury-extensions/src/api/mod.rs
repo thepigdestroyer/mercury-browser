@@ -18,6 +18,7 @@ pub mod alarms;
 pub mod dispatch;
 pub mod dnr;
 pub mod extension;
+pub mod host;
 pub mod i18n;
 pub mod limits;
 pub mod menus;
