@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// One site tile of the new tab page: a rounded square with the site's initial and its name
+// under it. The initial is computed in Rust (`talaria_core::NewTabTile::initial`), because a
+// string's first letter is not a Slint expression.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+export struct NewTabTileData {
+    title: string,
+    url: string,
+    // 0 = pinned, 1 = most visited (talaria_core::TileSource).
+    source: int,
+    // One upper-case letter for the square.
+    initial: string,
+}
+
+export component NewTabTile inherits Rectangle {
+    in property <NewTabTileData> data;
+    callback activated;
+
+    width: 68px;
+    height: 88px;
+    background: transparent;
+    accessible-role: button;
+    accessible-label: data.title == "" ? data.url : data.title;
+    accessible-action-default => {
+        root.activated();
+    }
+
+    VerticalLayout {
+        spacing: 7px;
+
+        Rectangle {
+            width: 60px;
+            height: 60px;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: touch.has-hover ? ChromePalette.accent : ChromePalette.field-border;
+            background: touch.has-hover ? ChromePalette.button-hover : ChromePalette.field-background;
+
+            Text {
+                text: root.data.initial;
+                color: ChromePalette.text;
+                font-size: 22px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            width: parent.width;
+            text: root.data.title == "" ? root.data.url : root.data.title;
+            color: ChromePalette.text-secondary;
+            font-size: 11px;
+            horizontal-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.activated();
+        }
+    }
+}
