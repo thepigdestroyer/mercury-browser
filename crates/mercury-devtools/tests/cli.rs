@@ -28,6 +28,14 @@ mod serve_tests {
         BufReader::new(child.stdout.as_mut().expect("stdout"))
             .read_line(&mut line)
             .expect("read the port");
+        if line.trim().is_empty() {
+            let status = child.wait_with_output().expect("the dead server");
+            panic!(
+                "the server printed no port: status {:?}, stderr {:?}",
+                status.status,
+                String::from_utf8_lossy(&status.stderr)
+            );
+        }
         let port = line
             .trim_end()
             .parse()
@@ -60,13 +68,6 @@ mod serve_tests {
         assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, signal) }, 0);
     }
 
-    fn free_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .map(|address| address.port())
-            .expect("a free port")
-    }
-
     #[test]
     fn prints_the_port_serves_tests_and_stops_on_each_signal() {
         for stop in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -91,13 +92,19 @@ mod serve_tests {
     #[test]
     fn binds_the_port_it_is_given() {
         for form in ["--port", "--port="] {
-            let wanted = free_port();
+            // The port has to stay free between the check and the server's bind: the listener is
+            // held until the arguments are built (released just before the start). Without that,
+            // another process (the parallel `prints_the_port` test closing its server, a TIME_WAIT
+            // connection, anything on the machine) can take it and this test fails with no port.
+            let reservation = TcpListener::bind("127.0.0.1:0").expect("a free port");
+            let wanted = reservation.local_addr().expect("the address").port();
             let arguments: Vec<String> = if form == "--port" {
                 vec![form.to_owned(), wanted.to_string()]
             } else {
                 vec![format!("{form}{wanted}")]
             };
             let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+            drop(reservation);
             let (mut child, port) = start(&arguments);
             assert_eq!(port, wanted);
             assert!(fetch(port, "HEAD / HTTP/1.0\r\n\r\n").starts_with("HTTP/1.0 200 OK\r\n"));
