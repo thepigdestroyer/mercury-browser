@@ -154,6 +154,43 @@ fn the_tally_saturates_at_the_largest_count() {
 }
 
 #[test]
+fn a_tally_batch_writes_every_delta_and_prunes_in_one_call() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.add_protection_tally(1, "ads_and_trackers", 9).unwrap();
+    store.add_protection_tally(2, "ads_and_trackers", 1).unwrap();
+
+    store
+        .add_protection_tally_batch(&[(2, "ads_and_trackers", 3), (3, "cryptominers", 4)], 2)
+        .unwrap();
+
+    assert_eq!(
+        store.protection_tally_since(0).unwrap(),
+        [
+            tally(2, "ads_and_trackers", 4),
+            tally(3, "cryptominers", 4)
+        ]
+    );
+}
+
+#[test]
+fn a_failed_tally_batch_writes_nothing() {
+    let fixture = Fixture::new("tally-batch-rollback");
+    let mut store = fixture.store;
+    fixture
+        .raw
+        .execute_batch(
+            "CREATE TRIGGER refuse_day_99 BEFORE INSERT ON protection_tally
+             WHEN NEW.day = 99 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+
+    let result = store.add_protection_tally_batch(&[(1, "ads_and_trackers", 5), (99, "ads_and_trackers", 5)], 0);
+
+    assert!(result.is_err());
+    assert!(store.protection_tally_since(0).unwrap().is_empty());
+}
+
+#[test]
 fn the_tally_since_filters_by_day() {
     let mut store = Store::open_in_memory().unwrap();
     for day in [1, 2, 3] {

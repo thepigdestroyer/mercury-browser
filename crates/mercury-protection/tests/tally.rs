@@ -114,6 +114,23 @@ fn take_dirty_returns_each_changed_day_and_category_once() {
 }
 
 #[test]
+fn requeue_puts_taken_changes_back_for_the_next_flush() {
+    let mut tally = WeeklyTally::default();
+    ads(&mut tally, T0, 3);
+    tally.record(T0, Category::Cryptominers, 1);
+    let taken = tally.take_dirty();
+    assert!(tally.take_dirty().is_empty());
+
+    tally.requeue(taken.clone());
+
+    let mut again = tally.take_dirty();
+    again.sort_by_key(|d| (d.day, d.category));
+    let mut expected = taken;
+    expected.sort_by_key(|d| (d.day, d.category));
+    assert_eq!(again, expected);
+}
+
+#[test]
 fn from_rows_then_week_equals_the_original() {
     let mut tally = WeeklyTally::default();
     ads(&mut tally, T0, 3);

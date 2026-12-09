@@ -62,17 +62,37 @@ pub fn delete_exception(store: &mut Store, site: &Site) -> Result<bool, StoreErr
     store.remove_protection_exception(site.as_str())
 }
 
-/// Writes the tally's changes since the last flush, and prunes the days that are too old to show.
+/// Writes the tally's changes since the last flush, and prunes the days that are too old to show. If the write
+/// fails, the changes stay in the tally for the next flush.
 pub fn flush_tally(
     store: &mut Store,
     tally: &mut WeeklyTally,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    for delta in tally.take_dirty() {
-        store.add_protection_tally(delta.day, delta.category.id(), delta.delta)?;
+    flush_with(tally, now_ms, |rows, before_day| {
+        store.add_protection_tally_batch(rows, before_day)
+    })
+}
+
+/// The flush itself, over any write: on error the taken deltas go back into the tally.
+fn flush_with(
+    tally: &mut WeeklyTally,
+    now_ms: i64,
+    write: impl FnOnce(&[(i64, &str, u64)], i64) -> Result<(), StoreError>,
+) -> Result<(), StoreError> {
+    let deltas = tally.take_dirty();
+    let before_day = WeeklyTally::day_of(now_ms) - (TALLY_DAYS_KEPT - 1);
+    let result = {
+        let rows: Vec<(i64, &str, u64)> = deltas
+            .iter()
+            .map(|delta| (delta.day, delta.category.id(), delta.delta))
+            .collect();
+        write(&rows, before_day)
+    };
+    if result.is_err() {
+        tally.requeue(deltas);
     }
-    store.prune_protection_tally(WeeklyTally::day_of(now_ms) - (TALLY_DAYS_KEPT - 1))?;
-    Ok(())
+    result
 }
 
 /// Reads the tally of the days still shown at `now_ms`. Rows with an unknown category are skipped and counted.
@@ -172,4 +192,22 @@ fn bounce_from_row(row: &ProtectionBounceRow) -> Option<SiteRecord> {
         last_activation_ms: row.last_activation_at,
         bounced_at_ms: row.bounced_at,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_write_requeues_the_tally_deltas() {
+        let mut tally = WeeklyTally::default();
+        tally.record(0, Category::AdsAndTrackers, 3);
+
+        let result = flush_with(&mut tally, 0, |_, _| Err(StoreError::NotFound));
+
+        assert!(result.is_err());
+        let kept = tally.take_dirty();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].delta, 3);
+    }
 }

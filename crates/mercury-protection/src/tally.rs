@@ -94,6 +94,16 @@ impl WeeklyTally {
             .collect()
     }
 
+    /// Puts changes taken by [`WeeklyTally::take_dirty`] back, so a failed flush is retried next time.
+    pub fn requeue(&mut self, deltas: impl IntoIterator<Item = TallyDelta>) {
+        for delta in deltas {
+            add(
+                self.dirty.entry((delta.day, delta.category)).or_insert(0),
+                delta.delta,
+            );
+        }
+    }
+
     /// A tally from stored rows. The rows are not marked dirty: they came from the store.
     pub fn from_rows(rows: impl IntoIterator<Item = (i64, Category, u64)>) -> Self {
         let mut tally = Self::default();

@@ -131,18 +131,25 @@ impl Store {
     /// Adds `delta` to the count for a day and category, creating the row if needed. The count
     /// saturates at [`i64::MAX`].
     pub fn add_protection_tally(&mut self, day: i64, category: &str, delta: u64) -> Result<()> {
-        let delta = i64::try_from(delta).unwrap_or(i64::MAX);
         let tx = self.conn.transaction()?;
-        let current: i64 = tx
-            .prepare_cached("SELECT count FROM protection_tally WHERE day = ?1 AND category = ?2")?
-            .query_row(params![day, category], |row| row.get(0))
-            .optional()?
-            .unwrap_or(0);
-        tx.prepare_cached(
-            "INSERT INTO protection_tally (day, category, count) VALUES (?1, ?2, ?3)
-             ON CONFLICT (day, category) DO UPDATE SET count = excluded.count",
-        )?
-        .execute(params![day, category, current.saturating_add(delta)])?;
+        add_tally(&tx, day, category, delta)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Adds every delta to its (day, category) row and deletes the tally rows before
+    /// `before_day`, in one transaction: either all of it is written or none is.
+    pub fn add_protection_tally_batch(
+        &mut self,
+        deltas: &[(i64, &str, u64)],
+        before_day: i64,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for &(day, category, delta) in deltas {
+            add_tally(&tx, day, category, delta)?;
+        }
+        tx.prepare_cached("DELETE FROM protection_tally WHERE day < ?1")?
+            .execute([before_day])?;
         tx.commit()?;
         Ok(())
     }
@@ -225,6 +232,22 @@ impl Store {
             .execute([])?;
         Ok(removed as u64)
     }
+}
+
+/// Adds `delta` to one (day, category) row inside an open transaction, saturating at [`i64::MAX`].
+fn add_tally(conn: &Connection, day: i64, category: &str, delta: u64) -> Result<()> {
+    let delta = i64::try_from(delta).unwrap_or(i64::MAX);
+    let current: i64 = conn
+        .prepare_cached("SELECT count FROM protection_tally WHERE day = ?1 AND category = ?2")?
+        .query_row(params![day, category], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
+    conn.prepare_cached(
+        "INSERT INTO protection_tally (day, category, count) VALUES (?1, ?2, ?3)
+         ON CONFLICT (day, category) DO UPDATE SET count = excluded.count",
+    )?
+    .execute(params![day, category, current.saturating_add(delta)])?;
+    Ok(())
 }
 
 /// Deletes the bounce records a history clear covers: with `Some(from_ms)`, those whose activation
