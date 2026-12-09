@@ -437,8 +437,7 @@ mod tests {
             FieldPurpose::CardType,
         ] {
             let history = Candidate::new("h", CandidateKind::FormHistory).for_purposes(&[purpose]);
-            let ranked =
-                rank_candidates(&context(purpose, Some("https://shop.test")), &[history]);
+            let ranked = rank_candidates(&context(purpose, Some("https://shop.test")), &[history]);
             assert!(
                 ranked.is_empty(),
                 "{purpose:?} must never rank a form-history candidate"
