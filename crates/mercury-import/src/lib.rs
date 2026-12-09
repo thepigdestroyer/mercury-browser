@@ -20,6 +20,7 @@ mod chromium;
 mod firefox;
 mod model;
 mod netscape;
+mod safari_export;
 mod snapshot;
 
 pub use chromium::{find_chromium_profiles, read_chromium_bookmarks, read_chromium_history};
@@ -29,3 +30,4 @@ pub use model::{
     MAX_IMPORTED_VISITS, MAX_TITLE_CHARS, MAX_URL_BYTES, ReadContext,
 };
 pub use netscape::{parse_netscape_bookmarks, write_netscape_bookmarks};
+pub use safari_export::{SafariExport, read_safari_export};
