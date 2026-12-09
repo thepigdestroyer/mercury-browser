@@ -24,6 +24,8 @@ mod page_request;
 mod site_images;
 mod site_security;
 mod tab;
+// tab-organise-1
+mod tab_selection;
 // txt-1: IME input and the focused editable's text state
 mod text_input;
 // sh-pages
@@ -91,6 +93,8 @@ pub use site_security::{
     SecurityIndicator, is_local_host, main_frame_load, security_indicator, typed_https_upgrade,
 };
 pub use tab::{RestoredTab, Tab, TabActivation, TabCommand, TabEvent, TabId};
+// tab-organise-1
+pub use tab_selection::TabSelection;
 // txt-1
 pub use text_input::{
     ImeClause, ImeClauseKind, ImeReplacement, TextInputState, Utf16Range, utf8_offset_of_utf16,

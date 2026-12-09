@@ -11,7 +11,7 @@ use crate::visits::{NavigationOrigin, VisitTracker, VisitUpdate};
 use crate::CaptureAccess;
 use crate::{
     ColorScheme, ControlAnswer, ControlId, ControlRequest, DEFAULT_ZOOM_PERCENT, RestoredTab, Tab,
-    TabActivation, TabCommand, TabId, ZOOM_STEPS,
+    TabActivation, TabCommand, TabId, ZOOM_STEPS, TabSelection,
 };
 use crate::{
     PageRequestAnswer, PageRequestId, PageRequestReply, PendingPageRequest, PermissionDecisions,
@@ -74,6 +74,9 @@ pub struct BrowserController {
     groups: GroupBook,
     /// Counts activations: a tab's `last_shown` is the count when it last became active.
     activation_clock: u64,
+    // tab-organise-1
+    /// The tabs selected in the strip, in strip order; see `tab_selection`.
+    selection: TabSelection,
 }
 
 impl BrowserController {
@@ -98,6 +101,7 @@ impl BrowserController {
             certificate_exceptions: BTreeSet::new(),
             groups: GroupBook::new(),
             activation_clock: 0,
+            selection: TabSelection::new(),
         };
         // groups-core: the first tab is the one shown
         controller.activate(initial_tab_id);
@@ -337,6 +341,9 @@ impl BrowserController {
             .retain(|(request_tab_id, _)| *request_tab_id != tab_id);
         // groups-core: a group the closed tab was the last of is deleted, its key freed
         self.settle_groups();
+        // tab-organise-1: a closed tab leaves the selection
+        let strip = self.tabs.iter().map(Tab::id).collect::<Vec<_>>();
+        self.selection.retain_in(&strip);
     }
 
     pub fn close_tab_at(&mut self, index: usize) -> CloseTabOutcome {
@@ -345,6 +352,19 @@ impl BrowserController {
         };
 
         self.close_tab(tab_id)
+    }
+
+    // tab-organise-1
+    /// The tabs selected in the strip, in strip order.
+    pub fn selection(&self) -> &TabSelection {
+        &self.selection
+    }
+
+    /// Replaces the selection (the strip's clicks are resolved by `TabSelection::click` first).
+    pub fn set_selection(&mut self, selection: TabSelection) {
+        self.selection = selection;
+        let strip = self.tabs.iter().map(Tab::id).collect::<Vec<_>>();
+        self.selection.retain_in(&strip);
     }
 
     pub fn queue_command(&mut self, command: BrowserCommand) {
