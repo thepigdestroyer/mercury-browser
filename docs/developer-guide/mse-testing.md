@@ -16,6 +16,7 @@ What is here:
 | The WPT tree | fetched, not committed | `media-source/` of web-platform-tests at a pinned commit, run file by file. |
 | The expectations | `tests/wpt/media-source.expect.toml` | Every known WPT failure, with a class and a reason. The contract for the flip. |
 | The runner | `mse-run` (`crates/mercury-devtools`) | One browser process per test, a watchdog, a journal, a report. |
+| The flip verdict | `mse-run verdict` | One exit code for the flip conditions F1 to F5 from the journal (F6 and F7 are flags), and `flip-verdict-<UTC>.md`. |
 | The server routes | `serve-tests` (`crates/mercury-devtools/src/serve/`) | `/wpt/`, `/mse-players/`, `/mse-dash/`, `/mse-hls/`, `POST /__report`. |
 | The wrapper | `scripts/dev/mse-window-run.sh` | One command. |
 | The fetch script | `scripts/dev/fetch-mse-tools.sh` | WPT (pinned by git commit id: git verifies every object it fetches against it, which pins the whole tree; a hash of a generated tarball would pin the archiver, not the tree), dash.js, Shaka Player and hls.js (single files, checked by SHA-256). |
@@ -57,6 +58,19 @@ The report is `window-run-<UTC>.md` in the output directory: a header (browser, 
 - **Pages and players**: a table with each test's result (`PASS`, `FAIL`, `TIMEOUT` = started and did not finish, `NOLOAD` = never reported, `CRASH` = the browser ended first), PASS and FAIL line counts, time, and the **peak resident memory** of the browser process (sampled every half second). The `FAIL` and `INFO` lines of every test that did not pass are listed below the table: the `INFO` lines carry the measurements (seek latencies, colours, frame counts). A page passes only when its title ends with `(done)`, no line starts with `FAIL`, at least one starts with `PASS`, and the title's own count agrees with its lines. Script errors are noted and do not fail a passing page.
 - **WPT**: the number of files run (loaded, never loaded, crashed, past the watchdog), the subtests run and the share that PASS (the floor of flip condition F3 is 85%; "met" or "NOT met" is printed), every **unexpected result** against the expectations file, the files that did not finish normally, the known failures by class, the entries that name no test of this checkout, and "F3": the `mse-core` and `dom` entries in the core areas (append, remove, abort, duration, end of stream, buffered, seek, `changeType`, `timestampOffset`, append windows) that have no `issue`. Each of those blocks the flip until it is fixed or given an issue-level reason.
 - **The exit status** is 0 only when nothing unexpected happened **and** nothing was left out. 1: unexpected results, an unexpected pass included. 2: a usage or preflight error. 3: the run is incomplete (a lock, a stuck browser, tests without a result); that wins over 1, because an incomplete run proves nothing.
+
+## The flip verdict
+
+Whether the preference may be turned on is a mechanical question over the run's own output: F1 to F7 of the brief. `scripts/dev/mse-window-run.sh verdict [--gates-green] [--review-ok] [--allow-engine-gap NAME]` reads the journal, the expectations file and (for the players) `engine-gaps.md`, prints the conditions and writes `flip-verdict-<UTC>.md` next to the run:
+
+- **F1**: both blocker pages pass, `mse-abort.html` and `mse-underrun.html`.
+- **F2**: every page of the run passes, none skipped, interrupted or stuck.
+- **F3**: WPT `media-source`: no unexpected result (an unexpected pass included), every `mse-core` or `dom` entry in a core area has an `issue`, and at least 85% of the subtests that ran pass. A file that did not load is left out of the share and listed.
+- **F4**: the dash.js, Shaka Player and hls.js pages each pass. A player the expectations or `engine-gaps.md` class `engine-gap` still fails the verdict unless it is named again with `--allow-engine-gap NAME`, which reports it separately.
+- **F5**: no crash, hang, stuck browser or interrupted test in the whole journal; the peak RSS of every test is listed (above 1.5 GiB is a warning, not a failure, since the 1 GiB MSE budget is checked by `mse-quota.html`).
+- **F6** (the gates are green on the head) and **F7** (the skeptic review is ok) are not in the journal: they are what `--gates-green` and `--review-ok` assert. Without them they are `NOT PROVEN`, not a failure.
+
+The exit status is 0 `FLIP: GO`, 1 `FLIP: NO-GO`, 3 `FLIP: INCOMPLETE` (a phase or a test is missing from the journal, or a test was interrupted by a lock or left a stuck browser: `--resume` the run first). Incomplete wins over no-go, because an incomplete run proves nothing; the failures seen so far are still listed. 2 is a usage error or an unreadable input. A GO is what allows `MSE_ON_BY_DEFAULT` in `crates/talaria-servo/src/engine_prefs.rs` to be changed to `true`; the verdict writes a report and never changes the preference itself.
 
 ## The failure classes
 
