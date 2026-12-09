@@ -13,6 +13,8 @@ text | General | |
 combobox | On start-up, open | | collapsed, value "A new tab"
 text-input | Home page | | placeholder "https://example.com/ (empty for none)", value "https://example.org/"
 combobox | Default page zoom | | collapsed, value "100%"
+checkbox | Open Mercury Browser at login | | unchecked
+text | Open Mercury Browser at login | |
 text | Search | |
 combobox | Search engine | | collapsed, value "DuckDuckGo"
 text | Type a keyword before your search in the address bar to use another engine, for example "@wikipedia rust". | |

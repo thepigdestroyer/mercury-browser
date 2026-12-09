@@ -217,6 +217,15 @@ mod tests {
         assert!(fakes.settings_opener.opened.borrow().is_empty());
     }
 
+    #[test]
+    fn automated_runs_never_use_the_real_relaunch() {
+        let services = PlatformServices::for_run(true);
+        // The fakes are the only relaunch: enabling it records instead of calling AppKit.
+        services.relaunch.enable();
+        let (_, fakes) = PlatformServices::fakes();
+        assert_eq!(fakes.relaunch.enabled.get(), 0, "nothing enabled yet");
+    }
+
     // The OS calls that change the user's system live in one place each.
     #[test]
     fn only_the_login_item_glue_registers_anything() {

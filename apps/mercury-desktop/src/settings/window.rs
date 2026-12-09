@@ -12,6 +12,9 @@ use slint::language::ColorScheme as SlintColorScheme;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use crate::platform::login_item::{self, LoginItemRow, LoginItemStatus, set_login_item};
+use crate::platform::system_settings::{self, SettingsPane};
+
 use super::{SettingsHandle, edit};
 
 /// The open settings window, if any, and the search engine being edited in it.
@@ -60,6 +63,7 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>) {
             connect(&window, Rc::downgrade(handle));
             crate::passwords::connect_settings_window(&window); // passwords-ui
             fill_text_fields(&window, &handle.settings());
+            fill_login_item(&window, &crate::platform::services().login_item.status());
             *slot.window.borrow_mut() = Some(window);
         }
         Err(error) => {
@@ -220,8 +224,24 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
     #[cfg(target_os = "macos")]
     crate::menus::reinstall_when_key(window.window(), "the settings window became key");
     let toggled_handle = handle.clone();
+    let toggled_window = window.as_weak();
     window.on_toggled(move |name, on| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
+        // macos-1: the login item is the system's; it is not a stored setting.
+        if name == "open-at-login" {
+            let service = crate::platform::services().login_item.clone();
+            let outcome = set_login_item(&*service, on);
+            match &outcome {
+                crate::platform::login_item::LoginItemOutcome::Failed(message) => {
+                    log::warn!("the login item was not changed: {message}");
+                }
+                _ => log::debug!("login item: {outcome:?}"),
+            }
+            if let Some(window) = toggled_window.upgrade() {
+                fill_login_item(&window, &service.status());
+            }
+            return;
+        }
         if let Some(handle) = toggled_handle.upgrade() {
             handle.update(|settings| {
                 if !edit::apply_toggle(settings, &name, on) {
@@ -394,6 +414,11 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
 
     window.on_clear_browsing_data(clear_browsing_data);
 
+    window.on_open_login_items_settings(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        system_settings::open_pane(SettingsPane::LoginItems);
+    });
+
     // blocklists
     window.on_update_filter_lists_now(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
@@ -412,6 +437,20 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
             }
         });
     });
+}
+
+/// Shows the login item's state in the Settings row (macos-1).
+fn fill_login_item(window: &SettingsWindow, status: &LoginItemStatus) {
+    let LoginItemRow {
+        checked,
+        enabled,
+        note,
+        needs_approval_link,
+    } = login_item::describe(status);
+    window.set_open_at_login(checked);
+    window.set_open_at_login_enabled(enabled);
+    window.set_open_at_login_note(note.unwrap_or_default().into());
+    window.set_open_at_login_needs_approval(needs_approval_link);
 }
 
 /// The history lane's seam: "Clear browsing data…" in the privacy section opens the browser
@@ -453,9 +492,11 @@ mod tests {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
     use mercury_settings::SearchEngine;
     use slint::platform::PointerEventButton;
+    use std::rc::Rc;
 
     use super::super::tests::init_slint;
     use super::*;
+    use crate::platform::login_item::LoginItemService;
 
     fn open(handle: &Rc<SettingsHandle>) -> SettingsWindow {
         show(handle);
@@ -673,5 +714,60 @@ mod tests {
                 .starts_with("Not updated yet")
         );
         assert!(window.get_filter_lists_can_update());
+    }
+
+    fn install_services(services: &crate::platform::PlatformServices) {
+        crate::platform::attach_services(Rc::new(crate::platform::PlatformServices {
+            login_item: services.login_item.clone(),
+            ..crate::platform::PlatformServices::fakes().0
+        }));
+    }
+
+    #[test]
+    fn the_login_check_box_registers_through_the_fake() {
+        init_slint();
+        let fake = Rc::new(crate::platform::login_item::FakeLoginItem::new(
+            crate::platform::login_item::LoginItemStatus::NotRegistered,
+        ));
+        crate::platform::attach_services(Rc::new(crate::platform::PlatformServices {
+            login_item: fake.clone(),
+            ..crate::platform::PlatformServices::fakes().0
+        }));
+        let handle = SettingsHandle::start(None);
+        let settings_before = handle.settings();
+        let window = open(&handle);
+
+        element(&window, "Open Mercury Browser at login")
+            .mock_single_click(PointerEventButton::Left);
+
+        assert_eq!(fake.calls(), vec!["register"]);
+        assert_eq!(
+            fake.status(),
+            crate::platform::login_item::LoginItemStatus::Enabled
+        );
+        assert!(window.get_open_at_login());
+        // The setting is not stored: the settings are unchanged.
+        assert_eq!(handle.settings(), settings_before);
+    }
+
+    #[test]
+    fn the_login_check_box_is_disabled_when_unavailable() {
+        init_slint();
+        let fake = Rc::new(crate::platform::login_item::FakeLoginItem::new(
+            crate::platform::login_item::LoginItemStatus::Unavailable("automated run"),
+        ));
+        crate::platform::attach_services(Rc::new(crate::platform::PlatformServices {
+            login_item: fake.clone(),
+            ..crate::platform::PlatformServices::fakes().0
+        }));
+        let handle = SettingsHandle::start(None);
+        let window = open(&handle);
+
+        let check_box = element(&window, "Open Mercury Browser at login");
+        assert_eq!(check_box.accessible_role(), Some(AccessibleRole::Checkbox));
+        check_box.mock_single_click(PointerEventButton::Left);
+
+        assert!(fake.calls().is_empty());
+        assert_eq!(window.get_open_at_login_note(), "automated run");
     }
 }

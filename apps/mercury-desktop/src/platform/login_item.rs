@@ -4,6 +4,7 @@
 //! The system holds the state; nothing is stored in the settings.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LoginItemStatus {
@@ -125,23 +126,240 @@ pub(crate) struct LoginItemRow {
 }
 
 pub(crate) fn describe(status: &LoginItemStatus) -> LoginItemRow {
-    let _ = status;
-    LoginItemRow {
-        checked: false,
-        enabled: false,
-        note: None,
-        needs_approval_link: false,
+    match status {
+        LoginItemStatus::NotRegistered => LoginItemRow {
+            checked: false,
+            enabled: true,
+            note: None,
+            needs_approval_link: false,
+        },
+        LoginItemStatus::Enabled => LoginItemRow {
+            checked: true,
+            enabled: true,
+            note: None,
+            needs_approval_link: false,
+        },
+        LoginItemStatus::RequiresApproval => LoginItemRow {
+            checked: true,
+            enabled: true,
+            note: Some(
+                "Allow Mercury Browser in System Settings ▸ General ▸ Login Items.".to_owned(),
+            ),
+            needs_approval_link: true,
+        },
+        LoginItemStatus::NotFound => LoginItemRow {
+            checked: false,
+            enabled: true,
+            note: None,
+            needs_approval_link: false,
+        },
+        LoginItemStatus::Unavailable(reason) => LoginItemRow {
+            checked: false,
+            enabled: false,
+            note: Some((*reason).to_owned()),
+            needs_approval_link: false,
+        },
     }
 }
 
 /// Turns the login item on or off and says what happened.
+///
+/// Off does nothing when nothing is registered. On does nothing when it is already on (or
+/// waiting for approval: registering again would not change that). A failure leaves the
+/// system's state alone and reports the service's message.
 pub(crate) fn set_login_item(service: &dyn LoginItemService, on: bool) -> LoginItemOutcome {
-    let _ = (service, on);
-    LoginItemOutcome::Disabled
+    let status = service.status();
+    if let LoginItemStatus::Unavailable(reason) = status {
+        return LoginItemOutcome::Failed(reason.to_owned());
+    }
+    if on {
+        match status {
+            LoginItemStatus::Enabled => return LoginItemOutcome::Enabled,
+            LoginItemStatus::RequiresApproval => return LoginItemOutcome::NeedsApproval,
+            _ => {}
+        }
+        if let Err(message) = service.register() {
+            return LoginItemOutcome::Failed(message);
+        }
+    } else {
+        match status {
+            LoginItemStatus::NotRegistered | LoginItemStatus::NotFound => {
+                return LoginItemOutcome::Disabled;
+            }
+            _ => {
+                if let Err(message) = service.unregister() {
+                    return LoginItemOutcome::Failed(message);
+                }
+            }
+        }
+    }
+    match service.status() {
+        LoginItemStatus::Enabled => LoginItemOutcome::Enabled,
+        LoginItemStatus::RequiresApproval => LoginItemOutcome::NeedsApproval,
+        LoginItemStatus::NotRegistered | LoginItemStatus::NotFound => LoginItemOutcome::Disabled,
+        LoginItemStatus::Unavailable(reason) => LoginItemOutcome::Failed(reason.to_owned()),
+    }
 }
 
 /// The `.app` directory that holds `executable`, if it runs from an application bundle.
-pub(crate) fn app_bundle_path(executable: &std::path::Path) -> Option<std::path::PathBuf> {
-    let _ = executable;
+///
+/// `…/Mercury Browser.app/Contents/MacOS/mercury-browser` is in `…/Mercury Browser.app`;
+/// `…/target/release/mercury-browser` is not.
+pub(crate) fn app_bundle_path(executable: &Path) -> Option<PathBuf> {
+    let mut path = executable.parent();
+    while let Some(directory) = path {
+        if directory
+            .extension()
+            .is_some_and(|extension| extension == "app")
+        {
+            return Some(directory.to_path_buf());
+        }
+        path = directory.parent();
+    }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(status: LoginItemStatus) -> LoginItemRow {
+        describe(&status)
+    }
+
+    #[test]
+    fn the_rows_describe_every_status() {
+        assert_eq!(
+            row(LoginItemStatus::NotRegistered),
+            LoginItemRow {
+                checked: false,
+                enabled: true,
+                note: None,
+                needs_approval_link: false,
+            }
+        );
+        assert_eq!(
+            row(LoginItemStatus::Enabled),
+            LoginItemRow {
+                checked: true,
+                enabled: true,
+                note: None,
+                needs_approval_link: false,
+            }
+        );
+        assert_eq!(
+            row(LoginItemStatus::RequiresApproval),
+            LoginItemRow {
+                checked: true,
+                enabled: true,
+                note: Some(
+                    "Allow Mercury Browser in System Settings ▸ General ▸ Login Items.".to_owned()
+                ),
+                needs_approval_link: true,
+            }
+        );
+        assert_eq!(
+            row(LoginItemStatus::NotFound),
+            LoginItemRow {
+                checked: false,
+                enabled: true,
+                note: None,
+                needs_approval_link: false,
+            }
+        );
+        assert_eq!(
+            row(LoginItemStatus::Unavailable("automated run")),
+            LoginItemRow {
+                checked: false,
+                enabled: false,
+                note: Some("automated run".to_owned()),
+                needs_approval_link: false,
+            }
+        );
+    }
+
+    #[test]
+    fn turning_on_registers_once() {
+        let fake = FakeLoginItem::new(LoginItemStatus::NotRegistered);
+        assert_eq!(set_login_item(&fake, true), LoginItemOutcome::Enabled);
+        assert_eq!(fake.calls(), vec!["register"]);
+        assert_eq!(fake.status(), LoginItemStatus::Enabled);
+
+        // Already on: nothing more.
+        assert_eq!(set_login_item(&fake, true), LoginItemOutcome::Enabled);
+        assert_eq!(fake.calls(), vec!["register"]);
+    }
+
+    #[test]
+    fn turning_on_with_approval_pending_says_so() {
+        let fake = FakeLoginItem::new(LoginItemStatus::NotRegistered);
+        fake.requires_approval();
+        assert_eq!(set_login_item(&fake, true), LoginItemOutcome::NeedsApproval);
+        assert_eq!(fake.status(), LoginItemStatus::RequiresApproval);
+
+        // Waiting for approval: the box stays checked, and on does not register again.
+        assert_eq!(set_login_item(&fake, true), LoginItemOutcome::NeedsApproval);
+        assert_eq!(fake.calls(), vec!["register"]);
+    }
+
+    #[test]
+    fn turning_off_unregisters_only_when_registered() {
+        let fake = FakeLoginItem::new(LoginItemStatus::NotRegistered);
+        assert_eq!(set_login_item(&fake, false), LoginItemOutcome::Disabled);
+        assert!(fake.calls().is_empty());
+
+        let fake = FakeLoginItem::new(LoginItemStatus::Enabled);
+        assert_eq!(set_login_item(&fake, false), LoginItemOutcome::Disabled);
+        assert_eq!(fake.calls(), vec!["unregister"]);
+        assert_eq!(fake.status(), LoginItemStatus::NotRegistered);
+
+        let fake = FakeLoginItem::new(LoginItemStatus::RequiresApproval);
+        assert_eq!(set_login_item(&fake, false), LoginItemOutcome::Disabled);
+        assert_eq!(fake.calls(), vec!["unregister"]);
+    }
+
+    #[test]
+    fn a_failing_service_is_reported_and_changes_nothing() {
+        let fake = FakeLoginItem::new(LoginItemStatus::NotRegistered);
+        fake.fail_with("boom");
+        assert_eq!(
+            set_login_item(&fake, true),
+            LoginItemOutcome::Failed("boom".to_owned())
+        );
+        assert_eq!(fake.status(), LoginItemStatus::NotRegistered);
+
+        let fake = FakeLoginItem::new(LoginItemStatus::Enabled);
+        fake.fail_with("boom");
+        assert_eq!(
+            set_login_item(&fake, false),
+            LoginItemOutcome::Failed("boom".to_owned())
+        );
+        assert_eq!(fake.status(), LoginItemStatus::Enabled);
+    }
+
+    #[test]
+    fn an_unavailable_service_registers_nothing() {
+        let fake = FakeLoginItem::new(LoginItemStatus::Unavailable("only an app can"));
+        assert_eq!(
+            set_login_item(&fake, true),
+            LoginItemOutcome::Failed("only an app can".to_owned())
+        );
+        assert!(fake.calls().is_empty());
+        assert!(!row(fake.status()).enabled);
+    }
+
+    #[test]
+    fn a_bare_executable_is_not_an_app() {
+        assert_eq!(
+            app_bundle_path(Path::new("/x/target/release/mercury-browser")),
+            None
+        );
+        assert_eq!(
+            app_bundle_path(Path::new(
+                "/Applications/Mercury Browser.app/Contents/MacOS/mercury-browser"
+            )),
+            Some(PathBuf::from("/Applications/Mercury Browser.app"))
+        );
+        assert_eq!(app_bundle_path(Path::new("mercury-browser")), None);
+    }
 }

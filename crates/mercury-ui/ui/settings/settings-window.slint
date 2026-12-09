@@ -146,6 +146,11 @@ export component SettingsWindow inherits Window {
     in property <string> editor-problem;
     in property <string> editor-warning;
     in property <bool> can-add-engine: true;
+    // macos-1: the login item; the system holds the state
+    in-out property <bool> open-at-login;
+    in property <bool> open-at-login-enabled: true;
+    in property <string> open-at-login-note;
+    in property <bool> open-at-login-needs-approval;
 
     // Appearance
     in-out property <int> theme-index;
@@ -198,6 +203,7 @@ export component SettingsWindow inherits Window {
     callback remove-never-save(int);
     callback clear-browsing-data();
     callback close-settings();
+    callback open-login-items-settings();
     callback quit-browser();
 
     // --- blocklists ---
@@ -376,6 +382,35 @@ export component SettingsWindow inherits Window {
                                 current-index <=> root.zoom-index;
                                 selected => {
                                     root.chosen("default-zoom", self.current-index);
+                                }
+                            }
+                        }
+
+                        // macos-1: the login item (the OS holds the state; nothing is stored)
+                        LabelledRow {
+                            label: "Open at login";
+                            VerticalLayout {
+                                spacing: 4px;
+                                CheckBox {
+                                    text: "Open Mercury Browser at login";
+                                    accessible-label: "Open Mercury Browser at login";
+                                    checked <=> root.open-at-login;
+                                    enabled: root.open-at-login-enabled;
+                                    toggled => {
+                                        root.toggled("open-at-login", self.checked);
+                                    }
+                                }
+                                if root.open-at-login-note != "": Text {
+                                    text: root.open-at-login-note;
+                                    color: Palette.foreground;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                                if root.open-at-login-needs-approval: Button {
+                                    text: "Open Login Items…";
+                                    clicked => {
+                                        root.open-login-items-settings();
+                                    }
                                 }
                             }
                         }
