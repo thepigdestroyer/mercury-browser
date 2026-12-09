@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+#
+# Mercury's WebRTC backends (lane MED-2, R14 EA7), Servo-free on purpose: the DOM talks to the
+# `PeerBackend` trait in `servo-media-webrtc`'s `peer.rs`, and this crate holds the
+# implementations. `fake` is here now; the libwebrtc backend (Apple Silicon only) and the
+# GStreamer `webrtcbin` backend (Intel) come later. No libwebrtc or GStreamer dependency yet.
+[package]
+name = "mercury-webrtc"
+description = "WebRTC backends behind the backend-neutral PeerBackend trait: a fake now, libwebrtc and GStreamer webrtcbin later."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# The trait file (Mercury's `peer.rs` patch). Re-exported as `mercury_webrtc::peer`.
+servo-media-webrtc = "=0.8.0"

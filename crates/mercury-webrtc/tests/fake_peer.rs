@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+//! The fake backend against the `PeerBackend` contract: object safety, offer/answer, transceivers,
+//! tracks, data channels, stats, incoming events and the OD-9 ICE policy.
+
+use std::sync::Arc;
+
+use mercury_webrtc::datachannel::{DataChannelInit, DataChannelMessage, DataChannelState};
+use mercury_webrtc::fake::{FakeEvent, FakePeerBackend, RecordedChannelEvent, RecordingObserver};
+use mercury_webrtc::peer::{
+    AnswerOptions, DegradationPreference, IceCandidateInit, IceConnectionState, IceServer,
+    IceTransportPolicy, MediaKind, OfferOptions, PeerBackend, PeerConnectionState, PeerError,
+    ReceivedTrack, RtcConfiguration, RtcStatsValue, RtpParameters, SdpType, SendEncoding,
+    SessionDescription, SignalingState, TrackId, TransceiverDirection, TransceiverInit,
+};
+
+fn peer() -> (FakePeerBackend, Arc<RecordingObserver>) {
+    let observer = Arc::new(RecordingObserver::default());
+    (FakePeerBackend::new(observer.clone()), observer)
+}
+
+#[test]
+fn the_trait_is_object_safe() {
+    let (peer, observer) = peer();
+    let mut peer: Box<dyn PeerBackend> = Box::new(peer);
+    assert_eq!(peer.signaling_state(), SignalingState::Stable);
+
+    let transceiver = peer
+        .add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+        .expect("a transceiver can be added");
+    assert_eq!(peer.transceiver_mid(transceiver).as_deref(), Some("0"));
+
+    peer.close();
+    assert_eq!(peer.connection_state(), PeerConnectionState::Closed);
+    assert_eq!(
+        observer.count(|event| matches!(
+            event,
+            FakeEvent::ConnectionState(PeerConnectionState::Closed)
+        )),
+        1
+    );
+}
+
+#[test]
+fn an_offer_and_an_answer_settle_to_stable() {
+    let (mut caller, _) = peer();
+    let (mut callee, _) = peer();
+
+    let offer = caller
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    caller
+        .set_local_description(offer.clone())
+        .expect("a local offer");
+    assert_eq!(caller.signaling_state(), SignalingState::HaveLocalOffer);
+
+    callee
+        .set_remote_description(offer.clone())
+        .expect("a remote offer");
+    assert_eq!(callee.signaling_state(), SignalingState::HaveRemoteOffer);
+
+    let answer = callee
+        .create_answer(AnswerOptions::default())
+        .expect("an answer");
+    callee
+        .set_local_description(answer.clone())
+        .expect("a local answer");
+    caller
+        .set_remote_description(answer)
+        .expect("a remote answer");
+
+    assert_eq!(caller.signaling_state(), SignalingState::Stable);
+    assert_eq!(callee.signaling_state(), SignalingState::Stable);
+    assert_eq!(caller.connection_state(), PeerConnectionState::Connected);
+    assert_eq!(callee.connection_state(), PeerConnectionState::Connected);
+    assert_eq!(caller.local_description(), Some(&offer));
+    assert_eq!(callee.remote_description(), Some(&offer));
+}
+
+#[test]
+fn an_answer_without_an_offer_is_refused() {
+    let (mut peer, _) = peer();
+    assert!(matches!(
+        peer.create_answer(AnswerOptions::default()),
+        Err(PeerError::InvalidState(_))
+    ));
+}
+
+#[test]
+fn a_transceiver_carries_its_encodings_and_mid() {
+    let (mut peer, observer) = peer();
+    let encodings = vec![
+        SendEncoding {
+            rid: Some("h".to_owned()),
+            max_bitrate: Some(1_500_000),
+            ..Default::default()
+        },
+        SendEncoding {
+            rid: Some("q".to_owned()),
+            scale_resolution_down_by: Some(2.0),
+            ..Default::default()
+        },
+    ];
+    let transceiver = peer
+        .add_transceiver(
+            MediaKind::Video.into(),
+            TransceiverInit {
+                direction: TransceiverDirection::SendOnly,
+                send_encodings: encodings,
+            },
+        )
+        .expect("a video transceiver");
+
+    assert_eq!(peer.transceiver_mid(transceiver).as_deref(), Some("0"));
+    let recorded = peer
+        .transceiver_encodings(transceiver)
+        .expect("the encodings");
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[1].rid.as_deref(), Some("q"));
+    assert_eq!(
+        observer.count(|event| matches!(event, FakeEvent::NegotiationNeeded)),
+        1
+    );
+}
+
+#[test]
+fn a_track_keeps_its_stream_ids_and_can_be_replaced() {
+    let (mut peer, _) = peer();
+    let track = TrackId::new(7, MediaKind::Audio);
+    let sender = peer
+        .add_track(track, &["stream-1".to_owned()])
+        .expect("a sender");
+
+    assert_eq!(peer.sender_track(sender), Some(track));
+    assert_eq!(
+        peer.sender_stream_ids(sender),
+        Some(&["stream-1".to_owned()][..])
+    );
+
+    peer.replace_track(sender, None).expect("a detach");
+    assert_eq!(peer.sender_track(sender), None);
+}
+
+#[test]
+fn sender_parameters_are_kept() {
+    let (mut peer, _) = peer();
+    let sender = peer
+        .add_track(TrackId::new(1, MediaKind::Video), &[])
+        .expect("a sender");
+    let parameters = RtpParameters {
+        transaction_id: Some("t".to_owned()),
+        encodings: vec![SendEncoding {
+            max_bitrate: Some(500_000),
+            ..Default::default()
+        }],
+        degradation_preference: DegradationPreference::MaintainResolution,
+    };
+
+    peer.set_sender_parameters(sender, parameters.clone())
+        .expect("setParameters");
+    assert_eq!(peer.sender_parameters(sender), Some(&parameters));
+}
+
+#[test]
+fn a_data_channel_opens_after_negotiation_and_round_trips_a_message() {
+    let (mut peer, observer) = peer();
+    let channel = peer
+        .create_data_channel(DataChannelInit {
+            label: "chat".to_owned(),
+            ..Default::default()
+        })
+        .expect("a data channel");
+    assert!(matches!(
+        peer.data_channel_state(channel),
+        Some(DataChannelState::Connecting)
+    ));
+
+    let offer = peer
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    peer.set_local_description(offer).expect("a local offer");
+    peer.set_remote_description(SessionDescription {
+        type_: SdpType::Answer,
+        sdp: String::new(),
+    })
+    .expect("a remote answer");
+
+    assert!(matches!(
+        peer.data_channel_state(channel),
+        Some(DataChannelState::Open)
+    ));
+    peer.send_data_channel_message(channel, DataChannelMessage::Text("hello".to_owned()))
+        .expect("a message");
+    assert_eq!(
+        observer.snapshot().last(),
+        Some(&FakeEvent::DataChannelEvent(
+            channel,
+            RecordedChannelEvent::Text("hello".to_owned())
+        ))
+    );
+    assert_eq!(peer.sent_lengths(channel), Some(&[5usize][..]));
+}
+
+#[test]
+fn relay_only_gathers_no_host_candidate() {
+    let (mut peer, observer) = peer();
+    peer.set_configuration(RtcConfiguration {
+        ice_servers: vec![IceServer {
+            urls: vec!["turn:turn.example:3478".to_owned()],
+            username: Some("user".to_owned()),
+            credential: Some("pass".to_owned()),
+        }],
+        ice_transport_policy: IceTransportPolicy::Relay,
+        ..Default::default()
+    })
+    .expect("a relay configuration");
+    assert_eq!(
+        peer.configuration().ice_transport_policy,
+        IceTransportPolicy::Relay
+    );
+
+    let offer = peer
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    peer.set_local_description(offer).expect("a local offer");
+
+    let candidates: Vec<String> = observer
+        .snapshot()
+        .into_iter()
+        .filter_map(|event| match event {
+            FakeEvent::IceCandidate(candidate) => Some(candidate.candidate),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(candidates.len(), 1);
+    assert!(candidates[0].contains("typ relay"));
+    assert!(
+        !candidates
+            .iter()
+            .any(|candidate| candidate.contains("typ host"))
+    );
+}
+
+#[test]
+fn the_default_policy_gathers_host_and_server_reflexive_candidates() {
+    let (mut peer, observer) = peer();
+    peer.set_configuration(RtcConfiguration {
+        ice_servers: vec![IceServer {
+            urls: vec!["stun:stun.example:3478".to_owned()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+    .expect("a STUN configuration");
+
+    let offer = peer
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    peer.set_local_description(offer).expect("a local offer");
+
+    let candidates: Vec<String> = observer
+        .snapshot()
+        .into_iter()
+        .filter_map(|event| match event {
+            FakeEvent::IceCandidate(candidate) => Some(candidate.candidate),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates[0].contains("typ host"));
+    assert!(candidates[1].contains("typ srflx"));
+}
+
+#[test]
+fn stats_are_non_empty_and_can_be_selected_by_track() {
+    let (mut peer, _) = peer();
+    let track = TrackId::new(3, MediaKind::Video);
+    peer.add_track(track, &[]).expect("a sender");
+
+    let first = peer.get_stats(None).expect("stats");
+    assert!(first.iter().any(|stat| stat.type_name == "outbound-rtp"));
+    let second = peer.get_stats(None).expect("stats again");
+    assert!(second[0].timestamp > first[0].timestamp);
+
+    let selected = peer.get_stats(Some(track)).expect("selected stats");
+    assert!(selected.iter().all(|stat| {
+        stat.type_name != "outbound-rtp"
+            || stat.values.get("trackIdentifier") == Some(&RtcStatsValue::Unsigned(3))
+    }));
+
+    let missing = peer
+        .get_stats(Some(TrackId::new(99, MediaKind::Audio)))
+        .expect("stats of a track that has no sender");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].type_name, "peer-connection");
+}
+
+#[test]
+fn incoming_tracks_and_channels_reach_the_observer() {
+    let (mut peer, observer) = peer();
+    let transceiver = peer.simulate_remote_track(MediaKind::Video, &["camera"]);
+    assert!(
+        observer
+            .snapshot()
+            .contains(&FakeEvent::Track(ReceivedTrack {
+                transceiver,
+                track: TrackId::new(1000, MediaKind::Video),
+                streams: vec!["camera".to_owned()],
+            }))
+    );
+
+    let channel = peer.simulate_incoming_data_channel("remote-chat");
+    assert!(
+        observer
+            .snapshot()
+            .contains(&FakeEvent::DataChannel(channel))
+    );
+}
+
+#[test]
+fn a_candidate_needs_a_remote_description_and_moves_the_ice_state() {
+    let (mut peer, _) = peer();
+    assert!(peer.add_ice_candidate(IceCandidateInit::default()).is_err());
+
+    let offer = peer
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    peer.set_remote_description(offer).expect("a remote offer");
+
+    peer.add_ice_candidate(IceCandidateInit {
+        candidate: "candidate:1 1 udp 1 192.0.2.1 1 typ host".to_owned(),
+        ..Default::default()
+    })
+    .expect("a candidate");
+    assert_eq!(peer.ice_connection_state(), IceConnectionState::Checking);
+
+    peer.add_ice_candidate(IceCandidateInit::default())
+        .expect("end of candidates");
+    assert_eq!(peer.ice_connection_state(), IceConnectionState::Connected);
+}
+
+#[test]
+fn a_stopped_transceiver_sends_nothing() {
+    let (mut peer, _) = peer();
+    let transceiver = peer
+        .add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+        .expect("a transceiver");
+    peer.stop_transceiver(transceiver).expect("a stop");
+    assert_eq!(peer.is_transceiver_stopped(transceiver), Some(true));
+}
+
+#[test]
+fn a_closed_peer_refuses_everything() {
+    let (mut peer, _) = peer();
+    peer.close();
+    assert!(peer.create_offer(OfferOptions::default()).is_err());
+    assert!(
+        peer.add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+            .is_err()
+    );
+    assert!(peer.get_stats(None).is_err());
+}

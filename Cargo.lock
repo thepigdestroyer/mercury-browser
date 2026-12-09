@@ -6301,6 +6301,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-webrtc"
+version = "0.2.0"
+dependencies = [
+ "servo-media-webrtc",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
