@@ -8977,7 +8977,7 @@ diff --git a/dom/mse/mediaelement.rs b/dom/mse/mediaelement.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mse/mediaelement.rs
-@@ -0,0 +1,422 @@
+@@ -0,0 +1,423 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +
@@ -9097,9 +9097,9 @@ new file mode 100644
 +        )
 +    }
 +
-+    /// The `waiting` condition of the "ready state change" steps (`waiting_fires` of `mercury-mse`),
-+    /// for every media element: Servo 0.8 tested `!error.is_none()` where the specification says there
-+    /// is no error.
++    /// The `waiting` condition of the "ready state change" steps (`waiting_fires` of `mercury-mse`).
++    /// With a MediaSource attached it is the specified polarity; a plain `<video>`/`<audio>` keeps
++    /// Servo 0.8's (`!error.is_none()`) until F6 of `sdd/deferred-hands-on.md` has passed.
 +    pub(super) fn media_waiting_fires(
 +        &self,
 +        old: ReadyState,
@@ -9114,6 +9114,7 @@ new file mode 100644
 +            has_error: self.error.get().is_some(),
 +            paused_for_user_interaction: self.is_paused_for_user_interaction(),
 +            paused_for_in_band_content: self.is_paused_for_in_band_content(),
++            media_source_attached: self.media_source.get().is_some(),
 +        })
 +    }
 +

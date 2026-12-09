@@ -137,15 +137,60 @@ fn underrun() -> WaitingInputs {
         has_error: false,
         paused_for_user_interaction: false,
         paused_for_in_band_content: false,
+        media_source_attached: true,
     }
 }
 
 #[test]
-fn waiting_fires_for_the_ordinary_underrun_of_plain_media_and_of_a_media_source() {
-    // The ready state steps do not know whether a MediaSource is attached: plain media that stalls on the
-    // network and an MSE element that plays out its data are the same change of readyState. With the
-    // inverted test of Servo 0.8 (`!error.is_none()`) neither fired `waiting`.
+fn waiting_fires_for_the_ordinary_underrun_of_a_media_source() {
+    // An MSE element that plays out its data: the specified polarity, no error, so `waiting` fires.
     assert!(waiting_fires(&underrun()));
+}
+
+/// The `waiting` condition of Servo 0.8, transcribed: `!self.error.get().is_none()`, so `waiting`
+/// fired only for an element with an error.
+fn servo_0_8_waiting(inputs: &WaitingInputs) -> bool {
+    inputs.old >= HaveFutureData
+        && inputs.new <= HaveCurrentData
+        && inputs.was_potentially_playing
+        && !inputs.ended_playback
+        && inputs.has_error
+        && !inputs.paused_for_user_interaction
+        && !inputs.paused_for_in_band_content
+}
+
+#[test]
+fn waiting_without_a_media_source_is_servo_0_8_for_every_input() {
+    // A plain <video>/<audio> keeps the published behaviour, defect included, until F6 (the plain
+    // media window check of sdd/deferred-hands-on.md) has passed: the polarity is the inverted one.
+    for old in READY {
+        for new in READY {
+            for bits in 0u8..32 {
+                let flag = |n: u8| bits & (1 << n) != 0;
+                let inputs = WaitingInputs {
+                    old,
+                    new,
+                    was_potentially_playing: flag(0),
+                    ended_playback: flag(1),
+                    has_error: flag(2),
+                    paused_for_user_interaction: flag(3),
+                    paused_for_in_band_content: flag(4),
+                    media_source_attached: false,
+                };
+                assert_eq!(
+                    waiting_fires(&inputs),
+                    servo_0_8_waiting(&inputs),
+                    "{inputs:?}"
+                );
+            }
+        }
+    }
+    // The one case the specification and Servo 0.8 disagree on: an ordinary underrun of plain media
+    // fires no `waiting` (with the fix it would).
+    assert!(!waiting_fires(&WaitingInputs {
+        media_source_attached: false,
+        ..underrun()
+    }));
 }
 
 #[test]
@@ -233,6 +278,7 @@ fn waiting_over_all_inputs_is_the_conjunction_of_the_spec_steps() {
                     has_error: flag(2),
                     paused_for_user_interaction: flag(3),
                     paused_for_in_band_content: flag(4),
+                    media_source_attached: true,
                 };
                 let want = old >= HaveFutureData
                     && new <= HaveCurrentData

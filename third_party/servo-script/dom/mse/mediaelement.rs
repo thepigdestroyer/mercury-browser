@@ -117,9 +117,9 @@ impl HTMLMediaElement {
         )
     }
 
-    /// The `waiting` condition of the "ready state change" steps (`waiting_fires` of `mercury-mse`),
-    /// for every media element: Servo 0.8 tested `!error.is_none()` where the specification says there
-    /// is no error.
+    /// The `waiting` condition of the "ready state change" steps (`waiting_fires` of `mercury-mse`).
+    /// With a MediaSource attached it is the specified polarity; a plain `<video>`/`<audio>` keeps
+    /// Servo 0.8's (`!error.is_none()`) until F6 of `sdd/deferred-hands-on.md` has passed.
     pub(super) fn media_waiting_fires(
         &self,
         old: ReadyState,
@@ -134,6 +134,7 @@ impl HTMLMediaElement {
             has_error: self.error.get().is_some(),
             paused_for_user_interaction: self.is_paused_for_user_interaction(),
             paused_for_in_band_content: self.is_paused_for_in_band_content(),
+            media_source_attached: self.media_source.get().is_some(),
         })
     }
 

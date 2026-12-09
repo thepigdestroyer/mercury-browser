@@ -87,6 +87,8 @@ pub struct WaitingInputs {
     pub has_error: bool,
     pub paused_for_user_interaction: bool,
     pub paused_for_in_band_content: bool,
+    /// The element plays a MediaSource (`media_source.get().is_some()`).
+    pub media_source_attached: bool,
 }
 
 /// Whether `timeupdate` and `waiting` are queued for this readyState change: the previous state was
@@ -95,14 +97,21 @@ pub struct WaitingInputs {
 /// interaction, or paused for in-band content".
 ///
 /// Servo 0.8 tests `!error.is_none()` where the specification says there is no error, so it queued
-/// `waiting` only for an element with an error. The polarity here is the specified one, for plain media
-/// and for MediaSource alike.
+/// `waiting` only for an element with an error. With a MediaSource attached the polarity here is the
+/// specified one; without one it stays Servo 0.8's until F6 of `sdd/deferred-hands-on.md` (a plain
+/// media window check) has passed, so that the default build, where MSE is off, does not change.
 pub fn waiting_fires(inputs: &WaitingInputs) -> bool {
+    let error_ok = if inputs.media_source_attached {
+        !inputs.has_error
+    } else {
+        // Servo 0.8: `!self.error.get().is_none()`, i.e. `waiting` only with an error.
+        inputs.has_error
+    };
     inputs.old >= ElementReadyState::HaveFutureData
         && inputs.new <= ElementReadyState::HaveCurrentData
         && inputs.was_potentially_playing
         && !inputs.ended_playback
-        && !inputs.has_error
+        && error_ok
         && !inputs.paused_for_user_interaction
         && !inputs.paused_for_in_band_content
 }

@@ -402,10 +402,12 @@ element in `crates/mercury-mse-gst` feeds the player. The DOM calls `MediaSource
    `media_source.get().is_some()` in `media_state_decision`). In `change_ready_state` (about line 1120) the
    `waiting` condition is `media_waiting_fires(old, new, was_potentially_playing)` (`waiting_fires` of
    `mercury-mse`); published, it tested `!self.error.get().is_none()`, so `waiting` fired only for an element
-   with an error. This second hunk is the specified behaviour and is **not** gated; `waiting_fires` has table
-   tests over every input, plain media included. **Drop both at B1 if Servo has fixed them itself** (check
-   then); if only the second is fixed nothing doubles, because the guard fires no events. They stay Mercury
-   patches: nothing is sent to Servo.
+   with an error. **The second hunk is gated too:** `waiting_fires` takes `media_source_attached`, and without
+   a MediaSource it keeps the published polarity (`error.is_some()`), so a plain `<video>`/`<audio>` is
+   unchanged until F6 has passed (the same gate as the first hunk; `media_source.get().is_some()` is the
+   argument). `waiting_fires` has table tests over every input for both polarities. **Drop both at B1 if Servo
+   has fixed them itself** (check then); if only the second is fixed nothing doubles, because the guard fires
+   no events. They stay Mercury patches: nothing is sent to Servo.
 9. **`htmlvideoelement.rs`:** `GetVideoPlaybackQuality` (one method) and its `use` line, `Mercury (MED-1b)`.
 10. **`servo-script-bindings`:** `VideoPlaybackQuality.webidl`, the `getVideoPlaybackQuality()` partial in
     `HTMLVideoElement.webidl`, `Bindings.conf` (`cx` for `GetVideoPlaybackQuality`), all behind
