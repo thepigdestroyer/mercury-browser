@@ -271,23 +271,16 @@ fn searches_survive_reopening_the_database() {
     );
 }
 
-#[test]
-fn a_deleted_search_leaves_no_trace_in_the_file_after_a_purge() {
-    let mut f = Fixture::new("searches-purge");
+fn record_secret_searches(f: &mut Fixture) {
     for n in 0..150i64 {
         f.store
             .record_search(&format!("Plutonium Secret Query {n}"), None, NOW + n)
             .unwrap();
     }
-    for n in 0..150 {
-        assert!(
-            f.store
-                .delete_recent_search(&format!("plutonium secret query {n}"))
-                .unwrap()
-        );
-    }
-    f.store.purge_deleted().unwrap();
+}
 
+fn purge_and_assert_no_trace(f: &mut Fixture) {
+    f.store.purge_deleted().unwrap();
     let bytes = std::fs::read(f.dir.db()).unwrap();
     for needle in [&b"Plutonium"[..], b"plutonium", b"Secret Query"] {
         assert!(
@@ -296,4 +289,34 @@ fn a_deleted_search_leaves_no_trace_in_the_file_after_a_purge() {
             String::from_utf8_lossy(needle)
         );
     }
+}
+
+#[test]
+fn a_deleted_search_leaves_no_trace_in_the_file_after_a_purge() {
+    let mut f = Fixture::new("searches-purge");
+    record_secret_searches(&mut f);
+    for n in 0..150 {
+        assert!(
+            f.store
+                .delete_recent_search(&format!("plutonium secret query {n}"))
+                .unwrap()
+        );
+    }
+    purge_and_assert_no_trace(&mut f);
+}
+
+#[test]
+fn a_cleared_search_list_leaves_no_trace_in_the_file_after_a_purge() {
+    let mut f = Fixture::new("searches-purge-clear");
+    record_secret_searches(&mut f);
+    f.store.clear_recent_searches(ClearRange::All).unwrap();
+    purge_and_assert_no_trace(&mut f);
+}
+
+#[test]
+fn a_cleared_history_leaves_no_search_trace_in_the_file_after_a_purge() {
+    let mut f = Fixture::new("searches-purge-history");
+    record_secret_searches(&mut f);
+    f.store.clear_history(ClearRange::All, NOW).unwrap();
+    purge_and_assert_no_trace(&mut f);
 }

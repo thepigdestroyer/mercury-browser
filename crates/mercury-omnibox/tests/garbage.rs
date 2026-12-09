@@ -33,6 +33,16 @@ fn hostile_input_is_refused_quickly() {
 }
 
 #[test]
+fn the_input_cap_is_exact_at_max_input_bytes() {
+    let cap = mercury_omnibox::MAX_INPUT_BYTES;
+    for (len, expected) in [(cap - 1, Some("4")), (cap, Some("4")), (cap + 1, None)] {
+        let input = format!("2+2{}", " ".repeat(len - 3));
+        assert_eq!(input.len(), len);
+        assert_eq!(common::text(&input).as_deref(), expected, "{len} bytes");
+    }
+}
+
+#[test]
 fn nesting_past_32_levels_is_refused() {
     let within = format!("{}1+1{}", "(".repeat(10), ")".repeat(10));
     let past = format!("{}1+1{}", "(".repeat(33), ")".repeat(33));

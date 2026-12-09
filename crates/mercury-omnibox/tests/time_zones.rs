@@ -76,6 +76,7 @@ const WINTER_12H: &[(&str, &str, &str)] = &[
     ),
     ("3pm in tokyo", "12:00 AM", "Tokyo · Mon 23 Nov · UTC+9"),
     ("time in utc+5:30", "5:30 PM", "UTC+5:30 · Sun 22 Nov"),
+    ("time in gmt-3", "9:00 AM", "UTC-3 · Sun 22 Nov"),
     (
         "time in america/new_york",
         "7:00 AM",
