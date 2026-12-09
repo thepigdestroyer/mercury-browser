@@ -38,15 +38,34 @@ impl<K: Copy + Eq + Hash> TabContainers<K> {
         self.default
     }
 
-    /// Changes the default and returns the old one.
+    /// Changes the default and returns every tab whose container changed.
     ///
-    /// This changes what every unassigned tab means, so a caller that wants
-    /// existing tabs pinned must assign them first. An explicit assignment equal
-    /// to the new default is stored as no entry.
-    pub fn set_default(&mut self, container: ContainerId) -> ContainerId {
+    /// `open_tabs` must be the window's complete tab list: the map only knows
+    /// explicitly assigned tabs, so without it changing the default would
+    /// silently reinterpret every unassigned tab. The returned tabs are exactly
+    /// the ones whose `container_of` changed -- the caller must rebuild their
+    /// web views in the new partition (spec D5). Explicit assignments to other
+    /// containers are untouched; an explicit assignment equal to the new
+    /// default is stored as no entry and is not reported (its container did not
+    /// change). Changing to the current default reports nothing.
+    pub fn set_default(
+        &mut self,
+        container: ContainerId,
+        open_tabs: impl IntoIterator<Item = K>,
+    ) -> Vec<K> {
         let previous = std::mem::replace(&mut self.default, container);
+        // Unassigned tabs change with the default; explicit tabs keep their
+        // container (an entry equal to the new default merely becomes implicit).
+        let affected: Vec<K> = if previous == container {
+            Vec::new()
+        } else {
+            open_tabs
+                .into_iter()
+                .filter(|tab| self.assigned_container_of(*tab).is_none())
+                .collect()
+        };
         self.entries.retain(|(_, assigned)| *assigned != container);
-        previous
+        affected
     }
 
     /// How many tabs have an explicit assignment.
@@ -224,21 +243,30 @@ mod tests {
     }
 
     #[test]
-    fn setting_the_default_changes_what_unassigned_tabs_mean() {
+    fn setting_the_default_reports_every_reinterpreted_tab() {
         let mut map = TabContainers::<u32>::new(ContainerId::DEFAULT);
         let work = ContainerId::new(1);
         let shopping = ContainerId::new(2);
         map.assign(1, work);
-        assert_eq!(map.set_default(shopping), ContainerId::DEFAULT);
+        map.assign(2, shopping);
+
+        // 1 stays in Work, 2 was already in Shopping (its entry becomes
+        // implicit), 3 and 4 were unassigned and used to mean Personal.
+        assert_eq!(map.set_default(shopping, [1, 2, 3, 4]), vec![3, 4]);
+        assert_eq!(map.default_container(), shopping);
         assert_eq!(map.container_of(1), work);
+        assert_eq!(map.assigned_container_of(2), None);
         assert_eq!(map.container_of(2), shopping);
 
+        // The same default again reinterprets nothing.
+        assert!(map.set_default(shopping, [1, 2, 3, 4]).is_empty());
+
+        // Back to a fresh default: every unassigned tab is reported again.
         let banking = ContainerId::new(3);
-        map.assign(3, banking);
-        assert_eq!(map.assigned_container_of(3), Some(banking));
-        map.set_default(banking);
-        assert_eq!(map.assigned_container_of(3), None);
-        assert_eq!(map.container_of(3), banking);
+        map.assign(4, banking);
+        assert_eq!(map.set_default(banking, [1, 2, 3, 4]), vec![2, 3]);
+        assert_eq!(map.assigned_container_of(4), None);
+        assert_eq!(map.container_of(4), banking);
     }
 
     #[test]
