@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
+use std::path::PathBuf;
+
 use talaria_core::{
     BrowserCommand, ClipboardCommand, ColorScheme, CompositionState, ControlAnswer, ControlId,
     EndFindRequest, FindRequest, FindStep, ImeInput, KeyLocation, KeyState, KeyboardInput,
     KeyboardModifiers, PointerButton, PointerButtonAction, WebView, dispatch_command,
 };
 // media session
-use talaria_core::MediaSessionAction;
+use talaria_core::{MediaSessionAction, VideoAction};
 use talaria_core::{PageRequestAnswer, PageRequestId};
 // passwords
 use talaria_core::LoginFill;
@@ -53,6 +55,8 @@ enum FakeCall {
     SetAudioMuted(bool),
     MediaSessionAction(MediaSessionAction, bool),
     ProbeMedia,
+    VideoAction(VideoAction),
+    SaveVideoFrame(PathBuf),
     // find
     BeginFind(u64),
     Find(FindRequest),
@@ -199,6 +203,14 @@ impl WebView for FakeWebView {
 
     fn probe_media(&mut self) -> Result<(), Self::Error> {
         self.record(FakeCall::ProbeMedia)
+    }
+
+    fn video_action(&mut self, action: VideoAction) -> Result<(), Self::Error> {
+        self.record(FakeCall::VideoAction(action))
+    }
+
+    fn save_video_frame(&mut self, path: PathBuf) -> Result<(), Self::Error> {
+        self.record(FakeCall::SaveVideoFrame(path))
     }
 
     // find
@@ -542,6 +554,12 @@ fn media_session_commands_reach_the_web_view() {
             through_engine: true,
         },
         BrowserCommand::ProbeMedia,
+        BrowserCommand::VideoAction {
+            action: VideoAction::Loop,
+        },
+        BrowserCommand::SaveVideoFrame {
+            path: PathBuf::from("/tmp/frame.png"),
+        },
     ] {
         assert_eq!(dispatch_command(&mut web_view, command), Ok(()));
     }
@@ -554,6 +572,8 @@ fn media_session_commands_reach_the_web_view() {
             FakeCall::MediaSessionAction(MediaSessionAction::Pause, false),
             FakeCall::MediaSessionAction(MediaSessionAction::NextTrack, true),
             FakeCall::ProbeMedia,
+            FakeCall::VideoAction(VideoAction::Loop),
+            FakeCall::SaveVideoFrame(PathBuf::from("/tmp/frame.png")),
         ]
     );
 }

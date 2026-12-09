@@ -71,7 +71,7 @@ pub use input::{
 // media session
 pub use media::{
     MediaMetadata, MediaOverviewEntry, MediaPlaybackState, MediaPosition, MediaProbe,
-    MediaSessionAction, MediaState, TabAudio,
+    MediaSessionAction, MediaState, TabAudio, VideoAction, VideoFrameSave, png_from_data_url,
 };
 // passwords
 pub use login_fill::LoginFill;

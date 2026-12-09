@@ -94,6 +94,78 @@ pub enum MediaSessionAction {
     Stop,
 }
 
+/// What the page context menu can do to a video, carried out by script in the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoAction {
+    /// Plays a paused video, pauses a playing one.
+    PlayPause,
+    /// Mutes the video element, or unmutes it.
+    Mute,
+    /// Turns looping on, or off.
+    Loop,
+    /// Shows the video's controls, or hides them.
+    ShowControls,
+}
+
+/// The outcome of "Save video frame", for the media panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoFrameSave {
+    Saved { path: String },
+    Failed { problem: String },
+}
+
+/// The PNG bytes of a video-frame data URL (`data:image/png;base64,...`), or `None` for any
+/// other URL. A small decoder, so the engine needs no extra dependency for one image.
+pub fn png_from_data_url(url: &str) -> Option<Vec<u8>> {
+    const PREFIX: &str = "data:image/png;base64,";
+    let encoded = url.strip_prefix(PREFIX)?;
+    let mut bytes = Vec::with_capacity(encoded.len() / 4 * 3);
+    let mut quad = [0u8; 4];
+    let mut filled = 0;
+    let mut padding = 0;
+    for byte in encoded.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padding += 1;
+                continue;
+            }
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        // Data after the padding is not a well-formed encoding.
+        if padding > 0 {
+            return None;
+        }
+        quad[filled] = value;
+        filled += 1;
+        if filled == 4 {
+            bytes.extend_from_slice(&[
+                (quad[0] << 2) | (quad[1] >> 4),
+                (quad[1] << 4) | (quad[2] >> 2),
+                (quad[2] << 6) | quad[3],
+            ]);
+            filled = 0;
+        }
+    }
+    match filled {
+        // Two or three characters carry one byte or two; one cannot be the start of anything.
+        2 => bytes.push(quad[0] << 2 | quad[1] >> 4),
+        3 => {
+            bytes.push(quad[0] << 2 | quad[1] >> 4);
+            bytes.push(quad[1] << 4 | quad[2] >> 2);
+        }
+        0 => {}
+        _ => return None,
+    }
+    // A PNG always starts with its signature; anything else is not a frame.
+    bytes.starts_with(&[0x89, b'P', b'N', b'G']).then_some(bytes)
+}
+
 /// One tab in the browser's media controls: a tab whose media is playing, as the panel lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MediaOverviewEntry {
@@ -202,6 +274,7 @@ impl MediaState {
 
 #[cfg(test)]
 mod tests {
+    use super::png_from_data_url;
     use crate::{BrowserEvent, BrowserState, MediaMetadata, MediaPlaybackState, TabId};
 
     const TAB: TabId = TabId::new(7);
@@ -284,5 +357,49 @@ mod tests {
             state: MediaPlaybackState::None,
         });
         assert_eq!(state.media_overview_entry(TAB), None);
+    }
+
+    #[test]
+    fn a_video_frame_save_outcome_is_kept_for_the_media_panel() {
+        let mut state = BrowserState::default();
+        let save = crate::VideoFrameSave::Saved {
+            path: "/Users/me/Downloads/Mercury video frame 1.png".to_owned(),
+        };
+        state.apply(BrowserEvent::VideoFrameSaved { save: save.clone() });
+
+        assert_eq!(state.video_frame_save(), Some(&save));
+    }
+
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+    #[test]
+    fn a_png_data_url_is_decoded_to_its_bytes() {
+        // "iVBORw0KGgo=" is the PNG signature.
+        assert_eq!(
+            png_from_data_url("data:image/png;base64,iVBORw0KGgo="),
+            Some(PNG_SIGNATURE.to_vec())
+        );
+        // Whitespace (some encoders wrap lines) is skipped, and padding ends the data.
+        assert_eq!(
+            png_from_data_url("data:image/png;base64,iVBO\nRw0K Ggo=\n"),
+            Some(PNG_SIGNATURE.to_vec())
+        );
+    }
+
+    #[test]
+    fn anything_that_is_not_a_png_data_url_is_refused() {
+        for url in [
+            "",
+            "iVBORw0KGgo=",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/png,iVBORw0KGgo=",
+            // Not a PNG signature.
+            "data:image/png;base64,aGVsbG8=",
+            // A character outside the alphabet, and a lone leftover character.
+            "data:image/png;base64,iVBO!w0KGgo=",
+            "data:image/png;base64,iVBORw0KGgo=A",
+        ] {
+            assert_eq!(png_from_data_url(url), None, "{url:?}");
+        }
     }
 }

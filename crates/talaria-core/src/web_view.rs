@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
+use std::path::PathBuf;
+
 use crate::browser::{BrowserCommand, PointerButton, PointerButtonAction};
 use crate::{ClipboardCommand, ColorScheme, ControlAnswer, ControlId, ImeInput, KeyboardInput};
 use crate::{EndFindRequest, FindRequest, PageRequestAnswer, PageRequestId};
 // media session
-use crate::MediaSessionAction;
+use crate::{MediaSessionAction, VideoAction};
 // passwords
 use crate::LoginFill;
 
@@ -49,6 +51,11 @@ pub trait WebView {
         through_engine: bool,
     ) -> Result<(), Self::Error>;
     fn probe_media(&mut self) -> Result<(), Self::Error>;
+    /// Runs an action on the page's video from script.
+    fn video_action(&mut self, action: VideoAction) -> Result<(), Self::Error>;
+    /// Captures the page's current video frame and writes it as a PNG to `path`; the outcome
+    /// arrives as `BrowserEvent::VideoFrameSaved`.
+    fn save_video_frame(&mut self, path: PathBuf) -> Result<(), Self::Error>;
     // find
     /// Reads the page's selection; the answer arrives as `BrowserEvent::FindSelectionRead`.
     fn begin_find(&mut self, request_id: u64) -> Result<(), Self::Error>;
@@ -101,6 +108,8 @@ where
             through_engine,
         } => web_view.media_session_action(action, through_engine),
         BrowserCommand::ProbeMedia => web_view.probe_media(),
+        BrowserCommand::VideoAction { action } => web_view.video_action(action),
+        BrowserCommand::SaveVideoFrame { path } => web_view.save_video_frame(path),
         // find
         BrowserCommand::BeginFind { request_id } => web_view.begin_find(request_id),
         BrowserCommand::Find(request) => web_view.find(request),
