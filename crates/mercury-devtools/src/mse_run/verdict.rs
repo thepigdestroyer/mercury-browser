@@ -60,6 +60,10 @@ pub const SUBTEST_FLOOR_PERCENT: u64 = 85;
 /// budget is a separate limit that `mse-quota.html` checks.
 pub const RSS_SOFT_LIMIT_KB: u64 = 1_572_864;
 
+/// F5: the largest peak RSS of any test above this is a failure (2 GiB, in kB): brief 8.D F5 says
+/// "no ... runaway memory", and a warning alone would still print `FLIP: GO` for a 10 GiB run.
+pub const RSS_HARD_LIMIT_KB: u64 = 2 * 1024 * 1024;
+
 /// One line of a condition's result. The order is the order of badness: the worst status of a
 /// condition's parts is the condition's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -477,6 +481,36 @@ pub fn evaluate(inputs: &Inputs) -> Evaluation {
             Status::Fail,
             "no subtest ran: every WPT file failed to load or reported none".to_owned(),
         );
+    } else if share.subtests == 0 && missing_wpt.is_empty() && let Some(files) = &plan.wpt {
+        // Brief 8.D F3 judges the share of subtests *run*: with none run there is no evidence. The
+        // only plan that may pass without any is one whose every file is deliberately skipped.
+        let all_skipped = !files.is_empty()
+            && files.iter().all(|id| {
+                expectations
+                    .entries
+                    .get(id.as_str())
+                    .is_some_and(|entry| entry.skip)
+            });
+        if !all_skipped {
+            f3.raise(
+                Status::Incomplete,
+                if files.is_empty() {
+                    "the WPT plan is empty: the checkout lists no media-source test".to_owned()
+                } else {
+                    format!(
+                        "no WPT subtest ran for the {} planned file(s)",
+                        files.len()
+                    )
+                },
+            );
+            note(
+                &mut incomplete,
+                format!(
+                    "wpt: no subtest ran; run `{}`",
+                    resume_hint(Phase::Wpt)
+                ),
+            );
+        }
     } else if share.subtests > 0 && !share.meets_floor() {
         f3.raise(
             Status::Fail,
@@ -589,6 +623,16 @@ pub fn evaluate(inputs: &Inputs) -> Evaluation {
                 largest.id,
                 gib(largest.kb)
             ));
+        }
+        if largest.kb > RSS_HARD_LIMIT_KB {
+            f5.raise(
+                Status::Fail,
+                format!(
+                    "{} peaks at {}: runaway memory, above the 2 GiB hard limit",
+                    largest.id,
+                    gib(largest.kb)
+                ),
+            );
         }
     }
     if inputs.unreadable_journal_lines > 0 {
@@ -1357,6 +1401,37 @@ mod tests {
     }
 
     #[test]
+    fn f3_an_empty_wpt_plan_is_not_evidence() {
+        // Brief 8.D F3: the share of passing subtests of all subtests *run*. A checkout that lists
+        // no file at all proves nothing and must not pass as "0% of 0 subtests".
+        let mut inputs = green();
+        inputs.results.retain(|r| r.phase != Phase::Wpt);
+        inputs.plan.wpt = Some(Vec::new());
+        let evaluation = evaluate(&inputs);
+        only(&evaluation, &[("F3", Status::Incomplete)]);
+        assert!(
+            evaluation
+                .incomplete
+                .join("\n")
+                .contains("mse-window-run.sh wpt --resume"),
+            "{:?}",
+            evaluation.incomplete
+        );
+    }
+
+    #[test]
+    fn f3_a_plan_that_is_all_skipped_may_pass_without_subtests() {
+        // Every planned file deliberately skipped: no evidence is expected, so this is not a gap.
+        let mut inputs = green();
+        inputs.results.retain(|r| r.phase != Phase::Wpt);
+        inputs.plan.wpt = Some(vec!["media-source/skip.html".into()]);
+        let mut skipped = entry("media-source/skip.html", "test-bug", None, 0);
+        skipped.skip = true;
+        inputs.expectations = expectations(vec![skipped]);
+        only(&evaluate(&inputs), &[]);
+    }
+
+    #[test]
     fn f3_a_run_with_no_subtest_does_not_pass() {
         let mut inputs = green();
         for result in inputs.results.iter_mut().filter(|r| r.phase == Phase::Wpt) {
@@ -1610,6 +1685,25 @@ mod tests {
             evaluate(&quiet).warnings.is_empty(),
             "exactly 1.5 GiB is not above it"
         );
+    }
+
+    #[test]
+    fn f5_a_runaway_rss_peak_blocks_the_flip() {
+        // Brief 8.D F5: "no runaway memory". The soft limit is a warning, but a test that peaks
+        // above the hard limit is a failure, never a GO.
+        let mut inputs = green();
+        inputs
+            .results
+            .iter_mut()
+            .find(|r| r.id == "mse-quota.html")
+            .unwrap()
+            .peak_rss_kb = Some(RSS_HARD_LIMIT_KB + 1);
+        let evaluation = evaluate(&inputs);
+        only(&evaluation, &[("F5", Status::Fail)]);
+        assert_eq!(evaluation.verdict, Verdict::NoGo);
+        let details = evaluation.condition("F5").details.join("\n");
+        assert!(details.contains("mse-quota.html"), "{details}");
+        assert!(details.contains("2.00 GiB") || details.contains("runaway"), "{details}");
     }
 
     #[test]
