@@ -1146,17 +1146,46 @@ impl Keymap {
         &self.entries
     }
 
+    /// The overrides in the order they were set: the last one wins a conflict.
+    pub fn entries_in_set_order(&self) -> Vec<&KeymapEntry> {
+        let mut entries: Vec<&KeymapEntry> = self.entries.iter().collect();
+        entries.sort_by_key(|entry| entry.sequence);
+        entries
+    }
+
     /// Replaces a command's chords (an empty list unbinds it), keeping the
-    /// entries sorted.
-    pub fn set(&mut self, command: impl Into<String>, chords: Vec<KeyChord>) {
+    /// entries sorted. Re-setting an entry makes it the latest, so its chords
+    /// win a conflict.
+    pub fn set(&mut self, command: impl Into<String>, mut chords: Vec<KeyChord>) {
         let command = command.into();
+        if command.len() > MAX_COMMAND_ID_BYTES {
+            return;
+        }
+        chords.truncate(MAX_CHORDS_PER_COMMAND);
+        let sequence = self.next_sequence;
         match self
             .entries
             .binary_search_by(|entry| entry.command.cmp(&command))
         {
-            Ok(index) => self.entries[index].chords = chords,
-            Err(index) => self.entries.insert(index, KeymapEntry { command, chords }),
+            Ok(index) => {
+                self.entries[index].chords = chords;
+                self.entries[index].sequence = sequence;
+            }
+            Err(index) => {
+                if self.entries.len() >= MAX_KEYMAP_ENTRIES {
+                    return;
+                }
+                self.entries.insert(
+                    index,
+                    KeymapEntry {
+                        command,
+                        chords,
+                        sequence,
+                    },
+                );
+            }
         }
+        self.next_sequence += 1;
     }
 
     /// Drops a command's override: it goes back to its defaults.
@@ -1172,6 +1201,7 @@ impl Keymap {
     /// Drops every override.
     pub fn reset(&mut self) {
         self.entries.clear();
+        self.next_sequence = 0;
     }
 
     /// The chords that run a command: the override if there is one, else the
@@ -1195,7 +1225,9 @@ impl Keymap {
     }
 
     /// Every problem of the effective keymap on `platform`: unknown ids
-    /// first, then duplicates and reserved chords in registry order.
+    /// first, then duplicates and reserved chords in precedence order (the
+    /// defaults in table order, then the overrides in set order, so the last
+    /// name in a duplicate is the chord that wins).
     pub fn conflicts(&self, registry: &CommandRegistry, platform: Platform) -> Vec<Conflict> {
         let mut conflicts = Vec::new();
         for entry in &self.entries {
@@ -1207,9 +1239,17 @@ impl Keymap {
         }
 
         let mut seen: Vec<(KeyChord, String)> = Vec::new();
+        // The defaults first, in table order, for commands the keymap does not
+        // override.
         for command in registry.commands() {
-            let chords = self.chords(registry, command.id.as_str(), platform);
-            for chord in chords {
+            let overridden = self
+                .entries
+                .binary_search_by(|entry| entry.command.as_str().cmp(command.id.as_str()))
+                .is_ok();
+            if overridden {
+                continue;
+            }
+            for chord in command.bindings_for(platform) {
                 record_binding(
                     chord,
                     command.id.as_str(),
@@ -1217,6 +1257,13 @@ impl Keymap {
                     &mut seen,
                     &mut conflicts,
                 );
+            }
+        }
+        // Then the overrides, in the order they were set: the last one wins.
+        // Unknown ids are included, so their chords are checked too.
+        for entry in self.entries_in_set_order() {
+            for chord in &entry.chords {
+                record_binding(*chord, &entry.command, platform, &mut seen, &mut conflicts);
             }
         }
         conflicts

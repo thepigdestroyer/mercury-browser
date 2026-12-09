@@ -715,6 +715,49 @@ fn two_overrides_on_one_chord_conflict() {
 }
 
 #[test]
+fn a_later_override_wins_and_is_reported_last() {
+    let mut keymap = Keymap::new();
+    let key = chord(Key::Character('k'), Modifiers::PRIMARY);
+    keymap.set("tab.close", vec![key]);
+    keymap.set("tab.new", vec![key]);
+
+    let order: Vec<&str> = keymap
+        .entries_in_set_order()
+        .into_iter()
+        .map(|entry| entry.command.as_str())
+        .collect();
+    assert_eq!(order, ["tab.close", "tab.new"], "set order is kept");
+
+    let conflicts = keymap.conflicts(&COMMAND_REGISTRY, Platform::MacOs);
+    assert_eq!(
+        conflicts.last(),
+        Some(&Conflict::DuplicateChord {
+            chord: key,
+            first: "tab.close".to_owned(),
+            second: "tab.new".to_owned(),
+        }),
+        "the last set chord is the winner, not the first row"
+    );
+}
+
+#[test]
+fn an_override_is_later_than_every_default() {
+    let mut keymap = Keymap::new();
+    let close = chord(Key::Character('w'), Modifiers::PRIMARY);
+    // tab.new is the first row; give it the chord of the later tab.close default.
+    keymap.set("tab.new", vec![close]);
+    let conflicts = keymap.conflicts(&COMMAND_REGISTRY, Platform::MacOs);
+    assert!(
+        conflicts.contains(&Conflict::DuplicateChord {
+            chord: close,
+            first: "tab.close".to_owned(),
+            second: "tab.new".to_owned(),
+        }),
+        "the override is applied after the defaults: {conflicts:?}"
+    );
+}
+
+#[test]
 fn a_keymap_override_replaces_then_restores_the_defaults() {
     let mut keymap = Keymap::new();
     let default = keymap.chords(&COMMAND_REGISTRY, "tab.new", Platform::MacOs);
