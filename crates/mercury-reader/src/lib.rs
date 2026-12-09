@@ -20,6 +20,8 @@
 
 pub mod extract;
 pub mod html;
+pub mod sanitize;
 
 pub use extract::{Article, Heading, extract};
 pub use html::{Document, Element, Node, parse};
+pub use sanitize::{SanitizeOptions, sanitize};

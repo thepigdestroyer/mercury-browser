@@ -164,7 +164,12 @@ pub fn extract(html: &str, url: Option<&str>) -> Option<Article> {
         site_name,
         excerpt,
         language,
-        content_html: article.serialize(),
+        content_html: crate::sanitize::sanitize(
+            &article.serialize(),
+            &crate::sanitize::SanitizeOptions {
+                base_url: url.map(str::to_owned),
+            },
+        ),
         text,
         word_count,
         toc,
