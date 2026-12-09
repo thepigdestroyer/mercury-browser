@@ -148,6 +148,7 @@ fn test_simple_context_menu() {
             flags: ContextMenuElementInformationFlags::empty(),
             link_url: None,
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -209,6 +210,7 @@ fn test_contextual_context_menu_items() {
             flags: ContextMenuElementInformationFlags::Link,
             link_url: Url::parse("https://servo.org").ok(),
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -232,6 +234,7 @@ fn test_contextual_context_menu_items() {
             flags: ContextMenuElementInformationFlags::Image,
             link_url: None,
             image_url: Url::parse(image_url).ok(),
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -253,6 +256,7 @@ fn test_contextual_context_menu_items() {
             flags: ContextMenuElementInformationFlags::EditableText,
             link_url: None,
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -274,6 +278,7 @@ fn test_contextual_context_menu_items() {
             flags: ContextMenuElementInformationFlags::empty(),
             link_url: None,
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -300,6 +305,7 @@ fn test_contextual_context_menu_items() {
                 ContextMenuElementInformationFlags::Image,
             link_url: Url::parse("https://nested.org").ok(),
             image_url: Url::parse("https://servo.org/nested.png").ok(),
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -326,6 +332,7 @@ fn test_contextual_context_menu_select_all_and_copy() {
             flags: ContextMenuElementInformationFlags::empty(),
             link_url: None,
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
@@ -358,6 +365,7 @@ fn test_contextual_context_menu_select_all_and_copy() {
             flags: ContextMenuElementInformationFlags::Selection,
             link_url: None,
             image_url: None,
+            // Mercury: no context-menu details in this test (lane txt-2).
             details: None,
         },
     );
