@@ -55,11 +55,11 @@ impl Pattern {
             if suffix.is_empty() || suffix.contains('*') {
                 return Err(bad());
             }
-            HostMatch::Subdomains(suffix.to_owned())
+            HostMatch::Subdomains(normalised_host(suffix))
         } else if host.is_empty() || host.contains('*') {
             return Err(bad());
         } else {
-            HostMatch::Exact(host)
+            HostMatch::Exact(normalised_host(&host))
         };
         let rest = if rest.is_empty() || rest == "/*" {
             None
@@ -117,6 +117,17 @@ impl Pattern {
                 expression.is_match(&subject)
             }
         }
+    }
+}
+
+/// A pattern host as a URL carries it: an international name is punycoded (`bücher.example`
+/// is `xn--bcher-kva.example` in a URL), so a unicode pattern still matches. A host that does
+/// not parse is kept as written and simply never matches.
+fn normalised_host(host: &str) -> String {
+    match url::Host::parse(host) {
+        Ok(url::Host::Domain(domain)) => domain,
+        Ok(other) => other.to_string(),
+        Err(_) => host.to_owned(),
     }
 }
 
@@ -192,6 +203,15 @@ mod tests {
         let pattern = pattern("*://www.tkqlhce.com/click-");
         assert!(pattern.matches(&url("https://www.tkqlhce.com/click-")));
         assert!(!pattern.matches(&url("https://www.tkqlhce.com/click-1")));
+    }
+
+    #[test]
+    fn a_unicode_host_pattern_matches_the_punycoded_address() {
+        let subdomains = pattern("*://*.bücher.example/*");
+        assert!(subdomains.matches(&url("https://xn--bcher-kva.example/a")));
+        assert!(subdomains.matches(&url("https://shop.xn--bcher-kva.example/")));
+        assert!(!subdomains.matches(&url("https://example.com/")));
+        assert!(pattern("*://bücher.example/*").matches(&url("https://xn--bcher-kva.example/")));
     }
 
     #[test]
