@@ -674,6 +674,28 @@ fn a_reserved_chord_is_reported_with_its_owner() {
 }
 
 #[test]
+fn a_reserved_chord_has_no_command_owner() {
+    static COMMANDS: &[Command] = &[Command::new(
+        "a.spotlight",
+        "Spotlight",
+        CommandGroup::App,
+        &[],
+        &[Binding::mac(chord(Key::Space, Modifiers::PRIMARY))],
+    )];
+    let registry = CommandRegistry::new(COMMANDS);
+    let spotlight = chord(Key::Space, Modifiers::PRIMARY);
+    assert_eq!(registry.chord_owner(Platform::MacOs, spotlight), None);
+    assert_eq!(
+        CommandRegistry::reserved_owner(Platform::MacOs, spotlight).map(|reserved| reserved.owner),
+        Some("Spotlight")
+    );
+    assert_eq!(
+        CommandRegistry::reserved_owner(Platform::Other, spotlight),
+        None
+    );
+}
+
+#[test]
 fn the_real_table_has_no_conflicts_on_either_platform() {
     assert_eq!(COMMAND_REGISTRY.conflicts(Platform::MacOs), Vec::new());
     assert_eq!(COMMAND_REGISTRY.conflicts(Platform::Other), Vec::new());
