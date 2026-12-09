@@ -59,6 +59,12 @@ pub(crate) const STYLO_PREFS: &[(&str, bool)] = &[
     // `text-overflow: clip | ellipsis | <string>` (ED7, lane txt-1), laid out by
     // `third_party/servo-layout/ellipsis.rs` and `flow/inline/line.rs`.
     ("layout.css.text-overflow.enabled", true),
+    // `line-clamp` (ED8, lane lay-2): the clamp of the line boxes is in
+    // `third_party/servo-layout/line_clamp.rs` and the hooks in `flow/inline/mod.rs`.
+    ("layout.css.line-clamp.enabled", true),
+    // `appearance` (ED32, lane lay-2), so that author `appearance: none` computes; the select
+    // chevron is hidden by `third_party/servo-layout/dom_traversal.rs`.
+    ("layout.css.appearance.enabled", true),
 ];
 
 /// `STYLO_PREFS` as the comma-separated list `Preferences::stylo_prefs` holds.
@@ -239,7 +245,8 @@ mod tests {
         assert_eq!(
             applied().stylo_prefs,
             "layout.css.nth-child-of.enabled=true,layout.css.counters.enabled=true,\
-             layout.css.text-overflow.enabled=true"
+             layout.css.text-overflow.enabled=true,layout.css.line-clamp.enabled=true,\
+             layout.css.appearance.enabled=true"
         );
     }
 
@@ -257,10 +264,13 @@ mod tests {
             servo::prefs::stylo_bool_pref("layout.css.nth-child-of.enabled"),
             Some(true)
         );
-        // ED5 counters and ED7 text-overflow (lane txt-1) are on, because they work.
+        // ED5 counters, ED7 text-overflow (lane txt-1), ED8 line-clamp and ED32 appearance
+        // (lane lay-2) are on, because they work.
         for name in [
             "layout.css.counters.enabled",
             "layout.css.text-overflow.enabled",
+            "layout.css.line-clamp.enabled",
+            "layout.css.appearance.enabled",
         ] {
             assert_eq!(servo::prefs::stylo_bool_pref(name), Some(true), "{name}");
         }
