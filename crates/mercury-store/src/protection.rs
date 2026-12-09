@@ -224,6 +224,19 @@ impl Store {
         Ok(())
     }
 
+    /// Removes every protection exception, tally row and bounce record in one transaction.
+    pub fn clear_protection_all(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.prepare_cached("DELETE FROM protection_exceptions")?
+            .execute([])?;
+        tx.prepare_cached("DELETE FROM protection_tally")?
+            .execute([])?;
+        tx.prepare_cached("DELETE FROM protection_bounce")?
+            .execute([])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Removes every bounce record and returns how many there were.
     pub fn clear_protection_bounce(&mut self) -> Result<u64> {
         let removed = self

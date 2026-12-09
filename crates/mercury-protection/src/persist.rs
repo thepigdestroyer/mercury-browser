@@ -134,12 +134,9 @@ pub fn save_bounce(store: &mut Store, tracker: &BounceTracker) -> Result<(), Sto
     store.replace_protection_bounce(&rows)
 }
 
-/// Removes the exceptions, the tally and the bounce records: the "reset protections" action.
+/// Removes the exceptions, the tally and the bounce records in one transaction: the "reset protections" action.
 pub fn clear_all(store: &mut Store) -> Result<(), StoreError> {
-    store.clear_protection_exceptions()?;
-    store.clear_protection_tally()?;
-    store.clear_protection_bounce()?;
-    Ok(())
+    store.clear_protection_all()
 }
 
 fn exception_to_row(e: &SiteException) -> ProtectionExceptionRow {

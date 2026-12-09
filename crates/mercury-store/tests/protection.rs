@@ -275,6 +275,35 @@ fn clearing_bounce_records_returns_how_many_were_removed() {
 }
 
 #[test]
+fn a_failed_clear_of_all_protection_tables_leaves_the_others() {
+    let fixture = Fixture::new("protection-clear-all-rollback");
+    let mut store = fixture.store;
+    store
+        .put_protection_exception(&exception("a.example", None, ""))
+        .unwrap();
+    store.add_protection_tally(5, "cryptominers", 2).unwrap();
+    store
+        .replace_protection_bounce(&[bounce("b.example", Some(1), None)])
+        .unwrap();
+    fixture
+        .raw
+        .execute_batch(
+            "CREATE TRIGGER refuse_bounce_delete BEFORE DELETE ON protection_bounce
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+
+    assert!(store.clear_protection_all().is_err());
+
+    assert_eq!(store.protection_exceptions().unwrap().len(), 1);
+    assert_eq!(
+        store.protection_tally_since(0).unwrap(),
+        [tally(5, "cryptominers", 2)]
+    );
+    assert_eq!(store.protection_bounce_records().unwrap().len(), 1);
+}
+
+#[test]
 fn a_ranged_history_clear_deletes_bounce_rows_with_a_time_in_range() {
     let mut store = Store::open_in_memory().unwrap();
     store
