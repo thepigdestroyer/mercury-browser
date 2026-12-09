@@ -202,6 +202,12 @@ impl FieldClassification {
 }
 
 /// Classifies one field from its own markup.
+///
+/// The purpose is a hint for the menu, not a secrecy guarantee. Keyword precedence (spec §3) is
+/// deliberate, so a `type=password` control named `login` classifies as
+/// [`FieldPurpose::Username`] and one named `email` as [`FieldPurpose::Email`]. Anything that
+/// must never remember or expose a secret (form history, T10) therefore gates on the engine's
+/// `input_type`/`InputKind`, not on the purpose alone.
 pub fn classify(field: &FieldDescriptor) -> FieldClassification {
     // A hidden field or a control that takes no typed value is never offered anything, even if
     // its name says "password": that is how a "remember me" checkbox would otherwise become a
@@ -833,6 +839,19 @@ mod tests {
             purpose(FieldDescriptor::new(InputKind::Hidden).named("password")),
             FieldPurpose::Unknown
         );
+    }
+
+    #[test]
+    fn a_password_control_named_login_is_classified_by_keyword() {
+        // Pins the precedence keyword over input type: the purpose says `Username`, but the
+        // engine's input type still says password. T10 must gate form history on the input
+        // type, never on this purpose (review F5).
+        let field = FieldDescriptor::new(InputKind::Password).named("login");
+
+        let classification = classify(&field);
+
+        assert_eq!(classification.purpose, FieldPurpose::Username);
+        assert_eq!(classification.signal, ClassificationSignal::Keyword);
     }
 
     #[test]
