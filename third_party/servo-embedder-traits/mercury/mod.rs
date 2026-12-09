@@ -23,6 +23,7 @@
 
 mod a11y;
 mod core;
+mod ext;
 mod media;
 mod net;
 mod page;
@@ -35,6 +36,7 @@ use strum::IntoStaticStr;
 
 pub use self::a11y::*;
 pub use self::core::*;
+pub use self::ext::*;
 pub use self::media::*;
 pub use self::net::*;
 pub use self::page::*;
