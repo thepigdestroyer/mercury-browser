@@ -322,14 +322,10 @@ fn autocomplete_purpose(autocomplete: Option<&str>) -> Option<FieldPurpose> {
     let mut decided = None;
     for token in autocomplete.split_whitespace() {
         let purpose = match token {
-            // Qualifiers, not field names.
+            // Qualifiers, not field names. `webauthn` marks a passkey-capable field; it says
+            // nothing about what the field is for, so it must not overwrite a field token.
             "on" | "off" | "shipping" | "billing" | "home" | "work" | "mobile" | "fax"
-            | "pager" | "webauthn" => {
-                if token == "webauthn" {
-                    decided = Some(FieldPurpose::Unknown);
-                }
-                continue;
-            }
+            | "pager" | "webauthn" => continue,
             _ if token.starts_with("section-") => continue,
             "name" => FieldPurpose::FullName,
             "given-name" => FieldPurpose::GivenName,
@@ -785,6 +781,18 @@ mod tests {
             .autocomplete("section-red shipping address-line1");
 
         assert_eq!(purpose(field), FieldPurpose::AddressLine1);
+    }
+
+    #[test]
+    fn webauthn_is_a_qualifier_not_a_field_name() {
+        // The standard passkey-capable login shape. `webauthn` must not turn the user-name field
+        // into `Unknown` (which would only get form-history candidates, never saved logins).
+        let field = FieldDescriptor::new(InputKind::Text).autocomplete("username webauthn");
+
+        let classification = classify(&field);
+
+        assert_eq!(classification.purpose, FieldPurpose::Username);
+        assert_eq!(classification.signal, ClassificationSignal::Autocomplete);
     }
 
     #[test]
