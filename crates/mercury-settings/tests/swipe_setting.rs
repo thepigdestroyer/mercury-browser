@@ -42,6 +42,19 @@ fn a_file_without_the_key_loads_as_on() {
 }
 
 #[test]
+fn a_non_bool_value_is_not_silently_defaulted() {
+    for junk in [r#""off""#, "1", "null", "[true]"] {
+        let (_dir, loaded) = load_text(&format!(
+            r#"{{ "format_version": 1, "web": {{ "swipe_navigation": {junk} }} }}"#
+        ));
+        assert!(
+            !matches!(loaded, Loaded::Ok { .. }),
+            "{junk} must not load as a clean value: {loaded:?}"
+        );
+    }
+}
+
+#[test]
 fn swipe_navigation_false_round_trips() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let store = SettingsStore::new(dir.path());
