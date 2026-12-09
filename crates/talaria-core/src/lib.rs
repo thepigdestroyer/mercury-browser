@@ -9,11 +9,13 @@ mod clipboard;
 mod controller;
 mod controls;
 mod cursor;
+mod energy; // energy-2
 mod find;
 // groups-core
 mod groups;
 mod input;
 mod media;
+mod memory_report; // energy-2
 // openurl
 mod navigation_policy;
 // passwords
@@ -21,6 +23,7 @@ mod login_fill;
 mod page_icon;
 mod page_request;
 mod site_security;
+mod sleep; // energy-2
 mod tab;
 mod visibility_policy; // energy-1
 mod visits;
@@ -49,6 +52,11 @@ pub use controls::{
     Rgb, SelectEntry, SelectOption,
 };
 pub use cursor::{ColorScheme, PointerCursor};
+// energy-2
+pub use energy::{
+    ActivityReason, AppNapInputs, ENERGY_BALANCED_SLEEP_TIMEOUT, ENERGY_MAXIMUM_SLEEP_TIMEOUT,
+    EnergySaverInputs, EnergySaverLevel,
+};
 pub use find::{
     CONTINUATION_ROUNDS, EndFindRequest, FindMatches, FindOutcome, FindRequest, FindSelection,
     FindState, FindStatus, FindStep,
@@ -68,6 +76,10 @@ pub use media::{
     MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction, MediaState,
     TabAudio,
 };
+// energy-2
+pub use memory_report::{
+    MEMORY_REPORT_REFRESH, MemoryEntry, MemoryKind, MemoryReport, ProcessMemory, RefreshThrottle,
+};
 // passwords
 pub use login_fill::LoginFill;
 pub use page_icon::PageIcon;
@@ -86,6 +98,12 @@ pub use site_security::{
     SecurityIndicator, is_local_host, main_frame_load, security_indicator, typed_https_upgrade,
 };
 pub use tab::{RestoredTab, Tab, TabActivation, TabCommand, TabEvent, TabId};
+// energy-2
+pub use sleep::{
+    BALANCED_SLEEP_TIMEOUT, FORM_INPUT_GRACE, MAXIMUM_SLEEP_TIMEOUT, MODERATE_SLEEP_TIMEOUT,
+    MemoryPressure, MemorySaverLevel, PRESSURE_SLEEP_AGE, SleepCandidate, SleepConfig,
+    SleepExemption, SleepInputs, SleepReason, next_sleep_due, sleep_candidates,
+};
 // energy-1
 pub use visibility_policy::{
     Exemption, MINIMISED_HIDE_DELAY, OCCLUDED_HIDE_DELAY, ViewVisibility, VisibilityInputs,
