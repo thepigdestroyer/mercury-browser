@@ -114,7 +114,10 @@ pub use webrender_api::units::{
     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePixel, DevicePoint, DeviceVector2D,
 };
 
-pub use crate::clipboard_delegate::{ClipboardDelegate, StringRequest};
+// Mercury: text lane, TXT-2 T2. The rich clipboard requests are part of the delegate's API.
+pub use crate::clipboard_delegate::{
+    ClipboardDelegate, ClipboardReadRequest, ClipboardWriteRequest, StringRequest,
+};
 #[cfg(feature = "gamepad")]
 pub use crate::gamepad_delegate::{
     GamepadDelegate, GamepadHapticEffectRequest, GamepadHapticEffectRequestType,

@@ -3,11 +3,9 @@
 //! Maps the engine's form messages (a focused field, a submitted password form, a date picker,
 //! a validation message) to the browser's core types (txt-2 T10).
 
-use servo::{
-    ContextMenuDetails, DateTimePickerRequest, FieldFocus, PasswordSubmission, ValidationMessage,
-};
+use servo::{ContextMenuDetails, DateTimePickerRequest, FieldFocus, PasswordSubmission};
 use talaria_core::{
-    ControlId, ControlRequest, ContextMenuInfo, DateTimeKind, FieldFocusInfo, FieldInputType,
+    ContextMenuInfo, ControlId, ControlRequest, DateTimeKind, FieldFocusInfo, FieldInputType,
     PasswordSubmittedInfo,
 };
 
@@ -76,13 +74,10 @@ pub(crate) fn context_menu_info(details: ContextMenuDetails) -> ContextMenuInfo 
 }
 
 /// A validation message for the control at `rect`.
-pub(crate) fn validation_request(
-    rect: talaria_core::ControlRect,
-    message: ValidationMessage,
-) -> ControlRequest {
+pub(crate) fn validation_request(rect: talaria_core::ControlRect, message: &str) -> ControlRequest {
     ControlRequest::ValidationMessage {
         rect,
-        message: message.message,
+        message: message.to_owned(),
     }
 }
 
@@ -152,12 +147,7 @@ mod tests {
             width: 1,
             height: 1,
         };
-        let request = validation_request(
-            rect,
-            ValidationMessage {
-                message: "Required".to_owned(),
-            },
-        );
+        let request = validation_request(rect, "Required");
         assert!(matches!(
             request,
             ControlRequest::ValidationMessage { message, .. } if message == "Required"

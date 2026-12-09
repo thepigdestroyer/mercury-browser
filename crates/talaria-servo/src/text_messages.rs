@@ -32,7 +32,9 @@ pub(crate) fn handle(message: TextMsg, emit: &dyn Fn(BrowserEvent)) {
             ))));
         }
         TextMsg::InputCleared(document) => emit(BrowserEvent::TextInputCleared { document }),
-        // txt-2: a focus is resolved to a browser control by the web view, which owns the store.
+        // txt-2: a focus is resolved to a browser control by the web view, which owns the
+        // store (see `runtime.rs` `notify_mercury_message`), so one that reaches this router has
+        // no live web view and is dropped.
         TextMsg::FieldFocus(_) => {}
         TextMsg::PasswordSubmitted(submission) => emit(BrowserEvent::PasswordSubmitted(
             crate::forms_messages::password_submitted_info(*submission),
