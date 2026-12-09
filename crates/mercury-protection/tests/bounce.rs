@@ -311,6 +311,33 @@ fn a_hundred_hop_chain_keeps_at_most_max_chain_hops() {
 }
 
 #[test]
+fn the_open_chains_are_bounded_by_the_tab_limit() {
+    let mut t = tracker();
+    // A chain in the oldest tab that bounces b when it closes.
+    t.navigated(TAB, Some(site("a.example")), NavKind::User, T0);
+    t.navigated(TAB, Some(site("b.example")), NavKind::Redirect, T0);
+    t.storage_accessed(TAB, &site("b.example"));
+    t.navigated(TAB, Some(site("c.example")), NavKind::Redirect, T0);
+
+    // Open as many more chains as the tab model counts: the oldest chain is closed to make room.
+    for i in 0..512u64 {
+        let key = format!("t{i}.example");
+        t.navigated(TabKey(100 + i), Some(site(&key)), NavKind::User, T0 + 1 + i as i64);
+    }
+
+    assert!(
+        t.records()
+            .iter()
+            .any(|r| r.site == site("b.example") && r.bounced_at_ms == Some(T0 + 512)),
+        "the oldest chain is closed first: {:?}",
+        t.records()
+    );
+    // The evicted tab is gone: closing it later changes nothing.
+    t.tab_closed(TAB, T0 + 513);
+    assert_eq!(t.records().len(), 1);
+}
+
+#[test]
 fn ten_thousand_activations_keep_at_most_max_sites_records_and_keep_pending_bounces() {
     let cfg = BounceConfig::for_setting(Setting::Standard);
     let mut t = BounceTracker::new(cfg);

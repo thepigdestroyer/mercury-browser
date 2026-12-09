@@ -13,7 +13,7 @@ pub const MAX_BLOCKED_HOSTS: usize = 200;
 const MAX_HOST_BYTES: usize = 253;
 
 /// How many tabs are counted at once; the least recently updated is evicted.
-const MAX_TABS: usize = 512;
+pub(crate) const MAX_TABS: usize = 512;
 
 /// A tab, as the caller names it (any stable number).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

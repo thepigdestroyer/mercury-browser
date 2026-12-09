@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::counters::TabKey;
+use crate::counters::{MAX_TABS, TabKey};
 use crate::level::Setting;
 use crate::site::Site;
 
@@ -103,7 +103,8 @@ impl Chain {
     }
 }
 
-/// The bounce-tracking state machine: one chain per tab, and one record per site the tracker still needs.
+/// The bounce-tracking state machine: one chain per tab (at most the tab limit), and one record per site the
+/// tracker still needs.
 #[derive(Clone, Debug)]
 pub struct BounceTracker {
     cfg: BounceConfig,
@@ -158,6 +159,7 @@ impl BounceTracker {
             return;
         }
         self.close(tab, now_ms);
+        self.close_oldest_chain(now_ms);
         self.chains.insert(tab, Chain::start(site, now_ms));
     }
 
@@ -243,6 +245,21 @@ impl BounceTracker {
     fn close(&mut self, tab: TabKey, now_ms: i64) {
         if let Some(chain) = self.chains.remove(&tab) {
             self.bounce_chain(&chain, now_ms);
+        }
+    }
+
+    /// Keeps the open chains bounded by the tab limit: the least recently committed chain closes first.
+    fn close_oldest_chain(&mut self, now_ms: i64) {
+        if self.chains.len() < MAX_TABS {
+            return;
+        }
+        let oldest = self
+            .chains
+            .iter()
+            .min_by_key(|(_, chain)| chain.last_commit_ms)
+            .map(|(tab, _)| *tab);
+        if let Some(tab) = oldest {
+            self.close(tab, now_ms);
         }
     }
 
