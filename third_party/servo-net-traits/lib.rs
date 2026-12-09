@@ -619,6 +619,25 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
+    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
+        let sites = sites.iter().map(|site| site.to_string()).collect();
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ClearCacheForSites(sites, sender));
+        let _ = receiver.recv();
+    }
+
+    // Mercury: write the HTTP cache to disk (EF11, net-2).
+    pub fn store_cache_to_disk(&self) {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::StoreCacheToDisk(sender));
+        let _ = receiver.recv();
+    }
+
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
         let (sender, receiver) = generic_channel::channel().unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
@@ -878,6 +897,10 @@ pub enum CoreResourceMsg {
     GetCacheEntries(GenericSender<Vec<CacheEntryDescriptor>>),
     /// Clear the network cache.
     ClearCache(Option<GenericSender<()>>),
+    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+    ClearCacheForSites(Vec<String>, GenericSender<()>),
+    // Mercury: write the HTTP cache to disk (EF11, net-2).
+    StoreCacheToDisk(GenericSender<()>),
     /// Send the service worker network mediator for an origin to CoreResourceThread
     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
     /// Message forwarded to file manager's handler

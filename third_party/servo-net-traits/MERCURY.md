@@ -38,6 +38,15 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** `servo-net/tests/cookie_policy.rs` (`a_script_navigation_from_an_opaque_origin_is_not_a_typed_address`).
 - **Drop when:** Servo distinguishes user-initiated navigations from script ones in the request.
 
+### Closing a site's HTTP cache entries and writing the cache to disk — `lib.rs`
+
+- **What:** `CoreResourceMsg` gains `ClearCacheForSites(Vec<String>, GenericSender<()>)` and
+  `StoreCacheToDisk(GenericSender<()>)`, and `ResourceThreads` gains `clear_cache_for_sites(&[&str])` and
+  `store_cache_to_disk()` beside `clear_cache`.
+- **Why:** the embedding layer must clear one site's HTTP cache (EC11) and persist the cache at quit (EF11).
+- **Tested by:** the engine side in `servo-net/tests/http_cache.rs`; the shell side in `talaria-servo`.
+- **Drop when:** Servo has the same messages (its #49033 has the store one).
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

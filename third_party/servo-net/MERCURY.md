@@ -383,6 +383,25 @@ has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one 
 - **Drop when:** Servo keeps partitioned cookies in a partitioned jar itself (Servo's `CookieStorage` and CHIPS support,
   when it lands upstream).
 
+### 9. HTTP cache: per-site clearing and persist at exit (EF11, EC11) — `http_cache.rs`, `disk_cache.rs`, `resource_thread.rs`, `lib.rs`, new `mercury_cache.rs`
+
+Made by lane net-2. `mercury_cache.rs` is new, PolyForm Noncommercial, and copies nothing from another project; the
+store-at-exit shape follows Servo PR #49033 as a design reference only. Servo 0.8 writes a cache entry to disk only
+when it is evicted from memory, so a short session leaves an empty disk cache, and there is no way to clear one site.
+
+- **What:** `HttpCache::clear_for_sites(&[String])` removes the memory entries of a site (registrable domain of the
+  entry's URL) and the same entries from the disk cache; `HttpCache::persist_to_disk()` writes every memory entry to the
+  disk cache (no-op without one). `http_cache.rs` makes the `entries` field `pub(crate)` and adds `CacheKey::url()` for
+  the new file; `disk_cache.rs` adds `store_all` and `remove_where`; `resource_thread.rs` has the arms for
+  `CoreResourceMsg::ClearCacheForSites` and `StoreCacheToDisk`; `lib.rs` declares the module.
+- **Why:** EF11 (quit should keep the cache the session actually used) and EC11 (clearing a site must clear its HTTP
+  cache entries, memory and disk).
+- **Tested by:** `tests/http_cache.rs`: persist writes the memory entries so a new cache over the same file reads them;
+  persist with no disk cache is a no-op; an empty cache writes nothing; clearing a site removes its memory and disk
+  entries only (`x.a.test` goes with `a.test`).
+- **Drop when:** the B1 bump: Servo main has `StoreCacheToDisk` and `Servo::store_http_cache_to_disk` (#49033); delete
+  `persist_to_disk`, the message and the shell wrapper, and keep `clear_for_sites`.
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the

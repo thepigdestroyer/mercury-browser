@@ -83,6 +83,18 @@ impl NetworkManager {
         self.private_resource_threads.clear_cache();
     }
 
+    // Mercury: clears the HTTP cache entries of the given sites (EC11, net-2).
+    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
+        self.public_resource_threads.clear_cache_for_sites(sites);
+        self.private_resource_threads.clear_cache_for_sites(sites);
+    }
+
+    // Mercury: writes the HTTP cache to disk, called at quit unless the cache is cleared (EF11, net-2).
+    pub fn store_http_cache_to_disk(&self) {
+        self.public_resource_threads.store_cache_to_disk();
+        self.private_resource_threads.store_cache_to_disk();
+    }
+
     /// Set the network online state. This controls the value of [`navigator.onLine`]
     /// and may fire `online` and `offline` events in web content.
     ///

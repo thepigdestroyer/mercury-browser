@@ -695,6 +695,18 @@ impl ResourceChannelManager {
                     sender.send_or_ignore(());
                 }
             },
+            // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+            CoreResourceMsg::ClearCacheForSites(sites, sender) => {
+                crate::async_runtime::spawn_blocking_task(
+                    http_state.http_cache.clear_for_sites(&sites),
+                );
+                sender.send_or_ignore(());
+            },
+            // Mercury: write the HTTP cache to disk at exit (EF11, net-2).
+            CoreResourceMsg::StoreCacheToDisk(sender) => {
+                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
+                sender.send_or_ignore(());
+            },
             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                 let total = self

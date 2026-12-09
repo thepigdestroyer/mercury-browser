@@ -43,6 +43,8 @@ pub mod mercury_cookies;
 mod mercury_mixed_content;
 // Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
 mod mercury_partitions;
+// Mercury: per-site clearing and persist-at-exit of the HTTP cache (EF11/EC11, net-2).
+mod mercury_cache;
 mod mercury_rewrite;
 pub mod mercury_ws;
 pub mod net_policy;
