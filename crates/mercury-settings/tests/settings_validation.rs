@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_URL_BYTES,
-    Repair, SearchEngine, Settings, canonical_origin, homepage_url, is_plausible_language_tag,
+    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES,
+    MAX_SITE_DATA_RULES, MAX_URL_BYTES, Repair, SearchEngine, Settings, canonical_origin,
+    homepage_url, is_plausible_language_tag,
 };
 
 fn custom(id: &str, keyword: &str) -> SearchEngine {
@@ -460,4 +461,86 @@ fn repair_messages_quote_only_a_short_piece_of_the_file() {
             repair.reason.len()
         );
     }
+}
+
+// site-data
+#[test]
+fn site_data_rules_keep_only_distinct_origins() {
+    let mut settings = Settings::default();
+    settings.privacy.site_data.keep_on_exit = [
+        "https://keep.example",
+        "https://keep.example/path",
+        "not an origin",
+        "https://Keep.Example/",
+        "https://keep.example",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    settings.privacy.site_data.forget_on_close = [
+        "http://localhost:8080",
+        "http://localhost:8080",
+        "file:///etc/passwd",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+
+    let (validated, repairs) = settings.validated();
+
+    assert_eq!(
+        validated.privacy.site_data.keep_on_exit,
+        vec!["https://keep.example".to_owned()]
+    );
+    assert_eq!(
+        validated.privacy.site_data.forget_on_close,
+        vec!["http://localhost:8080".to_owned()]
+    );
+    assert_eq!(
+        fields(&repairs),
+        vec![
+            "privacy.site_data.keep_on_exit",
+            "privacy.site_data.forget_on_close"
+        ]
+    );
+    let keep = &repairs[0].reason;
+    assert!(keep.contains("dropped 2 not of the form"), "{keep}");
+    assert!(keep.contains("dropped 2 listed twice"), "{keep}");
+}
+
+#[test]
+fn site_data_rules_beyond_the_limit_are_dropped() {
+    let mut settings = Settings::default();
+    settings.privacy.site_data.keep_on_exit = (0..MAX_SITE_DATA_RULES + 5)
+        .map(|n| format!("https://site{n}.example"))
+        .collect();
+
+    let (validated, repairs) = settings.validated();
+
+    assert_eq!(
+        validated.privacy.site_data.keep_on_exit.len(),
+        MAX_SITE_DATA_RULES
+    );
+    assert_eq!(fields(&repairs), vec!["privacy.site_data.keep_on_exit"]);
+}
+
+#[test]
+fn an_old_file_without_site_data_rules_loads_empty() {
+    let settings: Settings = serde_json::from_str(r#"{"privacy": {"https_only": true}}"#).unwrap();
+
+    assert_eq!(
+        settings.privacy.site_data,
+        mercury_settings::SiteDataRules::default()
+    );
+    assert!(settings.privacy.https_only);
+}
+
+#[test]
+fn site_data_rules_round_trip() {
+    let mut settings = Settings::default();
+    settings.privacy.site_data.keep_on_exit = vec!["https://keep.example".to_owned()];
+    settings.privacy.site_data.forget_on_close = vec!["https://forget.example".to_owned()];
+
+    let text = serde_json::to_string(&settings).unwrap();
+    let back: Settings = serde_json::from_str(&text).unwrap();
+
+    assert_eq!(back, settings);
 }
