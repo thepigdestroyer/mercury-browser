@@ -14,4 +14,5 @@
 //! network: the shell passes time in ([`dispatch::ApiHost::now`]) and owns the real backends.
 
 pub mod limits;
+pub mod registry;
 pub mod schema;

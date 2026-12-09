@@ -397,6 +397,25 @@ impl ValueType {
     }
 }
 
+/// A Chrome platform version (`minimum_chrome_version`-style), used to gate members added later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct ApiVersion {
+    /// The major number.
+    pub major: u32,
+    /// The minor number.
+    pub minor: u32,
+}
+
+impl ApiVersion {
+    /// The first version of everything.
+    pub const ZERO: ApiVersion = ApiVersion { major: 0, minor: 0 };
+
+    /// `major.minor`.
+    pub const fn new(major: u32, minor: u32) -> ApiVersion {
+        ApiVersion { major, minor }
+    }
+}
+
 /// A function of a namespace.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FunctionSchema {
@@ -410,6 +429,8 @@ pub struct FunctionSchema {
     pub callback: bool,
     /// What it returns, if anything.
     pub returns: Option<Arg>,
+    /// The browser version that added it, if not the first.
+    pub min_version: Option<ApiVersion>,
 }
 
 /// An event of a namespace.
@@ -425,6 +446,8 @@ pub struct EventSchema {
     pub extra_args: Vec<Arg>,
     /// The filter type's name for events that can be filtered, if any.
     pub filters: Option<&'static str>,
+    /// The browser version that added it, if not the first.
+    pub min_version: Option<ApiVersion>,
 }
 
 /// A named type of a namespace.
