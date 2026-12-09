@@ -680,10 +680,17 @@ const MAX_LEXICON_WORD: usize = 13;
 const MAX_SEGMENTED_TOKEN: usize = 64;
 
 /// Lower-case words of a text, with squashed tokens split by [`LEXICON`].
+///
+/// Lowercasing is Unicode-aware and Latin letters are then folded to ASCII, so `Émail` still
+/// reaches the ASCII lexicon as `email`; other scripts pass through whole.
 fn tokens(text: &str) -> Vec<String> {
     let mut all = Vec::new();
     for raw in split_raw_words(text) {
-        let lower = raw.to_ascii_lowercase();
+        let lower: String = raw
+            .chars()
+            .flat_map(char::to_lowercase)
+            .map(fold_latin)
+            .collect();
         if lower.is_empty() {
             continue;
         }
@@ -691,6 +698,34 @@ fn tokens(text: &str) -> Vec<String> {
         all.extend(parts);
     }
     all
+}
+
+/// Folds a lower-case Latin letter carrying a diacritic to its ASCII base (`é` -> `e`), so a
+/// non-ASCII spelling of an ordinary word still matches the ASCII [`LEXICON`]. Characters
+/// outside the Latin ranges are returned unchanged.
+fn fold_latin(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ĥ' | 'ħ' => 'h',
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => 'i',
+        'ĵ' => 'j',
+        'ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' | 'ł' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' => 's',
+        'ţ' | 'ť' | 'ŧ' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+        'ŵ' => 'w',
+        'ý' | 'ÿ' | 'ŷ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
 }
 
 /// Splits on non-alphanumerics, camel-case boundaries and letter/digit boundaries.
@@ -971,6 +1006,20 @@ mod tests {
         assert_eq!(
             purpose(FieldDescriptor::new(InputKind::Other).named("remember_password")),
             FieldPurpose::Unknown
+        );
+    }
+
+    #[test]
+    fn non_ascii_capitals_are_lowercased_and_folded() {
+        assert_eq!(tokens("Émail"), vec!["email"]);
+        assert_eq!(
+            purpose(FieldDescriptor::new(InputKind::Text).named("Émail")),
+            FieldPurpose::Email
+        );
+        // Folding must not break an accented word outside the lexicon.
+        assert_eq!(
+            purpose(FieldDescriptor::new(InputKind::Password).named("naïve_password")),
+            FieldPurpose::Password
         );
     }
 
