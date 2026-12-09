@@ -451,6 +451,23 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes: network, storage and web-compat (lane net-2, 9 Dec 2026)
+
+### 23. Third-party storage keys at the storage call sites (EC8) — new `dom/globalscope/mercury_storage_key.rs`; `dom/storage/{storage,storagemanager}.rs`, `dom/indexeddb/{idbdatabase,idbfactory,idbobjectstore,idbrequest,idbtransaction}.rs`, `dom/serviceworker/{cache,cachestorage}.rs`, `dom/globalscope/{mod,broadcastchannel}.rs`, `dom/workers/{sharedworker,sharedworkerglobalscope}.rs`
+
+- **What:** `GlobalScope::storage_origin()` (new file) returns `storage_traits::mercury_partition::storage_origin(origin,
+  site of the origin, network partition key)`: the plain origin in a first-party context, a synthetic
+  `<len>.<top-level site>.<host>.partition.invalid` origin in a third-party one. The mechanical rule: every
+  `X.origin().immutable().clone()` handed to a storage thread (web storage, StorageManager, IndexedDB, Cache Storage),
+  and the origins of BroadcastChannel messages and the SharedWorker storage key, becomes `X.storage_origin()`;
+  `SharedWorkerStorageKey::for_window` uses it too. `domain` is added in `dom/globalscope/mod.rs`.
+- **Why:** EC8: a third party's storage is partitioned by top-level site without changing any storage protocol enum
+  (decision N2-D5). The key function and its tests are in `servo-storage-traits/mercury_partition.rs` and
+  `servo-storage/tests`.
+- **Tested by:** compiling this crate (`cargo check -p servo-script --all-targets`); the key function by
+  `servo-storage/tests/{mercury_partition,webstorage}.rs`. No script test target runs these call sites.
+- **Drop when:** Servo partitions storage itself (Client-Side Storage Partitioning).
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

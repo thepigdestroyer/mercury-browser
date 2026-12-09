@@ -11,3 +11,5 @@ mod listeners;
 pub(crate) mod messagechannel;
 pub(crate) mod messageport;
 pub(crate) mod origin;
+// Mercury: the storage key of a global (EC8, net-2).
+mod mercury_storage_key;

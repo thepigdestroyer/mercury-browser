@@ -364,7 +364,7 @@ impl IDBFactory {
                     id,
                     name,
                     old_version,
-                    origin: global.origin().immutable().clone(),
+                    origin: global.storage_origin(),
                 };
                 if global
                     .storage_threads()
@@ -514,7 +514,7 @@ impl IDBFactory {
                 (key.0.clone(), ids)
             })
             .collect();
-        let origin = global.origin().immutable().clone();
+        let origin = global.storage_origin();
         let Ok(proxy_map) = self.obtain_a_local_storage_bottle_map(&global, origin.clone()) else {
             debug_assert!(false, "Failed to obtain a proxy map.");
             return;
@@ -595,7 +595,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
         let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+            self.obtain_a_local_storage_bottle_map(&global, global.storage_origin())?;
 
         // Step 4: Let request be a new open request.
         let request = IDBOpenDBRequest::new(cx, &self.global());
@@ -630,7 +630,7 @@ impl IDBFactoryMethods<crate::DomTypeHolder> for IDBFactory {
         // Note: switching to obtaining a storage bottle map,
         // as per https://github.com/w3c/IndexedDB/pull/334/
         let proxy_map =
-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
+            self.obtain_a_local_storage_bottle_map(&global, global.storage_origin())?;
 
         // Step 3: Let request be a new open request
         let request = IDBOpenDBRequest::new(cx, &self.global());

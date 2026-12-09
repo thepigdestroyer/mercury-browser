@@ -659,7 +659,7 @@ impl IDBObjectStore {
         if self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.db_name.to_string(),
                 store_name: self.name.borrow().clone().into(),
                 operation,
@@ -1084,7 +1084,7 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
         if self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.db_name.to_string(),
                 store_name: self.name.borrow().clone().into(),
                 operation,
@@ -1130,7 +1130,7 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
         if self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.db_name.to_string(),
                 store_name: self.name.borrow().clone().into(),
                 operation,

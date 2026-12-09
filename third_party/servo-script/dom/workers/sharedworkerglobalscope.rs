@@ -392,7 +392,8 @@ impl SharedWorkerGlobalScope {
         let event_loop_id = ScriptEventLoopId::installed()
             .expect("Should always be in a ScriptThread or in a worker");
         let current_global = GlobalScope::current().expect("No current global object");
-        let origin = current_global.origin().immutable().clone();
+        // Mercury: the storage key (EC8).
+        let origin = current_global.storage_origin();
         let referrer = current_global.get_referrer();
         let is_secure_context = current_global.is_secure_context();
         let current_global_ancestor_trustworthy = current_global.has_trustworthy_ancestor_origin();

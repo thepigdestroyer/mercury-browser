@@ -120,7 +120,8 @@ impl SharedWorkerStorageKey {
     fn for_window(global: &GlobalScope, window: &Window) -> Self {
         // A storage key is a tuple consisting of an origin (an origin).
         // This is expected to change; see Client-Side Storage Partitioning.
-        let origin = global.obtain_storage_key_for_non_storage_purposes();
+        // Mercury: the storage key (EC8).
+        let origin = global.storage_origin();
 
         let top_level_site = window
             .top_level_document_if_local()
@@ -461,7 +462,8 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
         else {
             return Err(Error::Syntax(None));
         };
-        let constructor_origin = global.origin().immutable().clone();
+        // Mercury: the storage key (EC8).
+        let constructor_origin = global.storage_origin();
         let constructor_url = worker_url.url();
 
         // Step 6. Let outsidePort be a new MessagePort in outsideSettings's realm.

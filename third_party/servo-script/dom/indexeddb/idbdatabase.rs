@@ -212,7 +212,7 @@ impl IDBDatabase {
         // Note: rest of the steps run in the storage backend.
         // TODO: `_forced` either needs to be used here or passed to the backend.
         let operation = SyncOperation::CloseDatabase(
-            self.global().origin().immutable().clone(),
+            self.global().storage_origin(),
             self.id,
             self.name.to_string(),
         );
@@ -386,7 +386,7 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
 
         self.get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.name.to_string(),
                 store_name: name.to_string(),
                 operation,
@@ -442,7 +442,7 @@ impl IDBDatabaseMethods<crate::DomTypeHolder> for IDBDatabase {
         if let Err(error) = self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.name.to_string(),
                 store_name: name.to_string(),
                 operation,
