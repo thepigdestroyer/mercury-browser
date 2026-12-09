@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use talaria_core::{
     MEMORY_REPORT_REFRESH, MemoryEntry, MemoryKind, MemoryReport, ProcessMemory, RefreshThrottle,
+    TabId, TabMemory, TabMemoryInput,
 };
 
 fn entry(path: &[&str], kind: MemoryKind, size: u64) -> MemoryEntry {
@@ -175,4 +176,78 @@ fn a_clock_that_goes_backwards_does_not_refresh_early() {
 
     assert!(throttle.due(now));
     assert!(!throttle.due(now - Duration::from_secs(10)));
+}
+
+#[test]
+fn per_tab_divides_a_shared_process_between_its_tabs() {
+    let report = report(vec![
+        process(
+            9,
+            false,
+            vec![entry(&["script"], MemoryKind::JemallocHeap, 100)],
+        ),
+        process(
+            4,
+            true,
+            vec![entry(&["script"], MemoryKind::JemallocHeap, 30)],
+        ),
+    ]);
+    let tabs = [
+        TabMemoryInput {
+            tab: TabId::new(1),
+            pid: Some(9),
+        },
+        TabMemoryInput {
+            tab: TabId::new(2),
+            pid: Some(9),
+        },
+        TabMemoryInput {
+            tab: TabId::new(3),
+            pid: Some(4),
+        },
+        TabMemoryInput {
+            tab: TabId::new(4),
+            pid: None,
+        },
+    ];
+
+    assert_eq!(
+        report.per_tab(&tabs),
+        [
+            TabMemory {
+                tab: TabId::new(1),
+                bytes: 50,
+                shared_by: 2,
+            },
+            TabMemory {
+                tab: TabId::new(2),
+                bytes: 50,
+                shared_by: 2,
+            },
+            TabMemory {
+                tab: TabId::new(3),
+                bytes: 30,
+                shared_by: 1,
+            },
+        ],
+        "sorted by tab, a tab with no process left out"
+    );
+}
+
+#[test]
+fn per_tab_of_a_process_the_report_does_not_know_is_zero() {
+    let report = MemoryReport::default();
+    let tabs = [TabMemoryInput {
+        tab: TabId::new(1),
+        pid: Some(7),
+    }];
+
+    assert_eq!(
+        report.per_tab(&tabs),
+        [TabMemory {
+            tab: TabId::new(1),
+            bytes: 0,
+            shared_by: 1,
+        }]
+    );
 }

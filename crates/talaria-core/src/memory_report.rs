@@ -11,6 +11,8 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use crate::TabId;
+
 /// At most one memory report per this interval (R13: refresh at most every 5 s).
 pub const MEMORY_REPORT_REFRESH: Duration = Duration::from_secs(5);
 
@@ -146,6 +148,54 @@ impl MemoryReport {
         totals.sort_by_key(|(pid, _, _)| *pid);
         totals
     }
+
+    /// Estimates per-tab memory from the process each tab's page runs in: a process's total
+    /// is divided equally between the tabs in it (pages share content processes, so a tab's
+    /// own number does not exist). Tabs without a process are left out; sorted by tab.
+    pub fn per_tab(&self, tabs: &[TabMemoryInput]) -> Vec<TabMemory> {
+        let mut tabs_per_process = BTreeMap::<u32, usize>::new();
+        for pid in tabs.iter().filter_map(|input| input.pid) {
+            let count = tabs_per_process.entry(pid).or_insert(0);
+            *count += 1;
+        }
+        let process_totals = self
+            .processes
+            .iter()
+            .map(|process| (process.pid, process.total()))
+            .collect::<BTreeMap<_, _>>();
+        let mut rows = tabs
+            .iter()
+            .filter_map(|input| {
+                let pid = input.pid?;
+                let shared_by = tabs_per_process.get(&pid).copied().unwrap_or(1).max(1);
+                let bytes = process_totals.get(&pid).copied().unwrap_or(0)
+                    / u64::try_from(shared_by).unwrap_or(1);
+                Some(TabMemory {
+                    tab: input.tab,
+                    bytes,
+                    shared_by,
+                })
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| row.tab.value());
+        rows
+    }
+}
+
+/// A tab and the process its page runs in, as the engine knows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabMemoryInput {
+    pub tab: TabId,
+    pub pid: Option<u32>,
+}
+
+/// A tab's estimated memory, for the hover card and the Task Manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabMemory {
+    pub tab: TabId,
+    pub bytes: u64,
+    /// How many tabs share the process: 1 means `bytes` is the tab's own.
+    pub shared_by: usize,
 }
 
 /// At most one memory report per [`MEMORY_REPORT_REFRESH`].

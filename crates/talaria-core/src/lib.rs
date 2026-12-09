@@ -79,6 +79,7 @@ pub use media::{
 // energy-2
 pub use memory_report::{
     MEMORY_REPORT_REFRESH, MemoryEntry, MemoryKind, MemoryReport, ProcessMemory, RefreshThrottle,
+    TabMemory, TabMemoryInput,
 };
 // passwords
 pub use login_fill::LoginFill;
