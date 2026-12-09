@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+//! The new tab start page's model (new-tab-start lane): the greeting, the search field's words
+//! and the site tiles, with no clock and no store.
+//!
+//! The page shows the Mercury mark, a greeting, the search field and up to [`MAX_TILES`] tiles.
+//! Pinned tiles (the Bookmarks Bar) come first in their own order, then the most visited pages.
+//! Two entries of the same site are one tile: the first one wins (so a pinned site is never
+//! shown twice), and a tile the user dismissed stays away for the session even when the store
+//! hands it in again.
+//!
+//! The store supplies the rows (`mercury_store::Store::top_sites` and
+//! `mercury_store::Store::pinned_tiles` in the desktop); this module owns what the page does
+//! with them.
+
+use std::collections::HashSet;
+
+/// The most tiles the start page shows.
+pub const MAX_TILES: usize = 8;
+
+/// Where a tile came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TileSource {
+    /// A tile pinned in the Bookmarks Bar: the user chose it.
+    Pinned,
+    /// A tile filled from the most visited pages.
+    Frequent,
+}
+
+/// One tile of the start page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTabTile {
+    /// The page's URL, as the store has it.
+    pub url: String,
+    /// What the tile is called: the bookmark's or the page's title.
+    pub title: String,
+    /// Where it came from.
+    pub source: TileSource,
+}
+
+impl NewTabTile {
+    /// A tile of `url`, titled `title`, from `source`.
+    pub fn new(url: impl Into<String>, title: impl Into<String>, source: TileSource) -> Self {
+        Self {
+            url: url.into(),
+            title: title.into(),
+            source,
+        }
+    }
+
+    /// The site the tile belongs to (the host, lower-cased, without a trailing dot), or `None`
+    /// for a URL that has no host (`about:newtab`) or does not parse at all. Tiles of one site
+    /// are one tile.
+    pub fn host(&self) -> Option<String> {
+        let parsed = url::Url::parse(&self.url).ok()?;
+        let host = parsed
+            .host_str()?
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        (!host.is_empty()).then_some(host)
+    }
+
+    /// The letter drawn on the tile: the first letter of the title, else of the host, else of
+    /// the URL, upper-cased; `•` when there is nothing to take.
+    pub fn initial(&self) -> String {
+        let title = self.title.trim();
+        let source = if title.is_empty() {
+            self.host().unwrap_or_else(|| self.url.clone())
+        } else {
+            title.to_owned()
+        };
+        source
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .and_then(|c| c.to_uppercase().next())
+            .map(String::from)
+            .unwrap_or_else(|| "•".to_owned())
+    }
+}
+
+/// The start page's tiles for one window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTabModel {
+    pinned: Vec<NewTabTile>,
+    frequent: Vec<NewTabTile>,
+    dismissed: HashSet<String>,
+}
+
+impl NewTabModel {
+    /// An empty model: no tiles.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Replaces the pinned source (the Bookmarks Bar, in its order).
+    pub fn set_pinned(&mut self, tiles: impl IntoIterator<Item = NewTabTile>) {
+        self.pinned = tiles.into_iter().collect();
+    }
+
+    /// Replaces the most-visited source (best first).
+    pub fn set_frequent(&mut self, tiles: impl IntoIterator<Item = NewTabTile>) {
+        self.frequent = tiles.into_iter().collect();
+    }
+
+    /// The tiles the page draws: pinned first in their order, then most visited, one per
+    /// site, dismissed ones left out, at most [`MAX_TILES`].
+    pub fn tiles(&self) -> Vec<NewTabTile> {
+        let mut seen = HashSet::new();
+        let mut tiles = Vec::new();
+        for tile in self.pinned.iter().chain(&self.frequent) {
+            if self.dismissed.contains(&tile.url) {
+                continue;
+            }
+            let identity = tile.host().unwrap_or_else(|| tile.url.clone());
+            if !seen.insert(identity) {
+                continue;
+            }
+            tiles.push(tile.clone());
+            if tiles.len() == MAX_TILES {
+                break;
+            }
+        }
+        tiles
+    }
+
+    /// Pins a shown most-visited tile: it leaves the frequent source and goes to the end of the
+    /// pinned ones. `false` when no frequent tile has that URL.
+    pub fn pin(&mut self, url: &str) -> bool {
+        let Some(index) = self.frequent.iter().position(|tile| tile.url == url) else {
+            return false;
+        };
+        let mut tile = self.frequent.remove(index);
+        tile.source = TileSource::Pinned;
+        self.pinned.push(tile);
+        true
+    }
+
+    /// Unpins a tile by URL. `false` when no pinned tile has it.
+    pub fn unpin(&mut self, url: &str) -> bool {
+        let before = self.pinned.len();
+        self.pinned.retain(|tile| tile.url != url);
+        self.pinned.len() != before
+    }
+
+    /// Hides a shown tile for the rest of the session. `false` when it is not shown (already
+    /// dismissed, or unknown).
+    pub fn dismiss(&mut self, url: &str) -> bool {
+        if !self.tiles().iter().any(|tile| tile.url == url) {
+            return false;
+        }
+        self.dismissed.insert(url.to_owned())
+    }
+
+    /// Moves a pinned tile. Indices are positions in the pinned list; `false` when either is out
+    /// of bounds.
+    pub fn move_pinned(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.pinned.len() || to >= self.pinned.len() {
+            return false;
+        }
+        let tile = self.pinned.remove(from);
+        self.pinned.insert(to, tile);
+        true
+    }
+}
+
+/// The greeting over the search field, by the local hour (0..=23; anything else is night).
+pub fn greeting(hour: u8) -> &'static str {
+    match hour {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        18..=22 => "Good evening",
+        _ => "Good night",
+    }
+}
+
+/// The search field's placeholder for a search engine named `engine_name` (empty when none).
+pub fn search_placeholder(engine_name: &str) -> String {
+    if engine_name.is_empty() {
+        "Search or enter an address".to_owned()
+    } else {
+        format!("Search with {engine_name} or enter an address")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile(url: &str, title: &str, source: TileSource) -> NewTabTile {
+        NewTabTile::new(url, title, source)
+    }
+
+    #[test]
+    fn the_greeting_follows_the_hour_and_wraps_at_midnight() {
+        assert_eq!(greeting(5), "Good morning");
+        assert_eq!(greeting(11), "Good morning");
+        assert_eq!(greeting(12), "Good afternoon");
+        assert_eq!(greeting(17), "Good afternoon");
+        assert_eq!(greeting(18), "Good evening");
+        assert_eq!(greeting(22), "Good evening");
+        assert_eq!(greeting(23), "Good night");
+        assert_eq!(greeting(0), "Good night");
+        assert_eq!(greeting(4), "Good night");
+        // An hour that is not a clock still answers.
+        assert_eq!(greeting(255), "Good night");
+    }
+
+    #[test]
+    fn the_placeholder_names_the_engine() {
+        assert_eq!(
+            search_placeholder("DuckDuckGo"),
+            "Search with DuckDuckGo or enter an address"
+        );
+        assert_eq!(search_placeholder(""), "Search or enter an address");
+    }
+
+    #[test]
+    fn tiles_are_pinned_first_then_most_visited_one_per_site() {
+        let mut model = NewTabModel::new();
+        model.set_pinned([tile("https://news.example/", "News", TileSource::Pinned)]);
+        model.set_frequent([
+            tile("https://news.example/a", "News story", TileSource::Frequent),
+            tile("https://a.example/", "A", TileSource::Frequent),
+            tile("https://a.example/other", "A again", TileSource::Frequent),
+            tile("about:newtab", "Not a URL", TileSource::Frequent),
+        ]);
+        let tiles = model.tiles();
+        let urls: Vec<&str> = tiles.iter().map(|tile| tile.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://news.example/",
+                "https://a.example/",
+                "about:newtab"
+            ]
+        );
+        assert_eq!(tiles[0].source, TileSource::Pinned);
+        assert_eq!(
+            tile("https://a.example/x", "X", TileSource::Frequent)
+                .host()
+                .as_deref(),
+            Some("a.example")
+        );
+        assert_eq!(
+            tile("https://A.Example./x", "X", TileSource::Frequent)
+                .host()
+                .as_deref(),
+            Some("a.example")
+        );
+        assert_eq!(tile("about:newtab", "N", TileSource::Frequent).host(), None);
+        assert_eq!(
+            tile("https://a.example/x", "Ace", TileSource::Frequent).initial(),
+            "A"
+        );
+        assert_eq!(
+            tile("about:newtab", "", TileSource::Frequent).initial(),
+            "A"
+        );
+        assert_eq!(tile("", "", TileSource::Frequent).initial(), "•");
+    }
+
+    #[test]
+    fn the_tile_row_is_capped_and_pinned_tiles_are_never_cut() {
+        let mut model = NewTabModel::new();
+        let pinned: Vec<NewTabTile> = (0..MAX_TILES + 2)
+            .map(|i| tile(&format!("https://p{i}.example/"), "P", TileSource::Pinned))
+            .collect();
+        model.set_pinned(pinned);
+        model.set_frequent(
+            (0..MAX_TILES)
+                .map(|i| tile(&format!("https://f{i}.example/"), "F", TileSource::Frequent)),
+        );
+        assert_eq!(model.tiles().len(), MAX_TILES);
+        assert!(
+            model
+                .tiles()
+                .iter()
+                .all(|tile| tile.source == TileSource::Pinned)
+        );
+    }
+
+    #[test]
+    fn a_tile_can_be_pinned_unpinned_dismissed_and_moved() {
+        let mut model = NewTabModel::new();
+        model.set_frequent([
+            tile("https://a.example/", "A", TileSource::Frequent),
+            tile("https://b.example/", "B", TileSource::Frequent),
+        ]);
+        assert!(model.pin("https://a.example/"));
+        assert!(model.pin("https://b.example/"));
+        assert!(!model.pin("https://unknown.example/"));
+        assert_eq!(model.tiles()[0].url, "https://a.example/");
+        assert_eq!(model.tiles()[0].source, TileSource::Pinned);
+
+        assert!(model.move_pinned(0, 1));
+        assert_eq!(model.tiles()[0].url, "https://b.example/");
+        assert!(!model.move_pinned(0, 2));
+
+        assert!(model.unpin("https://b.example/"));
+        assert!(!model.unpin("https://b.example/"));
+
+        assert!(model.dismiss("https://a.example/"));
+        // A refresh does not bring it back.
+        model.set_frequent([tile("https://a.example/", "A", TileSource::Frequent)]);
+        assert!(
+            model
+                .tiles()
+                .iter()
+                .all(|tile| tile.url != "https://a.example/")
+        );
+        assert!(!model.dismiss("https://a.example/"));
+    }
+}

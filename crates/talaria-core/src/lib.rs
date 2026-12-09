@@ -14,6 +14,8 @@ mod find;
 mod groups;
 mod input;
 mod media;
+// new-tab-start
+mod new_tab;
 // openurl
 mod navigation_policy;
 // passwords
@@ -73,6 +75,8 @@ pub use media::{
     MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction, MediaState,
     TabAudio,
 };
+// new-tab-start
+pub use new_tab::{MAX_TILES, NewTabModel, NewTabTile, TileSource, greeting, search_placeholder};
 // passwords
 pub use login_fill::LoginFill;
 pub use page_icon::PageIcon;
