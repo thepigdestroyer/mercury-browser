@@ -163,6 +163,23 @@ fn only_the_newest_two_hundred_searches_are_kept() {
 }
 
 #[test]
+fn a_search_older_than_the_newest_two_hundred_is_kept_when_it_is_recorded() {
+    let mut f = Fixture::new("searches-old-now");
+    for n in 0..200i64 {
+        f.store
+            .record_search(&format!("term {n:03}"), None, NOW + n)
+            .unwrap();
+    }
+
+    assert!(f.store.record_search("ancient", None, NOW - 1).unwrap());
+    assert_eq!(f.count("SELECT count(*) FROM searches"), 200);
+    assert_eq!(
+        f.count("SELECT count(*) FROM searches WHERE term_key = 'ancient'"),
+        1
+    );
+}
+
+#[test]
 fn a_search_is_deleted_by_its_term_ignoring_case() {
     let mut f = Fixture::new("searches-delete");
     f.store.record_search("Rust Book", None, NOW).unwrap();

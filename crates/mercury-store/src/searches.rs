@@ -50,7 +50,16 @@ impl Store {
         let Some(term) = normalise(term) else {
             return Ok(false);
         };
+        let key = term.to_lowercase();
         let tx = self.conn.transaction()?;
+        // Make room before writing, never pruning the row about to be recorded: an older `now_ms`
+        // then still leaves the row in the table, so the `Ok(true)` is truthful.
+        tx.prepare_cached(
+            "DELETE FROM searches WHERE id IN (
+                 SELECT id FROM searches WHERE term_key <> ?1
+                 ORDER BY last_at DESC, id DESC LIMIT -1 OFFSET ?2)",
+        )?
+        .execute(params![key, i64::from(MAX_RECENT_SEARCHES - 1)])?;
         tx.prepare_cached(
             "INSERT INTO searches (term_key, term, engine_id, count, first_at, last_at)
              VALUES (?1, ?2, ?3, 1, ?4, ?4)
@@ -60,12 +69,7 @@ impl Store {
                  count = searches.count + 1,
                  last_at = excluded.last_at",
         )?
-        .execute(params![term.to_lowercase(), term, engine_id, now_ms])?;
-        tx.prepare_cached(
-            "DELETE FROM searches WHERE id IN (
-                 SELECT id FROM searches ORDER BY last_at DESC, id DESC LIMIT -1 OFFSET ?1)",
-        )?
-        .execute([i64::from(MAX_RECENT_SEARCHES)])?;
+        .execute(params![key, term, engine_id, now_ms])?;
         tx.commit()?;
         Ok(true)
     }
