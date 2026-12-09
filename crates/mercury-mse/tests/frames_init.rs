@@ -172,6 +172,7 @@ mod frames_init {
             tracks: vec![config(V, 0), config(A, 0)],
             duration: None,
             pssh: vec![],
+            pssh_seen: false,
         };
         let out = p.init_segment(&webm).unwrap();
         assert!(out.first);

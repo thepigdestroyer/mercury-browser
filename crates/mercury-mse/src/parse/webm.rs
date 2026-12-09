@@ -681,6 +681,7 @@ impl WebmParser {
             tracks: tracks.iter().map(|t| t.cfg.clone()).collect(),
             duration,
             pssh: Vec::new(),
+            pssh_seen: false,
         };
         self.active = Some(Active {
             scale: info.scale,

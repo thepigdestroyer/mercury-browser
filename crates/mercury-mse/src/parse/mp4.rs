@@ -60,9 +60,6 @@ use super::{
     malformed, ticks_to_ns, unsupported,
 };
 
-/// Size, type, version and flags, and the 16-byte system ID of a `pssh` box.
-const PSSH_HEAD_BYTES: usize = 8 + 4 + 16;
-
 /// `Sample::track` of a sample whose track the initialization segment does not list (it is dropped).
 const NO_TRACK: usize = usize::MAX;
 
@@ -376,6 +373,7 @@ impl Mp4Parser {
                 tracks: moov.tracks.iter().map(|t| t.cfg.clone()).collect(),
                 duration: moov.duration,
                 pssh: moov.pssh,
+                pssh_seen: moov.pssh_seen,
             };
             self.tracks = moov.tracks;
             self.have_init = true;
@@ -480,6 +478,7 @@ struct Moov {
     tracks: Vec<Track>,
     duration: Option<Ns>,
     pssh: Vec<Vec<u8>>,
+    pssh_seen: bool,
 }
 
 fn parse_moov(payload: &[u8]) -> PResult<Moov> {
@@ -490,7 +489,7 @@ fn parse_moov(payload: &[u8]) -> PResult<Moov> {
     let mut trexes: Vec<(u32, Trex)> = Vec::new();
     let mut pssh = Vec::new();
     let mut pssh_bytes = 0usize;
-    let mut pssh_dropped_head: Option<Vec<u8>> = None;
+    let mut pssh_seen = false;
     let mut saw_trak = false;
     let mut saw_mvex = false;
     for b in boxes(payload) {
@@ -542,23 +541,14 @@ fn parse_moov(payload: &[u8]) -> PResult<Moov> {
                 }
             }
             b"pssh" => {
+                pssh_seen = true;
                 pssh_bytes = pssh_bytes.saturating_add(b.whole.len());
                 if pssh_bytes <= MAX_PSSH_BYTES {
                     pssh.push(b.whole.to_vec());
-                } else if pssh_dropped_head.is_none() {
-                    pssh_dropped_head =
-                        Some(b.whole[..b.whole.len().min(PSSH_HEAD_BYTES)].to_vec());
                 }
             }
             _ => {}
         }
-    }
-    // `InitInfo::protected` is "the segment has `pssh` boxes", read from this list. When every box was
-    // over the cap nothing was kept, so the list would say "none" for a stream that announced protection:
-    // keep the first dropped box's header (size, type, version, flags, system ID: enough to name the DRM
-    // system, and cut short on purpose) as the record that one was there.
-    if pssh.is_empty() {
-        pssh.extend(pssh_dropped_head);
     }
     if !saw_trak {
         return Err(malformed("a moov box without a trak"));
@@ -607,6 +597,7 @@ fn parse_moov(payload: &[u8]) -> PResult<Moov> {
         tracks,
         duration,
         pssh,
+        pssh_seen,
     })
 }
 

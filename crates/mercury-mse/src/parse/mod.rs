@@ -69,9 +69,8 @@ pub const MAX_CODEC_CONFIG_BYTES: usize = 64 * 1024;
 
 /// The most bytes of `pssh` boxes copied out of one initialization segment (they are only kept for
 /// EME, which does not exist yet; a real `moov` carries a few hundred bytes of them). The boxes past
-/// the cap are dropped, not an error: the stream plays without them. If no box fits (the first is over
-/// the cap), the 28-byte head of the first one stands in for the set so that the segment still reads as
-/// carrying `pssh` boxes (`InitInfo::protected`).
+/// the cap are dropped whole, not an error: the stream plays without them, and
+/// `InitSegment::pssh_seen` still records that one was there (`InitInfo::protected`).
 pub const MAX_PSSH_BYTES: usize = 1024 * 1024;
 
 /// The highest sample rate an audio track may declare (Hz). The rate and the channel count of a stream

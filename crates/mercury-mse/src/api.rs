@@ -302,8 +302,12 @@ pub struct InitSegment {
     pub tracks: Vec<TrackConfig>,
     /// The duration the segment declares (`mvhd`/`mehd`, WebM `Duration`), if any.
     pub duration: Option<Ns>,
-    /// Every `pssh` box of the `moov`, raw and untouched (EME is a later lane; decision D4).
+    /// Every `pssh` box of the `moov` that fits under the parser's cap, raw and untouched (EME is a
+    /// later lane; decision D4). Whole boxes only, never a truncated one.
     pub pssh: Vec<Vec<u8>>,
+    /// The `moov` carried at least one `pssh` box, even one too large to keep in [`Self::pssh`]. This
+    /// is what `InitInfo::protected` is read from.
+    pub pssh_seen: bool,
 }
 
 /// What the DOM learns about one track (it builds `audioTracks`/`videoTracks` from this later).

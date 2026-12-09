@@ -119,6 +119,7 @@ pub fn init(configs: Vec<TrackConfig>) -> InitSegment {
         tracks: configs,
         duration: None,
         pssh: Vec::new(),
+        pssh_seen: false,
     }
 }
 

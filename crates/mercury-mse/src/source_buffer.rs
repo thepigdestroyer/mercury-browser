@@ -430,7 +430,7 @@ fn init_info(init: &InitSegment, first: bool) -> InitInfo {
             .collect(),
         duration: init.duration.filter(|d| *d > 0).map(ns_to_secs),
         first,
-        protected: !init.pssh.is_empty(),
+        protected: init.pssh_seen,
     }
 }
 

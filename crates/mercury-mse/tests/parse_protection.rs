@@ -150,7 +150,8 @@ fn a_pssh_set_over_the_cap_still_marks_the_segment_protected() {
     let mime = r#"video/mp4; codecs="avc1.42C01E""#;
     let build =
         |boxes: &[Vec<u8>]| cat(&[&ftyp(), &moov_of(&[TrackSpec::video(1, 1000)], &[], boxes)]);
-    // One box that alone is over the cap: none of it is kept, yet the stream announces protection.
+    // One box that alone is over the cap: none of it is kept, yet the stream announces protection
+    // (the parser records presence separately from the whole boxes it keeps: `parse_boxes.rs`).
     let huge = bx("pssh", &payload(7, MAX_PSSH_BYTES + 1000));
     let events = append_init(mime, build(&[huge]));
     assert_eq!(error_of(&events), None, "a clear stream with pssh plays");
