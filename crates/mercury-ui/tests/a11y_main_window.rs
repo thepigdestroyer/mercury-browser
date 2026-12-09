@@ -41,6 +41,7 @@ fn window() -> (MainWindow, Log) {
     window.on_go_back(record("go-back"));
     window.on_go_forward(record("go-forward"));
     window.on_reload(record("reload"));
+    window.on_stop(record("stop"));
     window.on_go_home(record("go-home"));
     let navigated = Rc::clone(&log);
     window.on_navigate(move |text| navigated.borrow_mut().push(format!("navigate {text}")));
@@ -180,7 +181,7 @@ fn the_page_state_follows_what_the_window_shows() {
     assert!(node_in(&nodes, Role::Button, "Back").enabled);
     assert!(!node_in(&nodes, Role::Button, "Forward").enabled);
     assert_eq!(
-        node_in(&nodes, Role::Button, "Reload page").description,
+        node_in(&nodes, Role::Button, "Stop loading").description,
         "The page is loading"
     );
     assert_eq!(
@@ -304,8 +305,8 @@ fn every_default_action_does_what_a_click_does() {
     assert_eq!(take(&log), ["go-back"]);
     press(&window, Role::Button, "Forward");
     assert_eq!(take(&log), ["go-forward"]);
-    press(&window, Role::Button, "Reload page");
-    assert_eq!(take(&log), ["reload"]);
+    press(&window, Role::Button, "Stop loading");
+    assert_eq!(take(&log), ["stop"]);
     press(&window, Role::Button, "Home page");
     assert_eq!(take(&log), ["go-home"]);
 
@@ -343,7 +344,7 @@ fn a_click_in_the_reported_rectangle_does_what_the_default_action_does() {
         ("New tab", "new-tab"),
         ("Back", "go-back"),
         ("Forward", "go-forward"),
-        ("Reload page", "reload"),
+        ("Stop loading", "stop"),
         ("Home page", "go-home"),
     ] {
         click(label);

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MPL-2.0
+// The history list a long press (or right click) on Back or Forward shows.
+
+// Colours come only from `ChromePalette`, so the list follows the appearance setting.
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+export struct HistoryPopupRow {
+    label: string,
+}
+
+component HistoryPopupSeparator inherits Rectangle {
+    height: 9px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 8px;
+        y: 4px;
+        width: parent.width - 16px;
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+}
+
+component HistoryPopupItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> highlighted;
+    callback activated();
+
+    height: 30px;
+    border-radius: 6px;
+    background: root.highlighted ? ChromePalette.item-selected : touch.has-hover ? ChromePalette.item-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.activated();
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.highlighted ? ChromePalette.item-selected-text : ChromePalette.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.activated();
+        }
+    }
+}
+
+// The rows, then "Show full history" after a separator when `show-full-history-row` is set. That
+// row's index is `rows.length`.
+export component HistoryPopupPanel inherits Rectangle {
+    in property <[HistoryPopupRow]> rows;
+    in property <bool> show-full-history-row;
+    // The row chosen with the arrow keys, or -1.
+    in property <int> highlighted: -1;
+    in property <string> accessible-title;
+    callback activated(int);
+
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ChromePalette.popup-border;
+    background: ChromePalette.popup-background;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: ChromePalette.shadow;
+    drop-shadow-offset-y: 4px;
+    accessible-role: list;
+    accessible-label: root.accessible-title;
+    // 6 px of padding above and below the rows; the separator and "Show full history" when shown.
+    height: 12px + root.rows.length * 30px + (root.show-full-history-row ? 39px : 0px);
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 0px;
+
+        for row[index] in root.rows: HistoryPopupItem {
+            label: row.label;
+            highlighted: root.highlighted == index;
+            activated => {
+                root.activated(index);
+            }
+        }
+
+        if root.show-full-history-row: VerticalLayout {
+            HistoryPopupSeparator { }
+
+            HistoryPopupItem {
+                label: "Show full history";
+                highlighted: root.highlighted == root.rows.length;
+                activated => {
+                    root.activated(root.rows.length);
+                }
+            }
+        }
+    }
+}
+
+// The popup a long press on Back or Forward opens below its button.
+export component HistoryPopup inherits PopupWindow {
+    in property <[HistoryPopupRow]> rows;
+    in property <bool> show-full-history-row;
+    in-out property <int> highlighted: -1;
+    in property <string> accessible-title;
+    callback activated(int);
+    callback dismissed();
+
+    property <int> count: root.rows.length + (root.show-full-history-row ? 1 : 0);
+
+    close-policy: close-on-click-outside;
+    width: 320px;
+    height: panel.height;
+
+    changed is-open => {
+        if !root.is-open {
+            root.dismissed();
+        }
+    }
+
+    keys := FocusScope {
+        // As the browser menu: the arrow keys wrap, Return and Space choose, Escape closes.
+        width: root.width;
+        height: panel.height;
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if root.count == 0 {
+                return reject;
+            }
+            if event.text == Key.DownArrow {
+                root.highlighted = root.highlighted < 0 ? 0 : Math.mod(root.highlighted + 1, root.count);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.highlighted = root.highlighted < 0 ? root.count - 1 : Math.mod(root.highlighted - 1 + root.count, root.count);
+                return accept;
+            }
+            if (event.text == Key.Return || event.text == " ") && root.highlighted >= 0 && root.highlighted < root.count {
+                root.close();
+                root.activated(root.highlighted);
+                return accept;
+            }
+            reject
+        }
+
+        panel := HistoryPopupPanel {
+            width: root.width;
+            rows: root.rows;
+            show-full-history-row: root.show-full-history-row;
+            highlighted: root.highlighted;
+            accessible-title: root.accessible-title;
+            activated(index) => {
+                root.close();
+                root.activated(index);
+            }
+        }
+    }
+}
+
+// The panel on its own, in a window, for the rendering and accessibility tests.
+export component HistoryPopupPreview inherits Window {
+    in property <[HistoryPopupRow]> rows;
+    in property <bool> show-full-history-row;
+    in property <int> highlighted: -1;
+    in property <string> accessible-title;
+    callback activated(int);
+
+    background: ChromePalette.window-background;
+
+    HistoryPopupPanel {
+        x: 12px;
+        y: 12px;
+        width: 320px;
+        rows: root.rows;
+        show-full-history-row: root.show-full-history-row;
+        highlighted: root.highlighted;
+        accessible-title: root.accessible-title;
+        activated(index) => {
+            root.activated(index);
+        }
+    }
+}

@@ -39,6 +39,8 @@ import { ColorPicker, ContextMenuPopup, ContextMenuRow, PopupBackdrop, SelectPop
 import { PopUpBlockedIndicator } from "tabs/pop-up-blocked.slint";
 // menus
 import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } from "menus/browser-menu.slint";
+import { HistoryPopup, HistoryPopupRow } from "menus/history-popup.slint"; // nav-basics
+export { HistoryPopupPreview, HistoryPopupRow } from "menus/history-popup.slint"; // nav-basics
 export { AboutLink, AboutWindow } from "about/about-window.slint";
 // tabs-plus
 import { BrowserTab, TabMenuCommand, TabPreview, TabStrip } from "tabs/tab-strip.slint";
@@ -107,6 +109,9 @@ component ChromeButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <string> accessible-name; // a11y-base: what a screen reader says instead of the glyph in `label`
     callback clicked;
+    // nav-basics: held for half a second, or right-clicked; the click that follows is dropped.
+    callback long-pressed();
+    property <bool> suppress-click;
 
     width: ChromeMetrics.button-width;
     height: ChromeMetrics.button-height;
@@ -132,8 +137,31 @@ component ChromeButton inherits Rectangle {
 
     button-area := TouchArea {
         enabled: root.enabled;
+        pointer-event(event) => {
+            // nav-basics
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.suppress-click = false;
+            } else if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.suppress-click = true;
+                root.long-pressed();
+            }
+        }
         clicked => {
-            root.clicked();
+            if root.suppress-click {
+                root.suppress-click = false;
+            } else {
+                root.clicked();
+            }
+        }
+    }
+
+    // nav-basics
+    long-press-timer := Timer {
+        interval: 500ms;
+        running: button-area.pressed && !root.suppress-click && root.enabled;
+        triggered => {
+            root.suppress-click = true;
+            root.long-pressed();
         }
     }
 }
@@ -557,6 +585,28 @@ export component MainWindow inherits Window {
         }
     }
     // --- end menus ---
+    // --- nav-basics ---
+    // The back or forward history, shown by a long press or right click on Back or Forward.
+    in property <[HistoryPopupRow]> history-popup-rows;
+    in-out property <bool> history-popup-forward;
+    callback history-popup-requested(bool);
+    callback history-popup-activated(bool, int);
+    callback stop();
+
+    public function show-history-popup(forward: bool) {
+        root.history-popup-forward = forward;
+        if forward {
+            forward-history-popup.show();
+        } else {
+            back-history-popup.show();
+        }
+    }
+
+    public function close-history-popup() {
+        back-history-popup.close();
+        forward-history-popup.close();
+    }
+    // --- end nav-basics ---
     // --- find ---
     in property <bool> find-open: false;
     in-out property <string> find-query: "";
@@ -727,30 +777,64 @@ export component MainWindow inherits Window {
                 padding-bottom: ChromeMetrics.toolbar-padding-y;
                 spacing: ChromeMetrics.toolbar-spacing;
 
-                ChromeButton {
+                back-button := ChromeButton {
                     label: "‹";
                     accessible-name: "Back"; // a11y-base
                     enabled: root.can-go-back;
                     clicked => {
                         root.go-back();
                     }
+                    // nav-basics: the back history, below the button (as the browser menu is).
+                    long-pressed => {
+                        root.history-popup-requested(false);
+                    }
+
+                    back-history-popup := HistoryPopup {
+                        x: back-button.width - self.width;
+                        y: back-button.height + 4px;
+                        rows: root.history-popup-rows;
+                        show-full-history-row: true;
+                        accessible-title: "Back history";
+                        activated(index) => {
+                            root.history-popup-activated(false, index);
+                        }
+                    }
                 }
 
-                ChromeButton {
+                forward-button := ChromeButton {
                     label: "›";
                     accessible-name: "Forward"; // a11y-base
                     enabled: root.can-go-forward;
                     clicked => {
                         root.go-forward();
                     }
+                    // nav-basics: the forward history, below the button (as the browser menu is).
+                    long-pressed => {
+                        root.history-popup-requested(true);
+                    }
+
+                    forward-history-popup := HistoryPopup {
+                        x: forward-button.width - self.width;
+                        y: forward-button.height + 4px;
+                        rows: root.history-popup-rows;
+                        show-full-history-row: true;
+                        accessible-title: "Forward history";
+                        activated(index) => {
+                            root.history-popup-activated(true, index);
+                        }
+                    }
                 }
 
                 ChromeButton {
-                    label: "↻";
-                    accessible-name: "Reload page"; // a11y-base
+                    label: root.is-loading ? "✕" : "↻";
+                    accessible-name: root.is-loading ? "Stop loading" : "Reload page"; // a11y-base
                     accessible-description: root.is-loading ? "The page is loading" : ""; // a11y-base
                     clicked => {
-                        root.reload();
+                        if root.is-loading {
+                            root.stop();
+                        } else {
+                            root.reload();
+                        }
                     }
                 }
 

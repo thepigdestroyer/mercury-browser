@@ -7,7 +7,7 @@ button | New tab | |
 navigation | Toolbar | |
 button | Back | |
 button | Forward | | disabled
-button | Reload page | The page is loading |
+button | Stop loading | The page is loading |
 search | Address bar | |
 text-input | Address and search | | value "https://example.com/docs"
 button | Bookmark this page | | disabled
