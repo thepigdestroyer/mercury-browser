@@ -16,6 +16,9 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 use thiserror::Error;
 
+/// Deepest [`Value`] accepted from an extension (Mercury's cap, the same as the manifest's).
+pub const MAX_VALUE_DEPTH: usize = 64;
+
 /// A runtime value of an API argument.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -37,7 +40,32 @@ pub enum Value {
     Json(Json),
 }
 
+impl From<Json> for Value {
+    fn from(json: Json) -> Value {
+        Value::from_json(&json)
+    }
+}
+
 impl Value {
+    /// How deeply the value nests (a scalar is 1).
+    pub fn depth(&self) -> usize {
+        match self {
+            Value::List(items) => 1 + items.iter().map(Value::depth).max().unwrap_or(0),
+            Value::Object(map) => 1 + map.values().map(Value::depth).max().unwrap_or(0),
+            Value::Json(json) => {
+                fn json_depth(json: &Json) -> usize {
+                    match json {
+                        Json::Array(items) => 1 + items.iter().map(json_depth).max().unwrap_or(0),
+                        Json::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+                        _ => 1,
+                    }
+                }
+                json_depth(json)
+            }
+            _ => 1,
+        }
+    }
+
     /// The `serde_json` form.
     pub fn to_json(&self) -> Json {
         match self {
@@ -52,6 +80,11 @@ impl Value {
             }
             Value::Json(json) => json.clone(),
         }
+    }
+
+    /// Reads a `serde_json` value into a [`Value`].
+    pub fn from_json_owned(json: Json) -> Value {
+        Value::from_json(&json)
     }
 
     /// Reads a `serde_json` value into a [`Value`].
@@ -537,6 +570,14 @@ pub enum SchemaError {
     TooLong {
         /// Where.
         path: String,
+    },
+    /// A value nests deeper than allowed.
+    #[error("{path}: deeper than {limit} levels")]
+    TooDeep {
+        /// Where.
+        path: String,
+        /// The cap.
+        limit: usize,
     },
     /// Anything else.
     #[error("{path}: invalid")]
