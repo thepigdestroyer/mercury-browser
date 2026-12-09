@@ -117,7 +117,8 @@ const WINDOW_STEP: Size = Size {
 /// within the screen. `Strict` reports the largest entry of [`COMMON_SCREEN_SIZES`] that fits the input screen, or the
 /// `Standard` result when none fits. Both origins are (0, 0) for every setting but `Off`.
 ///
-/// The "never larger" property holds for inputs of at least 100 × 100; smaller screens are raised to the minimum.
+/// The "never larger" property holds for a screen of at least 100 × 100 and a window of at least 200 × 100;
+/// smaller values are raised to those minimums first (and the window is then capped at the screen).
 pub fn round_geometry(g: Geometry, setting: Setting) -> Geometry {
     match setting {
         Setting::Off => g,
