@@ -7,7 +7,7 @@ mod certificate_exception;
 mod capture;
 mod clipboard;
 // w3-5 commands-and-keys
-mod commands;
+pub mod commands;
 mod controller;
 mod controls;
 mod cursor;

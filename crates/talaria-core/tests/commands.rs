@@ -42,6 +42,14 @@ fn the_table_has_unique_ids_and_complete_rows() {
 }
 
 #[test]
+fn the_commands_module_is_public() {
+    // The plan's consumers import `talaria_core::commands::{…}`, not only the root re-exports.
+    let registry: talaria_core::commands::CommandRegistry =
+        talaria_core::commands::COMMAND_REGISTRY;
+    assert!(registry.command("tab.new").is_some());
+}
+
+#[test]
 fn the_current_shortcut_surface_is_in_the_table() {
     let expected = [
         "app.quit",
