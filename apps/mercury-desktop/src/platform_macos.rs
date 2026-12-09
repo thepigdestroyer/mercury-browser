@@ -83,4 +83,30 @@ mod tests {
             "<key>NSMicrophoneUsageDescription</key>\n\t<string>Websites you allow can use your microphone.</string>"
         ));
     }
+
+    // The Services entries macOS offers on selected text; the message names are the Rust
+    // constants of `platform::services`.
+    #[test]
+    fn embedded_info_plist_declares_the_two_services() {
+        for message in [
+            crate::platform::services::OPEN_URL_MESSAGE,
+            crate::platform::services::SEARCH_MESSAGE,
+        ] {
+            assert!(
+                embedded().contains(&format!(
+                    "<key>NSMessage</key>\n\t\t\t<string>{message}</string>"
+                )),
+                "{message}"
+            );
+        }
+        assert!(
+            embedded().contains("<key>NSPortName</key>\n\t\t\t<string>Mercury Browser</string>")
+        );
+        for title in ["Open in Mercury Browser", "Search with Mercury Browser"] {
+            assert!(
+                embedded().contains(&format!("<string>{title}</string>")),
+                "{title}"
+            );
+        }
+    }
 }

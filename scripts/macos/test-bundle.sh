@@ -96,6 +96,13 @@ check "Info.plist explains location access" "$LOCATION_WORDING" "$(usage_string 
 check "Info.plist explains when-in-use location access" "$LOCATION_WORDING" \
     "$(usage_string NSLocationWhenInUseUsageDescription)"
 
+# ── Services ─────────────────────────────────────────────────────────────
+# The message names are pinned by services.rs; the provider methods answer them.
+check "Info.plist declares the Open service" "mercuryOpenURLService" "$(usage_string 'NSServices.0.NSMessage')"
+check "Info.plist declares the Search service" "mercurySearchService" "$(usage_string 'NSServices.1.NSMessage')"
+check "the Open service is addressed to the app" "Mercury Browser" "$(usage_string 'NSServices.0.NSPortName')"
+check "the Search service is addressed to the app" "Mercury Browser" "$(usage_string 'NSServices.1.NSPortName')"
+
 # ── Entitlements read back after signing ──────────────────────────────────
 # The single-line form `codesign -d --entitlements - --xml` prints.
 readback() {

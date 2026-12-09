@@ -948,6 +948,7 @@ mod tests {
                 ("Hide Mercury Browser", "⌘H".to_owned()),
                 ("Hide Others", "⌥⌘H".to_owned()),
                 ("Close Other Tabs", "⌥⌘W".to_owned()),
+                ("Look Up Selection", "⌃⌘D".to_owned()),
                 ("Enter Full Screen", "⌃⌘F".to_owned()),
                 ("Minimize", "⌘M".to_owned()),
             ]
