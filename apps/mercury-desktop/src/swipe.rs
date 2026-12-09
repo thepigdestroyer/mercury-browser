@@ -50,7 +50,11 @@ pub(crate) fn wheel_sample(
 ) -> WheelSample {
     let (x, y, precise) = match delta {
         MouseScrollDelta::PixelDelta(pixels) => {
-            let scale = if scale_factor > 0.0 { scale_factor } else { 1.0 };
+            let scale = if scale_factor > 0.0 {
+                scale_factor
+            } else {
+                1.0
+            };
             (pixels.x as f32 / scale, pixels.y as f32 / scale, true)
         }
         MouseScrollDelta::LineDelta(x, y) => (x * LINE_PIXELS, y * LINE_PIXELS, false),
@@ -189,7 +193,9 @@ impl Core {
             self.baseline = step.prevented_count;
         }
         let update = self.recogniser.on_wheel(step.sample, step.reach);
-        if update.commit.is_some() || matches!(step.sample.phase, WheelPhase::Ended | WheelPhase::Cancelled) {
+        if update.commit.is_some()
+            || matches!(step.sample.phase, WheelPhase::Ended | WheelPhase::Cancelled)
+        {
             self.tab = None;
         }
         Outcome {
@@ -220,15 +226,20 @@ pub(crate) struct SwipeState {
 
 impl SwipeState {
     pub(crate) fn new() -> Self {
-        let trace = std::env::var_os("MERCURY_WHEEL_TRACE").and_then(|path| {
-            match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                Ok(file) => Some(file),
-                Err(error) => {
-                    log::warn!("gestures: cannot open the wheel trace {path:?}: {error}");
-                    None
-                }
-            }
-        });
+        let trace =
+            std::env::var_os("MERCURY_WHEEL_TRACE").and_then(
+                |path| match std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                {
+                    Ok(file) => Some(file),
+                    Err(error) => {
+                        log::warn!("gestures: cannot open the wheel trace {path:?}: {error}");
+                        None
+                    }
+                },
+            );
         Self {
             core: Core::new(),
             clock_origin: None,
@@ -433,7 +444,10 @@ mod tests {
     }
 
     fn commits(outcomes: &[Outcome]) -> Vec<SwipeDirection> {
-        outcomes.iter().filter_map(|outcome| outcome.commit).collect()
+        outcomes
+            .iter()
+            .filter_map(|outcome| outcome.commit)
+            .collect()
     }
 
     #[test]
@@ -463,7 +477,13 @@ mod tests {
 
     #[test]
     fn natural_off_flips_the_finger_direction() {
-        let sample = wheel_sample(&pixels(10.0, -4.0), TouchPhase::Moved, 1.0, Duration::ZERO, false);
+        let sample = wheel_sample(
+            &pixels(10.0, -4.0),
+            TouchPhase::Moved,
+            1.0,
+            Duration::ZERO,
+            false,
+        );
         assert_eq!((sample.delta_x, sample.delta_y), (-10.0, 4.0));
     }
 
@@ -482,7 +502,13 @@ mod tests {
 
     #[test]
     fn a_zero_scale_factor_does_not_divide_by_zero() {
-        let sample = wheel_sample(&pixels(8.0, 0.0), TouchPhase::Moved, 0.0, Duration::ZERO, true);
+        let sample = wheel_sample(
+            &pixels(8.0, 0.0),
+            TouchPhase::Moved,
+            0.0,
+            Duration::ZERO,
+            true,
+        );
         assert_eq!(sample.delta_x, 8.0);
     }
 
@@ -522,11 +548,21 @@ mod tests {
     #[test]
     fn a_prevented_wheel_result_cancels_the_swipe() {
         let mut core = Core::new();
-        let outcomes = run(&mut core, BACK_SLOW, both(), tab(), |i| u64::from(i >= 5), |_| true);
+        let outcomes = run(
+            &mut core,
+            BACK_SLOW,
+            both(),
+            tab(),
+            |i| u64::from(i >= 5),
+            |_| true,
+        );
         assert!(commits(&outcomes).is_empty(), "the page owns the scroll");
         assert_eq!(outcomes.last().map(|o| o.feedback), Some(Feedback::Hidden));
         assert!(
-            outcomes.iter().skip(6).all(|o| o.feedback == Feedback::Hidden),
+            outcomes
+                .iter()
+                .skip(6)
+                .all(|o| o.feedback == Feedback::Hidden),
             "the indicator is gone as soon as the page takes the scroll"
         );
     }
@@ -551,7 +587,10 @@ mod tests {
         let mut core = Core::new();
         // The guard is off for the first 6 samples (a modifier was down), then on.
         let outcomes = run(&mut core, BACK_SLOW, both(), tab(), |_| 0, |i| i >= 6);
-        assert!(commits(&outcomes).is_empty(), "a gesture needs its own start");
+        assert!(
+            commits(&outcomes).is_empty(),
+            "a gesture needs its own start"
+        );
     }
 
     #[test]
@@ -591,7 +630,10 @@ mod tests {
                 })
                 .feedback;
         }
-        assert!(matches!(last, Feedback::Shown { .. }), "mid-swipe: {last:?}");
+        assert!(
+            matches!(last, Feedback::Shown { .. }),
+            "mid-swipe: {last:?}"
+        );
         let outcome = core.cancel();
         assert_eq!(outcome.feedback, Feedback::Hidden);
         assert_eq!(outcome.commit, None);
@@ -678,8 +720,17 @@ mod tests {
 
     #[test]
     fn trace_lines_read_back_as_the_same_sample() {
-        let sample = wheel_sample(&pixels(12.5, -1.0), TouchPhase::Moved, 1.0, Duration::from_micros(8200), true);
+        let sample = wheel_sample(
+            &pixels(12.5, -1.0),
+            TouchPhase::Moved,
+            1.0,
+            Duration::from_micros(8200),
+            true,
+        );
         let line = fixture::format(&sample, phase_name(TouchPhase::Moved));
-        assert_eq!(fixture::parse(&line).expect("the line parses"), vec![sample]);
+        assert_eq!(
+            fixture::parse(&line).expect("the line parses"),
+            vec![sample]
+        );
     }
 }
