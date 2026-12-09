@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "mercury-backup"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Profile backup to one file (MB17): a consistent SQLite snapshot, the settings and session
+# files, and saved logins only when a backup password is set (O-32), the whole file encrypted.
+# No engine inside; the application decides when to run it and where the profile is.
+[dependencies]
+# Already in the graph through Servo's WebCrypto (`servo-script-webcrypto`): the AEAD and the
+# password-based key derivation. Both are RustCrypto crates under MIT OR Apache-2.0, which
+# `deny.toml` allows.
+aes-gcm = "0.11.1"
+argon2 = "0.6.0"
+getrandom.workspace = true
+mercury-passwords = { path = "../mercury-passwords" }
+rusqlite.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+url.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+mercury-store = { path = "../mercury-store" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
