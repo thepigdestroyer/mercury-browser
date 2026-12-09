@@ -223,14 +223,9 @@ fn classify_v6(v: u128) -> AddressClass {
         return classify_v4(v as u32);
     }
     if v >> 80 == NAT64_LOCAL_USE {
-        // The embedded IPv4 is read from the last 32 bits or from bits 48..80; the more private reading wins.
-        let suffix = classify_v4(v as u32);
-        let embedded = classify_v4((v >> 48) as u32);
-        return if suffix.space() >= embedded.space() {
-            suffix
-        } else {
-            embedded
-        };
+        // RFC 6052 /48 layout: IPv4 bits 0..16 at 48..64, the u octet at 64..72, bits 16..32 at 72..88.
+        let addr = (((v >> 64) & 0xffff) as u32) << 16 | ((v >> 40) & 0xffff) as u32;
+        return classify_v4(addr);
     }
     if v >> 112 == 0x2002 {
         return classify_v4((v >> 80) as u32);

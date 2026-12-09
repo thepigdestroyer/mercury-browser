@@ -102,6 +102,37 @@ fn embedded_ipv4_is_classified_as_the_ipv4_address() {
 }
 
 #[test]
+fn nat64_local_use_reads_the_ipv4_at_the_rfc_6052_positions() {
+    // For the RFC 8215 /48 prefix, RFC 6052 puts IPv4 bits 0..16 at 48..64, the u octet (zero) at
+    // 64..72 and IPv4 bits 16..32 at 72..88. The last 32 bits are the RFC 6052 suffix, not an address.
+    let cases = [
+        ("64:ff9b:1:808:8:800::", Public),
+        ("64:ff9b:1:7f00:0:100::", Loopback),
+        ("64:ff9b:1:a00:0:100::", Private),
+    ];
+    for (text, class) in cases {
+        assert_eq!(classify_ip(v6(text)), class, "{text}");
+    }
+
+    // A document fetched through the prefix is public, so it cannot reach the LAN without a prompt.
+    let document = space_of_document(
+        &url("https://public.example/"),
+        Some(v6("64:ff9b:1:808:8:800::")),
+    )
+    .expect("a document with a host");
+    assert_eq!(document, AddressSpace::Public);
+    assert_eq!(
+        lna_decision(
+            document,
+            space_of_url(&url("http://192.168.1.1/")).expect("a host"),
+            true,
+            LnaPolicy::Block
+        ),
+        LnaDecision::Block
+    );
+}
+
+#[test]
 fn non_dotted_ipv4_spellings_are_loopback_through_the_url_parser() {
     let cases = [
         ("http://2130706433/", Loopback),
