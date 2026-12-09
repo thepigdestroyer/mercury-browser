@@ -68,6 +68,9 @@ const DEFAULT_FILE: &str = r#"{
     "gpu_canvas": true,
     "pdf": "open_in_mercury"
   },
+  "developer": {
+    "remote_debugging": false
+  },
   "language": null
 }
 "#;
@@ -119,7 +122,62 @@ fn the_defaults_are_the_documented_ones() {
     assert!(settings.passwords.never_save_origins.is_empty());
     assert!(settings.web.experimental_web_features);
     assert!(settings.web.gpu_canvas);
+    assert!(
+        !settings.developer.remote_debugging,
+        "remote debugging is opt-in"
+    );
     assert_eq!(settings.language, None);
+}
+
+/// `DEFAULT_FILE` as this crate wrote it before `developer.remote_debugging` existed: a real
+/// file that is still on disks. It must load with the setting at its default (off) and need no
+/// repair.
+fn file_before_the_developer_setting() -> String {
+    let old = DEFAULT_FILE.replace(
+        "  \"developer\": {\n    \"remote_debugging\": false\n  },\n",
+        "",
+    );
+    assert_ne!(
+        old, DEFAULT_FILE,
+        "the block to remove is in the golden file"
+    );
+    assert!(!old.contains("remote_debugging"));
+    old
+}
+
+#[test]
+fn a_file_from_before_the_developer_setting_loads_with_it_off() {
+    let loaded = load_text(&file_before_the_developer_setting());
+
+    assert_eq!(
+        loaded,
+        Loaded::Ok {
+            value: Settings::default(),
+            repairs: Vec::new()
+        }
+    );
+    let Loaded::Ok { value, .. } = loaded else {
+        panic!("loaded with repairs or reset: {loaded:?}");
+    };
+    assert!(!value.developer.remote_debugging);
+}
+
+#[test]
+fn remote_debugging_round_trips() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let store = SettingsStore::new(dir.path());
+    let mut settings = Settings::default();
+    settings.developer.remote_debugging = true;
+
+    store.save(&settings).expect("save");
+
+    assert_eq!(
+        store.load().expect("load"),
+        Loaded::Ok {
+            value: settings,
+            repairs: Vec::new()
+        }
+    );
 }
 
 #[test]
