@@ -326,6 +326,24 @@ fn a_ranged_history_clear_deletes_bounce_rows_with_a_time_in_range() {
 }
 
 #[test]
+fn a_ranged_history_clear_deletes_bounce_rows_with_no_time_at_all() {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .replace_protection_bounce(&[
+            bounce("empty.example", None, None),
+            bounce("old.example", Some(10), Some(20)),
+        ])
+        .unwrap();
+    store
+        .clear_history(ClearRange::Since { from_ms: 50 }, NOW)
+        .unwrap();
+    assert_eq!(
+        sites(&store.protection_bounce_records().unwrap()),
+        ["old.example"]
+    );
+}
+
+#[test]
 fn a_full_history_clear_deletes_every_bounce_row() {
     let mut store = Store::open_in_memory().unwrap();
     store

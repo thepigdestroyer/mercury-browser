@@ -265,14 +265,15 @@ fn add_tally(conn: &Connection, day: i64, category: &str, delta: u64) -> Result<
 }
 
 /// Deletes the bounce records a history clear covers: with `Some(from_ms)`, those whose activation
-/// or bounce time is at or after `from_ms`; with `None`, all of them. Both times older than the
-/// range keep the record.
+/// or bounce time is at or after `from_ms`, and rows with no time at all; with `None`, all of them.
+/// Both times older than the range keep the record.
 pub(crate) fn forget_bounce(conn: &Connection, from_ms: Option<i64>) -> Result<()> {
     match from_ms {
         Some(from) => {
             conn.prepare_cached(
                 "DELETE FROM protection_bounce
-                 WHERE last_activation_at >= ?1 OR bounced_at >= ?1",
+                 WHERE last_activation_at >= ?1 OR bounced_at >= ?1
+                    OR (last_activation_at IS NULL AND bounced_at IS NULL)",
             )?
             .execute([from])?;
         }
