@@ -399,6 +399,106 @@ fn clear_data_for_sites_local() {
     test_clear_data_for_sites(test, WebStorageType::Local);
 }
 
+/// The storage key of a third-party context: a synthetic origin under `top_level_site` (net-2, EC8).
+fn partitioned_origin(url: &str, top_level_site: &str) -> ImmutableOrigin {
+    let origin = ServoUrl::parse(url).unwrap().origin();
+    let site = net_traits::pub_domains::reg_suffix(url_host(url)).to_owned();
+    storage_traits::mercury_partition::storage_origin(&origin, &site, Some(top_level_site))
+}
+
+fn url_host(url: &str) -> &str {
+    // `ServoUrl` has no accessor that outlives a temporary, so take the host out of the string.
+    let after_scheme = url.split("://").nth(1).unwrap_or(url);
+    after_scheme.split(['/', ':']).next().unwrap_or(after_scheme)
+}
+
+#[test]
+fn local_storage_of_a_third_party_context_is_separate_from_first_party_and_from_other_top_levels() {
+    let test = WebStorageTest::new();
+    let url = "https://b.test";
+    let first_party = ServoUrl::parse(url).unwrap().origin();
+    let under_a = partitioned_origin(url, "a.test");
+    let under_c = partitioned_origin(url, "c.test");
+    assert_ne!(under_a, first_party);
+
+    assert_eq!(
+        test.set_item(WebStorageType::Local, &first_party, "k", "first"),
+        Ok((true, None))
+    );
+    assert_eq!(
+        test.set_item(WebStorageType::Local, &under_a, "k", "a"),
+        Ok((true, None))
+    );
+    assert_eq!(
+        test.set_item(WebStorageType::Local, &under_c, "k", "c"),
+        Ok((true, None))
+    );
+
+    assert_eq!(
+        test.get_item(WebStorageType::Local, &first_party, "k"),
+        Some("first".into())
+    );
+    assert_eq!(
+        test.get_item(WebStorageType::Local, &under_a, "k"),
+        Some("a".into())
+    );
+    assert_eq!(
+        test.get_item(WebStorageType::Local, &under_c, "k"),
+        Some("c".into())
+    );
+    for origin in [&first_party, &under_a, &under_c] {
+        assert_eq!(test.length(WebStorageType::Local, origin), 1);
+    }
+}
+
+#[test]
+fn clear_data_for_sites_removes_partitions_keyed_by_the_site_and_hosted_on_it() {
+    let test = WebStorageTest::new();
+    let threads = test.threads();
+    let b = ServoUrl::parse("https://b.test").unwrap().origin();
+    let a = ServoUrl::parse("https://a.test").unwrap().origin();
+    let c = ServoUrl::parse("https://c.test").unwrap().origin();
+    // A partition keyed by a.test holding b.test, one keyed by c.test holding a.test, one unrelated.
+    let b_under_a = partitioned_origin("https://b.test", "a.test");
+    let a_under_c = partitioned_origin("https://a.test", "c.test");
+    let c_under_d = partitioned_origin("https://c.test", "d.test");
+    for origin in [&b, &a, &c, &b_under_a, &a_under_c, &c_under_d] {
+        let _ = test.set_item(WebStorageType::Local, origin, "k", "v");
+    }
+
+    threads.clear_webstorage_for_sites(WebStorageType::Local, &["a.test"]);
+
+    assert_eq!(test.length(WebStorageType::Local, &a), 0);
+    assert_eq!(test.length(WebStorageType::Local, &b_under_a), 0);
+    assert_eq!(test.length(WebStorageType::Local, &a_under_c), 0);
+    assert_eq!(test.length(WebStorageType::Local, &b), 1);
+    assert_eq!(test.length(WebStorageType::Local, &c), 1);
+    assert_eq!(test.length(WebStorageType::Local, &c_under_d), 1);
+}
+
+#[test]
+fn list_origins_after_a_restart_still_clears_the_partition() {
+    let test = WebStorageTest::new();
+    let partition = partitioned_origin("https://b.test", "a.test");
+    let _ = test.set_item(WebStorageType::Local, &partition, "k", "v");
+    assert_eq!(test.length(WebStorageType::Local, &partition), 1);
+
+    // A new thread on the same directory reads localstorage.json back.
+    let test = test.restart();
+    let threads = test.threads();
+    let descriptors = threads.webstorage_origins(WebStorageType::Local);
+    assert_eq!(descriptors.len(), 1);
+    assert!(descriptors[0].name.contains("partition.invalid"));
+
+    threads.clear_webstorage_for_sites(WebStorageType::Local, &["a.test"]);
+    // The `length` read re-creates the descriptor (the FIXME in `select_data`), so check the data
+    // itself: the partition's entry is empty, an unrelated one still has its item.
+    let unrelated = partitioned_origin("https://d.test", "e.test");
+    let _ = test.set_item(WebStorageType::Local, &unrelated, "k2", "v2");
+    assert_eq!(test.length(WebStorageType::Local, &partition), 0);
+    assert_eq!(test.length(WebStorageType::Local, &unrelated), 1);
+}
+
 #[test]
 fn clear_data_for_sites_local_in_memory() {
     let test = WebStorageTest::new_in_memory();

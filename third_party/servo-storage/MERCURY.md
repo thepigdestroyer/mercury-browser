@@ -12,7 +12,20 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3).
+Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and lane net-2.
+
+### Storage keys for third-party contexts (EC8) and complete clearing (EC11) — `lib.rs`, `webstorage/mod.rs`, new `mercury_clear.rs`
+
+- **What:** `mercury_clear.rs` (new, PolyForm) matches a stored origin descriptor to a site: by the site of its
+  host, or by a partition key (`storage_traits::mercury_partition`) either keyed by the site or holding it as the
+  embedded host. `webstorage/mod.rs`'s `take_origins_for_sites` uses it instead of `ServoUrl::parse(..).expect(..)`
+  + `registered_domain_name`, so a partition descriptor is clearable and a corrupt one is skipped with a `warn!`
+  instead of panicking. `lib.rs` has `pub(crate) mod mercury_clear;`.
+- **Why:** EC8 keeps a third party's web storage under a synthetic partition origin; EC11 clears it when the
+  site is cleared. Review focus 5 of the net-2 plan.
+- **Tested by:** `servo-storage/tests/webstorage.rs` (`clear_data_for_sites_removes_partitions_keyed_by_the_site_and_hosted_on_it`,
+  `list_origins_after_a_restart_still_clears_the_partition`) and `tests/mercury_partition.rs`.
+- **Drop when:** never (Mercury's own storage partitioning).
 
 ### The Web Locks thread — `lib.rs`, `storage_thread.rs`, new `weblocks/mod.rs`
 

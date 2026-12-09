@@ -17,6 +17,8 @@ use crate::webstorage_thread::{OriginDescriptor, WebStorageThreadMsg, WebStorage
 pub mod cache_storage;
 pub mod client_storage;
 pub mod indexeddb;
+// Mercury: storage keys for third-party contexts (EC8, net-2).
+pub mod mercury_partition;
 // Mercury: Web Locks (servo/servo#47981).
 pub mod weblocks;
 pub mod webstorage_thread;
