@@ -25,6 +25,8 @@ pub const MAX_PATH_BYTES: usize = 4096;
 pub const MAX_NEVER_SAVE_ORIGINS: usize = 1000;
 /// The longest entry in the "never save passwords" list, in bytes.
 pub const MAX_ORIGIN_BYTES: usize = 300;
+/// The most pages the start-up list keeps.
+pub const MAX_STARTUP_PAGES: usize = 10;
 
 /// Everything the user can set. Every field has a default, so a file that lacks some of them,
 /// or is empty, still loads.
@@ -37,8 +39,18 @@ pub const MAX_ORIGIN_BYTES: usize = 300;
 pub struct Settings {
     /// What a new window shows at start-up.
     pub startup: StartupBehavior,
+    /// The pages start-up opens, in order, when the session is not restored and the command
+    /// line names none ([`MAX_STARTUP_PAGES`] at most; each an http, https, file or about URL).
+    /// Empty keeps the start-up choice's own page.
+    ///
+    /// `Deserialize` keeps at most [`MAX_STARTUP_PAGES`] and skips the rest unread, for any
+    /// caller.
+    #[serde(deserialize_with = "bounded::startup_pages")]
+    pub startup_pages: Vec<String>,
     /// The home page; empty means none.
     pub homepage: String,
+    /// The new tab page.
+    pub new_tab: NewTabSettings,
     /// Search engines and address-bar search.
     pub search: SearchSettings,
     /// Where downloads go.
@@ -66,6 +78,19 @@ pub enum StartupBehavior {
     Homepage,
     /// The tabs of the previous session.
     RestoreSession,
+}
+
+/// The new tab page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewTabSettings {
+    /// The URL a new tab opens instead of the start page; empty shows the start page. An
+    /// `about:blank` here gives an empty new tab.
+    pub custom_url: String,
+    /// The start page's background colour, `#rrggbb`; empty uses the theme's.
+    pub background_colour: String,
+    /// A picture drawn behind the start page; `None` uses none.
+    pub background_image: Option<PathBuf>,
 }
 
 /// Search settings.
@@ -387,8 +412,12 @@ impl Settings {
     /// default sequence if none is left; an empty one stays empty); "never save" entries are put
     /// through [`canonical_origin`], those it refuses and duplicates are dropped, and the list
     /// is cut at [`MAX_NEVER_SAVE_ORIGINS`]; a language that [`is_plausible_language_tag`]
-    /// refuses becomes `None`. Each list gives at most one repair, with counts, and so does each
-    /// appearance field. Validating the result again repairs nothing.
+    /// refuses becomes `None`; start-up pages that [`homepage_url`] refuses and duplicates are
+    /// dropped and the list is cut at [`MAX_STARTUP_PAGES`]; the new tab page's custom URL goes
+    /// through [`homepage_url`], its background colour is `#rrggbb` in lower case or empty, and
+    /// its picture path must be absolute, UTF-8 and within [`MAX_PATH_BYTES`]. Each list gives
+    /// at most one repair, with counts, and so does each appearance field. Validating the result
+    /// again repairs nothing.
     pub fn validated(self) -> (Self, Vec<Repair>) {
         self.validated_with(&Unread::default())
     }
@@ -416,6 +445,69 @@ impl Settings {
                 self.homepage = canonical;
             }
             Some(_) => {}
+        }
+
+        // new-tab-start: the start-up pages, then the new tab page's own settings.
+        let (pages, pages_repair) = canonical_startup_pages(
+            std::mem::take(&mut self.startup_pages),
+            unread.get(bounded::STARTUP_PAGES),
+        );
+        self.startup_pages = pages;
+        repairs.extend(pages_repair);
+
+        match homepage_url(&self.new_tab.custom_url) {
+            None => {
+                repairs.push(Repair {
+                    field: "new_tab.custom_url",
+                    reason: format!(
+                        "not an http, https, file or about URL without credentials, of at most \
+                         {MAX_URL_BYTES} bytes; cleared"
+                    ),
+                });
+                self.new_tab.custom_url.clear();
+            }
+            Some(canonical) if canonical != self.new_tab.custom_url => {
+                repairs.push(Repair {
+                    field: "new_tab.custom_url",
+                    reason: "written in its canonical form".to_owned(),
+                });
+                self.new_tab.custom_url = canonical;
+            }
+            Some(_) => {}
+        }
+
+        match background_colour(&self.new_tab.background_colour) {
+            None => {
+                repairs.push(Repair {
+                    field: "new_tab.background_colour",
+                    reason: "not a #rrggbb colour; using the theme's".to_owned(),
+                });
+                self.new_tab.background_colour.clear();
+            }
+            Some(canonical) if canonical != self.new_tab.background_colour => {
+                repairs.push(Repair {
+                    field: "new_tab.background_colour",
+                    reason: "written in lower case".to_owned(),
+                });
+                self.new_tab.background_colour = canonical;
+            }
+            Some(_) => {}
+        }
+
+        if let Some(image) = &self.new_tab.background_image {
+            let problem = match image.to_str() {
+                None => Some("is not valid UTF-8"),
+                Some(text) if text.len() > MAX_PATH_BYTES => Some("is too long"),
+                Some(_) if !image.is_absolute() => Some("is not absolute"),
+                Some(_) => None,
+            };
+            if let Some(problem) = problem {
+                repairs.push(Repair {
+                    field: "new_tab.background_image",
+                    reason: format!("the picture path {problem}; using none"),
+                });
+                self.new_tab.background_image = None;
+            }
         }
 
         let (usable, dropped) = crate::search::usable_custom_engines(
@@ -617,6 +709,73 @@ fn canonical_origins(entries: Vec<String>, unread: u64) -> (Vec<String>, Option<
         reason: parts.join("; "),
     });
     (origins, repair)
+}
+
+/// The start-up page list with every entry in the form [`homepage_url`] returns, duplicates
+/// removed and the length capped at [`MAX_STARTUP_PAGES`], and at most one repair describing
+/// what changed.
+fn canonical_startup_pages(pages: Vec<String>, unread: u64) -> (Vec<String>, Option<Repair>) {
+    let mut kept: Vec<String> = Vec::new();
+    let mut refused = 0_u64;
+    let mut first_refused = None;
+    let mut duplicates = 0_u64;
+    let mut rewritten = 0_u64;
+    let mut over_limit = unread;
+
+    for page in pages {
+        let Some(canonical) = homepage_url(&page) else {
+            refused += 1;
+            first_refused.get_or_insert_with(|| quoted(&page));
+            continue;
+        };
+        if kept.contains(&canonical) {
+            duplicates += 1;
+            continue;
+        }
+        if kept.len() == MAX_STARTUP_PAGES {
+            over_limit += 1;
+            continue;
+        }
+        if canonical != page {
+            rewritten += 1;
+        }
+        kept.push(canonical);
+    }
+
+    let mut parts = Vec::new();
+    if refused > 0 {
+        parts.push(format!(
+            "dropped {refused} not an http, https, file or about URL (the first: {})",
+            first_refused.unwrap_or_default()
+        ));
+    }
+    if duplicates > 0 {
+        parts.push(format!("dropped {duplicates} listed twice"));
+    }
+    if rewritten > 0 {
+        parts.push(format!("wrote {rewritten} in canonical form"));
+    }
+    if over_limit > 0 {
+        parts.push(format!(
+            "dropped {over_limit} beyond the first {MAX_STARTUP_PAGES}"
+        ));
+    }
+    let repair = (!parts.is_empty()).then(|| Repair {
+        field: "startup_pages",
+        reason: parts.join("; "),
+    });
+    (kept, repair)
+}
+
+/// The stored form of a start-page background colour: empty (the theme's), or `#rrggbb` in
+/// lower case. `None` for anything else.
+pub fn background_colour(input: &str) -> Option<String> {
+    if input.is_empty() {
+        return Some(String::new());
+    }
+    let bytes = input.as_bytes();
+    (bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit))
+        .then(|| input.to_ascii_lowercase())
 }
 
 /// The canonical form of an entry in the "never save passwords" list, or `None` if it is not

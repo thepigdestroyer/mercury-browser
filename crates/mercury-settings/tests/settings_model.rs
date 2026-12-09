@@ -9,7 +9,13 @@ use mercury_settings::{
 const DEFAULT_FILE: &str = r#"{
   "format_version": 1,
   "startup": "new_tab",
+  "startup_pages": [],
   "homepage": "",
+  "new_tab": {
+    "custom_url": "",
+    "background_colour": "",
+    "background_image": null
+  },
   "search": {
     "default_engine": "duckduckgo",
     "custom_engines": [],
