@@ -8,18 +8,27 @@
 //! - [`stitch`]: joins viewport pictures taken while scrolling into one full-page picture, and
 //!   plans where to scroll.
 //! - [`qr`]: the QR code of the page address as a matrix.
+//! - [`recognize`]: text in a picture behind the [`TextRecognizer`] trait (Vision in the app).
+//! - [`export`]: PNG and PDF output behind the [`CaptureExport`] trait (CoreGraphics in the app).
+//! - [`pasteboard`]: writing a picture to the clipboard behind [`CapturePasteboard`].
 //!
 //! The desktop halves live in `apps/mercury-desktop/src/capture/`; this crate forbids `unsafe`
 //! and depends on nothing platform-specific.
 
 #![forbid(unsafe_code)]
 
+pub mod export;
 pub mod frame;
+pub mod pasteboard;
 pub mod qr;
+pub mod recognize;
 pub mod stitch;
 
+pub use export::{CaptureExport, ExportError, ExportFormat, ExportRecord, RecordingExport};
 pub use frame::{FrameError, MAX_DIMENSION, RgbaFrame};
+pub use pasteboard::{CapturePasteboard, MemoryPasteboard, PasteboardError};
 pub use qr::{QrCorrection, QrError, QrMatrix};
+pub use recognize::{FakeRecognizer, PixelRect, RecognizeError, TextBlock, TextRecognizer};
 pub use stitch::{
     MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PlanError, StitchError, Viewport, plan_scrolls, stitch,
 };
