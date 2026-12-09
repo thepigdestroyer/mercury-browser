@@ -63,13 +63,17 @@ pub struct Answer {
 
 /// The answer for `input`, if it is a time-zone question, a unit conversion or arithmetic.
 ///
-/// Tried in that order; the first that understands the text wins.
+/// The not-maths guard runs first (D4); then time zones, unit conversion and arithmetic are
+/// tried in that order, and the first that understands the text wins.
 pub fn answer(input: &str, context: &Context) -> Option<Answer> {
     if input.len() > MAX_INPUT_BYTES {
         return None;
     }
     let query = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if query.is_empty() {
+        return None;
+    }
+    if guard::not_maths(&query) {
         return None;
     }
     if let Some(found) = zones::answer(&query, context) {
@@ -84,9 +88,6 @@ pub fn answer(input: &str, context: &Context) -> Option<Answer> {
             query,
             detail: None,
         });
-    }
-    if guard::not_maths(&query) {
-        return None;
     }
     let value = calc::evaluate(&query)?;
     let (shown, copy) = format::number(value)?;
