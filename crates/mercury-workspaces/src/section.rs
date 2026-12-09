@@ -89,7 +89,8 @@ impl WorkspacesSection {
         let mut tab_workspaces = self.tab_workspaces.clone();
         tab_workspaces.truncate(tab_count);
         for entry in &mut tab_workspaces {
-            if !ids.contains(entry) {
+            // 0 is the explicit "no workspace" (a shared pin's tab, for example): it stays.
+            if *entry != 0 && !ids.contains(entry) {
                 *entry = first;
             }
         }
@@ -125,12 +126,15 @@ impl WorkspacesSection {
         .with_raised_counters()
     }
 
-    /// The bounded, de-duplicated workspace list: names and icons settled.
+    /// The bounded, de-duplicated workspace list: names and icons settled. Ids are workspace
+    /// ids (`1..=MAX_WORKSPACE_ID`), and duplicates are dropped before the list is cut.
     fn settled_workspaces(&self) -> Vec<WorkspaceSnapshot> {
         let mut workspaces = self.workspaces.clone();
-        workspaces.truncate(MAX_WORKSPACES);
         let mut ids = HashSet::new();
-        workspaces.retain(|workspace| workspace.id != 0 && ids.insert(workspace.id));
+        workspaces.retain(|workspace| {
+            (1..=MAX_WORKSPACE_ID).contains(&workspace.id) && ids.insert(workspace.id)
+        });
+        workspaces.truncate(MAX_WORKSPACES);
         for (position, workspace) in workspaces.iter_mut().enumerate() {
             workspace.name = settled_workspace_name(&workspace.name, position);
             workspace.icon = settled_icon(&workspace.icon);
