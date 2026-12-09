@@ -218,6 +218,24 @@ fn a_frame_repeated_at_the_same_offset_adds_nothing() {
 }
 
 #[test]
+fn a_frame_fully_inside_earlier_coverage_does_not_move_coverage_back() {
+    let page = stitch(
+        &[
+            viewport(0, rows(1, &[1, 2, 3])),
+            viewport(1, rows(1, &[9])),
+            viewport(3, rows(1, &[4])),
+        ],
+        4,
+    )
+    .expect("the last frame starts where the first ended");
+
+    assert_eq!(
+        (0..4).map(|y| row_values(&page, y)[0]).collect::<Vec<_>>(),
+        vec![1, 2, 3, 4]
+    );
+}
+
+#[test]
 fn a_fixed_header_is_masked_across_its_whole_height() {
     // Page 6, viewport 4, overlap 2: offsets 0 and 2. The header is 2 rows, so the second
     // picture's first two rows (page rows 2 and 3) are the sticky header again.
