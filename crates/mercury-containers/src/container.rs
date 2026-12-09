@@ -510,8 +510,14 @@ fn validate_name(name: &str) -> Result<&str, ContainerError> {
 }
 
 /// Whether two names are the same for uniqueness (case-insensitively).
+///
+/// No-dependency Unicode case folding: equal after lower-casing *or* after
+/// upper-casing catches both the common folds (`"Work"`/`"work"`) and the
+/// multi-character ones (`"ß"`/`"SS"`, `"ﬁ"`/`"fi"`). It can over-fold a few
+/// pairs (`"ı"`/`"I"`); over-folding only refuses a name, never lets a duplicate
+/// through.
 fn names_equal(left: &str, right: &str) -> bool {
-    left.to_lowercase() == right.to_lowercase()
+    left.to_lowercase() == right.to_lowercase() || left.to_uppercase() == right.to_uppercase()
 }
 
 #[cfg(test)]
@@ -581,6 +587,15 @@ mod tests {
         assert_eq!(book.rename(id, "work"), Err(ContainerError::DuplicateName));
         book.rename(id, "Lab").unwrap();
         assert_eq!(book.get(id).unwrap().name(), "Lab");
+
+        // Multi-character folds, not just ASCII lower-casing.
+        let folded = book.add("Straße", ContainerKind::Custom).unwrap();
+        assert_eq!(
+            book.add("STRASSE", ContainerKind::Custom),
+            Err(ContainerError::DuplicateName)
+        );
+        book.rename(folded, "Strasse 2").unwrap();
+
         assert_eq!(
             book.rename(ContainerId::new(999), "Other"),
             Err(ContainerError::UnknownContainer)
