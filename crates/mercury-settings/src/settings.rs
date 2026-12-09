@@ -25,6 +25,10 @@ pub const MAX_PATH_BYTES: usize = 4096;
 pub const MAX_NEVER_SAVE_ORIGINS: usize = 1000;
 /// The longest entry in the "never save passwords" list, in bytes.
 pub const MAX_ORIGIN_BYTES: usize = 300;
+/// How many per-file-type action rows the downloads table keeps.
+pub const MAX_FILE_ACTIONS: usize = 64;
+/// The longest MIME type in a downloads table row, in bytes.
+pub const MAX_MIME_BYTES: usize = 200;
 
 /// Everything the user can set. Every field has a default, so a file that lacks some of them,
 /// or is empty, still loads.
@@ -106,6 +110,47 @@ pub struct DownloadSettings {
     pub directory: Option<PathBuf>,
     /// Whether to ask where to save each download.
     pub ask_where_to_save: bool,
+    /// What happens to finished entries of the downloads list.
+    pub keep_finished: KeepFinished,
+    /// What to do with a download by its MIME type, before the default (save it). Its
+    /// `Deserialize` keeps at most [`MAX_FILE_ACTIONS`] rows and skips the rest unread.
+    #[serde(deserialize_with = "bounded::file_actions")]
+    pub file_actions: Vec<FileActionRule>,
+}
+
+/// When finished entries leave the downloads list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeepFinished {
+    /// Only when the user removes them (or clears the list).
+    #[default]
+    Manual,
+    /// Entries finished more than a day ago are removed at start-up.
+    AfterADay,
+    /// The list is emptied when the browser quits.
+    OnQuit,
+}
+
+/// What the browser does with a finished download.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileAction {
+    /// Ask on the page's bar before fetching.
+    Ask,
+    /// Save it.
+    #[default]
+    Save,
+    /// Open it when it has finished.
+    Open,
+}
+
+/// One row of the downloads table: a MIME type and what to do with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileActionRule {
+    /// `type/subtype` or `type/*`, lower case (validation canonicalises it).
+    pub mime: String,
+    /// What to do with a file of that type.
+    pub action: FileAction,
 }
 
 /// The colour scheme.
@@ -456,6 +501,13 @@ impl Settings {
             }
         }
 
+        let (file_actions, actions_repair) = canonical_file_actions(
+            std::mem::take(&mut self.downloads.file_actions),
+            unread.get(bounded::FILE_ACTIONS),
+        );
+        self.downloads.file_actions = file_actions;
+        repairs.extend(actions_repair);
+
         let zoom = self.appearance.default_zoom_percent;
         if !(MIN_ZOOM_PERCENT..=MAX_ZOOM_PERCENT).contains(&zoom) {
             repairs.push(Repair {
@@ -637,4 +689,103 @@ pub fn canonical_origin(entry: &str) -> Option<String> {
         && url.fragment().is_none()
         && url.host().is_some();
     plain.then(|| url.origin().ascii_serialization())
+}
+
+/// The canonical form of a downloads-table MIME type, or `None` if it is not `type/subtype`
+/// or `type/*` (lower-case HTTP tokens, at most [`MAX_MIME_BYTES`]): parameters, spaces and
+/// empty parts are refused.
+pub fn canonical_mime(mime: &str) -> Option<String> {
+    if mime.len() > MAX_MIME_BYTES {
+        return None;
+    }
+    let essence = mime.trim().to_ascii_lowercase();
+    let (kind, subtype) = essence.split_once('/')?;
+    let token = |part: &str| {
+        !part.is_empty()
+            && part.bytes().all(|byte| {
+                byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || matches!(
+                        byte,
+                        b'!' | b'#'
+                            | b'$'
+                            | b'&'
+                            | b'\''
+                            | b'*'
+                            | b'+'
+                            | b'-'
+                            | b'.'
+                            | b'^'
+                            | b'_'
+                            | b'`'
+                            | b'|'
+                            | b'~'
+                    )
+            })
+    };
+    (token(kind) && token(subtype)).then(|| format!("{kind}/{subtype}"))
+}
+
+/// The downloads table as stored: rows with a canonical MIME type, one per type, never a PDF
+/// (the PDF setting owns those), at most [`MAX_FILE_ACTIONS`].
+fn canonical_file_actions(
+    entries: Vec<FileActionRule>,
+    unread: u64,
+) -> (Vec<FileActionRule>, Option<Repair>) {
+    let mut rules: Vec<FileActionRule> = Vec::new();
+    let mut refused = 0_u64;
+    let mut first_refused = None;
+    let mut pdf = 0_u64;
+    let mut duplicates = 0_u64;
+    let mut over_limit = unread;
+
+    for entry in entries {
+        let Some(mime) = canonical_mime(&entry.mime) else {
+            refused += 1;
+            first_refused.get_or_insert_with(|| quoted(&entry.mime));
+            continue;
+        };
+        if mime == "application/pdf" {
+            pdf += 1;
+            continue;
+        }
+        if rules.iter().any(|rule| rule.mime == mime) {
+            duplicates += 1;
+            continue;
+        }
+        if rules.len() == MAX_FILE_ACTIONS {
+            over_limit += 1;
+            continue;
+        }
+        rules.push(FileActionRule {
+            mime,
+            action: entry.action,
+        });
+    }
+
+    let mut parts = Vec::new();
+    if refused > 0 {
+        parts.push(format!(
+            "dropped {refused} not of the form type/subtype (the first: {})",
+            first_refused.unwrap_or_default()
+        ));
+    }
+    if pdf > 0 {
+        parts.push(format!(
+            "dropped {pdf} PDF rows (the PDF files setting decides those)"
+        ));
+    }
+    if duplicates > 0 {
+        parts.push(format!("dropped {duplicates} listed twice"));
+    }
+    if over_limit > 0 {
+        parts.push(format!(
+            "dropped {over_limit} beyond the first {MAX_FILE_ACTIONS}"
+        ));
+    }
+    let repair = (!parts.is_empty()).then(|| Repair {
+        field: bounded::FILE_ACTIONS,
+        reason: parts.join("; "),
+    });
+    (rules, repair)
 }

@@ -785,6 +785,18 @@ pub(crate) fn pdf_action() -> mercury_settings::PdfAction {
         })
 }
 
+// downloads-safety
+/// The download settings (folder, asking, what to keep, per-type actions): the stored ones, or
+/// the defaults before the settings are loaded. Read each time a download needs them, so a
+/// change in the settings window applies to the next one.
+pub(crate) fn download_settings() -> mercury_settings::DownloadSettings {
+    HANDLE
+        .with(|current| current.borrow().upgrade())
+        .map_or_else(mercury_settings::DownloadSettings::default, |handle| {
+            handle.settings.borrow().downloads.clone()
+        })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use mercury_settings::Theme;

@@ -80,10 +80,11 @@ pub use session::{
     WindowBounds, WindowSnapshot,
 };
 pub use settings::{
-    AppearanceSettings, ClearOnExit, DownloadSettings, MAX_LANGUAGE_TAG_BYTES,
-    MAX_NEVER_SAVE_ORIGINS, MAX_ORIGIN_BYTES, MAX_PATH_BYTES, MAX_QUOTED_BYTES, MAX_URL_BYTES,
-    MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, PasswordSettings, PdfAction, PrivacySettings, Repair,
-    SearchSettings, Settings, StartupBehavior, Theme, WebSettings, canonical_origin, homepage_url,
+    AppearanceSettings, ClearOnExit, DownloadSettings, FileAction, FileActionRule, KeepFinished,
+    MAX_FILE_ACTIONS, MAX_LANGUAGE_TAG_BYTES, MAX_MIME_BYTES, MAX_NEVER_SAVE_ORIGINS,
+    MAX_ORIGIN_BYTES, MAX_PATH_BYTES, MAX_QUOTED_BYTES, MAX_URL_BYTES, MAX_ZOOM_PERCENT,
+    MIN_ZOOM_PERCENT, PasswordSettings, PdfAction, PrivacySettings, Repair, SearchSettings,
+    Settings, StartupBehavior, Theme, WebSettings, canonical_mime, canonical_origin, homepage_url,
     is_plausible_language_tag,
 };
 // sh-pages

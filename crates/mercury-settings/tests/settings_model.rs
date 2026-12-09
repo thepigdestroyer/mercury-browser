@@ -3,7 +3,8 @@
 use std::fs;
 
 use mercury_settings::{
-    ClearOnExit, DEFAULT_ENGINE_ID, Loaded, Settings, SettingsStore, StartupBehavior, Theme,
+    ClearOnExit, DEFAULT_ENGINE_ID, KeepFinished, Loaded, Settings, SettingsStore, StartupBehavior,
+    Theme,
 };
 
 const DEFAULT_FILE: &str = r#"{
@@ -17,7 +18,9 @@ const DEFAULT_FILE: &str = r#"{
   },
   "downloads": {
     "directory": null,
-    "ask_where_to_save": false
+    "ask_where_to_save": false,
+    "keep_finished": "manual",
+    "file_actions": []
   },
   "appearance": {
     "theme": "system",
@@ -91,6 +94,8 @@ fn the_defaults_are_the_documented_ones() {
     assert!(!settings.search.suggestions, "suggestions leak keystrokes");
     assert_eq!(settings.downloads.directory, None);
     assert!(!settings.downloads.ask_where_to_save);
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::Manual);
+    assert!(settings.downloads.file_actions.is_empty());
     assert_eq!(settings.appearance.theme, Theme::System);
     assert_eq!(settings.appearance.default_zoom_percent, 100);
     assert!(settings.appearance.show_bookmarks_bar);
@@ -312,5 +317,28 @@ fn turning_the_third_party_cookie_setting_off_in_a_file_is_kept() {
             value: expected,
             repairs: Vec::new()
         }
+    );
+}
+
+#[test]
+fn the_downloads_table_is_cut_at_its_limit_when_read() {
+    use mercury_settings::MAX_FILE_ACTIONS;
+
+    let rows: Vec<String> = (0..MAX_FILE_ACTIONS + 5)
+        .map(|n| format!(r#"{{"mime": "type{n}/sub", "action": "save"}}"#))
+        .collect();
+    let loaded = load_text(&format!(
+        r#"{{"format_version": 1, "downloads": {{"file_actions": [{}]}}}}"#,
+        rows.join(",")
+    ));
+    let Loaded::Ok { value, repairs } = loaded else {
+        panic!("expected a repaired file, got {loaded:?}");
+    };
+    assert_eq!(value.downloads.file_actions.len(), MAX_FILE_ACTIONS);
+    assert!(
+        repairs
+            .iter()
+            .any(|repair| repair.field == "downloads.file_actions"),
+        "{repairs:?}"
     );
 }
