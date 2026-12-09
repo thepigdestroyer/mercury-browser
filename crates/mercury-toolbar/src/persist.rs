@@ -66,13 +66,15 @@ impl StoredToolbar {
     pub fn into_layout(self) -> (ToolbarLayout, Vec<ToolbarNote>) {
         let mut notes = Vec::new();
         let mut seen = HashSet::new();
-        let mut leading = read_region(&self.leading, ToolbarRegion::Leading, &mut seen, &mut notes);
+        let leading = read_region(&self.leading, ToolbarRegion::Leading, &mut seen, &mut notes);
         let trailing = read_region(
             &self.trailing,
             ToolbarRegion::Trailing,
             &mut seen,
             &mut notes,
         );
+        let mut leading = cap_region(leading, ToolbarRegion::Leading, &mut notes);
+        let trailing = cap_region(trailing, ToolbarRegion::Trailing, &mut notes);
 
         if let Some(index) = leading
             .iter()
@@ -104,7 +106,7 @@ fn finish(
     (ToolbarLayout::from_regions(leading, trailing), notes)
 }
 
-/// Reads one region's ids, dropping what the rules refuse and noting each drop.
+/// Reads one region's ids, dropping the unknown and repeated ones and noting each drop.
 fn read_region(
     ids: &[String],
     region: ToolbarRegion,
@@ -112,14 +114,7 @@ fn read_region(
     notes: &mut Vec<ToolbarNote>,
 ) -> Vec<ToolbarItem> {
     let mut kept = Vec::new();
-    let (considered, over_cap) = ids.split_at(ids.len().min(MAX_ITEMS_PER_REGION));
-    if !over_cap.is_empty() {
-        notes.push(ToolbarNote::TooManyItems {
-            region,
-            dropped: over_cap.len(),
-        });
-    }
-    for id in considered {
+    for id in ids {
         let Some(item) = ToolbarItem::from_id(id) else {
             notes.push(ToolbarNote::UnknownItem {
                 id: id.clone(),
@@ -137,6 +132,20 @@ fn read_region(
         kept.push(item);
     }
     kept
+}
+
+/// Truncates one repaired region at [`MAX_ITEMS_PER_REGION`], noting how many it dropped.
+fn cap_region(
+    mut items: Vec<ToolbarItem>,
+    region: ToolbarRegion,
+    notes: &mut Vec<ToolbarNote>,
+) -> Vec<ToolbarItem> {
+    if items.len() > MAX_ITEMS_PER_REGION {
+        let dropped = items.len() - MAX_ITEMS_PER_REGION;
+        items.truncate(MAX_ITEMS_PER_REGION);
+        notes.push(ToolbarNote::TooManyItems { region, dropped });
+    }
+    items
 }
 
 /// One repair the saved toolbar needed when it loaded.
@@ -242,6 +251,36 @@ fn quoted_short(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_region_over_the_cap_is_truncated_after_repairs() {
+        let mut notes = Vec::new();
+        let kept = cap_region(
+            vec![ToolbarItem::Space; MAX_ITEMS_PER_REGION + 2],
+            ToolbarRegion::Leading,
+            &mut notes,
+        );
+        assert_eq!(kept.len(), MAX_ITEMS_PER_REGION);
+        assert_eq!(
+            notes,
+            [ToolbarNote::TooManyItems {
+                region: ToolbarRegion::Leading,
+                dropped: 2,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_region_at_the_cap_is_kept_whole() {
+        let mut notes = Vec::new();
+        let kept = cap_region(
+            vec![ToolbarItem::Space; MAX_ITEMS_PER_REGION],
+            ToolbarRegion::Trailing,
+            &mut notes,
+        );
+        assert_eq!(kept.len(), MAX_ITEMS_PER_REGION);
+        assert!(notes.is_empty());
+    }
 
     #[test]
     fn a_full_trailing_region_makes_room_for_the_browser_menu() {

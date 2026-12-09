@@ -130,9 +130,12 @@ fn a_duplicate_is_dropped_across_regions() {
 }
 
 #[test]
-fn an_over_cap_region_is_truncated() {
+fn duplicates_are_dropped_before_the_cap() {
+    // 26 raw entries, cycled over the 17 non-menu items: the spec drops duplicates first, so
+    // every one fits and no cap note is emitted. Capping the raw list first would drop two.
     let ids: Vec<String> = ToolbarItem::ALL
         .iter()
+        .filter(|item| **item != ToolbarItem::BrowserMenu)
         .map(|item| item.id().to_owned())
         .cycle()
         .take(MAX_ITEMS_PER_REGION + 2)
@@ -144,10 +147,48 @@ fn an_over_cap_region_is_truncated() {
     .into_layout();
     assert_eq!(layout.leading().len(), ToolbarItem::ALL.len() - 1);
     assert_eq!(layout.trailing(), [ToolbarItem::BrowserMenu]);
-    assert!(notes.contains(&ToolbarNote::TooManyItems {
-        region: ToolbarRegion::Leading,
-        dropped: 2,
-    }));
+    assert!(
+        !notes
+            .iter()
+            .any(|note| matches!(note, ToolbarNote::TooManyItems { .. })),
+        "{notes:?}"
+    );
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| matches!(note, ToolbarNote::DuplicateItem { .. }))
+            .count(),
+        9
+    );
+}
+
+#[test]
+fn unknown_ids_past_the_raw_cap_do_not_discard_known_items() {
+    // A file from a later Mercury: 23 ids this version does not know, then two it does. The raw
+    // list is 25 long, but unknown ids are dropped first, so both known items fit.
+    let mut leading = vec!["future_item".to_owned(); MAX_ITEMS_PER_REGION - 1];
+    leading.push("back".to_owned());
+    leading.push("forward".to_owned());
+    let (layout, notes) = StoredToolbar {
+        leading,
+        trailing: vec!["browser_menu".to_owned()],
+    }
+    .into_layout();
+    assert_eq!(layout.leading(), [ToolbarItem::Back, ToolbarItem::Forward]);
+    assert_eq!(layout.trailing(), [ToolbarItem::BrowserMenu]);
+    assert!(
+        !notes
+            .iter()
+            .any(|note| matches!(note, ToolbarNote::TooManyItems { .. })),
+        "{notes:?}"
+    );
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| matches!(note, ToolbarNote::UnknownItem { .. }))
+            .count(),
+        MAX_ITEMS_PER_REGION - 1
+    );
 }
 
 #[test]
