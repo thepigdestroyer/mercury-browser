@@ -41,7 +41,8 @@ pub enum StitchError {
     EmptyPage,
     /// A picture is not as wide as the first one.
     WidthMismatch { expected: u32, found: u32 },
-    /// A picture reaches below the page bottom: the page height is wrong.
+    /// A picture reaches below the page bottom: the page height is wrong, or a page shorter
+    /// than the viewport was stitched without cropping its capture.
     FramePastEnd {
         top: u32,
         height: u32,
@@ -92,7 +93,9 @@ impl std::error::Error for StitchError {}
 /// Joins viewport pictures (in page order) into one picture of the whole `page_height`-row page.
 ///
 /// Frames must be in order, of one width, inside the page, and together cover every row; in an
-/// overlap the earlier frame's pixels are kept (see the module documentation).
+/// overlap the earlier frame's pixels are kept (see the module documentation). A capture taken
+/// for a page shorter than the viewport is `viewport_height` rows tall: crop it to the page
+/// bottom ([`RgbaFrame::crop`]) before stitching.
 pub fn stitch(frames: &[Viewport], page_height: u32) -> Result<RgbaFrame, StitchError> {
     if page_height == 0 {
         return Err(StitchError::EmptyPage);
@@ -198,7 +201,8 @@ impl std::error::Error for PlanError {}
 ///
 /// Consecutive captures overlap by `overlap` rows (0 is allowed), and the last one is aligned
 /// with the page bottom, so the pieces cover the page exactly. A page no taller than the viewport
-/// is one capture at row 0.
+/// is one capture at row 0; that capture is still `viewport_height` rows tall, so the caller
+/// crops it to the page bottom ([`RgbaFrame::crop`]) before stitching.
 pub fn plan_scrolls(
     page_height: u32,
     viewport_height: u32,

@@ -4,8 +4,8 @@
 //! Stitching viewport pictures into a full page, and planning the scrolls that take them.
 
 use mercury_capture::{
-    FrameError, MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PlanError, RgbaFrame, StitchError, Viewport,
-    plan_scrolls, stitch,
+    FrameError, MAX_OUTPUT_HEIGHT, MAX_OUTPUT_PIXELS, PixelRect, PlanError, RgbaFrame, StitchError,
+    Viewport, plan_scrolls, stitch,
 };
 
 /// A frame `width` by `height` where every pixel of row `y` is the byte `rows[y]`.
@@ -42,6 +42,37 @@ fn a_page_shorter_than_the_viewport_is_one_frame() {
     assert_eq!(page.width(), 2);
     assert_eq!(page.height(), 2);
     assert_eq!(page, frame);
+}
+
+#[test]
+fn a_short_page_is_one_capture_cropped_to_the_page_before_stitching() {
+    let page_height = 20;
+    let viewport_height = 30;
+    assert_eq!(
+        plan_scrolls(page_height, viewport_height, 2, 10),
+        Ok(vec![0]),
+        "a page shorter than the viewport needs one capture"
+    );
+
+    let values: Vec<u8> = (0..viewport_height).map(|row| row as u8).collect();
+    let capture = rows(2, &values);
+    assert_eq!(
+        stitch(&[viewport(0, capture.clone())], page_height),
+        Err(StitchError::FramePastEnd {
+            top: 0,
+            height: viewport_height,
+            page_height
+        }),
+        "the whole viewport was captured, so it reaches below the page"
+    );
+
+    let cropped = capture
+        .crop(PixelRect::new(0, 0, 2, page_height))
+        .expect("the page is inside the capture");
+    let page = stitch(&[viewport(0, cropped)], page_height).expect("the cropped capture fits");
+
+    assert_eq!(page.height(), page_height);
+    assert_eq!(row_values(&page, 19), vec![19, 19]);
 }
 
 #[test]
