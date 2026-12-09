@@ -271,10 +271,21 @@ fn kind_fits(purpose: FieldPurpose, kind: CandidateKind) -> bool {
                 | FieldPurpose::CardSecurityCode
                 | FieldPurpose::CardType
         ),
-        // Remembered text is useful for everything that is not a secret.
+        // Remembered text is useful for everything that is not a secret. A password, an OTP
+        // and every card field are secrets (spec D6), even when a row of history claims the
+        // purpose: the model back-stops the store.
         CandidateKind::FormHistory => !matches!(
             purpose,
-            FieldPurpose::Password | FieldPurpose::NewPassword | FieldPurpose::OneTimeCode
+            FieldPurpose::Password
+                | FieldPurpose::NewPassword
+                | FieldPurpose::OneTimeCode
+                | FieldPurpose::CardholderName
+                | FieldPurpose::CardNumber
+                | FieldPurpose::CardExpiry
+                | FieldPurpose::CardExpiryMonth
+                | FieldPurpose::CardExpiryYear
+                | FieldPurpose::CardSecurityCode
+                | FieldPurpose::CardType
         ),
     }
 }
@@ -412,6 +423,27 @@ mod tests {
         );
 
         assert!(ranked.is_empty());
+    }
+
+    #[test]
+    fn form_history_never_ranks_for_a_card_field() {
+        for purpose in [
+            FieldPurpose::CardholderName,
+            FieldPurpose::CardNumber,
+            FieldPurpose::CardExpiry,
+            FieldPurpose::CardExpiryMonth,
+            FieldPurpose::CardExpiryYear,
+            FieldPurpose::CardSecurityCode,
+            FieldPurpose::CardType,
+        ] {
+            let history = Candidate::new("h", CandidateKind::FormHistory).for_purposes(&[purpose]);
+            let ranked =
+                rank_candidates(&context(purpose, Some("https://shop.test")), &[history]);
+            assert!(
+                ranked.is_empty(),
+                "{purpose:?} must never rank a form-history candidate"
+            );
+        }
     }
 
     #[test]
