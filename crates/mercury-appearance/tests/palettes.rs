@@ -119,6 +119,11 @@ fn only_the_scrim_and_the_shadow_are_translucent() {
 #[test]
 fn light_and_dark_are_different_halves() {
     for palette in palettes::all() {
+        // `private` is deliberately the same in both schemes: a private window's look is fixed
+        // and does not follow the system's colour scheme (O-08). Its own test pins that.
+        if palette.id == "private" {
+            continue;
+        }
         for role in [
             Role::WindowBackground,
             Role::ToolbarBackground,
@@ -207,18 +212,18 @@ fn the_default_palette_is_signal_and_can_be_chosen() {
 }
 
 #[test]
-fn four_palettes_can_be_chosen_and_the_other_four_are_data() {
+fn four_palettes_can_be_chosen_and_the_others_are_data() {
     // The owner's choice of 22 Nov 2026, in the order a picker lists them.
     let chosen: Vec<&str> = palettes::selectable().map(|palette| palette.id).collect();
     assert_eq!(chosen, ["signal", "forest", "abyss", "glacier"]);
     let names: Vec<&str> = palettes::selectable().map(|palette| palette.name).collect();
     assert_eq!(names, ["Signal", "Forest", "Abyss", "Glacier"]);
-    for id in ["graphite", "midnight", "mercury-b2", "hermes"] {
+    for id in ["graphite", "midnight", "mercury-b2", "hermes", "private"] {
         let palette = palettes::find(id).unwrap_or_else(|| panic!("{id} is still in the code"));
         assert!(!palette.selectable, "{id}");
         assert!(palettes::find_selectable(id).is_none(), "{id}");
     }
-    assert_eq!(palettes::all().len(), 8);
+    assert_eq!(palettes::all().len(), 9);
 }
 
 #[test]
