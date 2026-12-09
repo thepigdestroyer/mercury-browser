@@ -12021,6 +12021,7 @@ dependencies = [
  "log",
  "mercury-a11y",
  "mercury-proxy",
+ "mercury-reader",
  "mercury-site-security",
  "mercury-view-source",
  "objc2 0.6.5",

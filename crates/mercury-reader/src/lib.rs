@@ -22,10 +22,14 @@ pub mod extract;
 pub mod html;
 pub mod render;
 pub mod sanitize;
+pub mod shelf;
 pub mod text_fragment;
 
 pub use extract::{Article, Heading, extract};
 pub use html::{Document, Element, Node, parse};
 pub use render::{ReaderFont, ReaderPage, ReaderStyle, ReaderTheme};
 pub use sanitize::{SanitizeOptions, sanitize};
+pub use shelf::{
+    READER_SCHEME, ReaderPageId, ReaderShelf, open_reader_page, parse_reader_url, reader_shelf,
+};
 pub use text_fragment::{TextFragment, match_fragment, parse_fragment_directives};

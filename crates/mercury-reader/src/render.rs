@@ -10,7 +10,7 @@
 //! the page is escaped.
 
 use crate::extract::Article;
-use crate::html::escape_text;
+use crate::html::{escape_attribute, escape_text};
 use crate::sanitize::{SanitizeOptions, sanitize};
 
 /// The reader's colour scheme.
@@ -155,7 +155,9 @@ impl<'a> ReaderPage<'a> {
 
         let mut page = String::with_capacity(content.len() + 4096);
         page.push_str("<!doctype html>\n<html lang=\"");
-        page.push_str(&escape_text(article.language.as_deref().unwrap_or("en")));
+        page.push_str(&escape_attribute(
+            article.language.as_deref().unwrap_or("en"),
+        ));
         page.push_str("\" data-theme=\"");
         page.push_str(style.theme.name());
         page.push_str("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<title>");
@@ -204,7 +206,7 @@ impl<'a> ReaderPage<'a> {
                 page.push_str("<li class=\"reader-toc-level-");
                 page.push_str(&heading.level.to_string());
                 page.push_str("\"><a href=\"#");
-                page.push_str(&escape_text(&heading.id));
+                page.push_str(&escape_attribute(&heading.id));
                 page.push_str("\">");
                 page.push_str(&escape_text(&heading.text));
                 page.push_str("</a></li>\n");
