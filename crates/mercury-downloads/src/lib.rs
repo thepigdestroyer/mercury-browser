@@ -8,6 +8,7 @@
 //! file must never land outside the folder chosen for it, never replace an existing file, and
 //! never carry a name that lies about what it is.
 
+pub mod action;
 mod content_disposition;
 pub mod disposition;
 mod error;
