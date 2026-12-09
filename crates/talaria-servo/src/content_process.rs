@@ -78,7 +78,7 @@ fn set_parent_death_signal() {}
 
 /// Whether the browser went away before the death signal was requested: the parent has already
 /// changed, so the signal would never arrive.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn recheck_after_pdeathsig(expected: u32, current: u32) -> bool {
     parent_changed(expected, current)
 }
