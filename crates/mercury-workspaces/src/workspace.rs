@@ -161,20 +161,26 @@ impl std::error::Error for WorkspaceError {}
 /// A workspace name as it is stored: control characters removed, trimmed, cut to
 /// [`MAX_WORKSPACE_NAME_BYTES`] at a character boundary. `None` when nothing is left.
 pub fn clean_workspace_name(raw: &str) -> Option<String> {
+    clean_text(raw, MAX_WORKSPACE_NAME_BYTES)
+}
+
+/// Text as it is stored: control characters removed, leading white space skipped, trimmed at
+/// the end, cut to `max_bytes` at a character boundary. `None` when nothing is left.
+pub(crate) fn clean_text(raw: &str, max_bytes: usize) -> Option<String> {
     // One pass that stops at the limit, so a huge input costs no more than a short one.
-    let mut name = String::new();
+    let mut text = String::new();
     for letter in raw.chars().filter(|letter| !letter.is_control()) {
-        if name.is_empty() && letter.is_whitespace() {
+        if text.is_empty() && letter.is_whitespace() {
             continue;
         }
-        if name.len() + letter.len_utf8() > MAX_WORKSPACE_NAME_BYTES {
+        if text.len() + letter.len_utf8() > max_bytes {
             break;
         }
-        name.push(letter);
+        text.push(letter);
     }
     // The cut may have left white space at the end.
-    name.truncate(name.trim_end().len());
-    if name.is_empty() { None } else { Some(name) }
+    text.truncate(text.trim_end().len());
+    if text.is_empty() { None } else { Some(text) }
 }
 
 /// An Essentials home URL as it is stored: `http`, `https` or `file`, parsed, with any user name

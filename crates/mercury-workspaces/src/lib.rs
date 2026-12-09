@@ -17,8 +17,10 @@
 
 #![warn(missing_docs)]
 
+mod essentials;
 mod workspace;
 
+pub use essentials::{Essential, EssentialId, EssentialsBook, MAX_ESSENTIALS, RestoredEssential};
 pub use workspace::{
     MAX_WORKSPACE_ID, MAX_WORKSPACE_NAME_BYTES, MAX_WORKSPACES, WorkspaceError, WorkspaceIcon,
     WorkspaceId, clean_home_url, clean_workspace_name,
