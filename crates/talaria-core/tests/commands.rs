@@ -126,13 +126,15 @@ fn every_row_is_found_by_id() {
 
 #[test]
 fn platform_filtering_decides_who_owns_a_chord() {
-    let mac_only = chord(Key::Character('t'), Modifiers::PRIMARY);
+    // PRIMARY means Ctrl off macOS, so a macOS-only chord is probed with one that has no
+    // Ctrl counterpart: ⌘Y is history.show, and nothing on Other is Ctrl+Y.
+    let mac_only = chord(Key::Character('y'), Modifiers::PRIMARY);
     let both = chord(Key::Tab, Modifiers::CONTROL);
     assert_eq!(
         COMMAND_REGISTRY
             .chord_owner(Platform::MacOs, mac_only)
             .map(|command| command.id.as_str()),
-        Some("tab.new")
+        Some("history.show")
     );
     assert_eq!(
         COMMAND_REGISTRY.chord_owner(Platform::Other, mac_only),
@@ -169,6 +171,61 @@ fn labels_use_mac_symbols_or_words() {
     assert_eq!(
         KeyChord::new(Key::Function(5), Modifiers::NONE).label(Platform::MacOs),
         "F5"
+    );
+}
+
+#[test]
+fn primary_and_control_are_the_same_key_off_macos() {
+    let primary_t = chord(Key::Character('t'), Modifiers::PRIMARY);
+    let control_t = chord(Key::Character('t'), Modifiers::CONTROL);
+    assert_eq!(
+        primary_t.label(Platform::Other),
+        control_t.label(Platform::Other),
+        "the label folds the alias"
+    );
+    assert_ne!(
+        primary_t.label(Platform::MacOs),
+        control_t.label(Platform::MacOs),
+        "⌘ and ⌃ are different keys on macOS"
+    );
+
+    static COMMANDS: &[Command] = &[
+        Command::new(
+            "a.control",
+            "Control",
+            CommandGroup::Tabs,
+            &[],
+            &[Binding::other(chord(
+                Key::Character('t'),
+                Modifiers::CONTROL,
+            ))],
+        ),
+        Command::new(
+            "a.primary",
+            "Primary",
+            CommandGroup::Tabs,
+            &[],
+            &[Binding::other(chord(
+                Key::Character('t'),
+                Modifiers::PRIMARY,
+            ))],
+        ),
+    ];
+    let registry = CommandRegistry::new(COMMANDS);
+    assert_eq!(registry.conflicts(Platform::MacOs), Vec::new());
+    assert_eq!(
+        registry.conflicts(Platform::Other),
+        vec![Conflict::DuplicateChord {
+            chord: control_t,
+            first: "a.control".to_owned(),
+            second: "a.primary".to_owned(),
+        }]
+    );
+    assert_eq!(
+        registry
+            .chord_owner(Platform::Other, primary_t)
+            .map(|command| command.id.as_str()),
+        Some("a.control")
     );
 }
 

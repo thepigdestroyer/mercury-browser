@@ -83,6 +83,26 @@ impl Modifiers {
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
+
+    /// The modifiers with the platform's aliases folded, matching
+    /// [`KeyChord::label`]: on [`Platform::Other`] `PRIMARY` is Ctrl, so it
+    /// becomes `CONTROL`. On macOS the two are different keys (⌘ and ⌃) and
+    /// are left alone.
+    ///
+    /// Chord identity is compared through this, so `Ctrl+T` written as
+    /// `PRIMARY` and as `CONTROL` is one press off macOS.
+    pub const fn canonical(self, platform: Platform) -> Self {
+        match platform {
+            Platform::MacOs => self,
+            Platform::Other => {
+                if self.contains(Self::PRIMARY) {
+                    Self((self.0 & !Self::PRIMARY.0) | Self::CONTROL.0)
+                } else {
+                    self
+                }
+            }
+        }
+    }
 }
 
 impl BitOr for Modifiers {
@@ -155,6 +175,16 @@ pub struct KeyChord {
 impl KeyChord {
     pub const fn new(key: Key, modifiers: Modifiers) -> Self {
         Self { key, modifiers }
+    }
+
+    /// The chord with the platform's modifier aliases folded
+    /// ([`Modifiers::canonical`]). Two chords are the same press when their
+    /// canonical forms are equal, which is what the conflict detector uses.
+    pub const fn canonical(self, platform: Platform) -> Self {
+        Self {
+            key: self.key,
+            modifiers: self.modifiers.canonical(platform),
+        }
     }
 
     /// How the chord is written for people: `⇧⌘P` on macOS, `Ctrl+Shift+P`
@@ -507,10 +537,25 @@ impl CommandRegistry {
 
     /// The command a chord runs on `platform`, or none. On a conflict this is
     /// the first command in table order; [`conflicts`](Self::conflicts) says so.
+    /// A reserved chord runs the system or the menu bar, so it has no browser
+    /// owner: [`reserved_owner`](Self::reserved_owner) names who has it.
     pub fn chord_owner(&self, platform: Platform, chord: KeyChord) -> Option<&'static Command> {
-        self.commands
-            .iter()
-            .find(|command| command.bindings_for(platform).any(|bound| bound == chord))
+        let chord = chord.canonical(platform);
+        if reserved_chord(platform, chord).is_some() {
+            return None;
+        }
+        self.commands.iter().find(|command| {
+            command
+                .bindings_for(platform)
+                .any(|bound| bound.canonical(platform) == chord)
+        })
+    }
+
+    /// The system or menu-bar owner of a chord on `platform`, if the browser
+    /// would never see it. The shortcut editor refuses these with
+    /// [`ReservedChord::owner`].
+    pub fn reserved_owner(platform: Platform, chord: KeyChord) -> Option<&'static ReservedChord> {
+        reserved_chord(platform, chord.canonical(platform))
     }
 
     /// Every conflict of the default table on `platform`, in table order.
@@ -550,6 +595,7 @@ fn record_binding(
     seen: &mut Vec<(KeyChord, String)>,
     conflicts: &mut Vec<Conflict>,
 ) {
+    let chord = chord.canonical(platform);
     if let Some(reserved) = reserved_chord(platform, chord) {
         conflicts.push(Conflict::ReservedChord {
             chord,
@@ -865,6 +911,16 @@ pub static COMMANDS: &[Command] = &[
         &[
             mac_primary(Key::Character('0')),
             other_control(Key::Character('0')),
+        ],
+    ),
+    Command::new(
+        "view.source",
+        "View Page Source",
+        CommandGroup::View,
+        &["html", "source"],
+        &[
+            mac_primary_alt(Key::Character('u')),
+            other_control(Key::Character('u')),
         ],
     ),
     Command::new(
