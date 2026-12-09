@@ -156,6 +156,7 @@ path = [
   "tests/pages/blocklists/update-probe.gif",
   "crates/mercury-url-clean/data/general-params.json",
   "crates/mercury-url-clean/data/copy-clean.json",
+  "crates/mercury-url-clean/data/README.md",
 ]
 SPDX-FileCopyrightText = "2026 Mrinal Joshi and the Mercury Browser contributors"
 SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0"
