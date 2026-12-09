@@ -780,6 +780,33 @@ fn an_override_is_later_than_every_default() {
 }
 
 #[test]
+fn the_keymap_enforces_its_limits() {
+    let key = chord(Key::Character('k'), Modifiers::PRIMARY);
+    let mut keymap = Keymap::new();
+    keymap.set("tab.new", vec![key; MAX_CHORDS_PER_COMMAND + 1]);
+    assert_eq!(
+        keymap
+            .chords(&COMMAND_REGISTRY, "tab.new", Platform::MacOs)
+            .len(),
+        MAX_CHORDS_PER_COMMAND
+    );
+
+    let long_id = "x".repeat(MAX_COMMAND_ID_BYTES + 1);
+    keymap.set(long_id.clone(), vec![key]);
+    assert!(
+        keymap
+            .entries()
+            .iter()
+            .all(|entry| entry.command != long_id)
+    );
+
+    for index in 0..=MAX_KEYMAP_ENTRIES {
+        keymap.set(format!("future.{index:04}"), Vec::new());
+    }
+    assert_eq!(keymap.entries().len(), MAX_KEYMAP_ENTRIES);
+}
+
+#[test]
 fn a_keymap_override_replaces_then_restores_the_defaults() {
     let mut keymap = Keymap::new();
     let default = keymap.chords(&COMMAND_REGISTRY, "tab.new", Platform::MacOs);
