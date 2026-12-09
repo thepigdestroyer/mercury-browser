@@ -16,12 +16,15 @@
 pub mod action;
 pub mod alarms;
 pub mod dispatch;
+pub mod extension;
 pub mod i18n;
 pub mod limits;
+pub mod permissions_api;
 pub mod registry;
 pub mod request;
 pub mod runtime;
 pub mod schema;
 pub mod storage;
 pub mod tabs;
+pub mod views;
 pub mod windows;

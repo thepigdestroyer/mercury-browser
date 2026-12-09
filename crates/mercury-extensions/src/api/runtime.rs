@@ -19,6 +19,7 @@ use super::dispatch::{ApiResponse, ExtensionContext, get_opt_str, get_str};
 use super::limits::Limits;
 use super::request::{ApiError, CallbackId, EventOp, ValidatedCall};
 use super::schema::Value;
+use super::views::ViewRegistry;
 
 /// The operating system and CPU Chrome's `getPlatformInfo` reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +202,8 @@ pub struct RuntimeState {
     pub incoming: VecDeque<Message>,
     /// Fired events, waiting for the shell.
     pub events: VecDeque<EventRecord>,
+    /// The extension pages open at once.
+    pub views: ViewRegistry,
     /// The caps.
     pub limits: Limits,
     next_port: u64,
@@ -209,6 +212,7 @@ pub struct RuntimeState {
 impl RuntimeState {
     /// A fresh state.
     pub fn new(platform: PlatformInfo, limits: Limits) -> RuntimeState {
+        let views = ViewRegistry::new(limits.clone());
         RuntimeState {
             platform,
             last_error: None,
@@ -220,6 +224,7 @@ impl RuntimeState {
             outgoing: VecDeque::new(),
             incoming: VecDeque::new(),
             events: VecDeque::new(),
+            views,
             limits,
             next_port: 1,
         }
@@ -551,7 +556,7 @@ fn dispatch_runtime_inner(
             state.reload_requested = true;
             ApiResponse::Ok(Value::Null)
         }
-        "getContexts" => ApiResponse::Ok(Value::List(Vec::new())),
+        "getContexts" => ApiResponse::Ok(state.views.contexts_json()),
         _ => {
             return Err(ApiError::Unsupported {
                 namespace: "runtime",
