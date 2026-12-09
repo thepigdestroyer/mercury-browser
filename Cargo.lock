@@ -6120,6 +6120,7 @@ dependencies = [
  "coset",
  "crx3",
  "flate2",
+ "mercury-dnr",
  "omaha",
  "quick-xml 0.42.0",
  "rcgen",

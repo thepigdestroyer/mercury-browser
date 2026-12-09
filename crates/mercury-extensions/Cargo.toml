@@ -27,6 +27,8 @@ crx3 = "2"
 omaha = "0.2"
 # The `gupdate` XML of the update2 protocol (omaha-protocol only encodes it): attributes only, DOCTYPE refused.
 quick-xml = { version = "0.42", default-features = false }
+# The declarativeNetRequest evaluator (EE28) this crate's `api::dnr` namespace drives.
+mercury-dnr = { path = "../mercury-dnr" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 # Base64 in the JAR-style signature manifests (`META-INF/*.mf`, `*.sf`).
