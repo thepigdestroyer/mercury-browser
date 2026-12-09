@@ -379,6 +379,69 @@ fn ten_thousand_activations_keep_at_most_max_sites_records_and_keep_pending_boun
 }
 
 #[test]
+fn max_sites_evicts_the_oldest_pending_bounce_when_every_record_is_pending() {
+    let mut cfg = BounceConfig::for_setting(Setting::Standard);
+    cfg.max_sites = 3;
+    let mut t = BounceTracker::new(cfg);
+    for i in 0..4u64 {
+        let tab = TabKey(10 + i);
+        let at = T0 + 10 * i as i64;
+        let middle = format!("b{i}.example");
+        t.navigated(tab, Some(site(&format!("a{i}.example"))), NavKind::User, at);
+        t.navigated(tab, Some(site(&middle)), NavKind::Redirect, at);
+        t.storage_accessed(tab, &site(&middle));
+        t.navigated(tab, Some(site(&format!("c{i}.example"))), NavKind::Redirect, at);
+        t.tab_closed(tab, at);
+    }
+
+    let records = t.records();
+    assert_eq!(records.len(), 3);
+    assert!(!records.iter().any(|r| r.site == site("b0.example")));
+    assert!(records.iter().any(|r| r.site == site("b3.example")));
+    assert!(records.iter().all(|r| r.bounced_at_ms.is_some()));
+}
+
+#[test]
+fn a_chain_over_max_chain_drops_its_oldest_middle_hop() {
+    let cfg = BounceConfig::for_setting(Setting::Standard);
+    let mut t = BounceTracker::new(cfg);
+    t.navigated(TAB, Some(site("h0.example")), NavKind::User, T0);
+    for i in 1..=cfg.max_chain {
+        let key = format!("h{i}.example");
+        t.navigated(TAB, Some(site(&key)), NavKind::Redirect, T0);
+        t.storage_accessed(TAB, &site(&key));
+    }
+    t.tab_closed(TAB, T0);
+
+    let records = t.records();
+    assert_eq!(records.len(), cfg.max_chain - 2);
+    assert!(!records.iter().any(|r| r.site == site("h1.example")));
+    assert!(records.iter().any(|r| r.site == site("h2.example")));
+    assert!(
+        records
+            .iter()
+            .any(|r| r.site == site(&format!("h{}.example", cfg.max_chain - 1)))
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| r.site == site(&format!("h{}.example", cfg.max_chain)))
+    );
+}
+
+#[test]
+fn storage_access_after_the_chain_closed_is_ignored() {
+    let mut t = tracker();
+    t.navigated(TAB, Some(site("a.example")), NavKind::User, T0);
+    t.navigated(TAB, Some(site("b.example")), NavKind::Redirect, T0);
+    t.tab_closed(TAB, T0);
+
+    t.storage_accessed(TAB, &site("b.example"));
+
+    assert!(t.records().is_empty());
+}
+
+#[test]
 fn records_round_trip_through_from_records() {
     let cfg = BounceConfig::for_setting(Setting::Standard);
     let mut t = BounceTracker::new(cfg);
