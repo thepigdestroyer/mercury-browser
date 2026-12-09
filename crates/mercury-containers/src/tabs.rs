@@ -155,8 +155,12 @@ impl<K: Copy + Eq + Hash> TabContainers<K> {
     }
 
     /// Moves every tab of `from` to `to` and returns how many moved. Moving to
-    /// the default removes the entries.
+    /// the default removes the entries; moving a container to itself moves
+    /// nothing.
     pub fn move_all(&mut self, from: ContainerId, to: ContainerId) -> usize {
+        if from == to {
+            return 0;
+        }
         let mut moved = 0;
         if to == self.default {
             self.entries.retain(|(_, assigned)| {
@@ -263,6 +267,17 @@ mod tests {
         assert_eq!(map.assigned_container_of(7), None);
         // 7 is a recycled id: it must not inherit the old container.
         assert_eq!(map.assign(7, ContainerId::new(2)), None);
+    }
+
+    #[test]
+    fn moving_a_container_to_itself_reports_no_moves() {
+        let mut map = TabContainers::<u32>::new(ContainerId::DEFAULT);
+        let work = ContainerId::new(1);
+        map.assign(1, work);
+        map.assign(2, work);
+        assert_eq!(map.move_all(work, work), 0);
+        assert_eq!(map.tabs_in(work), vec![1, 2]);
+        assert_eq!(map.move_all(ContainerId::DEFAULT, ContainerId::DEFAULT), 0);
     }
 
     #[test]
