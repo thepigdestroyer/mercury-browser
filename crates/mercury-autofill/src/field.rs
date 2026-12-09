@@ -51,10 +51,6 @@ pub struct FieldDescriptor {
     pub placeholder: Option<String>,
     /// The field's label text, if it has one.
     pub label: Option<String>,
-    /// Whether the form containing the field has a password control.
-    pub form_has_password: bool,
-    /// How many password controls the form containing the field has.
-    pub form_password_count: u8,
 }
 
 impl FieldDescriptor {
@@ -93,13 +89,6 @@ impl FieldDescriptor {
     /// Sets the label text.
     pub fn labelled(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
-        self
-    }
-
-    /// Sets the form's password facts.
-    pub fn in_password_form(mut self, password_fields: u8) -> Self {
-        self.form_has_password = password_fields > 0;
-        self.form_password_count = password_fields;
         self
     }
 }
@@ -855,7 +844,7 @@ mod tests {
     #[test]
     fn input_type_signals() {
         assert_eq!(
-            purpose(FieldDescriptor::new(InputKind::Password).in_password_form(1)),
+            purpose(FieldDescriptor::new(InputKind::Password)),
             FieldPurpose::Password
         );
         assert_eq!(
@@ -965,7 +954,7 @@ mod tests {
     fn form_fix_up_finds_the_username_before_a_password() {
         let fields = [
             FieldDescriptor::new(InputKind::Email).named("who"),
-            FieldDescriptor::new(InputKind::Password).in_password_form(1),
+            FieldDescriptor::new(InputKind::Password),
         ];
         let classified = classify_form(&fields);
         assert_eq!(classified[0].purpose, FieldPurpose::Username);
@@ -976,12 +965,8 @@ mod tests {
     #[test]
     fn a_second_password_field_is_a_new_password() {
         let fields = [
-            FieldDescriptor::new(InputKind::Password)
-                .named("password")
-                .in_password_form(2),
-            FieldDescriptor::new(InputKind::Password)
-                .named("verify")
-                .in_password_form(2),
+            FieldDescriptor::new(InputKind::Password).named("password"),
+            FieldDescriptor::new(InputKind::Password).named("verify"),
         ];
         let classified = classify_form(&fields);
         assert_eq!(classified[0].purpose, FieldPurpose::Password);
@@ -1007,10 +992,8 @@ mod tests {
     #[test]
     fn an_explicit_current_password_is_never_relabelled() {
         let fields = [
-            FieldDescriptor::new(InputKind::Password)
-                .autocomplete("current-password")
-                .in_password_form(2),
-            FieldDescriptor::new(InputKind::Password).in_password_form(2),
+            FieldDescriptor::new(InputKind::Password).autocomplete("current-password"),
+            FieldDescriptor::new(InputKind::Password),
         ];
         let classified = classify_form(&fields);
         assert_eq!(classified[0].purpose, FieldPurpose::Password);
