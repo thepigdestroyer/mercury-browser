@@ -340,7 +340,12 @@ fn the_open_chains_are_bounded_by_the_tab_limit() {
     // Open as many more chains as the tab model counts: the oldest chain is closed to make room.
     for i in 0..512u64 {
         let key = format!("t{i}.example");
-        t.navigated(TabKey(100 + i), Some(site(&key)), NavKind::User, T0 + 1 + i as i64);
+        t.navigated(
+            TabKey(100 + i),
+            Some(site(&key)),
+            NavKind::User,
+            T0 + 1 + i as i64,
+        );
     }
 
     assert!(
@@ -390,7 +395,12 @@ fn max_sites_evicts_the_oldest_pending_bounce_when_every_record_is_pending() {
         t.navigated(tab, Some(site(&format!("a{i}.example"))), NavKind::User, at);
         t.navigated(tab, Some(site(&middle)), NavKind::Redirect, at);
         t.storage_accessed(tab, &site(&middle));
-        t.navigated(tab, Some(site(&format!("c{i}.example"))), NavKind::Redirect, at);
+        t.navigated(
+            tab,
+            Some(site(&format!("c{i}.example"))),
+            NavKind::Redirect,
+            at,
+        );
         t.tab_closed(tab, at);
     }
 

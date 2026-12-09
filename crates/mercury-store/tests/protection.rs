@@ -156,8 +156,12 @@ fn the_tally_saturates_at_the_largest_count() {
 #[test]
 fn a_tally_batch_writes_every_delta_and_prunes_in_one_call() {
     let mut store = Store::open_in_memory().unwrap();
-    store.add_protection_tally(1, "ads_and_trackers", 9).unwrap();
-    store.add_protection_tally(2, "ads_and_trackers", 1).unwrap();
+    store
+        .add_protection_tally(1, "ads_and_trackers", 9)
+        .unwrap();
+    store
+        .add_protection_tally(2, "ads_and_trackers", 1)
+        .unwrap();
 
     store
         .add_protection_tally_batch(&[(2, "ads_and_trackers", 3), (3, "cryptominers", 4)], 2)
@@ -165,10 +169,7 @@ fn a_tally_batch_writes_every_delta_and_prunes_in_one_call() {
 
     assert_eq!(
         store.protection_tally_since(0).unwrap(),
-        [
-            tally(2, "ads_and_trackers", 4),
-            tally(3, "cryptominers", 4)
-        ]
+        [tally(2, "ads_and_trackers", 4), tally(3, "cryptominers", 4)]
     );
 }
 
@@ -184,7 +185,10 @@ fn a_failed_tally_batch_writes_nothing() {
         )
         .unwrap();
 
-    let result = store.add_protection_tally_batch(&[(1, "ads_and_trackers", 5), (99, "ads_and_trackers", 5)], 0);
+    let result = store.add_protection_tally_batch(
+        &[(1, "ads_and_trackers", 5), (99, "ads_and_trackers", 5)],
+        0,
+    );
 
     assert!(result.is_err());
     assert!(store.protection_tally_since(0).unwrap().is_empty());
