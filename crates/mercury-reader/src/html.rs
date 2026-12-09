@@ -95,6 +95,11 @@ impl Element {
             Node::Text(_) => None,
         })
     }
+
+    /// Serialises this element as HTML.
+    pub fn serialize(&self) -> String {
+        Node::Element(self.clone()).serialize()
+    }
 }
 
 impl Node {
@@ -114,6 +119,13 @@ impl Node {
         let mut text = String::new();
         self.push_text(&mut text);
         text
+    }
+
+    /// Serialises this node as HTML.
+    pub fn serialize(&self) -> String {
+        let mut out = String::new();
+        write_node(self, &mut out);
+        out
     }
 }
 

@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod extract;
 pub mod html;
 
+pub use extract::{Article, Heading, extract};
 pub use html::{Document, Element, Node, parse};

@@ -12,9 +12,7 @@ fn element_text(html: &str, name: &str) -> Option<String> {
 
 #[test]
 fn tags_and_attributes_in_every_quote_style() {
-    let document = parse(
-        r#"<div id="a" class='b c' data-x=bare checked><span>text</span></div>"#,
-    );
+    let document = parse(r#"<div id="a" class='b c' data-x=bare checked><span>text</span></div>"#);
     let div = document.find("div").expect("a div");
     assert_eq!(div.attr("id"), Some("a"));
     assert_eq!(div.attr("class"), Some("b c"));
@@ -33,9 +31,8 @@ fn names_are_lower_cased() {
 
 #[test]
 fn comments_doctypes_and_processing_instructions_are_ignored() {
-    let document = parse(
-        "<!doctype html><!-- a <b>comment</b> --><?xml version=\"1.0\"?><p>kept</p>",
-    );
+    let document =
+        parse("<!doctype html><!-- a <b>comment</b> --><?xml version=\"1.0\"?><p>kept</p>");
     assert_eq!(document.children.len(), 1);
     assert_eq!(document.text_content(), "kept");
 }
@@ -120,9 +117,15 @@ fn character_references() {
 #[test]
 fn the_serialiser_escapes_text_and_attributes() {
     assert_eq!(escape_text("a < b & c > d"), "a &lt; b &amp; c &gt; d");
-    assert_eq!(escape_attribute("a \"b\" & <c>"), "a &quot;b&quot; &amp; &lt;c>");
+    assert_eq!(
+        escape_attribute("a \"b\" & <c>"),
+        "a &quot;b&quot; &amp; &lt;c>"
+    );
     let document = parse("<p title=\"&quot;x&quot;\">a &amp; b</p>");
-    assert_eq!(document.serialize(), "<p title=\"&quot;x&quot;\">a &amp; b</p>");
+    assert_eq!(
+        document.serialize(),
+        "<p title=\"&quot;x&quot;\">a &amp; b</p>"
+    );
 }
 
 #[test]
