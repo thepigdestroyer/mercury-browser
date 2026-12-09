@@ -164,7 +164,17 @@ diff --git a/lib.rs b/lib.rs
  pub use net_traits::CookieSource;
  // This API should probably not be exposed in this way. Instead there should be a fully
  // fleshed out public domains API if we want to expose it.
-@@ -112,6 +120,9 @@
+@@ -106,12 +114,18 @@
+     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePixel, DevicePoint, DeviceVector2D,
+ };
+
+-pub use crate::clipboard_delegate::{ClipboardDelegate, StringRequest};
++// Mercury: text lane, TXT-2 T2. The rich clipboard requests are part of the delegate's API.
++pub use crate::clipboard_delegate::{
++    ClipboardDelegate, ClipboardReadRequest, ClipboardWriteRequest, StringRequest,
++};
+ #[cfg(feature = "gamepad")]
+ pub use crate::gamepad_delegate::{
      GamepadDelegate, GamepadHapticEffectRequest, GamepadHapticEffectRequestType,
  };
  pub use crate::geolocation_delegate::{GeolocationDelegate, PositionRequest, PositionWatch};
@@ -174,7 +184,7 @@ diff --git a/lib.rs b/lib.rs
  pub use crate::network_manager::{CacheEntry, NetworkManager};
  #[cfg(feature = "multiprocess")]
  pub use crate::servo::run_content_process;
-@@ -122,9 +133,9 @@
+@@ -122,9 +136,9 @@
  pub use crate::webview::{WebView, WebViewBuilder};
  pub use crate::webview_delegate::{
      AlertDialog, AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest,
@@ -191,7 +201,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,164 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -239,6 +249,17 @@ new file mode 100644
 +/// view is gone. `webview_id` is only used for the log line about a vanished web view.
 +///
 +/// The message is never printed in full: its `Debug` output is only the variant path.
++// Mercury: text lane, TXT-2 T2. The one public entry the engine test crate uses to reach `deliver`.
++#[doc(hidden)]
++pub fn deliver_for_test(
++    webview_id: Option<WebViewId>,
++    webview: Option<WebView>,
++    servo_delegate: &Rc<dyn ServoDelegate>,
++    message: MercuryEmbedderMsg,
++) {
++    deliver(webview_id, webview, servo_delegate, message)
++}
++
 +pub(crate) fn deliver(
 +    webview_id: Option<WebViewId>,
 +    webview: Option<WebView>,
@@ -306,10 +327,7 @@ new file mode 100644
 +mod tests {
 +    use std::cell::RefCell;
 +
-+    use embedder_traits::{
-+        ClipboardOrigin, ClipboardRefusal, ClipboardSource, ClipboardWrite, ClipboardWriteMsg,
-+        ClipboardWriteReply, CoreMsg, TextMsg,
-+    };
++    use embedder_traits::CoreMsg;
 +    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId};
 +
 +    use super::*;
@@ -347,40 +365,6 @@ new file mode 100644
 +        assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
 +    }
 +
-+    #[test]
-+    fn deliver_refuses_a_clipboard_request_without_a_web_view() {
-+        let recording = Rc::new(RecordingDelegate::default());
-+        let delegate: Rc<dyn ServoDelegate> = recording.clone();
-+        let (reply, receiver) = servo_base::generic_channel::GenericCallback::new_blocking()
-+            .expect("a callback");
-+        let write = ClipboardWriteMsg {
-+            write: ClipboardWrite {
-+                origin: ClipboardOrigin {
-+                    origin: "https://a.test".to_owned(),
-+                    top_level_origin: None,
-+                    is_top_level: true,
-+                    same_origin_with_top: true,
-+                    had_transient_activation: true,
-+                },
-+                source: ClipboardSource::AsyncApi,
-+                clear_first: true,
-+                items: Vec::new(),
-+                image: None,
-+            },
-+            reply: Some(reply),
-+        };
-+        deliver(
-+            None,
-+            None,
-+            &delegate,
-+            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(Box::new(write))),
-+        );
-+        assert!(recording.seen.borrow().is_empty());
-+        assert!(matches!(
-+            receiver.recv(),
-+            Ok(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed))
-+        ));
-+    }
 +}
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
@@ -631,7 +615,7 @@ diff --git a/tests/mercury_clipboard.rs b/tests/mercury_clipboard.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_clipboard.rs
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,405 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -647,15 +631,16 @@ new file mode 100644
 +use std::cell::RefCell;
 +use std::rc::Rc;
 +
++use euclid::Point2D;
 +use servo::{
 +    ClipboardAction, ClipboardItem, ClipboardRead, ClipboardReadReply, ClipboardSource,
-+    ClipboardWrite, ClipboardWriteReply, InputEvent, JSValue, MercuryEmbedderMsg, Preferences,
-+    TextMsg, WebView, WebViewBuilder, WebViewDelegate,
++    ClipboardWrite, ClipboardWriteReply, InputEvent, JSValue, MercuryEmbedderMsg, MouseButton,
++    Preferences, TextMsg, WebView, WebViewBuilder, WebViewDelegate,
 +};
 +use url::Url;
 +
 +use crate::common::{
-+    ServoTest, WebViewDelegateImpl, evaluate_javascript,
++    ServoTest, WebViewDelegateImpl, click_at_point, evaluate_javascript,
 +    show_webview_and_wait_for_rendering_to_be_ready,
 +};
 +
@@ -663,10 +648,12 @@ new file mode 100644
 +/// `drop_replies` is set, in which case a reply is dropped to test the page's rejection.
 +#[derive(Default)]
 +struct ClipboardRecorder {
-+    inner: WebViewDelegateImpl,
++    inner: Rc<WebViewDelegateImpl>,
 +    writes: RefCell<Vec<ClipboardWrite>>,
 +    reads: RefCell<Vec<ClipboardRead>>,
 +    drop_replies: bool,
++    /// What a read is answered with (empty by default).
++    read_items: Vec<ClipboardItem>,
 +}
 +
 +impl WebViewDelegate for ClipboardRecorder {
@@ -683,7 +670,9 @@ new file mode 100644
 +            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(msg)) => {
 +                self.reads.borrow_mut().push(msg.read.clone());
 +                if !self.drop_replies {
-+                    let _ = msg.reply.send(ClipboardReadReply::Items(Vec::new()));
++                    let _ = msg
++                        .reply
++                        .send(ClipboardReadReply::Items(self.read_items.clone()));
 +                }
 +            },
 +            other => self.inner.notify_mercury_message(webview, other),
@@ -706,6 +695,7 @@ new file mode 100644
 +        let servo_test = ServoTest::new_with_builder(|builder| {
 +            builder.preferences(Preferences {
 +                dom_async_clipboard_enabled: true,
++                dom_exec_command_enabled: true,
 +                ..Preferences::default()
 +            })
 +        });
@@ -729,9 +719,17 @@ new file mode 100644
 +}
 +
 +fn text_plain(items: &[ClipboardItem]) -> Option<String> {
++    item_of(items, "text/plain")
++}
++
++fn text_html(items: &[ClipboardItem]) -> Option<String> {
++    item_of(items, "text/html")
++}
++
++fn item_of(items: &[ClipboardItem], mime: &str) -> Option<String> {
 +    items
 +        .iter()
-+        .find(|item| item.mime == "text/plain")
++        .find(|item| item.mime == mime)
 +        .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
 +}
 +
@@ -765,18 +763,23 @@ new file mode 100644
 +#[test]
 +fn a_dropped_reply_rejects() {
 +    let test = ClipboardTest::with_recorder(
-+        "<body></body>",
++        "<button id=b style='width:400px;height:400px'>x</button>",
 +        ClipboardRecorder {
 +            drop_replies: true,
 +            ..ClipboardRecorder::default()
 +        },
 +    );
 +    test.evaluate(
-+        "document.body.onclick = () => navigator.clipboard.writeText('x')\
++        "document.getElementById('b').onclick = () => navigator.clipboard.writeText('x')\
 +           .then(() => window.clipboardResult = 'resolved', e => window.clipboardResult = e.name)",
 +    );
-+    test.evaluate("document.body.click()");
-+    test.evaluate("new Promise(r => setTimeout(r, 0))");
++    // A real mouse click, not `element.click()`: only the former gives transient activation.
++    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    // A dropped reply rejects the page's promise instead of leaving it pending.
++    test.servo_test
++        .spin(|| test.evaluate("window.clipboardResult || ''") == JSValue::String("".into()));
 +    let result = test.evaluate("window.clipboardResult");
 +    assert_eq!(result, JSValue::String("NotAllowedError".into()));
 +}
@@ -784,9 +787,8 @@ new file mode 100644
 +#[test]
 +fn writetext_without_activation_is_refused_by_the_engine() {
 +    let test = ClipboardTest::new("<body></body>");
-+    let result = test.evaluate(
-+        "navigator.clipboard.writeText('x').then(() => 'resolved', e => e.name)",
-+    );
++    let result =
++        test.evaluate("navigator.clipboard.writeText('x').then(() => 'resolved', e => e.name)");
 +    assert_eq!(result, JSValue::String("NotAllowedError".into()));
 +    assert!(test.recorder.writes.borrow().is_empty());
 +}
@@ -804,13 +806,517 @@ new file mode 100644
 +
 +#[test]
 +fn readtext_after_click_reaches_the_delegate_with_origin() {
-+    let test = ClipboardTest::new("<button id=b>x</button>");
-+    test.evaluate("document.getElementById('b').click()");
-+    test.evaluate("navigator.clipboard.readText().catch(() => '')");
++    let test = ClipboardTest::new("<button id=b style='width:400px;height:400px'>x</button>");
++    // A real mouse click gives the window transient activation; the read then passes the gate.
++    test.evaluate(
++        "document.getElementById('b').addEventListener('click', \
++           () => navigator.clipboard.readText().catch(() => ''))",
++    );
++    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
++    test.servo_test
++        .spin(|| test.recorder.reads.borrow().is_empty());
 +    let reads = test.recorder.reads.borrow();
 +    let read = reads.first().expect("a readText sends one read");
 +    assert!(read.origin.same_origin_with_top);
 +    assert!(read.origin.had_transient_activation);
++}
++
++/// Selects the contents of `selector` (a text node's parent) in the document.
++fn select_contents(test: &ClipboardTest, selector: &str) {
++    test.evaluate(&format!(
++        "let r = document.createRange(); \
++         r.selectNodeContents(document.querySelector('{selector}')); \
++         getSelection().removeAllRanges(); getSelection().addRange(r);"
++    ));
++}
++
++/// The context menu shown after a secondary click at `point`, taken out of the delegate.
++fn open_context_menu(
++    test: &ClipboardTest,
++    point: Point2D<f32, euclid::UnknownUnit>,
++) -> servo::ContextMenu {
++    click_at_point(&test.webview, point, MouseButton::Secondary);
++    let delegate = Rc::clone(&test.recorder.inner);
++    test.servo_test.spin(move || {
++        !delegate
++            .controls_shown
++            .borrow()
++            .iter()
++            .any(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
++    });
++    let mut controls = test.recorder.inner.controls_shown.borrow_mut();
++    let index = controls
++        .iter()
++        .position(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
++        .expect("a context menu");
++    let servo::EmbedderControl::ContextMenu(menu) = controls.remove(index) else {
++        unreachable!("just found a context menu")
++    };
++    menu
++}
++
++#[test]
++fn copy_of_bold_text_has_text_html_with_b() {
++    let test = ClipboardTest::new("<p>one <b id=b>two</b> three</p>");
++    select_contents(&test, "#b");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    assert_eq!(text_plain(&write.items).as_deref(), Some("two"));
++    let html = text_html(&write.items).expect("the copy has HTML");
++    assert!(html.contains("<b>two</b>"), "html: {html}");
++    assert!(html.contains("<meta charset"), "html: {html}");
++}
++
++#[test]
++fn copy_across_inline_markup_keeps_the_markup() {
++    let test = ClipboardTest::new("<p id=p>a<i>b</i>c</p>");
++    select_contents(&test, "#p");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    assert_eq!(text_plain(&write.items).as_deref(), Some("abc"));
++    let html = text_html(&write.items).expect("the copy has HTML");
++    assert!(html.contains("<i>b</i>"), "html: {html}");
++}
++
++#[test]
++fn copy_of_a_text_field_selection_is_text_only() {
++    let test = ClipboardTest::new("<textarea id=t>hello</textarea>");
++    test.evaluate("document.getElementById('t').focus(); document.getElementById('t').select()");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    assert_eq!(text_plain(&write.items).as_deref(), Some("hello"));
++    assert!(text_html(&write.items).is_none());
++}
++
++#[test]
++fn copy_in_a_password_field_sends_nothing() {
++    let test = ClipboardTest::new("<input id=p type=password value=hunter2>");
++    test.evaluate("document.getElementById('p').focus(); document.getElementById('p').select()");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    // A later script runs after the input event was handled (same script thread, in order).
++    test.evaluate("1");
++    assert!(test.recorder.writes.borrow().is_empty());
++}
++
++#[test]
++fn copy_image_sends_raw_pixels() {
++    // A 2x2 RGBA PNG.
++    let test = ClipboardTest::new(
++        "<body style='margin:0'><img id=i width=50 height=50 \
++         src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
++         </body>",
++    );
++    // The image decodes asynchronously: wait until it is complete.
++    test.servo_test.spin(|| {
++        test.evaluate(
++            "document.getElementById('i').complete && document.getElementById('i').naturalWidth",
++        ) != JSValue::Number(0.)
++    });
++    let mut menu = open_context_menu(&test, Point2D::new(10., 10.));
++    menu.select(servo::ContextMenuAction::CopyImage);
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("Copy Image sends one write");
++    let image = write.image.as_ref().expect("the pixels travel as an image");
++    assert_eq!((image.width, image.height), (2, 2));
++    assert_eq!(image.rgba.len(), 16);
++}
++
++#[test]
++fn cut_in_contenteditable_removes_the_selection() {
++    let test = ClipboardTest::new("<div id=e contenteditable>hello</div>");
++    test.evaluate(
++        "let e = document.getElementById('e'); e.focus(); \
++         let r = document.createRange(); \
++         r.setStart(e.firstChild, 1); r.setEnd(e.firstChild, 4); \
++         getSelection().removeAllRanges(); getSelection().addRange(r);",
++    );
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Cut));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a cut sends one write");
++    assert_eq!(text_plain(&write.items).as_deref(), Some("ell"));
++    drop(writes);
++    test.servo_test.spin(|| {
++        test.evaluate("document.getElementById('e').textContent") == JSValue::String("ho".into())
++    });
++    assert_eq!(
++        test.evaluate("document.getElementById('e').textContent"),
++        JSValue::String("ho".into())
++    );
++}
++
++#[test]
++fn paste_text_into_contenteditable_inserts_it() {
++    let test = ClipboardTest::with_recorder(
++        "<div id=e contenteditable>hello</div>",
++        ClipboardRecorder {
++            read_items: vec![ClipboardItem {
++                mime: "text/plain".to_owned(),
++                bytes: b"XY".to_vec(),
++            }],
++            ..ClipboardRecorder::default()
++        },
++    );
++    test.evaluate(
++        "let e = document.getElementById('e'); e.focus(); \
++         let r = document.createRange(); r.setStart(e.firstChild, 1); r.collapse(true); \
++         getSelection().removeAllRanges(); getSelection().addRange(r);",
++    );
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Paste));
++    test.servo_test.spin(|| {
++        test.evaluate("document.getElementById('e').textContent")
++            == JSValue::String("hXYello".into())
++    });
++    assert_eq!(
++        test.evaluate("document.getElementById('e').textContent"),
++        JSValue::String("hXYello".into())
++    );
++}
++
++#[test]
++fn paste_event_sees_sanitised_html() {
++    let test = ClipboardTest::with_recorder(
++        "<div id=e contenteditable>hello</div>",
++        ClipboardRecorder {
++            read_items: vec![ClipboardItem {
++                mime: "text/html".to_owned(),
++                bytes: b"<b onclick=alert(1)>x</b><script>y</script>".to_vec(),
++            }],
++            ..ClipboardRecorder::default()
++        },
++    );
++    test.evaluate(
++        "document.addEventListener('paste', event => { \
++           window.pastedHtml = event.clipboardData.getData('text/html'); \
++           event.preventDefault(); \
++         }); \
++         let e = document.getElementById('e'); e.focus();",
++    );
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Paste));
++    test.servo_test
++        .spin(|| test.evaluate("window.pastedHtml || ''") == JSValue::String("".into()));
++    let JSValue::String(html) = test.evaluate("window.pastedHtml") else {
++        panic!("the page's paste handler recorded no HTML");
++    };
++    assert!(html.contains("<b>x</b>"), "html: {html}");
++    assert!(!html.contains("onclick"), "html: {html}");
++    assert!(!html.contains("script"), "html: {html}");
++}
+diff --git a/tests/mercury_clipboard_deliver.rs b/tests/mercury_clipboard_deliver.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/mercury_clipboard_deliver.rs
+@@ -0,0 +1,60 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: text lane, TXT-2 T2. A clipboard request with no web view is refused on its own
++// reply channel and never reaches the Servo delegate.
++
++use std::cell::RefCell;
++use std::rc::Rc;
++
++use servo::{
++    ClipboardOrigin, ClipboardRefusal, ClipboardSource, ClipboardWrite, ClipboardWriteMsg,
++    ClipboardWriteReply, MercuryEmbedderMsg, ServoDelegate, TextMsg, deliver_for_test,
++};
++use servo_base::generic_channel::GenericCallback;
++
++#[derive(Default)]
++struct RecordingDelegate {
++    seen: RefCell<Vec<String>>,
++}
++
++impl ServoDelegate for RecordingDelegate {
++    fn notify_mercury_message(&self, message: MercuryEmbedderMsg) {
++        self.seen.borrow_mut().push(format!("{message:?}"));
++    }
++}
++
++#[test]
++fn deliver_refuses_a_clipboard_request_without_a_web_view() {
++    let recording = Rc::new(RecordingDelegate::default());
++    let delegate: Rc<dyn ServoDelegate> = recording.clone();
++    let (reply, receiver) = GenericCallback::new_blocking().expect("a callback");
++    let write = ClipboardWriteMsg {
++        write: ClipboardWrite {
++            origin: ClipboardOrigin {
++                origin: "https://a.test".to_owned(),
++                top_level_origin: None,
++                is_top_level: true,
++                same_origin_with_top: true,
++                had_transient_activation: true,
++            },
++            source: ClipboardSource::AsyncApi,
++            clear_first: true,
++            items: Vec::new(),
++            image: None,
++        },
++        reply: Some(reply),
++    };
++    deliver_for_test(
++        None,
++        None,
++        &delegate,
++        MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(Box::new(write))),
++    );
++    assert!(recording.seen.borrow().is_empty());
++    assert!(matches!(
++        receiver.recv(),
++        Ok(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed))
++    ));
++}
+diff --git a/tests/mercury_context_menu.rs b/tests/mercury_context_menu.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/mercury_context_menu.rs
+@@ -0,0 +1,227 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file (lane txt-2, EB12). The context-menu details (selection, link text, frame and
++// page URLs, media and editable state) and the media actions. Kept out of Servo's own
++// `context_menu.rs` so that a Servo bump does not conflict with them. Run by `make engine-tests`.
++
++//! Mercury context-menu tests: link and image details, selection clamp, password fields, media.
++mod common;
++
++use std::rc::Rc;
++
++// Mercury: the details and media types of the context-menu tests (EB12).
++use servo::{
++    ContextMenu, ContextMenuAction, ContextMenuElementInformationFlags, ContextMenuItem,
++    EmbedderControl, JSValue, MediaContextAction, MediaDetails, MediaKind, MouseButton, WebView,
++    WebViewBuilder,
++};
++use url::Url;
++use webrender_api::units::DevicePoint;
++
++use crate::common::{
++    ServoTest, WebViewDelegateImpl, click_at_point, evaluate_javascript,
++    show_webview_and_wait_for_rendering_to_be_ready,
++};
++
++struct ContextMenuDetailsTest {
++    servo_test: ServoTest,
++    webview: WebView,
++    delegate: Rc<WebViewDelegateImpl>,
++}
++
++impl ContextMenuDetailsTest {
++    fn new(body: &str) -> Self {
++        let servo_test = ServoTest::new();
++        let delegate = Rc::new(WebViewDelegateImpl::default());
++        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
++            .delegate(delegate.clone())
++            .url(Url::parse(format!("data:text/html,{body}").as_str()).unwrap())
++            .build();
++        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
++        Self {
++            servo_test,
++            webview,
++            delegate,
++        }
++    }
++
++    fn evaluate(&self, script: &str) -> Option<JSValue> {
++        evaluate_javascript(&self.servo_test, self.webview.clone(), script).ok()
++    }
++
++    fn open_context_menu(&self, point: DevicePoint) -> ContextMenu {
++        click_at_point(&self.webview, point, MouseButton::Secondary);
++        let captured_delegate = self.delegate.clone();
++        self.servo_test.spin(move || {
++            !captured_delegate
++                .controls_shown
++                .borrow()
++                .iter()
++                .any(|control| matches!(control, EmbedderControl::ContextMenu(_)))
++        });
++        let mut controls = self.delegate.controls_shown.borrow_mut();
++        let Some(index) = controls
++            .iter()
++            .position(|control| matches!(control, EmbedderControl::ContextMenu(_)))
++        else {
++            unreachable!("Expected to find context menu in controls");
++        };
++        let EmbedderControl::ContextMenu(context_menu) = controls.remove(index) else {
++            unreachable!("Expected embedder control to be a ContextMenu");
++        };
++        context_menu
++    }
++}
++
++#[test]
++fn link_around_an_image_has_both_urls_and_link_text() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <a href='/x'>go<img id='i' width='50' height='50' \
++         src='data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='></a>\
++         </body>",
++    );
++    let context_menu = test.open_context_menu(DevicePoint::new(10.0, 10.0));
++    let info = context_menu.element_info();
++    assert!(
++        info.flags
++            .contains(ContextMenuElementInformationFlags::Link)
++    );
++    assert!(
++        info.flags
++            .contains(ContextMenuElementInformationFlags::Image)
++    );
++    assert!(info.link_url.is_some());
++    assert!(info.image_url.is_some());
++    let details = info.details.as_ref().expect("details");
++    assert_eq!(details.link_text.as_deref(), Some("go"));
++}
++
++#[test]
++fn a_selection_gives_selection_text_clamped() {
++    let long_text = "a".repeat(3_000);
++    let test = ContextMenuDetailsTest::new(&format!(
++        "<!DOCTYPE html><body style='margin:0'><p id='p'>{long_text}</p></body>"
++    ));
++    test.evaluate("let r = document.createRange(); r.selectNodeContents(document.getElementById('p')); getSelection().removeAllRanges(); getSelection().addRange(r);");
++    let context_menu = test.open_context_menu(DevicePoint::new(10.0, 10.0));
++    let details = context_menu
++        .element_info()
++        .details
++        .as_ref()
++        .expect("details")
++        .clone();
++    assert_eq!(
++        details.selection_text.expect("selection").chars().count(),
++        2_000
++    );
++}
++
++#[test]
++fn a_password_field_has_no_selection_text_and_is_password() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <input id='p' type='password' value='hunter2' style='font-size:20px'></body>",
++    );
++    test.evaluate("document.getElementById('p').select();");
++    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
++    let details = context_menu
++        .element_info()
++        .details
++        .as_ref()
++        .expect("details")
++        .clone();
++    assert!(details.selection_text.is_none());
++    assert!(details.is_password);
++}
++
++#[test]
++fn a_video_has_media_details() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <video id='v' width='160' height='120' src='data:video/mp4;base64,AAAA' controls muted loop>\
++         </video></body>",
++    );
++    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
++    let details = context_menu
++        .element_info()
++        .details
++        .as_ref()
++        .expect("details")
++        .clone();
++    assert_eq!(
++        details.media,
++        Some(MediaDetails {
++            kind: MediaKind::Video,
++            src: Url::parse("data:video/mp4;base64,AAAA").ok(),
++            paused: true,
++            muted: true,
++            looping: true,
++            controls: true,
++        })
++    );
++}
++
++#[test]
++fn media_play_pause_action_toggles_paused() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <video id='v' width='160' height='120' src='data:video/mp4;base64,AAAA'></video></body>",
++    );
++    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
++    context_menu.select(ContextMenuAction::Media(MediaContextAction::PlayPause));
++    assert_eq!(
++        test.evaluate("document.getElementById('v').paused"),
++        Some(JSValue::Boolean(false))
++    );
++    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
++    context_menu.select(ContextMenuAction::Media(MediaContextAction::PlayPause));
++    assert_eq!(
++        test.evaluate("document.getElementById('v').paused"),
++        Some(JSValue::Boolean(true))
++    );
++}
++
++#[test]
++fn an_iframe_page_reports_is_top_level_false() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'><iframe id='f' width='200' height='200' \
++         srcdoc='<p>inner</p>'></iframe></body>",
++    );
++    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
++    let details = context_menu
++        .element_info()
++        .details
++        .as_ref()
++        .expect("details")
++        .clone();
++    assert!(!details.is_top_level_frame);
++}
++
++#[test]
++fn copy_image_item_is_listed_for_an_image_only() {
++    let test = ContextMenuDetailsTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <img id='i' width='50' height='50' \
++         src='data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='>\
++         <p id='t' style='margin-top:120px'>text</p></body>",
++    );
++    let on_image = test.open_context_menu(DevicePoint::new(10.0, 10.0));
++    assert!(on_image.items().iter().any(|item| matches!(
++        item,
++        ContextMenuItem::Item {
++            action: ContextMenuAction::CopyImage,
++            ..
++        }
++    )));
++    let on_text = test.open_context_menu(DevicePoint::new(10.0, 150.0));
++    assert!(!on_text.items().iter().any(|item| matches!(
++        item,
++        ContextMenuItem::Item {
++            action: ContextMenuAction::CopyImage,
++            ..
++        }
++    )));
 +}
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644

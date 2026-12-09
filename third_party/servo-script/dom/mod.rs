@@ -280,6 +280,8 @@ pub(crate) use self::globalscope::*;
 pub(crate) mod highlights;
 // Mercury: new module (lane txt-2, EB13), clipboard requests with source, origin and replies.
 pub(crate) mod mercury_clipboard;
+// Mercury: new module (lane txt-2, EB13), copied HTML and sanitised paste HTML.
+pub(crate) mod mercury_copy;
 pub(crate) mod html;
 pub(crate) use self::html::*;
 pub(crate) mod indexeddb;

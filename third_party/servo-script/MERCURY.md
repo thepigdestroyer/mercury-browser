@@ -470,6 +470,20 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
 
+### 24. Copy fidelity: HTML beside the plain text, sanitised HTML on paste, Copy Image (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** a Copy or Cut of a document selection puts `text/html` beside `text/plain`: the range's contents serialised, wrapped in its
+  inline-formatting ancestors up to the nearest block (Gecko's `nsDocumentEncoder` context rule), prefixed with `<meta charset='utf-8'>`,
+  and dropped when over 1 MiB (text only). A text control is text only. The Paste event offers `text/html` from the clipboard to the page's
+  own `paste` handler after the Sanitizer's default configuration; the engine never inserts pasted HTML into the document. Paste and Cut in
+  a `contenteditable` editing host go through the `inserttext`/`delete` commands with `insertFromPaste`/`deleteByCut` events; the context
+  menu lists "Copy Image" on an image and sends its pixels as a `RawImage` (16 Mpixel cap).
+- **Why:** pasting into Pages or Mail should keep the formatting, and a page's rich editor needs the sanitised HTML of what was pasted
+  (EB13, spec D4-D6).
+- **Tested by:** `dom/mercury_copy.rs` (`wrapper_tags_*`, `cap_html_refuses_over_a_mebibyte`, `an_oversized_image_is_not_copied`);
+  `third_party/servo/tests/mercury_clipboard.rs` (copy HTML, cut and paste in an editing host, the sanitised paste event, Copy Image).
+- **Drop when:** Servo has a rich clipboard and editing-host paste of its own.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

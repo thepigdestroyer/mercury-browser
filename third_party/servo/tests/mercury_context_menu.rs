@@ -85,8 +85,14 @@ fn link_around_an_image_has_both_urls_and_link_text() {
     );
     let context_menu = test.open_context_menu(DevicePoint::new(10.0, 10.0));
     let info = context_menu.element_info();
-    assert!(info.flags.contains(ContextMenuElementInformationFlags::Link));
-    assert!(info.flags.contains(ContextMenuElementInformationFlags::Image));
+    assert!(
+        info.flags
+            .contains(ContextMenuElementInformationFlags::Link)
+    );
+    assert!(
+        info.flags
+            .contains(ContextMenuElementInformationFlags::Image)
+    );
     assert!(info.link_url.is_some());
     assert!(info.image_url.is_some());
     let details = info.details.as_ref().expect("details");
@@ -107,7 +113,10 @@ fn a_selection_gives_selection_text_clamped() {
         .as_ref()
         .expect("details")
         .clone();
-    assert_eq!(details.selection_text.expect("selection").chars().count(), 2_000);
+    assert_eq!(
+        details.selection_text.expect("selection").chars().count(),
+        2_000
+    );
 }
 
 #[test]
