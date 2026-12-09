@@ -6206,6 +6206,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-reader"
+version = "0.2.0"
+
+[[package]]
 name = "mercury-release"
 version = "0.2.0"
 dependencies = [

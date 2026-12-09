@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-reader"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Reader mode without an engine: a small HTML parser, readability-style article
+# extraction, an allowlist sanitiser, the reader page renderer and text-fragment
+# matching. `apps/mercury-desktop` runs it on the page's HTML and serves the
+# result through the `mercury-reader:` protocol in `talaria-servo`.
+#
+# No dependencies: the parser is the subset a browser's serialised HTML needs,
+# written here so the crate stays pure and light like `mercury-tab-snapshots`.
+# See `.superpowers/sdd/plans/reading-spec.md` section 6 for the licence check of
+# the readability ports this replaces.
