@@ -178,6 +178,24 @@ fn a_stored_activation_after_the_bounce_keeps_the_site_from_being_due() {
 }
 
 #[test]
+fn due_with_exempts_open_tabs_and_shields_down_sites() {
+    let cfg = BounceConfig::for_setting(Setting::Standard);
+    let rebuilt = BounceTracker::from_records(
+        cfg,
+        [
+            record("a.example", None, Some(T0)),
+            record("b.example", None, Some(T0)),
+            record("c.example", None, Some(T0)),
+        ],
+    );
+    assert_eq!(due(&rebuilt, T0 + HOUR).len(), 3);
+    assert_eq!(
+        rebuilt.due_with(T0 + HOUR, &[site("a.example")], &[site("b.example")]),
+        vec![site("c.example")]
+    );
+}
+
+#[test]
 fn a_chain_that_returns_to_its_first_site_still_bounces_the_middle_one() {
     let mut t = tracker();
     t.navigated(TAB, Some(site("a.example")), NavKind::User, T0);

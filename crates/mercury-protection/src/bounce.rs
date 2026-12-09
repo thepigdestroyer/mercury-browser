@@ -207,6 +207,14 @@ impl BounceTracker {
             .collect()
     }
 
+    /// The sites [`BounceTracker::due`] returns, minus those open in a tab and those whose shields are down.
+    /// W2-2 passes both: a site being read in another tab, or one whose protections are off, is never purged.
+    pub fn due_with(&self, now_ms: i64, open_tabs: &[Site], shields_down: &[Site]) -> Vec<Site> {
+        self.due(now_ms, &|site| {
+            open_tabs.contains(site) || shields_down.contains(site)
+        })
+    }
+
     /// The site's data was cleared: forget its bounce.
     pub fn purged(&mut self, site: &Site) {
         let forget = match self.sites.get_mut(site) {
