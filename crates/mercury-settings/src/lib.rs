@@ -52,6 +52,7 @@
 mod appearance;
 mod atomic;
 mod bounded;
+mod crash;
 mod error;
 mod read;
 mod search;
@@ -68,6 +69,10 @@ pub use appearance::{
     MAX_SNAPSHOT_CAP_MB, MIN_KEY_HOLD_MS, MIN_SNAPSHOT_CAP_MB, TabGroupSettings,
 };
 pub use atomic::write_private_atomic;
+pub use crash::{
+    CRASH_REPORTS_DIR, CrashKind, CrashReport, CrashReports, MAX_CRASH_REPORT_BYTES,
+    MAX_CRASH_REPORTS,
+};
 pub use error::SettingsError;
 pub use search::{
     DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, MAX_ENGINE_NAME_BYTES,
