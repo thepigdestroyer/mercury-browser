@@ -1096,6 +1096,72 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_palette_picker_reaches_the_browser_and_saves() {
+        use mercury_ui::AppearanceUi;
+        use mercury_ui::settings_sections::section;
+        use slint::{ComponentHandle, Model, SharedString};
+
+        init_slint();
+        let directory = tempfile::tempdir().expect("a directory");
+        let handle = SettingsHandle::start(Some(directory.path()));
+        let window = window::tests::open_for_test(&handle);
+
+        // The picker is filled from the stored settings.
+        window.set_section(section::APPEARANCE);
+        window::refresh(&handle);
+        let ui = window.global::<AppearanceUi>();
+        assert!(ui.get_palettes().row_count() > 1);
+        assert_eq!(ui.get_palette_index(), 0, "Signal is chosen by default");
+
+        // Pressing Forest's card goes through the window's callback and the panel model to
+        // `SettingsHandle::update`: both stored ids become Forest.
+        let forest = mercury_appearance::palettes::selectable()
+            .position(|palette| palette.id == "forest")
+            .expect("Forest is selectable");
+        ui.invoke_chosen(SharedString::from("palette"), forest as i32);
+
+        let settings = handle.settings();
+        assert_eq!(settings.appearance.palette_light, "forest");
+        assert_eq!(settings.appearance.palette_dark, "forest");
+        // The change is waiting for the quiet period.
+        assert!(
+            handle
+                .scheduler
+                .borrow()
+                .next_check(Instant::now())
+                .is_some()
+        );
+
+        // A hand-edited pair (light and dark differ) shows no card chosen and names both.
+        handle.update(|settings| settings.appearance.palette_dark = "glacier".to_owned());
+        let ui = window.global::<AppearanceUi>();
+        assert_eq!(ui.get_palette_index(), -1);
+        assert!(
+            ui.get_palette_note().contains("Forest"),
+            "{}",
+            ui.get_palette_note()
+        );
+        assert!(
+            ui.get_palette_note().contains("Glacier"),
+            "{}",
+            ui.get_palette_note()
+        );
+        // The pair is kept until a card is chosen: nothing rewrites it.
+        let before = handle.settings();
+        assert_eq!(before.appearance.palette_light, "forest");
+        assert_eq!(before.appearance.palette_dark, "glacier");
+        // An index outside the list changes nothing.
+        ui.invoke_chosen(SharedString::from("palette"), 99);
+        assert_eq!(handle.settings(), before);
+
+        // At quit the pending change is written, and it is the last one made.
+        handle.finish_run(deadline());
+        let saved = saved_theme(directory.path());
+        assert!(saved.contains(r#""palette_light": "forest""#), "{saved}");
+        assert!(saved.contains(r#""palette_dark": "glacier""#), "{saved}");
+    }
+
+    #[test]
     fn a_window_nobody_pushes_a_look_to_still_shows_hermes() {
         init_slint();
         let window = mercury_ui::SettingsWindow::new().expect("a window");
