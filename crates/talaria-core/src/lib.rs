@@ -6,6 +6,8 @@ mod certificate_exception;
 // media-capture
 mod capture;
 mod clipboard;
+// w3-5 commands-and-keys
+mod commands;
 mod controller;
 mod controls;
 mod cursor;
@@ -109,4 +111,10 @@ pub use site_images::{MAX_IMAGE_BLOCKED_SITES, SiteImages, SiteImagesError, imag
 pub use view_source::{
     VIEW_SOURCE_SCHEME, is_view_source, view_source_address, view_source_normalised,
     view_source_target,
+};
+// w3-5 commands-and-keys
+pub use commands::{
+    Binding, COMMAND_REGISTRY, COMMANDS, Command, CommandGroup, CommandId, CommandRegistry,
+    Conflict, Key, KeyChord, Keymap, KeymapEntry, MAX_CHORDS_PER_COMMAND, MAX_COMMAND_ID_BYTES,
+    MAX_KEYMAP_ENTRIES, Modifiers, Platform, Platforms, RESERVED_CHORDS, ReservedChord,
 };
