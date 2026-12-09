@@ -369,6 +369,11 @@ pub trait ApiHost {
         None
     }
 
+    /// The windows.
+    fn windows(&mut self) -> Option<&mut super::windows::WindowModel> {
+        None
+    }
+
     /// The extension making the call.
     fn extension(&self) -> &ExtensionContext;
 
@@ -420,6 +425,10 @@ pub fn dispatch(
         },
         "tabs" => match host.tabs() {
             Some(state) => super::tabs::dispatch_tabs(state, &ctx, now, &validated),
+            None => no_host(&validated),
+        },
+        "windows" => match host.windows() {
+            Some(state) => super::windows::dispatch_windows(state, &ctx, &validated),
             None => no_host(&validated),
         },
         _ => no_host(&validated),
