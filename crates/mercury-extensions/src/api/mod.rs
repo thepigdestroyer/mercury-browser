@@ -13,7 +13,10 @@
 //! [`ApiResponse`](dispatch::ApiResponse). Nothing here reads the clock, the file system or the
 //! network: the shell passes time in ([`dispatch::ApiHost::now`]) and owns the real backends.
 
+pub mod action;
+pub mod alarms;
 pub mod dispatch;
+pub mod i18n;
 pub mod limits;
 pub mod registry;
 pub mod request;
@@ -21,3 +24,4 @@ pub mod runtime;
 pub mod schema;
 pub mod storage;
 pub mod tabs;
+pub mod windows;
