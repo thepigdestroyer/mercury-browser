@@ -46,8 +46,8 @@ mod hub_ring;
 mod import_ui; // import-ui lane
 mod input_hooks; // input-hooks
 mod keyboard;
-mod layout_switch; // layout-switch
 mod keyutils;
+mod layout_switch; // layout-switch
 #[cfg(target_os = "macos")]
 mod macos_app_delegate;
 #[cfg(target_os = "macos")]
