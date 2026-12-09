@@ -20,7 +20,8 @@ fn set(hints: OpenHints) {
     CONTEXT.with(|context| context.set(Some(hints)));
 }
 
-/// Records that a link was followed, from the modifier keys. Stub: does nothing.
+/// Records that a link was followed, from the modifier keys. The activation is read here, before
+/// the navigation can consume it.
 pub(crate) fn capture_link(window: &Window, modifier_new_tab: bool) {
     let disposition = if modifier_new_tab {
         OpenDisposition::BackgroundTab
@@ -43,7 +44,8 @@ pub(crate) fn capture_middle_click(window: &Window) {
     });
 }
 
-/// Records the features of a `window.open`.
+/// Records the features of a `window.open`. Both the activation and the features are read here,
+/// at the entry point, before `open` consumes the activation.
 pub(crate) fn capture_window_open(window: &Window, features: &str) {
     set(OpenHints {
         user_activation: window.has_transient_activation(),
