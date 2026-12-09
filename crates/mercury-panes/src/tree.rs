@@ -180,10 +180,6 @@ impl<P: Copy + Eq> PaneTree<P> {
         self.contents.get(&pane).copied()
     }
 
-    pub fn content_mut(&mut self, pane: PaneId) -> Option<&mut P> {
-        self.contents.get_mut(&pane)
-    }
-
     /// The pane showing `content`, if any.
     pub fn pane_of(&self, content: P) -> Option<PaneId> {
         self.contents
@@ -776,12 +772,25 @@ mod tests {
     }
 
     #[test]
-    fn a_panes_content_can_be_changed_in_place() {
+    fn no_safe_api_puts_one_tab_in_two_panes() {
         let mut tree = tree();
-        let pane = tree.focused();
-        *tree.content_mut(pane).expect("the pane") = 11;
-        assert_eq!(tree.content(pane), Some(11));
-        assert_eq!(tree.content_mut(PaneId::new(99)), None);
+        let first = tree.focused();
+        let second = tree.split(first, Axis::Horizontal, 20).expect("a split");
+        // `set_content` is the only way to change a pane's content, and it refuses
+        // a value another pane already holds.
+        assert_eq!(
+            tree.set_content(second, 10),
+            Err(PaneError::DuplicateContent)
+        );
+        assert_eq!(tree.contents().collect::<Vec<_>>(), [10, 20]);
+        let snapshot = tree.snapshot().expect("a snapshot");
+        assert_eq!(
+            PaneTree::from_snapshot(snapshot)
+                .expect("a restore")
+                .contents()
+                .collect::<Vec<_>>(),
+            [10, 20]
+        );
     }
 
     #[test]
