@@ -11,6 +11,59 @@ const fn chord(key: Key, modifiers: Modifiers) -> KeyChord {
     KeyChord::new(key, modifiers)
 }
 
+/// Every `ShortcutAction` variant of `apps/mercury-desktop/src/shortcuts.rs` and the command ids
+/// it expands to. `talaria-core` cannot depend on the desktop, so the variants are listed by
+/// hand: when one is added, add it here (and its row in `COMMANDS`), or the surface test fails.
+const SHORTCUT_SURFACE: &[(&str, &[&str])] = &[
+    ("NewTab", &["tab.new"]),
+    ("CloseTab", &["tab.close"]),
+    ("NextTab", &["tab.next"]),
+    ("PreviousTab", &["tab.previous"]),
+    (
+        "SelectTab",
+        &[
+            "tab.select.1",
+            "tab.select.2",
+            "tab.select.3",
+            "tab.select.4",
+            "tab.select.5",
+            "tab.select.6",
+            "tab.select.7",
+            "tab.select.8",
+        ],
+    ),
+    ("SelectLastTab", &["tab.select.last"]),
+    ("Back", &["nav.back"]),
+    ("Forward", &["nav.forward"]),
+    ("Reload", &["nav.reload"]),
+    ("FocusAddressBar", &["nav.focus-address"]),
+    ("ZoomIn", &["view.zoom-in"]),
+    ("ZoomOut", &["view.zoom-out"]),
+    ("ZoomReset", &["view.zoom-reset"]),
+    ("Quit", &["app.quit"]),
+    ("ExitFullscreen", &["view.exit-fullscreen"]),
+    ("SavePage", &["downloads.save-page"]),
+    ("ShowDownloads", &["downloads.show"]),
+    ("ShowSettings", &["app.settings"]),
+    ("SearchTabs", &["tab.search"]),
+    ("MoveTabLeft", &["tab.move-left"]),
+    ("MoveTabRight", &["tab.move-right"]),
+    ("ShowBrowserMenu", &["nav.browser-menu"]),
+    ("ShowHistory", &["history.show"]),
+    ("ClearBrowsingData", &["history.clear-data"]),
+    ("BookmarkPage", &["bookmark.page"]),
+    ("ToggleBookmarksBar", &["bookmark.toggle-bar"]),
+    ("ShowBookmarksManager", &["bookmark.manager"]),
+    ("ReopenClosedTab", &["tab.reopen-closed"]),
+    ("DuplicateTab", &["tab.duplicate"]),
+    ("RestorePreviousSession", &["session.restore-previous"]),
+    ("ToggleMute", &["media.toggle-mute"]),
+    ("Find", &["find.open"]),
+    ("FindNext", &["find.next"]),
+    ("FindPrevious", &["find.previous"]),
+    ("ViewSource", &["view.source"]),
+];
+
 #[test]
 fn the_table_has_unique_ids_and_complete_rows() {
     let mut ids: Vec<&str> = COMMAND_REGISTRY
@@ -51,51 +104,15 @@ fn the_commands_module_is_public() {
 
 #[test]
 fn the_current_shortcut_surface_is_in_the_table() {
-    let expected = [
-        "app.quit",
-        "app.settings",
-        "tab.new",
-        "tab.close",
-        "tab.next",
-        "tab.previous",
-        "tab.select.1",
-        "tab.select.2",
-        "tab.select.3",
-        "tab.select.4",
-        "tab.select.5",
-        "tab.select.6",
-        "tab.select.7",
-        "tab.select.8",
-        "tab.select.last",
-        "tab.move-left",
-        "tab.move-right",
-        "tab.search",
-        "tab.duplicate",
-        "tab.reopen-closed",
-        "session.restore-previous",
-        "nav.back",
-        "nav.forward",
-        "nav.reload",
-        "nav.focus-address",
-        "nav.browser-menu",
-        "view.zoom-in",
-        "view.zoom-out",
-        "view.zoom-reset",
-        "view.exit-fullscreen",
-        "history.show",
-        "history.clear-data",
-        "bookmark.page",
-        "bookmark.toggle-bar",
-        "bookmark.manager",
-        "media.toggle-mute",
-        "find.open",
-        "find.next",
-        "find.previous",
-        "downloads.save-page",
-        "downloads.show",
-    ];
-    for id in expected {
-        assert!(COMMAND_REGISTRY.command(id).is_some(), "{id} is missing");
+    // One entry per ShortcutAction variant; SelectTab expands to eight rows.
+    assert_eq!(SHORTCUT_SURFACE.len(), 35, "every action variant is listed");
+    for (action, ids) in SHORTCUT_SURFACE {
+        for id in *ids {
+            assert!(
+                COMMAND_REGISTRY.command(id).is_some(),
+                "{action} -> {id} is missing"
+            );
+        }
     }
 }
 

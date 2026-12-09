@@ -1011,6 +1011,10 @@ const fn mac_primary_shift(key: Key) -> Binding {
     ))
 }
 
+const fn mac_primary_alt(key: Key) -> Binding {
+    Binding::mac(KeyChord::new(key, Modifiers::PRIMARY.union(Modifiers::ALT)))
+}
+
 const fn other_control(key: Key) -> Binding {
     Binding::other(KeyChord::new(key, Modifiers::CONTROL))
 }
@@ -1040,15 +1044,40 @@ pub struct KeymapEntry {
     pub command: String,
     /// The chords that replace the command's defaults; empty unbinds it.
     pub chords: Vec<KeyChord>,
+    /// When this entry was last set. A larger number is a later set, and the
+    /// later chord wins; [`Keymap::entries_in_set_order`] exposes the order.
+    sequence: u64,
+}
+
+impl KeymapEntry {
+    /// The order this entry was last set in: a larger number wins.
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
 }
 
 /// The user's keymap: overrides only, kept sorted by command id.
 ///
 /// An entry replaces a command's defaults; a command with no entry keeps them,
 /// so a new default reaches every profile that never rebound it.
+///
+/// # Precedence
+///
+/// The last chord set wins. The effective map is the defaults in table order,
+/// then the overrides in the order they were set ([`entries_in_set_order`]),
+/// so an override always beats a default and a later override beats an earlier
+/// one. [`conflicts`](Self::conflicts) walks the map in that same order: the
+/// last command named by a `DuplicateChord` is the one that runs.
+///
+/// # Limits
+///
+/// [`set`](Self::set) enforces [`MAX_KEYMAP_ENTRIES`],
+/// [`MAX_CHORDS_PER_COMMAND`] and [`MAX_COMMAND_ID_BYTES`]: extra chords are
+/// dropped, and an over-long id or an entry past the limit is not stored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keymap {
     entries: Vec<KeymapEntry>,
+    next_sequence: u64,
 }
 
 impl Keymap {
