@@ -129,6 +129,10 @@ pub fn load_bounce(store: &Store, cfg: BounceConfig) -> Result<Loaded<BounceTrac
 }
 
 /// Replaces the stored bounce records with the tracker's.
+///
+/// The bounce table has one owner: this replaces the whole set, so two windows or processes saving
+/// the same profile would lose each other's updates (the last save wins). The profile keeps a single
+/// tracker; a second one must not save.
 pub fn save_bounce(store: &mut Store, tracker: &BounceTracker) -> Result<(), StoreError> {
     let rows: Vec<ProtectionBounceRow> = tracker.records().iter().map(bounce_to_row).collect();
     store.replace_protection_bounce(&rows)

@@ -208,7 +208,8 @@ impl Store {
     }
 
     /// Replaces the whole set of bounce records in one transaction. If any row is refused, the
-    /// old set stays.
+    /// old set stays. The caller must be the table's single owner: a second tracker saving the
+    /// same table would overwrite this one's updates.
     pub fn replace_protection_bounce(&mut self, rows: &[ProtectionBounceRow]) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.prepare_cached("DELETE FROM protection_bounce")?
