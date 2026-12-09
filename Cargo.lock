@@ -6149,6 +6149,9 @@ dependencies = [
 [[package]]
 name = "mercury-spotlight-model"
 version = "0.2.0"
+dependencies = [
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "mercury-store"
