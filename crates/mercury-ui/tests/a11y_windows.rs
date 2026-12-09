@@ -601,12 +601,12 @@ fn settings_window(chosen: i32) -> SettingsWindow {
     window.set_zoom_index(2);
     window.set_theme_index(0);
     window.set_show_bookmarks_bar(true);
-    // settings-ui: the Appearance section as the desktop fills it, with the interface not live yet.
+    // settings-ui: the Appearance section as the desktop fills it, with the interface as shipped.
     mercury_ui::settings_sections::appearance::fill(
         &window,
         &mercury_appearance::panels::layout_panel::layout_panel(
             &mercury_settings::AppearanceSettings::default(),
-            false,
+            mercury_ui::settings_sections::TAB_GROUP_INTERFACE_LIVE,
         ),
     );
     window.set_block_ads_and_trackers(true);
