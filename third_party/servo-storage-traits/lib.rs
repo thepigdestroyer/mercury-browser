@@ -8,7 +8,7 @@ use servo_base::generic_channel::{self, GenericCallback, GenericSend, GenericSen
 use servo_url::ImmutableOrigin;
 
 use crate::cache_storage::CacheStorageThreadMessage;
-use crate::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage};
+use crate::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier};
 use crate::indexeddb::IndexedDBThreadMsg;
 // Mercury: Web Locks (servo/servo#47981).
 use crate::weblocks::WebLocksThreadMsg;
@@ -108,6 +108,24 @@ impl StorageThreads {
                 sites,
             ));
         let _ = receiver.recv();
+    }
+
+    // Mercury: clear IndexedDB, Cache Storage and service-worker registrations of sites (EC11, net-2).
+    pub fn clear_client_storage_for_sites(
+        &self,
+        sites: &[&str],
+        identifiers: &[StorageIdentifier],
+    ) -> usize {
+        let sites = sites.iter().map(|site| site.to_string()).collect();
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .client_storage_thread
+            .send(ClientStorageThreadMessage::ClearSites {
+                sites,
+                identifiers: identifiers.to_vec(),
+                sender,
+            });
+        receiver.recv().unwrap_or(0)
     }
 }
 

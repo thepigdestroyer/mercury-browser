@@ -315,3 +315,202 @@ fn test_storage_manager_operations_fail_for_opaque_origins() {
     handle.estimate(origin, cb).unwrap();
     assert!(rx.recv().unwrap().is_err());
 }
+
+fn clear_sites(
+    handle: &ClientStorageThreadHandle,
+    sites: &[&str],
+    identifiers: Vec<StorageIdentifier>,
+) -> usize {
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    handle
+        .send(ClientStorageThreadMessage::ClearSites {
+            sites: sites.iter().map(|site| site.to_string()).collect(),
+            identifiers,
+            sender,
+        })
+        .unwrap();
+    receiver.recv().unwrap()
+}
+
+fn row_count(registry: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> i64 {
+    registry
+        .query_row(sql, params, |row| row.get(0))
+        .unwrap_or(0)
+}
+
+#[test]
+fn clearing_a_site_removes_its_indexeddb_bottle_and_database_directories() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let origin = ServoUrl::parse("https://a.test").unwrap().origin();
+
+    let idb = obtain_bottle_map(
+        &handle,
+        StorageType::Local,
+        None,
+        StorageIdentifier::IndexedDB,
+        origin.clone(),
+    );
+    let (idb_dir, created) = handle
+        .create_database(idb.bottle_id, "idb1".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+    assert!(created);
+    std::fs::write(idb_dir.join("data.bin"), b"x").unwrap();
+    let caches = obtain_bottle_map(
+        &handle,
+        StorageType::Local,
+        None,
+        StorageIdentifier::Caches,
+        origin.clone(),
+    );
+    let (cache_dir, _) = handle
+        .create_database(caches.bottle_id, "cache1".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        1
+    );
+
+    // The IndexedDB directory, its database row and its bottle are gone.
+    assert!(std::fs::read_dir(&idb_dir).is_err());
+    let registry = open_registry(&tmp_dir);
+    assert_eq!(
+        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&idb.bottle_id]),
+        0
+    );
+    // The Caches bottle of the same shelf is untouched.
+    assert_eq!(
+        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&caches.bottle_id]),
+        1
+    );
+    assert!(std::fs::read_dir(&cache_dir).is_ok());
+}
+
+#[test]
+fn clearing_by_caches_leaves_indexeddb() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let origin = ServoUrl::parse("https://a.test").unwrap().origin();
+
+    let idb = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin.clone());
+    let (idb_dir, _) = handle
+        .create_database(idb.bottle_id, "idb1".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+    let caches = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::Caches, origin);
+    let (cache_dir, _) = handle
+        .create_database(caches.bottle_id, "cache1".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::Caches]),
+        1
+    );
+
+    assert!(std::fs::read_dir(&cache_dir).is_err());
+    assert!(std::fs::read_dir(&idb_dir).is_ok());
+    let registry = open_registry(&tmp_dir);
+    assert_eq!(
+        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&idb.bottle_id]),
+        1
+    );
+}
+
+#[test]
+fn a_site_clear_matches_by_registrable_domain() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let origin = ServoUrl::parse("https://x.a.test").unwrap().origin();
+    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin);
+
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        1
+    );
+}
+
+#[test]
+fn a_partitioned_shelf_goes_with_its_top_level_site_and_with_its_own_site() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let a = ServoUrl::parse("https://a.test").unwrap().origin();
+    let b = ServoUrl::parse("https://b.test").unwrap().origin();
+    // A partition keyed by a.test holding b.test, and one keyed by c.test holding a.test.
+    let b_under_a = storage_traits::mercury_partition::storage_origin(&b, "b.test", Some("a.test"));
+    let a_under_c = storage_traits::mercury_partition::storage_origin(&a, "a.test", Some("c.test"));
+    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, b_under_a);
+    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, a_under_c);
+
+    // Both go: one is keyed by a.test, the other holds a.test.
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        2
+    );
+    // Their bottles are gone (the shelf rows stay).
+    let registry = open_registry(&tmp_dir);
+    assert_eq!(
+        row_count(
+            &registry,
+            "SELECT COUNT(*) FROM bottles WHERE identifier = 'indexeddb';",
+            &[]
+        ),
+        0
+    );
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        0
+    );
+}
+
+#[test]
+fn an_unrelated_site_is_untouched() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let origin = ServoUrl::parse("https://b.test").unwrap().origin();
+    let proxy = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin);
+    let (dir, _) = handle
+        .create_database(proxy.bottle_id, "idb1".to_string())
+        .recv()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        0
+    );
+    assert!(std::fs::read_dir(&dir).is_ok());
+}
+
+#[test]
+fn clearing_nothing_returns_zero() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    assert_eq!(
+        clear_sites(&handle, &[], vec![StorageIdentifier::IndexedDB]),
+        0
+    );
+    assert_eq!(
+        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
+        0
+    );
+}
