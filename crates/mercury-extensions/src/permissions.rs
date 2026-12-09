@@ -217,6 +217,12 @@ impl Serialize for ApiPermission {
     }
 }
 
+impl std::fmt::Display for ApiPermission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 impl<'de> Deserialize<'de> for ApiPermission {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(ApiPermission::parse(&String::deserialize(deserializer)?))

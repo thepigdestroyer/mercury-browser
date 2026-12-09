@@ -623,6 +623,405 @@ impl Manifest {
         }
         set.into_iter().collect()
     }
+
+    /// The manifest as JSON, as `chrome.runtime.getManifest()` returns it: the typed model's
+    /// fields, defaults written out. Keys the model does not read are not returned, since their
+    /// values are not kept.
+    pub fn to_json_value(&self) -> Value {
+        use serde_json::Map;
+
+        fn patterns(set: &MatchPatternSet) -> Value {
+            Value::Array(set.iter().map(|p| Value::from(p.to_string())).collect())
+        }
+
+        let mut o = Map::new();
+        o.insert(
+            "manifest_version".to_owned(),
+            Value::from(match self.manifest_version {
+                ManifestVersion::V2 => 2,
+                ManifestVersion::V3 => 3,
+            }),
+        );
+        o.insert("name".to_owned(), Value::from(self.name.clone()));
+        o.insert("version".to_owned(), Value::from(self.version.clone()));
+        if let Some(v) = &self.version_name {
+            o.insert("version_name".to_owned(), Value::from(v.clone()));
+        }
+        if let Some(v) = &self.description {
+            o.insert("description".to_owned(), Value::from(v.clone()));
+        }
+        if let Some(v) = &self.default_locale {
+            o.insert("default_locale".to_owned(), Value::from(v.clone()));
+        }
+        if !self.icons.is_empty() {
+            let mut icons = Map::new();
+            for (size, path) in &self.icons {
+                icons.insert(size.to_string(), Value::from(path.clone()));
+            }
+            o.insert("icons".to_owned(), Value::Object(icons));
+        }
+        fn action_json(a: &ActionSpec) -> Value {
+            let mut m = Map::new();
+            if let Some(t) = &a.default_title {
+                m.insert("default_title".to_owned(), Value::from(t.clone()));
+            }
+            if let Some(icon) = &a.default_icon {
+                match icon {
+                    DefaultIcon::Single(p) => {
+                        m.insert("default_icon".to_owned(), Value::from(p.clone()));
+                    }
+                    DefaultIcon::Sized(sizes) => {
+                        let mut s = Map::new();
+                        for (size, path) in sizes {
+                            s.insert(size.to_string(), Value::from(path.clone()));
+                        }
+                        m.insert("default_icon".to_owned(), Value::Object(s));
+                    }
+                }
+            }
+            if let Some(p) = &a.default_popup {
+                m.insert("default_popup".to_owned(), Value::from(p.clone()));
+            }
+            Value::Object(m)
+        }
+        if let Some(a) = &self.action {
+            o.insert("action".to_owned(), action_json(a));
+        }
+        if let Some(a) = &self.browser_action {
+            o.insert("browser_action".to_owned(), action_json(a));
+        }
+        if let Some(a) = &self.page_action {
+            o.insert("page_action".to_owned(), action_json(a));
+        }
+        if let Some(bg) = &self.background {
+            let mut m = Map::new();
+            if let Some(p) = &bg.service_worker {
+                m.insert("service_worker".to_owned(), Value::from(p.clone()));
+            }
+            if !bg.scripts.is_empty() {
+                m.insert(
+                    "scripts".to_owned(),
+                    Value::Array(bg.scripts.iter().map(|p| Value::from(p.clone())).collect()),
+                );
+            }
+            if let Some(p) = &bg.page {
+                m.insert("page".to_owned(), Value::from(p.clone()));
+            }
+            if let Some(persistent) = bg.persistent {
+                m.insert("persistent".to_owned(), Value::Bool(persistent));
+            }
+            if bg.module {
+                m.insert("type".to_owned(), Value::from("module"));
+            }
+            o.insert("background".to_owned(), Value::Object(m));
+        }
+        if !self.content_scripts.is_empty() {
+            let list: Vec<Value> = self
+                .content_scripts
+                .iter()
+                .map(|cs| {
+                    let mut m = Map::new();
+                    m.insert("matches".to_owned(), patterns(&cs.matches));
+                    if !cs.exclude_matches.is_empty() {
+                        m.insert("exclude_matches".to_owned(), patterns(&cs.exclude_matches));
+                    }
+                    if !cs.include_globs.is_empty() {
+                        m.insert(
+                            "include_globs".to_owned(),
+                            Value::Array(
+                                cs.include_globs
+                                    .iter()
+                                    .map(|g| Value::from(g.clone()))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    if !cs.exclude_globs.is_empty() {
+                        m.insert(
+                            "exclude_globs".to_owned(),
+                            Value::Array(
+                                cs.exclude_globs
+                                    .iter()
+                                    .map(|g| Value::from(g.clone()))
+                                    .collect(),
+                            ),
+                        );
+                    }
+                    if !cs.js.is_empty() {
+                        m.insert(
+                            "js".to_owned(),
+                            Value::Array(cs.js.iter().map(|p| Value::from(p.clone())).collect()),
+                        );
+                    }
+                    if !cs.css.is_empty() {
+                        m.insert(
+                            "css".to_owned(),
+                            Value::Array(cs.css.iter().map(|p| Value::from(p.clone())).collect()),
+                        );
+                    }
+                    m.insert(
+                        "run_at".to_owned(),
+                        Value::from(match cs.run_at {
+                            RunAt::DocumentStart => "document_start",
+                            RunAt::DocumentEnd => "document_end",
+                            RunAt::DocumentIdle => "document_idle",
+                        }),
+                    );
+                    m.insert("all_frames".to_owned(), Value::Bool(cs.all_frames));
+                    m.insert(
+                        "match_about_blank".to_owned(),
+                        Value::Bool(cs.match_about_blank),
+                    );
+                    m.insert(
+                        "match_origin_as_fallback".to_owned(),
+                        Value::Bool(cs.match_origin_as_fallback),
+                    );
+                    m.insert(
+                        "world".to_owned(),
+                        Value::from(match cs.world {
+                            ContentScriptWorld::Isolated => "ISOLATED",
+                            ContentScriptWorld::Main => "MAIN",
+                        }),
+                    );
+                    Value::Object(m)
+                })
+                .collect();
+            o.insert("content_scripts".to_owned(), Value::Array(list));
+        }
+        if !self.permissions.is_empty() {
+            o.insert(
+                "permissions".to_owned(),
+                Value::Array(
+                    self.permissions
+                        .iter()
+                        .map(|p| Value::from(p.name().to_owned()))
+                        .collect(),
+                ),
+            );
+        }
+        if !self.optional_permissions.is_empty() {
+            o.insert(
+                "optional_permissions".to_owned(),
+                Value::Array(
+                    self.optional_permissions
+                        .iter()
+                        .map(|p| Value::from(p.name().to_owned()))
+                        .collect(),
+                ),
+            );
+        }
+        if !self.host_permissions.is_empty() {
+            o.insert(
+                "host_permissions".to_owned(),
+                patterns(&self.host_permissions),
+            );
+        }
+        if !self.optional_host_permissions.is_empty() {
+            o.insert(
+                "optional_host_permissions".to_owned(),
+                patterns(&self.optional_host_permissions),
+            );
+        }
+        match &self.web_accessible_resources {
+            WebAccessibleResources::Legacy(list) if !list.is_empty() => {
+                o.insert(
+                    "web_accessible_resources".to_owned(),
+                    Value::Array(list.iter().map(|p| Value::from(p.clone())).collect()),
+                );
+            }
+            WebAccessibleResources::Entries(entries) if !entries.is_empty() => {
+                let list: Vec<Value> = entries
+                    .iter()
+                    .map(|e| {
+                        let mut m = Map::new();
+                        m.insert(
+                            "resources".to_owned(),
+                            Value::Array(
+                                e.resources.iter().map(|p| Value::from(p.clone())).collect(),
+                            ),
+                        );
+                        m.insert("matches".to_owned(), patterns(&e.matches));
+                        if !e.extension_ids.is_empty() {
+                            m.insert(
+                                "extension_ids".to_owned(),
+                                Value::Array(
+                                    e.extension_ids
+                                        .iter()
+                                        .map(|p| Value::from(p.clone()))
+                                        .collect(),
+                                ),
+                            );
+                        }
+                        m.insert("use_dynamic_url".to_owned(), Value::Bool(e.use_dynamic_url));
+                        Value::Object(m)
+                    })
+                    .collect();
+                o.insert("web_accessible_resources".to_owned(), Value::Array(list));
+            }
+            _ => {}
+        }
+        if self.content_security_policy.extension_pages.is_some()
+            || self.content_security_policy.sandbox.is_some()
+            || self.content_security_policy.isolated_world.is_some()
+        {
+            let csp = &self.content_security_policy;
+            let value = if self.manifest_version == ManifestVersion::V2 {
+                Value::from(csp.extension_pages.clone().unwrap_or_default())
+            } else {
+                let mut m = Map::new();
+                if let Some(p) = &csp.extension_pages {
+                    m.insert("extension_pages".to_owned(), Value::from(p.clone()));
+                }
+                if let Some(p) = &csp.sandbox {
+                    m.insert("sandbox".to_owned(), Value::from(p.clone()));
+                }
+                if let Some(p) = &csp.isolated_world {
+                    m.insert("isolated_world".to_owned(), Value::from(p.clone()));
+                }
+                Value::Object(m)
+            };
+            o.insert("content_security_policy".to_owned(), value);
+        }
+        if !self.dnr_rule_resources.is_empty() {
+            let rules: Vec<Value> = self
+                .dnr_rule_resources
+                .iter()
+                .map(|r| {
+                    let mut m = Map::new();
+                    m.insert("id".to_owned(), Value::from(r.id.clone()));
+                    m.insert("enabled".to_owned(), Value::Bool(r.enabled));
+                    m.insert("path".to_owned(), Value::from(r.path.clone()));
+                    Value::Object(m)
+                })
+                .collect();
+            let mut m = Map::new();
+            m.insert("rule_resources".to_owned(), Value::Array(rules));
+            o.insert("declarative_net_request".to_owned(), Value::Object(m));
+        }
+        if let Some(options) = &self.options {
+            let mut m = Map::new();
+            m.insert("page".to_owned(), Value::from(options.page.clone()));
+            if let Some(open) = options.open_in_tab {
+                m.insert("open_in_tab".to_owned(), Value::Bool(open));
+            }
+            o.insert("options_ui".to_owned(), Value::Object(m));
+        }
+        if let Some(path) = &self.side_panel {
+            let mut m = Map::new();
+            m.insert("default_path".to_owned(), Value::from(path.clone()));
+            o.insert("side_panel".to_owned(), Value::Object(m));
+        }
+        if !self.commands.is_empty() {
+            let mut commands = Map::new();
+            for (name, c) in &self.commands {
+                let mut m = Map::new();
+                if !c.suggested_key.is_empty() {
+                    let mut keys = Map::new();
+                    for (platform, key) in &c.suggested_key {
+                        keys.insert(platform.clone(), Value::from(key.clone()));
+                    }
+                    m.insert("suggested_key".to_owned(), Value::Object(keys));
+                }
+                if let Some(d) = &c.description {
+                    m.insert("description".to_owned(), Value::from(d.clone()));
+                }
+                if c.global {
+                    m.insert("global".to_owned(), Value::Bool(true));
+                }
+                commands.insert(name.clone(), Value::Object(m));
+            }
+            o.insert("commands".to_owned(), Value::Object(commands));
+        }
+        if let Some(k) = &self.key {
+            o.insert("key".to_owned(), Value::from(k.clone()));
+        }
+        if let Some(u) = &self.update_url {
+            o.insert("update_url".to_owned(), Value::from(u.to_string()));
+        }
+        if let Some(v) = &self.minimum_chrome_version {
+            o.insert("minimum_chrome_version".to_owned(), Value::from(v.clone()));
+        }
+        if let Some(g) = &self.gecko {
+            let mut gecko = Map::new();
+            if let Some(id) = &g.id {
+                gecko.insert("id".to_owned(), Value::from(id.as_str().to_owned()));
+            }
+            if let Some(v) = &g.strict_min_version {
+                gecko.insert("strict_min_version".to_owned(), Value::from(v.clone()));
+            }
+            if let Some(v) = &g.strict_max_version {
+                gecko.insert("strict_max_version".to_owned(), Value::from(v.clone()));
+            }
+            if let Some(u) = &g.update_url {
+                gecko.insert("update_url".to_owned(), Value::from(u.to_string()));
+            }
+            let mut bss = Map::new();
+            bss.insert("gecko".to_owned(), Value::Object(gecko));
+            o.insert("browser_specific_settings".to_owned(), Value::Object(bss));
+        }
+        o.insert(
+            "incognito".to_owned(),
+            Value::from(match self.incognito {
+                Incognito::Spanning => "spanning",
+                Incognito::Split => "split",
+                Incognito::NotAllowed => "not_allowed",
+            }),
+        );
+        if let Some(ec) = &self.externally_connectable {
+            let mut m = Map::new();
+            if !ec.ids.is_empty() {
+                m.insert(
+                    "ids".to_owned(),
+                    Value::Array(ec.ids.iter().map(|i| Value::from(i.clone())).collect()),
+                );
+            }
+            if !ec.matches.is_empty() {
+                m.insert("matches".to_owned(), patterns(&ec.matches));
+            }
+            o.insert("externally_connectable".to_owned(), Value::Object(m));
+        }
+        if let Some(p) = &self.devtools_page {
+            o.insert("devtools_page".to_owned(), Value::from(p.clone()));
+        }
+        if !self.chrome_url_overrides.is_empty() {
+            let mut m = Map::new();
+            for (name, path) in &self.chrome_url_overrides {
+                m.insert(name.clone(), Value::from(path.clone()));
+            }
+            o.insert("chrome_url_overrides".to_owned(), Value::Object(m));
+        }
+        if let Some(p) = &self.managed_schema {
+            let mut storage = Map::new();
+            storage.insert("managed_schema".to_owned(), Value::from(p.clone()));
+            o.insert("storage".to_owned(), Value::Object(storage));
+        }
+        if let Some(sandbox) = &self.sandbox {
+            let mut m = Map::new();
+            m.insert(
+                "pages".to_owned(),
+                Value::Array(
+                    sandbox
+                        .pages
+                        .iter()
+                        .map(|p| Value::from(p.clone()))
+                        .collect(),
+                ),
+            );
+            if let Some(csp) = &sandbox.content_security_policy {
+                m.insert(
+                    "content_security_policy".to_owned(),
+                    Value::from(csp.clone()),
+                );
+            }
+            o.insert("sandbox".to_owned(), Value::Object(m));
+        }
+        if let Some(keyword) = &self.omnibox_keyword {
+            let mut m = Map::new();
+            m.insert("keyword".to_owned(), Value::from(keyword.clone()));
+            o.insert("omnibox".to_owned(), Value::Object(m));
+        }
+        Value::Object(o)
+    }
 }
 
 /// Whether the JSON text nests deeper than `limit` (counted on `{` and `[` outside strings).
