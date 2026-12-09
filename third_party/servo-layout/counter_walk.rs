@@ -397,6 +397,10 @@ fn scan_dirty_region(dirty_root: ServoLayoutNode<'_>) -> DirtyScan {
                                 !content_uses(&style.get_counters().content).is_empty()
                             });
                 }
+                // Mercury: TXT-1b. `start`, `reversed` and `value` are read from the DOM by this
+                // pass (`html_hint`), not through a style property: a script change of one of them
+                // carries no counter style, so the element itself says that the region matters.
+                scan.relevant |= html_hint(node) != HtmlHint::None;
             }
         }
         // SAFETY: the same call as the damage traversal makes, on the same thread, before it.

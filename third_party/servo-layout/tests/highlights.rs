@@ -15,8 +15,9 @@ mod highlights {
     use layout::flow::inline::text_transform::OffsetMap;
     use layout::highlights::{
         ACTIVE_FIND_MATCH_BACKGROUND, FIND_MATCH_BACKGROUND, GRAMMAR_ERROR_COLOR, GlyphSpan,
-        PlacedSegment, SPELLING_ERROR_COLOR, TEXT_FRAGMENT_BACKGROUND, background_color,
-        decoration_color, decoration_rects, highlights_in_window, map_highlights, place_segments,
+        InlineDirection, LineOrientation, PlacedSegment, SPELLING_ERROR_COLOR,
+        TEXT_FRAGMENT_BACKGROUND, background_color, decoration_color, decoration_rects,
+        highlights_in_window, map_highlights, place_segments, place_segments_with_direction,
         segments_for_fragment, snapped_thickness,
     };
     use layout_api::{
@@ -299,7 +300,14 @@ mod highlights {
         let placed = place_segments(simple_glyphs(4), run(0, 4), &segments);
         assert_eq!(placed.len(), 1);
 
-        let rects = decoration_rects(&placed[0], px(12), 0.8, 1.0);
+        let rects = decoration_rects(
+            &placed[0],
+            px(12),
+            0.8,
+            1.0,
+            LineOrientation::Horizontal,
+            px(16),
+        );
         let order: Vec<Decoration> = rects.iter().map(|rect| rect.decoration).collect();
         assert_eq!(
             order,
@@ -372,7 +380,14 @@ mod highlights {
         assert_eq!(segments[0].range, run(3, 5));
         let placed = place_segments(simple_glyphs(5), run(0, 5), &segments);
         assert_eq!(placed.len(), 1);
-        let rects = decoration_rects(&placed[0], px(11), 0.8, 2.0);
+        let rects = decoration_rects(
+            &placed[0],
+            px(11),
+            0.8,
+            2.0,
+            LineOrientation::Horizontal,
+            px(16),
+        );
         assert_eq!(rects.len(), 1);
         assert_eq!(rects[0].decoration, Decoration::Composition);
         assert_eq!(
@@ -534,5 +549,158 @@ mod highlights {
         assert!(segments_for_fragment(&[], identity, run(0, 10)).is_empty());
         assert!(map_highlights(&[], identity).is_empty());
         assert!(place_segments(simple_glyphs(3), run(0, 3), &[]).is_empty());
+    }
+
+    #[test]
+    fn right_to_left_segments_are_mirrored() {
+        // Three glyphs of 10 px for "abc" painted left to right, but the characters run right to
+        // left: the first character is the rightmost glyph.
+        let segments = [
+            Segment {
+                range: run(0, 1),
+                background: Some(HighlightKind::FindMatch),
+                decorations: DecorationSet::EMPTY,
+            },
+            Segment {
+                range: run(2, 3),
+                background: Some(HighlightKind::FindMatch),
+                decorations: DecorationSet::EMPTY,
+            },
+        ];
+        let placed = place_segments_with_direction(
+            simple_glyphs(3),
+            run(0, 3),
+            &segments,
+            InlineDirection::RightToLeft,
+        );
+        assert_eq!(
+            placed
+                .iter()
+                .map(|segment| (segment.x, segment.width))
+                .collect::<Vec<_>>(),
+            vec![(px(20), px(10)), (px(0), px(10))]
+        );
+
+        // The same two segments in left-to-right text are at the other ends.
+        let placed = place_segments(simple_glyphs(3), run(0, 3), &segments);
+        assert_eq!(
+            placed
+                .iter()
+                .map(|segment| (segment.x, segment.width))
+                .collect::<Vec<_>>(),
+            vec![(px(0), px(10)), (px(20), px(10))]
+        );
+
+        // A segment over the whole run covers it all, whichever the direction.
+        let whole = [Segment {
+            range: run(0, 3),
+            background: Some(HighlightKind::FindMatch),
+            decorations: DecorationSet::EMPTY,
+        }];
+        let placed = place_segments_with_direction(
+            simple_glyphs(3),
+            run(0, 3),
+            &whole,
+            InlineDirection::RightToLeft,
+        );
+        assert_eq!((placed[0].x, placed[0].width), (px(0), px(30)));
+    }
+
+    #[test]
+    fn a_right_to_left_ligature_is_placed_as_one_cluster() {
+        // Painted left to right: "x", then the ligature "fi" (two characters, one glyph).
+        // Reading right to left: "fi" first, then "x".
+        let glyphs = [
+            GlyphSpan {
+                characters: u(1),
+                advance: px(8),
+            },
+            GlyphSpan {
+                characters: u(2),
+                advance: px(14),
+            },
+        ];
+        let segments = [Segment {
+            range: run(0, 1),
+            background: Some(HighlightKind::FindMatch),
+            decorations: DecorationSet::EMPTY,
+        }];
+        // The first character is the "f", inside the ligature on the right: the whole ligature.
+        let placed = place_segments_with_direction(
+            glyphs,
+            run(0, 3),
+            &segments,
+            InlineDirection::RightToLeft,
+        );
+        assert_eq!((placed[0].x, placed[0].width), (px(8), px(14)));
+    }
+
+    #[test]
+    fn a_vertical_composition_underline_runs_along_the_text() {
+        // One glyph per character, 10 px along the inline axis.
+        let segments = [Segment {
+            range: run(1, 3),
+            background: None,
+            decorations: decorations(&[Decoration::Composition]),
+        }];
+        let placed = place_segments(simple_glyphs(4), run(0, 4), &segments);
+        assert_eq!(placed.len(), 1);
+
+        // Horizontal: a bar under the glyphs, as thick as the underline.
+        let horizontal = decoration_rects(
+            &placed[0],
+            px(12),
+            0.8,
+            1.0,
+            LineOrientation::Horizontal,
+            px(16),
+        );
+        assert_eq!(
+            (
+                horizontal[0].x,
+                horizontal[0].y,
+                horizontal[0].width,
+                horizontal[0].height
+            ),
+            (px(10), px(12), px(20), px(1))
+        );
+
+        // vertical-lr: a vertical bar beside the glyphs, from the left edge (the block start).
+        let vertical_lr = decoration_rects(
+            &placed[0],
+            px(12),
+            0.8,
+            1.0,
+            LineOrientation::VerticalLr,
+            px(40),
+        );
+        assert_eq!(
+            (
+                vertical_lr[0].x,
+                vertical_lr[0].y,
+                vertical_lr[0].width,
+                vertical_lr[0].height
+            ),
+            (px(12), px(10), px(1), px(20))
+        );
+
+        // vertical-rl: the block start is the right edge of the 40 px wide fragment.
+        let vertical_rl = decoration_rects(
+            &placed[0],
+            px(12),
+            0.8,
+            1.0,
+            LineOrientation::VerticalRl,
+            px(40),
+        );
+        assert_eq!(
+            (
+                vertical_rl[0].x,
+                vertical_rl[0].y,
+                vertical_rl[0].width,
+                vertical_rl[0].height
+            ),
+            (px(27), px(10), px(1), px(20))
+        );
     }
 }

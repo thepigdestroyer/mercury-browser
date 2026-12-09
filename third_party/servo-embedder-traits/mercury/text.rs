@@ -150,6 +150,16 @@ pub struct TextWindow {
     pub marked: Option<Range<u32>>,
 }
 
+/// Which physical axis the characters of a line advance along, for
+/// [`TextWindow::estimate_caret_rect_in_direction`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CaretAxis {
+    /// A horizontal writing mode: the characters go left to right (or right to left) along `x`.
+    Horizontal,
+    /// A vertical writing mode: the characters go top to bottom (or bottom to top) along `y`.
+    Vertical,
+}
+
 impl TextWindow {
     /// An estimate of the rectangle of the character at `caret` in a text node whose boxes (one
     /// per line it was broken into) are `rects`, as `[x, y, width, height]`. `total` is the length
@@ -160,34 +170,83 @@ impl TextWindow {
     /// close for CJK text, which input methods are mostly used with). A caret at the end of the
     /// text gets the box of the last character. The result is as wide as an average character
     /// and never leaves the box it is in. `None` if there is no box.
+    ///
+    /// This is the left-to-right horizontal case;
+    /// [`Self::estimate_caret_rect_in_direction`] takes the writing mode and the direction.
     pub fn estimate_caret_rect(rects: &[[f32; 4]], caret: u32, total: u32) -> Option<[f32; 4]> {
+        Self::estimate_caret_rect_in_direction(rects, caret, total, CaretAxis::Horizontal, false)
+    }
+
+    /// [`Self::estimate_caret_rect`] for text in any writing mode and direction.
+    ///
+    /// `axis` says which way the characters of a line go: along `x` for a horizontal writing
+    /// mode, along `y` for a vertical one (each box of `rects` is then a column). `is_rtl` says
+    /// that the inline direction is reversed (right to left, or bottom to top): the character
+    /// offset is then measured from the far edge of each box, and the caret is at the same
+    /// distance from the other edge.
+    pub fn estimate_caret_rect_in_direction(
+        rects: &[[f32; 4]],
+        caret: u32,
+        total: u32,
+        axis: CaretAxis,
+        is_rtl: bool,
+    ) -> Option<[f32; 4]> {
         let first = *rects.first()?;
-        let width_sum: f32 = rects.iter().map(|rect| rect[2].max(0.0)).sum();
-        if total == 0 || width_sum <= 0.0 {
+        // The extent of a box along the inline axis.
+        let inline_extent = |rect: &[f32; 4]| match axis {
+            CaretAxis::Horizontal => rect[2].max(0.0),
+            CaretAxis::Vertical => rect[3].max(0.0),
+        };
+        let extent_sum: f32 = rects.iter().map(inline_extent).sum();
+        if total == 0 || extent_sum <= 0.0 {
             // Nothing to measure: the start of the first box, as wide as a caret.
-            return Some([first[0], first[1], 1.0_f32.min(first[2].max(1.0)), first[3]]);
+            return Some(match axis {
+                CaretAxis::Horizontal => {
+                    [first[0], first[1], 1.0_f32.min(first[2].max(1.0)), first[3]]
+                },
+                CaretAxis::Vertical => {
+                    [first[0], first[1], first[2], 1.0_f32.min(first[3].max(1.0))]
+                },
+            });
         }
 
-        let average = (width_sum / total as f32).max(1.0);
+        let average = (extent_sum / total as f32).max(1.0);
         let at_end = caret >= total;
         let caret = caret.min(total);
-        // How far into the boxes the left edge of the character is.
+        // How far into the boxes the near edge of the character is, from the inline start.
         let mut distance = if at_end {
-            width_sum - average
+            extent_sum - average
         } else {
-            width_sum * (caret as f32 / total as f32)
+            extent_sum * (caret as f32 / total as f32)
         }
         .max(0.0);
 
         for rect in rects {
-            let width = rect[2].max(0.0);
+            let box_extent = inline_extent(rect);
             // A character at the end of this box belongs to the next box, except in the last one.
-            if distance < width || std::ptr::eq(rect, &rects[rects.len() - 1]) {
-                let width_of_character = average.min(width.max(1.0));
-                let x = rect[0] + distance.min((width - width_of_character).max(0.0));
-                return Some([x, rect[1], width_of_character, rect[3]]);
+            if distance < box_extent || std::ptr::eq(rect, &rects[rects.len() - 1]) {
+                let length_of_character = average.min(box_extent.max(1.0));
+                let offset = distance.min((box_extent - length_of_character).max(0.0));
+                return Some(match axis {
+                    CaretAxis::Horizontal => {
+                        let x = if is_rtl {
+                            rect[0] + rect[2] - offset - length_of_character
+                        } else {
+                            rect[0] + offset
+                        };
+                        [x, rect[1], length_of_character, rect[3]]
+                    },
+                    CaretAxis::Vertical => {
+                        let y = if is_rtl {
+                            rect[1] + rect[3] - offset - length_of_character
+                        } else {
+                            rect[1] + offset
+                        };
+                        [rect[0], y, rect[2], length_of_character]
+                    },
+                });
             }
-            distance -= width;
+            distance -= box_extent;
         }
         None
     }
@@ -489,6 +548,81 @@ mod tests {
         assert_eq!(third, [20.0, 0.0, 10.0, 16.0]);
         let last = TextWindow::estimate_caret_rect(&lines, 10, 10).expect("a rectangle");
         assert_eq!(last, [40.0, 16.0, 10.0, 16.0]);
+    }
+
+    #[test]
+    fn a_caret_in_a_right_to_left_line_is_measured_from_the_right() {
+        // 10 characters in a 100 px wide box: 10 px each, but the first character is at the
+        // right end.
+        let rect = [20.0, 5.0, 100.0, 16.0];
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[rect],
+                0,
+                10,
+                CaretAxis::Horizontal,
+                true
+            ),
+            Some([110.0, 5.0, 10.0, 16.0])
+        );
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[rect],
+                3,
+                10,
+                CaretAxis::Horizontal,
+                true
+            ),
+            Some([80.0, 5.0, 10.0, 16.0])
+        );
+        // The end of the text is the left edge.
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[rect],
+                10,
+                10,
+                CaretAxis::Horizontal,
+                true
+            ),
+            Some([20.0, 5.0, 10.0, 16.0])
+        );
+    }
+
+    #[test]
+    fn a_caret_in_a_vertical_line_moves_down_and_is_a_horizontal_segment() {
+        // A column 20 px wide and 100 px tall for 10 characters: 10 px each along y.
+        let column = [30.0, 0.0, 20.0, 100.0];
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[column],
+                0,
+                10,
+                CaretAxis::Vertical,
+                false
+            ),
+            Some([30.0, 0.0, 20.0, 10.0])
+        );
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[column],
+                4,
+                10,
+                CaretAxis::Vertical,
+                false
+            ),
+            Some([30.0, 40.0, 20.0, 10.0])
+        );
+        // Bottom to top (`direction: rtl` in a vertical writing mode).
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[column],
+                0,
+                10,
+                CaretAxis::Vertical,
+                true
+            ),
+            Some([30.0, 90.0, 20.0, 10.0])
+        );
     }
 
     #[test]

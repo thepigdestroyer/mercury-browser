@@ -70,6 +70,18 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
   the test hangs), and `ServoTest::spin` fails after two minutes instead of spinning forever.
 - **Drop when:** the #49400 test at the bump that contains it; the rest stays.
 
+Changes made by lane txt-1b (text follow-ups, 9 Dec 2026).
+
+### List renumbering on a script change — `tests/mercury_lists.rs` (new)
+
+- **What:** a new engine test file (target `mercury_lists` in `crates/mercury-engine-tests`, run by `make engine-tests`): a page
+  whose `<li id="item">` shows `counter(list-item)` in `::before` is loaded, then `start`, `reversed` and `<li value>` are set by
+  script; the width of the item (inline-block, so it follows the digits) must change each time. It covers the `attribute_mutated`
+  hooks of `servo-script` (`htmlolistelement.rs`, `htmllielement.rs`; see `servo-script/MERCURY.md`) and the counter pass's
+  dirty scan (`servo-layout/MERCURY.md`).
+- **Why:** `<ol start>` and friends changed by script used to keep the old numbers.
+- **Drop when:** never (it tests Mercury's counter pass; it goes with it).
+
 Changes made by lane net-1 (21 Nov 2026).
 
 ### The net lane's channel, the rewrite answer and the policy re-export — `servo.rs`, `lib.rs`, `webview_delegate.rs`

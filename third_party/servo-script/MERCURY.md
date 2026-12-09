@@ -305,6 +305,32 @@ Drop at the bump that contains #49885 (B1).
   `uievents/composition` and `editing/` composition tests and align, or soften the wording. **Drop when:** never as a whole; if a bump brings composition for editing hosts, `composition.rs` and the host half of
   `ImeState` go.
 
+## Changes: text, lane txt-1b (9 Dec 2026)
+
+The follow-ups of lane txt-1 (`lane-txt-1-report.md` "Open items" 7).
+
+### 23. A script change of `start`, `reversed` or `value` renumbers the list (TXT-1b) — `dom/html/grouping_content/{htmlolistelement,htmllielement}.rs`
+
+- **What:** `attribute_mutated` on `<ol>` (for `start` and `reversed`) and on `<li>` (for `value`) dirties the node with
+  `NodeDamage::ContentOrHeritage`. The counter pass of `servo-layout` reads these attributes from the DOM
+  (`counter_walk.rs`), not through a style property, so before this a `setAttribute` (or the IDL setter) left no restyle
+  damage at all and the markers kept their old numbers.
+- **Why:** `list.start = 5` has to renumber the list, as it does in every browser.
+- **Tested by:** `servo/tests/mercury_lists.rs` (engine, `make engine-tests`): the width of an item whose `::before` shows
+  `counter(list-item)` grows after `start` is set to 100, after a reversed list gains a `start`, and after `<li value>`.
+- **Drop when:** never (HTML attribute behaviour, not a backport).
+
+### 24. The caret rectangle follows the writing mode and the direction (TXT-1b) — `dom/document/text_input_state.rs`
+
+- **What:** `measure_caret_rect` reads the writing mode and the direction of the editable (once, after the box query)
+  and passes them to `TextWindow::estimate_caret_rect_in_direction` (`servo-embedder-traits`, see its `MERCURY.md`): a
+  right-to-left line measures the caret from its right edge, and in a vertical writing mode the caret moves down its
+  column and is a horizontal segment.
+- **Why:** the candidate window of an input method must sit at the caret in RTL and vertical text too.
+- **Tested by:** the unit tests of `estimate_caret_rect_in_direction` (`make vendored-tests`,
+  `servo-embedder-traits`). Not seen in a window.
+- **Drop when:** never needed upstream.
+
 ## Changes: Media Source Extensions (lane med-1, MSE by Plan B, 20 Nov 2026)
 
 Behind `dom_media_source_enabled` (off by default; `MERCURY_DEV_MSE=1` turns it on for development, see

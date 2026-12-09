@@ -65,3 +65,9 @@ test = false
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
 test = false
+
+# Mercury: TXT-1b. A script change of `<ol start|reversed>` or `<li value>` renumbers.
+[[test]]
+name = "mercury_lists"
+path = "../../third_party/servo/tests/mercury_lists.rs"
+test = false

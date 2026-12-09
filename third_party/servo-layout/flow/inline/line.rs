@@ -739,6 +739,8 @@ impl LineItemLayout<'_, '_> {
             glyphs: text_item.text,
             justification_adjustment: self.justification_adjustment,
             character_range_in_dom_node: text_item.character_range_in_dom_node,
+            // Mercury: TXT-1b. Needed to place highlights on the glyphs of a right-to-left run.
+            is_rtl: text_item.info.font_info.bidi_level.is_rtl(),
             is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
         });
         let fragment = self.elide_text_run(
@@ -1247,6 +1249,8 @@ impl ShapedMarker {
             glyphs: vec![slice],
             justification_adjustment: Au::zero(),
             character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
+            // Mercury: TXT-1b. The marker is not highlighted: no direction is needed for it.
+            is_rtl: false,
             is_empty_for_text_cursor: false,
         });
         Some(Self {

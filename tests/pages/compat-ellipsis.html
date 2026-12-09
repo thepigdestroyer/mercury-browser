@@ -150,8 +150,8 @@
 </div>
 
 <div class="row" id="r-auto" data-text-overflow="ellipsis" data-overflows="true">
-  <div class="expect"><b>12 overflow: auto.</b> Known limit of this port: a box the user can scroll is not elided
-    (layout cannot follow the scroll offset). The text is clipped and the box scrolls; no ellipsis.</div>
+  <div class="expect"><b>12 overflow: auto.</b> A scroll port clips too, so this elides since lane txt-1b: the
+    visible end of the line has an ellipsis, and the box can still be scrolled to the rest of the text.</div>
   <div class="stage"><div class="clip auto" id="t-auto">How to build a browser from scratch in Rust: part 12, text rendering and layout</div></div>
   <div class="result"></div>
 </div>

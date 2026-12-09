@@ -1464,8 +1464,13 @@ impl InlineFormattingContextLayout<'_> {
         }
 
         let style = self.containing_block().style;
+        // Mercury: TXT-1b. Any overflow other than `visible` clips the line (the scroll port of
+        // `auto` and `scroll` clips too), so `text-overflow` applies to all of them, as in Gecko's
+        // `TextOverflow` and in CSS Overflow. Vertical writing modes stay out: the elision
+        // arithmetic runs along the inline axis, which is vertical there, while the shaped marker
+        // and the glyphs are painted along the horizontal axis (see `MERCURY.md`).
         if style.writing_mode.is_vertical() ||
-            !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip)
+            style.get_box().overflow_x == OverflowX::Visible
         {
             return None;
         }

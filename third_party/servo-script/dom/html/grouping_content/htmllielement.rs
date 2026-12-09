@@ -12,8 +12,11 @@ use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::document::Document;
+use crate::dom::element::AttributeMutation;
+use crate::dom::element::attributes::storage::AttrRef;
 use crate::dom::html::htmlelement::HTMLElement;
 use crate::dom::node::Node;
+use crate::dom::node::NodeDamage;
 use crate::dom::node::virtualmethods::VirtualMethods;
 
 #[dom_struct]
@@ -59,6 +62,26 @@ impl HTMLLIElementMethods<crate::DomTypeHolder> for HTMLLIElement {
 impl VirtualMethods for HTMLLIElement {
     fn super_type(&self) -> Option<&dyn VirtualMethods> {
         Some(self.upcast::<HTMLElement>() as &dyn VirtualMethods)
+    }
+
+    fn attribute_mutated(
+        &self,
+        cx: &mut js::context::JSContext,
+        attr: AttrRef<'_>,
+        mutation: AttributeMutation,
+    ) {
+        if let Some(super_type) = self.super_type() {
+            super_type.attribute_mutated(cx, attr, mutation);
+        }
+
+        // Mercury: TXT-1b. `value` is read by the counter pass
+        // (`third_party/servo-layout/counter_walk.rs`) from the DOM, not through a style property,
+        // so a script change of it leaves no restyle damage of its own. Dirty the node so that
+        // the pass runs again and this item and the ones after it renumber.
+        if *attr.local_name() == local_name!("value") {
+            self.upcast::<Node>()
+                .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
+        }
     }
 
     fn parse_plain_attribute(&self, name: &LocalName, value: DOMString) -> AttrValue {

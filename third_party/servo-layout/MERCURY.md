@@ -70,8 +70,11 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Why:** composition underlines now, and a base for find in page, text fragments and spell check.
 - **Tested by:** `tests/highlights.rs` (16 pure tests: overlaps, clipping, astral characters, `text-transform` offset maps),
   run by `make test`. Painting was not seen in a window.
-- **Limits:** RTL and vertical text are placed as the selection code places them (glyphs walked left to right); a `Custom`
-  highlight has no colour yet.
+- **Limits:** right-to-left text is placed from its right end since lane txt-1b (`place_segments_with_direction`; the
+  fragment's `is_rtl` comes from its bidi level); vertical text is still walked as if its inline axis were horizontal;
+  a `Custom` highlight has no colour yet. The decoration rectangles also know a vertical line (`LineOrientation`, lane
+  txt-1b): the composition underline is a vertical bar on the block-end side in a vertical writing mode
+  (`decoration_rects`), and the find backgrounds span the line box across the block axis.
 - **Drop when:** never as a whole.
 
 ### Selection on replaced elements (servo/servo#49613) — `replaced.rs`
@@ -113,8 +116,11 @@ All test files named below are run by the workspace member `crates/mercury-engin
   `make test` through the workspace member `crates/mercury-engine-tests` (`servo-layout` has dev-dependencies and is not a member);
   `tests/pages/compat-lists.html` for the engine (27 cases). The pass over a 10,000-item `<ol>` takes 2.1 ms (213 ns per item;
   7.1 ms with `counters()` in every marker), measured on prepared input on this Mac.
-- **Gap:** `<ol start|reversed>` and `<li value>` changed by script after load do not re-number (no `attribute_mutated` in
-  `htmlolistelement.rs`/`htmllielement.rs` dirties the node); a change of `counter-reset`/`counter-increment` by style does.
+- **Script changes:** since lane txt-1b, `<ol start|reversed>` and `<li value>` changed by script renumber too:
+  `attribute_mutated` in `htmlolistelement.rs`/`htmllielement.rs` dirties the node (the pass reads them from the DOM, not
+  from a style property) and `scan_dirty_region` treats an HTML list element as counter-relevant.
+  `servo/tests/mercury_lists.rs` changes the attributes of a loaded page and reads the width of an item that shows the
+  counter. A change of `counter-reset`/`counter-increment` by style already renumbered.
 - **Drop when:** a Servo bump contains upstream counters (follow #30365): drop `counters.rs`, `counter_styles.rs`, the adapter in
   `lists.rs` and the hook; keep `compat-lists.html`.
 
@@ -133,12 +139,14 @@ All test files named below are run by the workspace member `crates/mercury-engin
   `keep_within`, `group_clusters`, `end_side`; only `Au` in its signatures); `end_side` translates the end-side choice of Gecko's
   `layout/generic/TextOverflow.cpp` (MPL-2.0). `layout.css.text-overflow.enabled=true` is in Mercury's `STYLO_PREFS`.
 - **Differences from the pull request (on purpose):** positions are measured in line coordinates with the padding, border and
-  margin of every open inline box counted; the cut never splits a glyph cluster; the condition is `overflow-x: hidden | clip` in
-  a horizontal writing mode (not "not visible" and `display: flow`); `<string>` values work and three full stops stand in when the
+  margin of every open inline box counted; the cut never splits a glyph cluster; the condition is any `overflow-x` other
+  than `visible` (a scroll port clips too; `hidden | clip` only before lane txt-1b) in a horizontal writing mode (not
+  "not visible" and `display: flow`); `<string>` values work and three full stops stand in when the
   font has no U+2026; RTL elides the left end; hit tests skip elided text; `scrollWidth` of an elided fragment is the whole text.
 - **Why:** truncated titles on YouTube, Gmail, GitHub and Reddit run on instead (R14d ED7, P0).
-- **Known limits:** atomic inlines are never hidden; `overflow: auto | scroll` and vertical writing modes are not elided; the
-  second value of the two-value syntax is parsed and ignored; the marker is not clipped to the content box.
+- **Known limits:** atomic inlines are never hidden; vertical writing modes are not elided (the elision arithmetic runs along
+  the inline axis, which is vertical there, while the shaped marker and the glyphs are painted along the horizontal axis);
+  the second value of the two-value syntax is parsed and ignored; the marker is not clipped to the content box.
 - **Grapheme clusters:** the cut never falls inside a user-perceived character. `ellipsis::group_clusters_in_text` takes the text
   of the fragment (read from the inline formatting context's text, `line.rs::text_of_fragment`) and keeps the glyphs of one
   extended grapheme cluster together (UAX 29 through the `unicode-segmentation` crate, a new dependency of `servo-layout`: MIT OR

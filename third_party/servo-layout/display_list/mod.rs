@@ -72,8 +72,8 @@ use crate::geom::{
 };
 // Mercury: lane txt-1 (EB7), the arithmetic of the typed highlights.
 use crate::highlights::{
-    GlyphSpan, PlacedSegment, background_color, decoration_color, decoration_rects, place_segments,
-    segments_for_fragment,
+    GlyphSpan, InlineDirection, LineOrientation, PlacedSegment, background_color,
+    decoration_color, decoration_rects, place_segments_with_direction, segments_for_fragment,
 };
 use crate::replaced::NaturalSizes;
 use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
@@ -1396,9 +1396,8 @@ impl Fragment {
 
     // Mercury: lane txt-1 (EB7). The typed highlights of the text run that fall in this text
     // fragment, placed on its glyphs (see `crate::highlights`). Empty, and free, when the text run
-    // has no highlight, which is nearly always. As for the selection, RTL and vertical text are not
-    // handled properly yet: the glyphs are walked in painting order as if the text were left to
-    // right.
+    // has no highlight, which is nearly always. A right-to-left run is placed from its right end
+    // (TXT-1b); vertical text is still walked as if its inline axis were horizontal.
     fn placed_text_highlights(fragment: &TextFragment) -> Vec<PlacedSegment> {
         let run_data = &fragment.run_data;
         let highlights = run_data.highlights.borrow();
@@ -1433,10 +1432,15 @@ impl Fragment {
                 }
             })
             .collect();
-        place_segments(
+        place_segments_with_direction(
             glyphs,
             fragment.character_range_in_dom_node.clone(),
             &segments,
+            if fragment.is_rtl {
+                InlineDirection::RightToLeft
+            } else {
+                InlineDirection::LeftToRight
+            },
         )
     }
 
@@ -1459,18 +1463,36 @@ impl Fragment {
 
         let rect = fragment.base.rect().translate(state.origin.to_vector());
         let parent_style = fragment.style();
+        // Mercury: TXT-1b. Which physical axis the line runs along, for the geometry of the
+        // backgrounds and of the underlines in vertical writing modes.
+        let writing_mode = parent_style.writing_mode;
+        let orientation = if !writing_mode.is_vertical() {
+            LineOrientation::Horizontal
+        } else if writing_mode.is_vertical_lr() {
+            LineOrientation::VerticalLr
+        } else {
+            LineOrientation::VerticalRl
+        };
 
         if phase == TextHighlightPhase::Backgrounds {
             for segment in placed {
                 let Some(color) = segment.background.and_then(background_color) else {
                     continue;
                 };
-                // The same vertical extent as the selection rectangle.
-                let background_rect = Rect::new(
-                    Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
-                    Size2D::new(segment.width, line_box_rect.height()),
-                )
-                .to_webrender();
+                // The same extent as the selection rectangle: the segment along the inline
+                // axis, the whole line box along the block axis.
+                let (origin, size) = if orientation.is_vertical() {
+                    (
+                        Point2D::new(line_box_rect.min_x(), rect.origin.y + segment.x),
+                        Size2D::new(line_box_rect.width(), segment.width),
+                    )
+                } else {
+                    (
+                        Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
+                        Size2D::new(segment.width, line_box_rect.height()),
+                    )
+                };
+                let background_rect = Rect::new(origin, size).to_webrender();
                 let common = builder.common_properties(state, background_rect, &parent_style);
                 let color = AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0);
                 builder
@@ -1482,14 +1504,20 @@ impl Fragment {
 
         let text_color = parent_style.slow_clone_color();
         let font_metrics = &fragment.font_metrics;
-        // Where an underline goes, as for `text-decoration-line: underline`.
-        let underline_y = font_metrics.ascent - font_metrics.underline_offset;
+        // Where an underline goes: along the block axis, from the block-start edge (as for
+        // `text-decoration-line: underline`).
+        let underline_offset = font_metrics.ascent - font_metrics.underline_offset;
         let wave_thickness = font_metrics.underline_size.to_f32_px();
         let device_pixel_ratio = builder.device_pixel_ratio.get();
         for segment in placed {
-            for decoration in
-                decoration_rects(segment, underline_y, wave_thickness, device_pixel_ratio)
-            {
+            for decoration in decoration_rects(
+                segment,
+                underline_offset,
+                wave_thickness,
+                device_pixel_ratio,
+                orientation,
+                rect.size.width,
+            ) {
                 let color = decoration_color(decoration.decoration)
                     .map(|color| {
                         AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0)
@@ -1510,16 +1538,32 @@ impl Fragment {
                     Decoration::Spelling | Decoration::Grammar => {
                         // Waves are drawn the way `text-decoration-line: spelling-error` and
                         // `grammar-error` are, in phase from one fragment to the next.
-                        let wavy_line_thickness = decoration_box.height().ceil();
-                        decoration_box = decoration_box.inflate(0.0, wavy_line_thickness);
+                        let (wavy_line_thickness, line_orientation) = if orientation.is_vertical()
+                        {
+                            (decoration_box.width().ceil(), wr::LineOrientation::Vertical)
+                        } else {
+                            (
+                                decoration_box.height().ceil(),
+                                wr::LineOrientation::Horizontal,
+                            )
+                        };
+                        decoration_box = if orientation.is_vertical() {
+                            decoration_box.inflate(wavy_line_thickness, 0.0)
+                        } else {
+                            decoration_box.inflate(0.0, wavy_line_thickness)
+                        };
                         let common =
                             builder.common_properties(state, decoration_box, &parent_style);
-                        decoration_box.min.x = decoration_box.min.x.min(0.0);
+                        if orientation.is_vertical() {
+                            decoration_box.min.y = decoration_box.min.y.min(0.0);
+                        } else {
+                            decoration_box.min.x = decoration_box.min.x.min(0.0);
+                        }
                         builder.wr().push_line(
                             &common,
                             &decoration_box,
                             wavy_line_thickness,
-                            wr::LineOrientation::Horizontal,
+                            line_orientation,
                             &rgba(color),
                             ComputedTextDecorationStyle::Wavy.to_webrender(),
                         );
