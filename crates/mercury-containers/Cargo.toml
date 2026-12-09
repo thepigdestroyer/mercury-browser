@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-containers"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Containers (MB14 UI, MB15, W4-4): the pure model shared by the tab strip, the
+# address bar, the settings page and the site-to-container rules -- container
+# identity, colour/icon hand-out and the per-tab mapping with its storage key.
+# No engine, no Slint, no files and no clock, and no dependencies: the engine
+# partition itself is EF13 (NET-3) and the desktop layer owns the JSON.

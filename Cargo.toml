@@ -5,6 +5,7 @@ members = [
     "apps/mercury-desktop",
     "crates/mercury-a11y",
     "crates/mercury-appearance",
+    "crates/mercury-containers",
     "crates/mercury-credits",
     "crates/mercury-devtools",
     "crates/mercury-downloads",
