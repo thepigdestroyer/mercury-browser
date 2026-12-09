@@ -13,8 +13,9 @@
 //!   has, with the reserved default container;
 //! - [`style`]: [`ContainerColor`], [`ContainerIcon`], [`Style`] and
 //!   [`next_style()`], the deterministic colour/icon hand-out;
-//! - [`tabs`]: [`TabContainers`], which tab is in which container, in insertion
-//!   order, plus the storage key of each container.
+//! - [`tabs`]: [`TabContainers`], which tab is in which container, with explicit
+//!   assignments in insertion order (a container's storage key lives on
+//!   [`ContainerId`]).
 //!
 //! Every type is pure data: nothing here reads the clock, touches the disk,
 //! spawns a thread or names Servo, Slint or a tab type. Keys in
