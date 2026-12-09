@@ -121,7 +121,7 @@ fn two_profiles_never_share_an_item_identifier() {
     let second = &two.items()[0].identifier;
     assert_ne!(first, second);
     let changes = diff(&one, &snapshot(&profile_key("/tmp/profile-one"), &[], &[]));
-    assert_eq!(changes.remove, [first.clone()]);
+    assert_eq!(changes.remove.as_slice(), std::slice::from_ref(first));
     assert!(!changes.remove.contains(second));
 }
 
