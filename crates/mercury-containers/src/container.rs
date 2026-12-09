@@ -147,6 +147,34 @@ impl Container {
         }
     }
 
+    /// Rebuilds one container from saved values (the persistence round-trip).
+    ///
+    /// The id must be a valid [`ContainerId`], the name is trimmed and checked
+    /// like a new one, and the default cannot be temporary. The book checks
+    /// uniqueness across containers in [`ContainerBook::restore`].
+    pub fn restore(
+        id: ContainerId,
+        name: &str,
+        kind: ContainerKind,
+        style: Style,
+        temporary: bool,
+    ) -> Result<Self, ContainerError> {
+        if !ContainerId::is_valid(id.value()) {
+            return Err(ContainerError::InvalidContainerId);
+        }
+        if id.is_default() && temporary {
+            return Err(ContainerError::ReservedContainer);
+        }
+        let name = validate_name(name)?;
+        Ok(Self {
+            id,
+            name: name.to_owned(),
+            kind,
+            style,
+            temporary,
+        })
+    }
+
     /// The stable id.
     pub fn id(&self) -> ContainerId {
         self.id
@@ -195,6 +223,12 @@ pub enum ContainerError {
     TooManyContainers,
     /// All ids up to [`MAX_CONTAINER_ID`] have been handed out.
     NoMoreIds,
+    /// The id is above [`MAX_CONTAINER_ID`] and cannot come from a valid profile.
+    InvalidContainerId,
+    /// Two saved containers have the same id.
+    DuplicateContainerId,
+    /// A saved book has no default container.
+    MissingDefault,
 }
 
 impl fmt::Display for ContainerError {
@@ -207,6 +241,9 @@ impl fmt::Display for ContainerError {
             Self::NameTooLong => "the container name is too long",
             Self::TooManyContainers => "there are too many containers",
             Self::NoMoreIds => "there are no container ids left",
+            Self::InvalidContainerId => "the container id is out of range",
+            Self::DuplicateContainerId => "two containers have the same id",
+            Self::MissingDefault => "a container book needs the default container",
         };
         formatter.write_str(message)
     }
@@ -261,6 +298,53 @@ impl ContainerBook {
             next_id: 4,
             containers,
         }
+    }
+
+    /// Rebuilds a saved book from its containers and saved next id.
+    ///
+    /// The default is moved first, ids and names must be unique, and the book
+    /// is bounded like a live one. The next id is never below `max(id) + 1`, so
+    /// a stale or corrupt saved counter cannot reissue an id after a restart
+    /// (spec D2); it is capped at `MAX_CONTAINER_ID + 1` (no ids left).
+    pub fn restore(
+        containers: impl IntoIterator<Item = Container>,
+        next_id: u64,
+    ) -> Result<Self, ContainerError> {
+        let mut validated: Vec<Container> = Vec::new();
+        for container in containers {
+            if validated.len() >= MAX_CONTAINERS {
+                return Err(ContainerError::TooManyContainers);
+            }
+            if validated
+                .iter()
+                .any(|saved| saved.id == container.id)
+            {
+                return Err(ContainerError::DuplicateContainerId);
+            }
+            if validated
+                .iter()
+                .any(|saved| names_equal(&saved.name, &container.name))
+            {
+                return Err(ContainerError::DuplicateName);
+            }
+            validated.push(container);
+        }
+        let default_index = validated
+            .iter()
+            .position(Container::is_default)
+            .ok_or(ContainerError::MissingDefault)?;
+        let default = validated.remove(default_index);
+        validated.insert(0, default);
+        let max_id = validated
+            .iter()
+            .map(|container| container.id.value())
+            .max()
+            .unwrap_or(0);
+        let next_id = next_id.max(max_id + 1).min(MAX_CONTAINER_ID + 1);
+        Ok(Self {
+            next_id,
+            containers,
+        })
     }
 
     /// The container with this id.
@@ -396,16 +480,9 @@ impl ContainerBook {
         name: &str,
         except: Option<ContainerId>,
     ) -> Result<String, ContainerError> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(ContainerError::EmptyName);
-        }
-        if name.len() > MAX_NAME_BYTES {
-            return Err(ContainerError::NameTooLong);
-        }
-        let folded = name.to_lowercase();
+        let name = validate_name(name)?;
         let duplicate = self.containers.iter().any(|container| {
-            Some(container.id) != except && container.name.to_lowercase() == folded
+            Some(container.id) != except && names_equal(&container.name, name)
         });
         if duplicate {
             return Err(ContainerError::DuplicateName);
@@ -418,6 +495,23 @@ impl ContainerBook {
     fn set_next_id(&mut self, next_id: u64) {
         self.next_id = next_id;
     }
+}
+
+/// Trims a name and checks its shape (non-empty, byte-bounded).
+fn validate_name(name: &str) -> Result<&str, ContainerError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ContainerError::EmptyName);
+    }
+    if name.len() > MAX_NAME_BYTES {
+        return Err(ContainerError::NameTooLong);
+    }
+    Ok(name)
+}
+
+/// Whether two names are the same for uniqueness (case-insensitively).
+fn names_equal(left: &str, right: &str) -> bool {
+    left.to_lowercase() == right.to_lowercase()
 }
 
 #[cfg(test)]
@@ -512,6 +606,114 @@ mod tests {
         assert_eq!(
             book.add("none", ContainerKind::Custom),
             Err(ContainerError::NoMoreIds)
+        );
+    }
+
+    fn saved(id: u64, name: &str, temporary: bool) -> Container {
+        Container::restore(
+            ContainerId::new(id),
+            name,
+            ContainerKind::Custom,
+            Style::new(ContainerColor::Teal, ContainerIcon::Globe),
+            temporary,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_saved_book_restores_past_every_stored_id() {
+        let book = ContainerBook::restore(
+            [saved(0, "Personal", false), saved(9, "Old", false), saved(2, "Work", false)],
+            3, // a stale counter must not reissue 3..=9
+        )
+        .unwrap();
+        assert_eq!(book.len(), 3);
+        assert_eq!(book.iter().next().unwrap().id(), ContainerId::DEFAULT);
+        assert_eq!(book.next_id(), 10);
+        let mut book = book;
+        assert_eq!(
+            book.add("New", ContainerKind::Custom).unwrap().value(),
+            10
+        );
+
+        // A second round-trip keeps the counter: nothing is ever reissued.
+        let containers: Vec<_> = book.iter().cloned().collect();
+        let mut again = ContainerBook::restore(containers, book.next_id()).unwrap();
+        assert_eq!(
+            again.add("Newer", ContainerKind::Custom).unwrap().value(),
+            11
+        );
+    }
+
+    #[test]
+    fn a_saved_next_id_is_kept_within_the_id_space() {
+        let book = ContainerBook::restore([saved(0, "Personal", false), saved(5, "Work", false)], 7)
+            .unwrap();
+        assert_eq!(book.next_id(), 7);
+        let book = ContainerBook::restore([saved(0, "Personal", false)], MAX_CONTAINER_ID + 5)
+            .unwrap();
+        assert_eq!(book.next_id(), MAX_CONTAINER_ID + 1);
+    }
+
+    #[test]
+    fn restoring_rejects_broken_books() {
+        let style = Style::new(ContainerColor::Mint, ContainerIcon::Globe);
+        assert_eq!(
+            ContainerBook::restore([], 1),
+            Err(ContainerError::MissingDefault)
+        );
+        assert_eq!(
+            ContainerBook::restore([saved(1, "Work", false)], 2),
+            Err(ContainerError::MissingDefault)
+        );
+        assert_eq!(
+            ContainerBook::restore(
+                [saved(0, "Personal", false), saved(0, "Again", false)],
+                2
+            ),
+            Err(ContainerError::DuplicateContainerId)
+        );
+        assert_eq!(
+            ContainerBook::restore(
+                [
+                    saved(0, "Personal", false),
+                    saved(1, "Work", false),
+                    saved(1, "Other", false),
+                ],
+                3
+            ),
+            Err(ContainerError::DuplicateContainerId)
+        );
+        assert_eq!(
+            ContainerBook::restore(
+                [
+                    saved(0, "Personal", false),
+                    saved(1, "Work", false),
+                    saved(2, "work", false),
+                ],
+                4
+            ),
+            Err(ContainerError::DuplicateName)
+        );
+        assert_eq!(
+            Container::restore(
+                ContainerId::new(MAX_CONTAINER_ID + 1),
+                "x",
+                ContainerKind::Custom,
+                style,
+                false
+            ),
+            Err(ContainerError::InvalidContainerId)
+        );
+        assert_eq!(
+            Container::restore(
+                ContainerId::DEFAULT,
+                "Personal",
+                ContainerKind::Personal,
+                style,
+                true
+            ),
+            Err(ContainerError::ReservedContainer)
         );
     }
 
