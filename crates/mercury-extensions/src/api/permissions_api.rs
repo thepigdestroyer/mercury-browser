@@ -97,12 +97,17 @@ impl PermissionsApiState {
         &mut self,
         manifest: &Manifest,
         request: &PermissionRequest,
-    ) -> Result<PermissionRequestPlan, PermissionError> {
+    ) -> Result<PermissionRequestPlan, ApiError> {
         if self.pending.is_some() {
-            return Err(PermissionError::EmptyRequest);
+            return Err(ApiError::InvalidState {
+                message: "a permission request is already pending",
+            });
         }
         let plan =
-            plan_permission_request(manifest, &self.grants(), request, self.gesture.as_ref())?;
+            plan_permission_request(manifest, &self.grants(), request, self.gesture.as_ref())
+                .map_err(|e| ApiError::BadRequest {
+                    message: permission_error_message(e),
+                })?;
         self.pending = Some(plan.clone());
         Ok(plan)
     }
@@ -221,11 +226,7 @@ fn dispatch_permissions_inner(
         "request" => {
             let object = get_object(&call.args, 0, "permissions")?;
             let request = permission_request(&object)?;
-            state
-                .request(&ctx.manifest, &request)
-                .map_err(|e| ApiError::BadRequest {
-                    message: permission_error_message(e),
-                })?;
+            state.request(&ctx.manifest, &request)?;
             // The answer comes through the shell's prompt; nothing is granted yet.
             ApiResponse::Ok(Value::Bool(false))
         }
@@ -329,10 +330,10 @@ mod tests {
     #[test]
     fn a_request_without_a_gesture_is_refused() {
         let mut s = state();
-        assert_eq!(
+        assert!(matches!(
             s.request(&manifest(), &request(&["bookmarks"], &[])),
-            Err(PermissionError::NoUserGesture)
-        );
+            Err(ApiError::BadRequest { .. })
+        ));
     }
 
     #[test]
@@ -350,10 +351,10 @@ mod tests {
     fn a_not_optional_request_is_refused() {
         let mut s = state();
         s.gesture = Some(UserGesture::from_user_input());
-        assert_eq!(
+        assert!(matches!(
             s.request(&manifest(), &request(&["history"], &[])),
-            Err(PermissionError::NotOptional)
-        );
+            Err(ApiError::BadRequest { .. })
+        ));
     }
 
     #[test]

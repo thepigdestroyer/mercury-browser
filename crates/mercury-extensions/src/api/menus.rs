@@ -573,7 +573,7 @@ impl MenuRegistry {
             .get(id)
             .cloned()
             .ok_or(ApiError::NotFound { what: "menu item" })?;
-        if !item.visible || !item.enabled {
+        if !item.visible || !item.enabled || item.item_type == ItemType::Separator {
             return Err(ApiError::InvalidState {
                 message: "the menu item is not clickable",
             });
@@ -1039,6 +1039,23 @@ mod tests {
         .unwrap();
         assert!(matches!(
             r.click("a", &page_context()),
+            Err(ApiError::InvalidState { .. })
+        ));
+    }
+
+    #[test]
+    fn a_separator_cannot_be_clicked() {
+        let mut r = registry();
+        r.create(&props("parent", "P")).unwrap();
+        let sep = MenuProps {
+            id: Some("sep".into()),
+            parent_id: Some("parent".into()),
+            item_type: Some(ItemType::Separator),
+            ..MenuProps::default()
+        };
+        r.create(&sep).unwrap();
+        assert!(matches!(
+            r.click("sep", &page_context()),
             Err(ApiError::InvalidState { .. })
         ));
     }
