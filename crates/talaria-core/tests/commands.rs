@@ -807,6 +807,40 @@ fn the_keymap_enforces_its_limits() {
 }
 
 #[test]
+fn an_unknown_keymap_entry_still_conflicts_on_its_chord() {
+    let mut keymap = Keymap::new();
+    let key = chord(Key::Character('t'), Modifiers::PRIMARY);
+    keymap.set("from.the.future", vec![key]);
+    let conflicts = keymap.conflicts(&COMMAND_REGISTRY, Platform::MacOs);
+    assert!(conflicts.contains(&Conflict::UnknownCommand {
+        command: "from.the.future".to_owned(),
+    }));
+    assert!(
+        conflicts.contains(&Conflict::DuplicateChord {
+            chord: key,
+            first: "tab.new".to_owned(),
+            second: "from.the.future".to_owned(),
+        }),
+        "{conflicts:?}"
+    );
+
+    let mut keymap = Keymap::new();
+    keymap.set(
+        "from.the.future",
+        vec![chord(Key::Space, Modifiers::PRIMARY)],
+    );
+    let conflicts = keymap.conflicts(&COMMAND_REGISTRY, Platform::MacOs);
+    assert!(
+        conflicts.contains(&Conflict::ReservedChord {
+            chord: chord(Key::Space, Modifiers::PRIMARY),
+            command: "from.the.future".to_owned(),
+            owner: "Spotlight",
+        }),
+        "{conflicts:?}"
+    );
+}
+
+#[test]
 fn a_keymap_override_replaces_then_restores_the_defaults() {
     let mut keymap = Keymap::new();
     let default = keymap.chords(&COMMAND_REGISTRY, "tab.new", Platform::MacOs);
