@@ -141,6 +141,9 @@ if (typeof MediaSource === "undefined") {
       await sleep(400);
       let c = meanColour(); info("colour at 5 s: " + JSON.stringify(c));
       check("5.0 s is blue", c === null || isBlue(c));
+      // What is buffered before the backward seek: the end of the last coded frame is not a value
+      // to pin (review finding 11), the point is that the backward seek evicts nothing.
+      const bufferedBeforeBackwardSeek = ranges(sb.buffered);
       t = await seekTo(0.5);
       check("seek back to 0.5 lands near 0.5", Math.abs(t - 0.5) < 0.5, t);
       await sleep(400);
@@ -153,7 +156,7 @@ if (typeof MediaSource === "undefined") {
       const coversTarget = json => JSON.parse(json).some(([start, end]) => start <= 0.5 && end > 0.5);
       check("the data at the target of the backward seek is still buffered (video.buffered)", coversTarget(ranges(video.buffered)), ranges(video.buffered));
       check("the data at the target of the backward seek is still buffered (sourceBuffer.buffered)", coversTarget(ranges(sb.buffered)), ranges(sb.buffered));
-      check("the whole 8 s is still buffered after the backward seek", ranges(sb.buffered) === "[[0,8]]", ranges(sb.buffered));
+      check("nothing was evicted by the backward seek", ranges(sb.buffered) === bufferedBeforeBackwardSeek, ranges(sb.buffered) + " (before: " + bufferedBeforeBackwardSeek + ")");
       t = await seekTo(7.9);
       check("seek to 7.9 lands near 7.9", Math.abs(t - 7.9) < 0.5, t);
       video.currentTime = 100;
