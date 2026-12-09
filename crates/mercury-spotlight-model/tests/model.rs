@@ -4,12 +4,18 @@
 //! The model the Spotlight glue applies: eligibility, items, snapshots and diffs.
 
 use mercury_spotlight_model::{
-    Changes, Domain, MAX_HISTORY_ITEMS, MAX_ITEMS, MAX_TITLE_CHARS, Page, Snapshot, diff,
-    domain_identifier, index_name, is_indexable, profile_domains, profile_key, snapshot, stable_id,
+    Changes, Domain, MAX_HISTORY_ITEMS, MAX_ITEMS, MAX_TITLE_CHARS, Page, ProfileKey, Snapshot,
+    diff, domain_identifier, index_name, is_indexable, profile_domains, profile_key, snapshot,
+    stable_id,
 };
 
 fn titled<'a>(url: &'a str, title: &'a str) -> Page<'a> {
     Page::with_title(url, title)
+}
+
+/// A fixed profile for the tests that do not care which one.
+fn profile() -> ProfileKey {
+    profile_key("/tmp/mercury-spotlight-model-test")
 }
 
 fn urls(snapshot: &Snapshot) -> Vec<&str> {
@@ -61,7 +67,7 @@ fn only_web_pages_are_indexable() {
 
 #[test]
 fn a_page_becomes_an_item() {
-    let snapshot = snapshot(&[titled("https://a.test/x", "  A page  ")], &[]);
+    let snapshot = snapshot(&profile(), &[titled("https://a.test/x", "  A page  ")], &[]);
     let [item] = snapshot.items() else {
         panic!("one item");
     };
@@ -69,26 +75,51 @@ fn a_page_becomes_an_item() {
     assert_eq!(item.url, "https://a.test/x");
     assert_eq!(item.title, "A page");
     assert_eq!(item.description, "https://a.test/x");
-    assert_eq!(item.identifier, stable_id("https://a.test/x"));
+    assert_eq!(
+        item.identifier,
+        format!("{}.{}", profile().as_str(), stable_id("https://a.test/x"))
+    );
 }
 
 #[test]
 fn the_identifier_does_not_change_with_the_title_or_the_domain() {
-    let first = snapshot(&[titled("https://a.test/x", "One")], &[]);
-    let renamed = snapshot(&[titled("https://a.test/x", "Two")], &[]);
-    let history = snapshot(&[], &[titled("https://a.test/x", "One")]);
+    let first = snapshot(&profile(), &[titled("https://a.test/x", "One")], &[]);
+    let renamed = snapshot(&profile(), &[titled("https://a.test/x", "Two")], &[]);
+    let history = snapshot(&profile(), &[], &[titled("https://a.test/x", "One")]);
     assert_eq!(first.items()[0].identifier, renamed.items()[0].identifier);
     assert_eq!(first.items()[0].identifier, history.items()[0].identifier);
     assert_ne!(
         first.items()[0].identifier,
-        snapshot(&[titled("https://a.test/y", "One")], &[]).items()[0].identifier
+        snapshot(&profile(), &[titled("https://a.test/y", "One")], &[]).items()[0].identifier
     );
+}
+
+#[test]
+fn two_profiles_never_share_an_item_identifier() {
+    // Apple documents `uniqueIdentifier` as unique to the application group, not to the index
+    // name, so the profile key is part of it: one profile's delete cannot name the other's item.
+    let one = snapshot(
+        &profile_key("/tmp/profile-one"),
+        &[titled("https://a.test/x", "A")],
+        &[],
+    );
+    let two = snapshot(
+        &profile_key("/tmp/profile-two"),
+        &[titled("https://a.test/x", "A")],
+        &[],
+    );
+    let first = &one.items()[0].identifier;
+    let second = &two.items()[0].identifier;
+    assert_ne!(first, second);
+    let changes = diff(&one, &snapshot(&profile_key("/tmp/profile-one"), &[], &[]));
+    assert_eq!(changes.remove, [first.clone()]);
+    assert!(!changes.remove.contains(second));
 }
 
 #[test]
 fn titles_are_trimmed_collapsed_and_capped() {
     let item = |title: Option<&str>, url: &str| {
-        snapshot(&[Page { url, title }], &[]).items()[0]
+        snapshot(&profile(), &[Page { url, title }], &[]).items()[0]
             .title
             .clone()
     };
@@ -102,12 +133,19 @@ fn titles_are_trimmed_collapsed_and_capped() {
     let capped = item(Some(&long), "https://a.test/");
     assert_eq!(capped.chars().count(), MAX_TITLE_CHARS);
     assert!(capped.ends_with('…'));
+
+    // The cap counts grapheme clusters: a combining mark and a ZWJ emoji stay whole.
+    let combining = "e\u{301}";
+    let capped = item(Some(&combining.repeat(300)), "https://a.test/");
+    assert_eq!(capped, format!("{}…", combining.repeat(MAX_TITLE_CHARS - 1)));
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+    let capped = item(Some(&family.repeat(300)), "https://a.test/");
+    assert_eq!(capped, format!("{}…", family.repeat(MAX_TITLE_CHARS - 1)));
 }
 
 #[test]
 fn bookmarks_come_first_and_a_url_appears_once() {
-    let snapshot = snapshot(
-        &[
+    let snapshot = snapshot(&profile(), &[
             titled("https://a.test/x", "Bookmark"),
             titled("https://a.test/x", "Again"),
         ],
@@ -128,7 +166,7 @@ fn history_is_capped_at_a_thousand() {
         .map(|index| format!("https://h.test/{index}"))
         .collect();
     let history: Vec<Page> = history_urls.iter().map(|url| Page::new(url)).collect();
-    let snapshot = snapshot(&[], &history);
+    let snapshot = snapshot(&profile(), &[], &history);
     assert_eq!(snapshot.len(), MAX_HISTORY_ITEMS);
     assert_eq!(snapshot.items()[0].url, "https://h.test/0");
 }
@@ -143,7 +181,7 @@ fn the_total_is_capped_and_bookmarks_keep_their_room() {
         .map(|index| format!("https://h.test/{index}"))
         .collect();
     let history: Vec<Page> = history_urls.iter().map(|url| Page::new(url)).collect();
-    let snapshot = snapshot(&bookmarks, &history);
+    let snapshot = snapshot(&profile(), &bookmarks, &history);
     assert_eq!(snapshot.len(), MAX_ITEMS);
     assert!(
         snapshot
@@ -155,7 +193,7 @@ fn the_total_is_capped_and_bookmarks_keep_their_room() {
 
 #[test]
 fn a_snapshot_finds_items_by_identifier() {
-    let indexed = snapshot(&[titled("https://a.test/x", "A")], &[]);
+    let indexed = snapshot(&profile(), &[titled("https://a.test/x", "A")], &[]);
     let identifier = &indexed.items()[0].identifier;
     assert_eq!(
         indexed.find(identifier).map(|item| item.url.as_str()),
@@ -164,7 +202,7 @@ fn a_snapshot_finds_items_by_identifier() {
     assert!(indexed.find("unknown").is_none());
     assert_eq!(indexed.len(), 1);
     assert!(!indexed.is_empty());
-    assert!(snapshot(&[], &[]).is_empty());
+    assert!(snapshot(&profile(), &[], &[]).is_empty());
 }
 
 #[test]
@@ -173,17 +211,16 @@ fn an_unchanged_snapshot_changes_nothing() {
         titled("https://a.test/x", "A"),
         titled("https://b.test/", "B"),
     ];
-    let one = snapshot(&pages, &[]);
-    let two = snapshot(&pages, &[]);
+    let one = snapshot(&profile(), &pages, &[]);
+    let two = snapshot(&profile(), &pages, &[]);
     assert_eq!(diff(&one, &two), Changes::default());
     assert!(diff(&one, &two).is_empty());
 }
 
 #[test]
 fn a_new_page_is_upserted() {
-    let before = snapshot(&[titled("https://a.test/x", "A")], &[]);
-    let after = snapshot(
-        &[
+    let before = snapshot(&profile(), &[titled("https://a.test/x", "A")], &[]);
+    let after = snapshot(&profile(), &[
             titled("https://a.test/x", "A"),
             titled("https://b.test/", "B"),
         ],
@@ -197,16 +234,16 @@ fn a_new_page_is_upserted() {
 
 #[test]
 fn a_removed_page_is_deleted_in_identifier_order() {
-    let first = stable_id("https://a.test/x");
-    let second = stable_id("https://b.test/");
-    let before = snapshot(
-        &[
+    let key = profile();
+    let first = format!("{}.{}", key.as_str(), stable_id("https://a.test/x"));
+    let second = format!("{}.{}", key.as_str(), stable_id("https://b.test/"));
+    let before = snapshot(&profile(), &[
             titled("https://b.test/", "B"),
             titled("https://a.test/x", "A"),
         ],
         &[],
     );
-    let after = snapshot(&[], &[]);
+    let after = snapshot(&profile(), &[], &[]);
     let changes = diff(&before, &after);
     assert!(changes.upsert.is_empty());
     let mut expected = [first, second];
@@ -216,8 +253,8 @@ fn a_removed_page_is_deleted_in_identifier_order() {
 
 #[test]
 fn a_renamed_bookmark_is_one_upsert() {
-    let before = snapshot(&[titled("https://a.test/x", "Old")], &[]);
-    let after = snapshot(&[titled("https://a.test/x", "New")], &[]);
+    let before = snapshot(&profile(), &[titled("https://a.test/x", "Old")], &[]);
+    let after = snapshot(&profile(), &[titled("https://a.test/x", "New")], &[]);
     let changes = diff(&before, &after);
     assert_eq!(changes.upsert.len(), 1);
     assert_eq!(changes.upsert[0].title, "New");
@@ -226,8 +263,8 @@ fn a_renamed_bookmark_is_one_upsert() {
 
 #[test]
 fn a_url_moving_from_history_to_bookmarks_is_an_upsert_of_one_identifier() {
-    let before = snapshot(&[], &[titled("https://a.test/x", "A")]);
-    let after = snapshot(&[titled("https://a.test/x", "A")], &[]);
+    let before = snapshot(&profile(), &[], &[titled("https://a.test/x", "A")]);
+    let after = snapshot(&profile(), &[titled("https://a.test/x", "A")], &[]);
     let changes = diff(&before, &after);
     assert_eq!(changes.upsert.len(), 1);
     assert_eq!(changes.upsert[0].domain, Domain::Bookmarks);

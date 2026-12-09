@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use crate::index::ProfileKey;
 use crate::page::{Domain, Item, Page};
 
 /// The most items in one snapshot.
@@ -46,16 +47,18 @@ impl Snapshot {
 /// The snapshot for the store's pages: `bookmarks` first (each kept once by URL), then
 /// `history`, up to [`MAX_ITEMS`] in all and [`MAX_HISTORY_ITEMS`] history items.
 ///
-/// Pages that may not be indexed ([`is_indexable`]) are skipped, and a URL that is in both
-/// lists appears once, as its bookmark: the user chose to keep it, and one result is enough.
-pub fn snapshot(bookmarks: &[Page<'_>], history: &[Page<'_>]) -> Snapshot {
+/// `profile` namespaces every item identifier (see [`ProfileKey`]), so two profiles' snapshots
+/// never share an identifier. Pages that may not be indexed ([`is_indexable`]) are skipped, and
+/// a URL that is in both lists appears once, as its bookmark: the user chose to keep it, and one
+/// result is enough.
+pub fn snapshot(profile: &ProfileKey, bookmarks: &[Page<'_>], history: &[Page<'_>]) -> Snapshot {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
     for page in bookmarks {
         if items.len() == MAX_ITEMS {
             break;
         }
-        if let Some(item) = Item::new(Domain::Bookmarks, page)
+        if let Some(item) = Item::new(Domain::Bookmarks, profile, page)
             && seen.insert(item.identifier.clone())
         {
             items.push(item);
@@ -66,7 +69,7 @@ pub fn snapshot(bookmarks: &[Page<'_>], history: &[Page<'_>]) -> Snapshot {
         if items.len() == MAX_ITEMS || history_items == MAX_HISTORY_ITEMS {
             break;
         }
-        if let Some(item) = Item::new(Domain::History, page)
+        if let Some(item) = Item::new(Domain::History, profile, page)
             && seen.insert(item.identifier.clone())
         {
             history_items += 1;

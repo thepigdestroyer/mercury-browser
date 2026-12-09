@@ -28,8 +28,8 @@ impl Changes {
 ///
 /// Items are compared whole (domain, title, description, URL) by identifier, so a renamed
 /// bookmark or a URL that moved from history to bookmarks is an upsert of the same identifier,
-/// not a delete and an add. A removal is by identifier alone and reaches the item wherever it
-/// is.
+/// not a delete and an add. A removal names one item by its identifier, which starts with the
+/// profile key, so it reaches only this profile's item even when the system index is shared.
 pub fn diff(before: &Snapshot, after: &Snapshot) -> Changes {
     let old: HashMap<&str, &Item> = before
         .items()

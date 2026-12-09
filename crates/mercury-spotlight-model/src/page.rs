@@ -5,6 +5,8 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::index::ProfileKey;
+
 /// The longest URL indexed, in characters. A page address is short; a data-carrying URL that
 /// happens to start with `http` is not something Spotlight should hold.
 pub const MAX_URL_CHARS: usize = 2_048;
@@ -64,7 +66,7 @@ impl<'a> Page<'a> {
 pub struct Item {
     /// Where it came from.
     pub domain: Domain,
-    /// Its stable CoreSpotlight `uniqueIdentifier` (see [`stable_id`]).
+    /// Its stable CoreSpotlight `uniqueIdentifier`: the profile key and [`stable_id`] of the URL.
     pub identifier: String,
     /// What Spotlight shows as its title: never empty.
     pub title: String,
@@ -75,15 +77,16 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item for `page`, or `None` if it may not be indexed. The URL is trimmed first.
-    pub(crate) fn new(domain: Domain, page: &Page<'_>) -> Option<Self> {
+    /// The item for `page` in `profile`, or `None` if it may not be indexed. The URL is trimmed
+    /// first.
+    pub(crate) fn new(domain: Domain, profile: &ProfileKey, page: &Page<'_>) -> Option<Self> {
         let url = page.url.trim();
         if !is_indexable(url) {
             return None;
         }
         Some(Self {
             domain,
-            identifier: stable_id(url),
+            identifier: format!("{}.{}", profile.as_str(), stable_id(url)),
             title: item_title(page.title, url),
             description: cut(url, MAX_DESCRIPTION_CHARS),
             url: url.to_owned(),
@@ -130,9 +133,10 @@ pub fn item_title(title: Option<&str>, url: &str) -> String {
 
 /// A stable 64-bit FNV-1a hash of `text`, as 16 lowercase hexadecimal digits.
 ///
-/// The identifier of an item is `stable_id(url)`: it does not change when the title or the
-/// domain does, so an update replaces the item instead of adding a duplicate. It is not a
-/// secret (the URL is in the item anyway) and not reversible.
+/// An item's identifier is the profile key, a dot, and `stable_id(url)`: it does not change when
+/// the title or the domain does, so an update replaces the item instead of adding a duplicate,
+/// and the profile prefix keeps two profiles' items apart. It is not a secret (the URL is in the
+/// item anyway) and not reversible.
 pub fn stable_id(text: &str) -> String {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;

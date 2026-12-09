@@ -3,13 +3,28 @@
 
 //! The names the system index uses: one index name and two domain identifiers per profile.
 //!
-//! A [`ProfileKey`] is a fixed-width key (16 lowercase hex digits), so `history.<key>` can never
-//! be a `.`-separated prefix of another profile's domain, and [`profile_domains`] is the only
-//! thing the app deletes with.
+//! # What Apple documents about index names
+//!
+//! `CSSearchableIndex`'s `-initWithName:` header comment says the name "is used as a handle for
+//! the client state used with the batch API, allowing a single client to have multiple client
+//! states"; it does not promise that a named index isolates items from another named index.
+//! `CSSearchableItem.uniqueIdentifier` is documented as "unique to your application group", and
+//! the delete methods are documented on the index without mentioning the name. So Mercury does
+//! not rely on the index name to keep two profiles apart.
+//!
+//! # Why the profile is in the identifiers
+//!
+//! A [`ProfileKey`] is a fixed-width key (16 lowercase hex digits). An item's CoreSpotlight
+//! `uniqueIdentifier` starts with it (see [`Item`](crate::Item)), so two profiles that index the
+//! same URL never collide and a delete by identifier never reaches the other profile's item. The
+//! domain identifiers carry it too, so `history.<key>` can never be a `.`-separated prefix of
+//! another profile's domain.
+//!
+//! # Recursive deletion
 //!
 //! `deleteSearchableItemsWithDomainIdentifiers:` deletes every item whose domain identifier is a
-//! `.`-separated prefix of what it is given. So a bare `"history"` would delete every profile's
-//! history, and the domains must carry the profile's key.
+//! `.`-separated prefix of what it is given. A bare `"history"` would delete every profile's
+//! history, so [`profile_domains`] is the only thing the app deletes with.
 
 use std::fmt;
 
