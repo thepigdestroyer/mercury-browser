@@ -273,16 +273,15 @@ impl SiteSettings {
                     qualifier: key.qualifier.clone(),
                 });
             }
-            if rewritten {
-                if let Some(record) = model
+            if rewritten
+                && let Some(record) = model
                     .rules
                     .get(&key)
                     .and_then(|slot| slot.persistent.as_ref())
-                {
-                    model
-                        .journal
-                        .push(SiteSettingChange::Put(row_for(&key, record)));
-                }
+            {
+                model
+                    .journal
+                    .push(SiteSettingChange::Put(row_for(&key, record)));
             }
         }
         let (handlers, ignored_handlers) =
@@ -619,9 +618,8 @@ impl SiteSettings {
             self.rules.remove(key);
         }
         let unknown_before = self.unknown_rows.len();
-        self.unknown_rows.retain(|raw| {
-            OriginPattern::parse(raw).ok().as_ref() != Some(pattern)
-        });
+        self.unknown_rows
+            .retain(|raw| OriginPattern::parse(raw).ok().as_ref() != Some(pattern));
         if !keys.is_empty() || self.unknown_rows.len() != unknown_before {
             self.journal.push(SiteSettingChange::RemovePattern {
                 pattern: pattern.to_string(),

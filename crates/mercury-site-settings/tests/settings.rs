@@ -637,13 +637,7 @@ fn set_over_the_cap_is_an_error_and_replacing_is_not() {
 
     let extra = pattern("https://extra.example");
     assert_eq!(
-        model.set(
-            &extra,
-            Axis::Camera,
-            allow(),
-            Lifetime::Permanent,
-            NOW
-        ),
+        model.set(&extra, Axis::Camera, allow(), Lifetime::Permanent, NOW),
         Err(Error::TooManyRules)
     );
     let existing = pattern("https://h0.example");
@@ -661,7 +655,8 @@ fn a_non_canonical_spelling_of_a_rule_is_rewritten() {
             SiteSettingChange::Put(row("https://b.com:443", "camera", "allow")),
         ])
         .expect("apply");
-    let (mut model, report) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    let (mut model, report) =
+        SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
     assert_eq!(report.loaded, 2);
     assert_eq!(
         model.permission(Some(&origin("https://x.a.com")), Axis::Camera, NOW),
@@ -732,7 +727,8 @@ fn a_non_canonical_spelling_of_a_handler_origin_is_rewritten() {
             is_default: true,
         })])
         .expect("apply");
-    let (mut model, report) = SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
+    let (mut model, report) =
+        SiteSettings::load(store.site_settings_snapshot().expect("snap"), NOW);
     assert_eq!(report.ignored, 0);
     let canonical = origin("https://mail.a.com");
     store
