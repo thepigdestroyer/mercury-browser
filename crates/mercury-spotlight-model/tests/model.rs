@@ -242,8 +242,12 @@ fn a_profile_key_is_short_stable_and_path_specific() {
     let other = profile_key("/Users/a/Library/Application Support/Mercury-work");
     assert_eq!(one, two);
     assert_ne!(one, other);
-    assert_eq!(one.len(), 16);
-    assert!(one.chars().all(|character| character.is_ascii_hexdigit()));
+    assert_eq!(one.as_str().len(), 16);
+    assert!(
+        one.as_str()
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    );
 }
 
 #[test]
@@ -251,7 +255,10 @@ fn domains_are_per_profile_and_never_bare() {
     let key = profile_key("/tmp/profile");
     assert_eq!(
         profile_domains(&key),
-        [format!("bookmarks.{key}"), format!("history.{key}")]
+        [
+            format!("bookmarks.{}", key.as_str()),
+            format!("history.{}", key.as_str())
+        ]
     );
     for domain in profile_domains(&key) {
         assert_ne!(domain, "bookmarks");
@@ -260,28 +267,42 @@ fn domains_are_per_profile_and_never_bare() {
 }
 
 #[test]
-fn a_domain_key_cannot_widen_the_delete_prefix() {
-    // Dots and slashes would make `history.x` a prefix of another profile's domain.
-    assert_eq!(domain_identifier(Domain::History, "a.b/c"), "history.abc");
-    assert_eq!(
-        domain_identifier(Domain::Bookmarks, ""),
-        "bookmarks.default"
+fn a_domain_key_is_a_fixed_width_profile_key() {
+    // The key type is the contract: it is always 16 hex digits, so no key can carry a dot or be
+    // a prefix of another profile's key, however the caller spells the directory.
+    let key = profile_key("/tmp/profile");
+    assert_eq!(key.as_str().len(), 16);
+    assert!(
+        key.as_str()
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
     );
     assert_eq!(
-        domain_identifier(Domain::History, "  !!!  "),
-        "history.default"
+        domain_identifier(Domain::History, &key),
+        format!("history.{}", key.as_str())
     );
-    let long = "z".repeat(100);
     assert_eq!(
-        domain_identifier(Domain::History, &long),
-        format!("history.{}", "z".repeat(64))
+        domain_identifier(Domain::Bookmarks, &key),
+        format!("bookmarks.{}", key.as_str())
     );
+    let other = profile_key("/tmp/profile-2");
+    assert_ne!(key, other);
+    for domain in [Domain::History, Domain::Bookmarks] {
+        let one = domain_identifier(domain, &key);
+        let two = domain_identifier(domain, &other);
+        assert!(!one.starts_with(&two));
+        assert!(!two.starts_with(&one));
+    }
 }
 
 #[test]
 fn the_index_name_carries_the_bundle_and_the_profile() {
+    let key = profile_key("/tmp/profile");
     assert_eq!(
-        index_name("io.github.thepigdestroyer.mercury-browser", "abc123"),
-        "io.github.thepigdestroyer.mercury-browser.abc123"
+        index_name("io.github.thepigdestroyer.mercury-browser", &key),
+        format!(
+            "io.github.thepigdestroyer.mercury-browser.{}",
+            key.as_str()
+        )
     );
 }

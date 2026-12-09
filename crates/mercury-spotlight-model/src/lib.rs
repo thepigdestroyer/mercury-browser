@@ -33,7 +33,7 @@ mod page;
 mod snapshot;
 
 pub use changes::{Changes, diff};
-pub use index::{domain_identifier, index_name, profile_domains, profile_key};
+pub use index::{ProfileKey, domain_identifier, index_name, profile_domains, profile_key};
 pub use page::{
     Domain, Item, MAX_DESCRIPTION_CHARS, MAX_TITLE_CHARS, MAX_URL_CHARS, Page, is_indexable,
     stable_id,
