@@ -26,6 +26,7 @@ mod core;
 mod media;
 mod net;
 mod page;
+mod sandbox;
 mod text;
 
 use std::fmt;
@@ -38,6 +39,7 @@ pub use self::core::*;
 pub use self::media::*;
 pub use self::net::*;
 pub use self::page::*;
+pub use self::sandbox::*;
 pub use self::text::*;
 
 /// A message from the engine to Mercury, grouped by the lane that owns it.

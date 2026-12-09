@@ -42,6 +42,22 @@ Changes made by lane a11y-1 (21 Nov 2026).
   (ignored, needs a GL context).
 - **Drop when:** upstream Servo activates child documents itself.
 
+Changes made by lane sbx-1 (content sandbox, 26 Nov 2026), R14 EC1.
+
+### The macOS content process starts through the embedder's sandbox — `sandboxing.rs`, `mercury_sandbox.rs` (new), `lib.rs`
+
+- **What:** `spawn_multiprocess` for macOS is a new arm that calls `mercury_sandbox::spawn_multiprocess`. The gaol arm and
+  the unsandboxed arm exclude macOS so it has exactly one definition. `setup_common` and `CommandMethods` are `pub(crate)`
+  so the new module can reuse them. `mercury_sandbox.rs` (new) starts the child with the embedder's registered
+  `content_process_command` when `opts().sandbox` is set (a missing implementation panics, never an unsandboxed
+  start), and with a plain `Command` otherwise. It returns `Process::Unsandboxed(child)` in both cases so the
+  existing `Child::wait` reaps the child. `lib.rs` registers the module.
+- **Why:** the Seatbelt profile is applied by the child through the embedder's sandbox, so the parent has to start the
+  child with that sandbox's command and environment rather than with gaol.
+- **Tested by:** `crates/mercury-sandbox` process tests (the child confines itself through the crate's API);
+  `servo-embedder-traits mercury::sandbox`. This crate's own code is not compiled by those tests.
+- **Drop when:** never needed upstream; keep until the content sandbox moves out of Mercury's embedder.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

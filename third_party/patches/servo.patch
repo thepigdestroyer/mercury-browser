@@ -155,7 +155,23 @@ new file mode 100644
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
 +++ b/servo.rs
-@@ -104,6 +104,8 @@
+@@ -18,6 +18,7 @@
+     not(target_os = "windows"),
+     not(target_os = "ios"),
+     not(target_os = "android"),
++    not(target_os = "macos"),
+     not(target_arch = "arm"),
+     not(target_arch = "aarch64"),
+     not(target_arch = "riscv32"),
+@@ -71,6 +72,7 @@
+     not(target_os = "windows"),
+     not(target_os = "ios"),
+     not(target_os = "android"),
++    not(target_os = "macos"),
+     not(target_arch = "arm"),
+     not(target_arch = "aarch64"),
+     not(target_arch = "riscv32"),
+@@ -104,6 +106,8 @@
  use crate::gamepad_delegate::{GamepadHapticEffectRequest, GamepadHapticEffectRequestType};
  use crate::geolocation_delegate::{PositionRequest, PositionWatch};
  use crate::javascript_evaluator::JavaScriptEvaluator;
@@ -164,7 +180,7 @@ diff --git a/servo.rs b/servo.rs
  use crate::network_manager::NetworkManager;
  use crate::proxies::ConstellationProxy;
  use crate::responders::ServoErrorChannel;
-@@ -527,6 +529,13 @@
+@@ -527,6 +531,13 @@
                  self.site_data_manager
                      .handle_cookie_response(operation_id, CookieOperationResponse::Done);
              },
@@ -178,7 +194,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -853,6 +862,12 @@
+@@ -853,6 +864,12 @@
                      webview.process_accessibility_tree_update(tree_update, epoch);
                  }
              },
@@ -191,7 +207,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -951,6 +966,12 @@
+@@ -951,6 +968,12 @@
                          .notify_media_session_event(webview, media_session_event);
                  }
              },
@@ -204,6 +220,45 @@ diff --git a/servo.rs b/servo.rs
          }
      }
  }
+@@ -1499,6 +1522,7 @@
+     not(target_os = "windows"),
+     not(target_os = "ios"),
+     not(target_os = "android"),
++    not(target_os = "macos"),
+     not(target_arch = "arm"),
+     not(target_arch = "aarch64"),
+     not(target_arch = "riscv32"),
+@@ -1511,6 +1535,30 @@
+         .expect("Failed to activate sandbox!");
+ }
+
++// Mercury: macOS enters the sandbox through the embedder's registered sandbox, not gaol. GStreamer
++// is started first and waited for (a 20 s watchdog exits if it never finishes): its plugin
++// loading and registry work must happen before page code, and the sandbox is per process, so the
++// init thread must not still be running once the sandbox is entered. It fails closed: a content
++// process that cannot be confined exits rather than run unconfined.
++#[cfg(target_os = "macos")]
++fn create_sandbox() {
++    const GSTREAMER_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(20);
++    let (done, ready) = std::sync::mpsc::channel();
++    std::thread::spawn(move || {
++        media_platform::init();
++        let _ = ServoMedia::get();
++        let _ = done.send(());
++    });
++    if ready.recv_timeout(GSTREAMER_WATCHDOG).is_err() {
++        eprintln!("GStreamer did not start within {GSTREAMER_WATCHDOG:?}; the content process exits");
++        std::process::exit(70);
++    }
++    if let Err(error) = embedder_traits::enter_content_sandbox() {
++        eprintln!("content process could not be confined: {error}");
++        std::process::exit(70);
++    }
++}
++
+ #[cfg(any(
+     target_os = "windows",
+     target_os = "ios",
 diff --git a/servo_delegate.rs b/servo_delegate.rs
 --- a/servo_delegate.rs
 +++ b/servo_delegate.rs

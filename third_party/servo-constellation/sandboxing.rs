@@ -143,14 +143,17 @@ pub fn content_process_sandbox_profile() {
     process::exit(1);
 }
 
-#[cfg(any(
-    target_os = "windows",
-    target_os = "android",
-    target_env = "ohos",
-    target_arch = "arm",
-    target_arch = "aarch64",
-    target_arch = "riscv32",
-    target_arch = "riscv64"
+#[cfg(all(
+    not(target_os = "macos"),
+    any(
+        target_os = "windows",
+        target_os = "android",
+        target_env = "ohos",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv32",
+        target_arch = "riscv64"
+    )
 ))]
 pub fn spawn_multiprocess(
     content: UnprivilegedContent,
@@ -177,10 +180,21 @@ pub fn spawn_multiprocess(
     Ok(crate::process_manager::Process::Unsandboxed(child))
 }
 
+// Mercury: macOS starts its content process through `mercury_sandbox` (the embedder's sandbox
+// hook), not gaol. The gaol arm below stays for the other platforms.
+#[cfg(target_os = "macos")]
+pub fn spawn_multiprocess(
+    content: UnprivilegedContent,
+) -> Result<crate::process_manager::Process, ipc_channel::IpcError> {
+    crate::mercury_sandbox::spawn_multiprocess(content)
+}
+
+// Mercury: the gaol arm below is compiled for every platform except macOS.
 #[cfg(all(
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_env = "ohos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
@@ -255,7 +269,7 @@ pub fn spawn_multiprocess(_content: UnprivilegedContent) -> Result<Process, Erro
     process::exit(1);
 }
 
-fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
+pub(crate) fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
     C::arg(command, "--content-process");
     C::arg(command, token);
 
@@ -269,7 +283,7 @@ fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
 }
 
 /// A trait to unify commands launched as multiprocess with or without a sandbox.
-trait CommandMethods {
+pub(crate) trait CommandMethods {
     /// A command line argument.
     fn arg<T>(&mut self, arg: T)
     where

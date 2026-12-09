@@ -134,6 +134,18 @@ diff --git a/embedder.rs b/embedder.rs
 +    /// it concerns, if any.
 +    Mercury(Option<WebViewId>, MercuryEmbedderMsg),
  }
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -16,6 +16,8 @@
+ mod embedder;
+ mod event_loop;
+ mod logging;
++// Mercury: the macOS content-process spawn (see MERCURY.md).
++mod mercury_sandbox;
+ mod pipeline;
+ #[cfg(feature = "multiprocess")]
+ mod process_manager;
 diff --git a/mercury/a11y.rs b/mercury/a11y.rs
 new file mode 100644
 --- /dev/null
@@ -680,6 +692,129 @@ new file mode 100644
 +        match message {}
 +    }
 +}
+diff --git a/mercury_sandbox.rs b/mercury_sandbox.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_sandbox.rs
+@@ -0,0 +1,49 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: starts the macOS content process (R14 EC1). The Seatbelt profile is applied by the
++// child itself, through the embedder's registered sandbox, not by the parent. The parent only
++// chooses the command. With the sandbox off (`opts().sandbox` false), the child is started as an
++// upstream unsandboxed one, so nothing here changes that default.
++
++use std::env;
++use std::process;
++
++use embedder_traits::content_sandbox;
++use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
++
++use crate::process_manager::Process;
++use crate::sandboxing::{UnprivilegedContent, setup_common};
++
++/// Starts the macOS content process and sends it `content`.
++pub(crate) fn spawn_multiprocess(
++    content: UnprivilegedContent,
++) -> Result<Process, ipc_channel::IpcError> {
++    let (server, token) = IpcOneShotServer::<IpcSender<UnprivilegedContent>>::new()
++        .expect("Failed to create IPC one-shot server.");
++
++    let path_to_self = env::current_exe().expect("Failed to get current executor.");
++    let mut command = if content.opts().sandbox {
++        // Fail closed: a browser asked to sandbox the content process with no
++        // implementation registered must not start it unsandboxed.
++        content_sandbox()
++            .expect("Failed to start sandboxed child process!")
++            .content_process_command(&path_to_self)
++    } else {
++        process::Command::new(&path_to_self)
++    };
++    setup_common(&mut command, token);
++
++    let child = command
++        .spawn()
++        .expect("Failed to start content process child process!");
++    // The child is always a `std::process::Child` here, so the existing
++    // `Child::wait` reaps it (`Sandboxed` would never be waited for).
++    let process = Process::Unsandboxed(child);
++
++    let (_receiver, sender) = server.accept().expect("Server failed to accept.");
++    sender.send(content)?;
++
++    Ok(process)
++}
+diff --git a/sandboxing.rs b/sandboxing.rs
+--- a/sandboxing.rs
++++ b/sandboxing.rs
+@@ -143,14 +143,17 @@
+     process::exit(1);
+ }
+
+-#[cfg(any(
+-    target_os = "windows",
+-    target_os = "android",
+-    target_env = "ohos",
+-    target_arch = "arm",
+-    target_arch = "aarch64",
+-    target_arch = "riscv32",
+-    target_arch = "riscv64"
++#[cfg(all(
++    not(target_os = "macos"),
++    any(
++        target_os = "windows",
++        target_os = "android",
++        target_env = "ohos",
++        target_arch = "arm",
++        target_arch = "aarch64",
++        target_arch = "riscv32",
++        target_arch = "riscv64"
++    )
+ ))]
+ pub fn spawn_multiprocess(
+     content: UnprivilegedContent,
+@@ -177,10 +180,21 @@
+     Ok(crate::process_manager::Process::Unsandboxed(child))
+ }
+
++// Mercury: macOS starts its content process through `mercury_sandbox` (the embedder's sandbox
++// hook), not gaol. The gaol arm below stays for the other platforms.
++#[cfg(target_os = "macos")]
++pub fn spawn_multiprocess(
++    content: UnprivilegedContent,
++) -> Result<crate::process_manager::Process, ipc_channel::IpcError> {
++    crate::mercury_sandbox::spawn_multiprocess(content)
++}
++
++// Mercury: the gaol arm below is compiled for every platform except macOS.
+ #[cfg(all(
+     not(target_os = "windows"),
+     not(target_os = "ios"),
+     not(target_os = "android"),
++    not(target_os = "macos"),
+     not(target_env = "ohos"),
+     not(target_arch = "arm"),
+     not(target_arch = "aarch64"),
+@@ -255,7 +269,7 @@
+     process::exit(1);
+ }
+
+-fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
++pub(crate) fn setup_common<C: CommandMethods>(command: &mut C, token: String) {
+     C::arg(command, "--content-process");
+     C::arg(command, token);
+
+@@ -269,7 +283,7 @@
+ }
+
+ /// A trait to unify commands launched as multiprocess with or without a sandbox.
+-trait CommandMethods {
++pub(crate) trait CommandMethods {
+     /// A command line argument.
+     fn arg<T>(&mut self, arg: T)
+     where
 diff --git a/tracing.rs b/tracing.rs
 --- a/tracing.rs
 +++ b/tracing.rs

@@ -84,6 +84,21 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+Changes made by lane sbx-1 (content sandbox, 26 Nov 2026), R14 EC1.
+
+### The content process enters the embedder's sandbox on macOS — `servo.rs`
+
+- **What:** on macOS, `create_sandbox()` starts GStreamer (`media_platform::init()` and `ServoMedia::get()`, under a
+  20 s watchdog that exits 70), then calls `embedder_traits::enter_content_sandbox()` and exits 70 on failure, instead of
+  gaol. The gaol `create_sandbox`, its `gaol` import and its `content_process_sandbox_profile` import exclude macOS. The
+  call site (`if opts::get().sandbox { create_sandbox() }`) is unchanged, so with the sandbox off nothing runs.
+- **Why:** macOS content confinement is the Seatbelt profile in `profiles/content.sb`, applied through the embedder's
+  registered sandbox (`submit_content_sandbox!`), not gaol. GStreamer must be warm before the sandbox, per D7.
+- **Tested by:** `cargo test --release -p servo-embedder-traits mercury::sandbox` (the fail-closed default and the
+  registry lookup); the content-process behaviour is tested in `crates/mercury-sandbox/tests/process_*.rs` through the
+  crate's own API. This crate itself is not compiled by its tests (see the `servo` entry above).
+- **Drop when:** never needed upstream; keep until the content sandbox moves out of Mercury's embedder.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
