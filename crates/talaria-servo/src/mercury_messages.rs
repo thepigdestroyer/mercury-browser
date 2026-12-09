@@ -38,6 +38,8 @@ pub(crate) fn handle(tab: Option<TabId>, message: MercuryEmbedderMsg, emit: &dyn
         MercuryEmbedderMsg::Net(message) => crate::net_messages::handle(tab, message),
         // The page lane: replace this call with the lane's handler.
         MercuryEmbedderMsg::Page(message) => unhandled(tab, &message),
+        // The print lane: `print_requests.rs` queues the request for the desktop.
+        MercuryEmbedderMsg::Print(message) => crate::print_requests::handle(tab, message),
         // The text lane (txt-1): `text_messages.rs`.
         MercuryEmbedderMsg::Text(message) => crate::text_messages::handle(message, emit),
     }
@@ -90,6 +92,7 @@ mod tests {
             servo::MediaMsg,
             servo::NetMsg,
             servo::PageMsg,
+            servo::PrintMsg,
             servo::TextMsg,
         );
         // Script to the constellation (`servo-constellation-traits/mercury/`).

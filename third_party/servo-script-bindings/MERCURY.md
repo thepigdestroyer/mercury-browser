@@ -67,3 +67,10 @@ or Servo gives capture its own preference.
    `weakReferenceable` for `MediaSource` (the backend's event callback holds a weak reference). The Rust side is
    `third_party/servo-script/dom/mse/`; see `third_party/servo-script/MERCURY.md`. Drop when a Servo release has
    its own MSE (servo/servo#44403).
+
+### print-1 (26 Nov 2026)
+
+7. **`Window.print()`**: `webidls/Window.webidl` un-comments the `print()` operation (`//void print();` becomes
+   `undefined print(); // Mercury: print-1 (was commented out).`), so the bindings generate the `WindowMethods::Print`
+   member that `third_party/servo-script/dom/window/print.rs` implements (it sends the browser a request and does not
+   print). Drop when Servo implements `print()` itself, and then keep only what Mercury needs.

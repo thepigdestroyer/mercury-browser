@@ -98,6 +98,15 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
 - **Tested by:** the unit tests in `mercury/net.rs`, `servo-net/tests/mercury_request_path.rs` and `talaria-servo`'s `net_messages`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
+### `MercuryEmbedderMsg::Print` — `mercury/print.rs`
+
+- **What:** the print lane's file of the scaffold: `PrintMsg::Requested { initiated_by_script }` (its `Debug` prints the
+  variant name only), and the `Print(PrintMsg)` variant of `MercuryEmbedderMsg`, in `mercury/mod.rs`.
+- **Why:** `window.print()` asks the browser to print; the browser decides what to do (print-1 prints the page).
+- **Tested by:** the unit tests in `mercury/print.rs`, the `Send`/`'static` and `EmbedderMsg` size checks in `mercury/mod.rs`,
+  and `talaria-servo`'s `mercury_messages` tests.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

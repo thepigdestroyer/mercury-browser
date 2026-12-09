@@ -451,6 +451,21 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes: print, lane print-1 (26 Nov 2026)
+
+### print-1: `window.print()` asks the browser — `dom/window/print.rs`, `dom/window/window.rs`, `dom/window/mod.rs`
+
+- **What:** `Window::Print` (in `window.rs`, the `WindowMethods` impl) calls `mercury_print`, which sends
+  `EmbedderMsg::Mercury(Some(webview_id), MercuryEmbedderMsg::Print(PrintMsg::Requested { initiated_by_script: true }))`.
+  It is sent only when the document is fully active and its sandbox allows modals (`may_print`, a pure function with unit
+  tests). Nothing waits for an answer, and the page is not read.
+- **Why:** the browser prints a page (the Print menu and ⌘P in print-1); `window.print()` is the page's way to ask. It is
+  not a modal dialog, so it does not block the script.
+- **Tested by:** `may_print` unit tests in `dom/window/print.rs`; `talaria-servo`'s `print_requests` and `mercury_messages`
+  tests.
+- **Drop when:** never needed upstream; Servo's `print()` (if implemented) should replace this stub.
+
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

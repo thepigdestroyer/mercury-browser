@@ -12073,6 +12073,82 @@ new file mode 100644
 +        assert_eq!(client_action(false, false), ClientAction::Deliver);
 +    }
 +}
+diff --git a/dom/window/mod.rs b/dom/window/mod.rs
+--- a/dom/window/mod.rs
++++ b/dom/window/mod.rs
+@@ -7,6 +7,7 @@
+ pub(crate) mod history;
+ mod layout_image;
+ pub(crate) mod location;
++mod print; // Mercury: the print lane (print-1).
+ pub(crate) mod screen;
+ pub(crate) mod scrolling_box;
+ pub(crate) mod useractivation;
+diff --git a/dom/window/print.rs b/dom/window/print.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/window/print.rs
+@@ -0,0 +1,60 @@
++/* This Source Code Form is subject to the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the print lane's side of `window.print()`. The page only asks; the browser decides and
++// prints (or not). Nothing here waits for an answer, and nothing here reads the page.
++
++use content_security_policy::sandboxing_directive::SandboxingFlagSet;
++use embedder_traits::{EmbedderMsg, MercuryEmbedderMsg, PrintMsg};
++use script_bindings::codegen::GenericBindings::WindowBinding::Window_Binding::WindowMethods;
++
++use crate::dom::window::window::Window;
++
++impl Window {
++    /// Asks the browser to print this page, from `window.print()`. Nothing waits for an answer.
++    pub(crate) fn mercury_print(&self) {
++        let document = self.Document();
++        if !may_print(
++            document.has_active_sandboxing_flag(SandboxingFlagSet::SANDBOXED_MODALS_FLAG),
++            document.is_fully_active(),
++        ) {
++            return;
++        }
++        self.send_to_embedder(EmbedderMsg::Mercury(
++            Some(self.webview_id()),
++            MercuryEmbedderMsg::Print(PrintMsg::Requested {
++                initiated_by_script: true,
++            }),
++        ));
++    }
++}
++
++/// A page may ask to print only when its sandbox allows modals (the same rule as the other dialogs
++/// of a window) and when it is fully active.
++fn may_print(sandboxed_modals: bool, fully_active: bool) -> bool {
++    fully_active && !sandboxed_modals
++}
++
++#[cfg(test)]
++mod tests {
++    use super::may_print;
++
++    #[test]
++    fn sandboxed_document_cannot_print() {
++        assert!(!may_print(true, true));
++    }
++
++    #[test]
++    fn inactive_document_cannot_print() {
++        assert!(!may_print(false, false));
++    }
++
++    #[test]
++    fn normal_document_can() {
++        assert!(may_print(false, true));
++    }
++}
++
++// Mercury: print lane.
++
 diff --git a/dom/window/window.rs b/dom/window/window.rs
 --- a/dom/window/window.rs
 +++ b/dom/window/window.rs
@@ -12137,7 +12213,20 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn gc(&self, cx: &mut JSContext) {
          unsafe { JS_GC(cx, GCReason::API) };
      }
-@@ -2698,6 +2718,8 @@
+@@ -1415,6 +1435,12 @@
+         }
+     }
+
++    /// <https://html.spec.whatwg.org/multipage/#dom-print>
++    fn Print(&self) {
++        // Mercury: the browser prints, so the page only asks (`window/print.rs`).
++        self.mercury_print();
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#dom-window-stop>
+     fn Stop(&self, cx: &mut JSContext) {
+         // 1. If this's navigable is null, then return.
+@@ -2698,6 +2724,8 @@
 
      /// Prepares to tick animations and then does a reflow which also advances the
      /// layout animation clock.
@@ -12146,7 +12235,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn advance_animation_clock(&self, no_gc: &NoGC, delta: TimeDuration) {
          self.Document()
              .advance_animation_timeline_for_testing(delta);
-@@ -2759,6 +2781,8 @@
+@@ -2759,6 +2787,8 @@
          if let Some(selection) = document.selection() {
              selection.update_overlaps_document_selection_flags(cx.no_gc());
          }
@@ -12155,7 +12244,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -3997,19 +4021,14 @@
+@@ -3997,19 +4027,14 @@
          }
      }
 

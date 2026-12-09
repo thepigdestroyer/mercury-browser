@@ -57,7 +57,7 @@
   undefined alert();
   boolean confirm(optional DOMString message = "");
   DOMString? prompt(optional DOMString message = "", optional DOMString default = "");
-  //void print();
+  undefined print(); // Mercury: print-1 (was commented out).
   //any showModalDialog(DOMString url, optional any argument);
 
   [Throws, CrossOriginCallable]

@@ -330,7 +330,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,147 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -344,7 +344,8 @@ new file mode 100644
 +//!
 +//! [`EmbedderMsg::Mercury`](crate::EmbedderMsg::Mercury) carries a [`MercuryEmbedderMsg`]. Each
 +//! lane owns exactly one file in this directory (`a11y.rs`, `core.rs`, `media.rs`, `net.rs`,
-+//! `page.rs`, `text.rs`) and adds its variants, and the payload types they need, only there. The
++//! `page.rs`, `print.rs`, `text.rs`) and adds its variants, and the payload types they need, only
++//! there. The
 +//! public items of every lane file are re-exported from this module and from the crate root, so
 +//! they are reachable as `embedder_traits::*` and (through the `servo` crate) as `servo::*`.
 +//!
@@ -359,6 +360,7 @@ new file mode 100644
 +mod media;
 +mod net;
 +mod page;
++mod print;
 +mod text;
 +
 +use std::fmt;
@@ -371,6 +373,7 @@ new file mode 100644
 +pub use self::media::*;
 +pub use self::net::*;
 +pub use self::page::*;
++pub use self::print::*;
 +pub use self::text::*;
 +
 +/// A message from the engine to Mercury, grouped by the lane that owns it.
@@ -393,6 +396,8 @@ new file mode 100644
 +    Page(PageMsg),
 +    /// Text input and editing: IME, composition, spelling (the `text` lane).
 +    Text(TextMsg),
++    /// Printing requested by the page or the browser (the `print` lane).
++    Print(PrintMsg),
 +}
 +
 +impl fmt::Debug for MercuryEmbedderMsg {
@@ -405,6 +410,7 @@ new file mode 100644
 +            Self::Net(message) => message.into(),
 +            Self::Page(message) => message.into(),
 +            Self::Text(message) => message.into(),
++            Self::Print(message) => message.into(),
 +        };
 +        write!(formatter, "{lane}::{variant}")
 +    }
@@ -425,6 +431,7 @@ new file mode 100644
 +        assert_send_static::<NetMsg>();
 +        assert_send_static::<PageMsg>();
 +        assert_send_static::<TextMsg>();
++        assert_send_static::<PrintMsg>();
 +    }
 +
 +    #[test]
@@ -640,6 +647,65 @@ new file mode 100644
 +    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
 +        let variant: &'static str = self.into();
 +        write!(formatter, "{variant}")
++    }
++}
+diff --git a/mercury/print.rs b/mercury/print.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/print.rs
+@@ -0,0 +1,54 @@
++/* This Source Code Form is subject to the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the print lane. Add variants (and the payload types they need) here
++// only, never in another lane's file or in a shared enum.
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++use strum::IntoStaticStr;
++
++/// Messages from the engine to Mercury for the `print` lane.
++///
++/// `Requested` is sent when the page asks to be printed: `window.print()` (with
++/// `initiated_by_script: true`) or the browser's own print command for a page. The browser decides
++/// what to do with it. Nothing in the engine waits for an answer.
++///
++/// `Debug` prints only the variant name, never a payload.
++#[derive(Deserialize, IntoStaticStr, Serialize)]
++pub enum PrintMsg {
++    /// The page asked to print. `initiated_by_script` is `true` for `window.print()`.
++    Requested { initiated_by_script: bool },
++}
++
++impl fmt::Debug for PrintMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        let variant: &'static str = self.into();
++        write!(formatter, "{variant}")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::MercuryEmbedderMsg;
++
++    #[test]
++    fn print_msg_debug_prints_the_variant_only() {
++        let message = MercuryEmbedderMsg::Print(PrintMsg::Requested {
++            initiated_by_script: true,
++        });
++        assert_eq!(format!("{message:?}"), "Print::Requested");
++        assert_eq!(
++            format!(
++                "{:?}",
++                PrintMsg::Requested {
++                    initiated_by_script: true
++                }
++            ),
++            "Requested"
++        );
 +    }
 +}
 diff --git a/mercury/text.rs b/mercury/text.rs
