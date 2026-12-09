@@ -56,6 +56,6 @@ pub const MAX_RULES: usize = 50_000;
 /// The most protocol handlers the model holds.
 pub const MAX_HANDLERS: usize = 2_000;
 /// The smallest zoom a site can have, in percent.
-pub const MIN_ZOOM_PERCENT: u16 = mercury_settings::MIN_ZOOM_PERCENT;
+pub const MIN_ZOOM_PERCENT: u16 = 30;
 /// The largest zoom a site can have, in percent.
-pub const MAX_ZOOM_PERCENT: u16 = mercury_settings::MAX_ZOOM_PERCENT;
+pub const MAX_ZOOM_PERCENT: u16 = 500;
