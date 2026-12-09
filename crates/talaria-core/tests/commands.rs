@@ -116,6 +116,371 @@ fn the_current_shortcut_surface_is_in_the_table() {
     }
 }
 
+/// The exact default chords of every row, so a changed or dropped chord fails. This is the
+/// old `shortcuts.rs` table as data; keep it in step with `COMMANDS` deliberately, never by
+/// copying a failure.
+#[test]
+fn real_rows_keep_their_default_chords() {
+    const EXPECTED: &[(&str, &[Binding])] = &[
+        (
+            "app.quit",
+            &[
+                Binding::mac(chord(Key::Character('q'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('q'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "app.settings",
+            &[
+                Binding::mac(chord(Key::Character(','), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character(','), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.new",
+            &[
+                Binding::mac(chord(Key::Character('t'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('t'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.close",
+            &[
+                Binding::mac(chord(Key::Character('w'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('w'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.next",
+            &[
+                Binding::both(chord(Key::Tab, Modifiers::CONTROL)),
+                Binding::mac(chord(
+                    Key::Character(']'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::PageDown, Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.previous",
+            &[
+                Binding::both(chord(Key::Tab, Modifiers::CONTROL.union(Modifiers::SHIFT))),
+                Binding::mac(chord(
+                    Key::Character('['),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::PageUp, Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.1",
+            &[
+                Binding::mac(chord(Key::Character('1'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('1'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.2",
+            &[
+                Binding::mac(chord(Key::Character('2'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('2'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.3",
+            &[
+                Binding::mac(chord(Key::Character('3'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('3'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.4",
+            &[
+                Binding::mac(chord(Key::Character('4'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('4'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.5",
+            &[
+                Binding::mac(chord(Key::Character('5'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('5'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.6",
+            &[
+                Binding::mac(chord(Key::Character('6'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('6'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.7",
+            &[
+                Binding::mac(chord(Key::Character('7'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('7'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.8",
+            &[
+                Binding::mac(chord(Key::Character('8'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('8'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.select.last",
+            &[
+                Binding::mac(chord(Key::Character('9'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('9'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "tab.move-left",
+            &[Binding::other(chord(
+                Key::PageUp,
+                Modifiers::CONTROL.union(Modifiers::SHIFT),
+            ))],
+        ),
+        (
+            "tab.move-right",
+            &[Binding::other(chord(
+                Key::PageDown,
+                Modifiers::CONTROL.union(Modifiers::SHIFT),
+            ))],
+        ),
+        (
+            "tab.search",
+            &[
+                Binding::mac(chord(
+                    Key::Character('a'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(
+                    Key::Character('a'),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        ("tab.duplicate", &[]),
+        (
+            "tab.reopen-closed",
+            &[
+                Binding::mac(chord(
+                    Key::Character('t'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(
+                    Key::Character('t'),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        ("session.restore-previous", &[]),
+        (
+            "nav.back",
+            &[
+                Binding::mac(chord(Key::Character('['), Modifiers::PRIMARY)),
+                Binding::mac(chord(Key::ArrowLeft, Modifiers::PRIMARY)),
+                Binding::other(chord(Key::ArrowLeft, Modifiers::ALT)),
+            ],
+        ),
+        (
+            "nav.forward",
+            &[
+                Binding::mac(chord(Key::Character(']'), Modifiers::PRIMARY)),
+                Binding::mac(chord(Key::ArrowRight, Modifiers::PRIMARY)),
+                Binding::other(chord(Key::ArrowRight, Modifiers::ALT)),
+            ],
+        ),
+        (
+            "nav.reload",
+            &[
+                Binding::mac(chord(Key::Character('r'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('r'), Modifiers::CONTROL)),
+                Binding::other(chord(Key::Function(5), Modifiers::NONE)),
+            ],
+        ),
+        (
+            "nav.focus-address",
+            &[
+                Binding::mac(chord(Key::Character('l'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('l'), Modifiers::CONTROL)),
+                Binding::other(chord(Key::Character('d'), Modifiers::ALT)),
+            ],
+        ),
+        (
+            "nav.browser-menu",
+            &[
+                Binding::other(chord(Key::Character('f'), Modifiers::ALT)),
+                Binding::other(chord(Key::Character('e'), Modifiers::ALT)),
+                Binding::other(chord(Key::Function(10), Modifiers::NONE)),
+            ],
+        ),
+        (
+            "view.zoom-in",
+            &[
+                Binding::mac(chord(Key::Character('='), Modifiers::PRIMARY)),
+                Binding::mac(chord(
+                    Key::Character('='),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::Character('='), Modifiers::CONTROL)),
+                Binding::other(chord(
+                    Key::Character('='),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        (
+            "view.zoom-out",
+            &[
+                Binding::mac(chord(Key::Character('-'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('-'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "view.zoom-reset",
+            &[
+                Binding::mac(chord(Key::Character('0'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('0'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "view.source",
+            &[
+                Binding::mac(chord(
+                    Key::Character('u'),
+                    Modifiers::PRIMARY.union(Modifiers::ALT),
+                )),
+                Binding::other(chord(Key::Character('u'), Modifiers::CONTROL)),
+            ],
+        ),
+        ("view.exit-fullscreen", &[]),
+        (
+            "history.show",
+            &[
+                Binding::mac(chord(Key::Character('y'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('h'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "history.clear-data",
+            &[
+                Binding::mac(chord(
+                    Key::Backspace,
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(
+                    Key::Delete,
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        (
+            "bookmark.page",
+            &[
+                Binding::mac(chord(Key::Character('d'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('d'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "bookmark.toggle-bar",
+            &[
+                Binding::mac(chord(
+                    Key::Character('b'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(
+                    Key::Character('b'),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        (
+            "bookmark.manager",
+            &[
+                Binding::mac(chord(
+                    Key::Character('b'),
+                    Modifiers::PRIMARY.union(Modifiers::ALT),
+                )),
+                Binding::other(chord(
+                    Key::Character('o'),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+            ],
+        ),
+        (
+            "media.toggle-mute",
+            &[
+                Binding::mac(chord(
+                    Key::Character('m'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::Character('m'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "find.open",
+            &[
+                Binding::mac(chord(Key::Character('f'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('f'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "find.next",
+            &[
+                Binding::mac(chord(Key::Character('g'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('g'), Modifiers::CONTROL)),
+                Binding::other(chord(Key::Function(3), Modifiers::NONE)),
+            ],
+        ),
+        (
+            "find.previous",
+            &[
+                Binding::mac(chord(
+                    Key::Character('g'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(
+                    Key::Character('g'),
+                    Modifiers::CONTROL.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::Function(3), Modifiers::SHIFT)),
+            ],
+        ),
+        (
+            "downloads.save-page",
+            &[
+                Binding::mac(chord(Key::Character('s'), Modifiers::PRIMARY)),
+                Binding::other(chord(Key::Character('s'), Modifiers::CONTROL)),
+            ],
+        ),
+        (
+            "downloads.show",
+            &[
+                Binding::mac(chord(
+                    Key::Character('j'),
+                    Modifiers::PRIMARY.union(Modifiers::SHIFT),
+                )),
+                Binding::other(chord(Key::Character('j'), Modifiers::CONTROL)),
+            ],
+        ),
+    ];
+
+    assert_eq!(
+        EXPECTED.len(),
+        COMMAND_REGISTRY.commands().len(),
+        "every row is pinned"
+    );
+    for &(id, bindings) in EXPECTED {
+        let command = COMMAND_REGISTRY
+            .command(id)
+            .unwrap_or_else(|| panic!("{id} is missing"));
+        assert_eq!(command.bindings, bindings, "{id} keeps its default chords");
+    }
+}
+
 #[test]
 fn every_row_is_found_by_id() {
     for command in COMMAND_REGISTRY.commands() {
