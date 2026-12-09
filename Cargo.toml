@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "apps/mercury-desktop",
     "crates/mercury-a11y",
+    "crates/mercury-app-launcher",
     "crates/mercury-appearance",
     "crates/mercury-credits",
     "crates/mercury-devtools",
@@ -20,6 +21,7 @@ members = [
     "crates/mercury-passwords",
     "crates/mercury-pdf",
     "crates/mercury-pdfium",
+    "crates/mercury-profiles",
     "crates/mercury-proxy",
     "crates/mercury-release",
     "crates/mercury-servo-patches",

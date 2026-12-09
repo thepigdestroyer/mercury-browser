@@ -5940,6 +5940,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-app-launcher"
+version = "0.2.0"
+dependencies = [
+ "mercury-profiles",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "mercury-appearance"
 version = "0.2.0"
 dependencies = [
@@ -6196,6 +6208,16 @@ dependencies = [
  "log",
  "mercury-pdf",
  "pdfium-render",
+]
+
+[[package]]
+name = "mercury-profiles"
+version = "0.2.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
