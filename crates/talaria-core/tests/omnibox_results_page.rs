@@ -66,6 +66,9 @@ fn control_bidi_and_invalid_terms_show_the_url() {
         terms(&modes, "https://duckduckgo.com/?q=%E2%80%AEtxt"),
         None
     );
+    assert_eq!(terms(&modes, "https://duckduckgo.com/?q=%D8%9Ctxt"), None);
+    assert_eq!(terms(&modes, "https://duckduckgo.com/?q=a%E2%81%A0b"), None);
+    assert_eq!(terms(&modes, "https://duckduckgo.com/?q=a%E2%81%A4b"), None);
     assert_eq!(terms(&modes, "https://duckduckgo.com/?q=%FF"), None);
 }
 
