@@ -13,6 +13,8 @@ use servo_media_streams::MediaStreamType;
 use servo_media_streams::registry::MediaStreamId;
 
 pub mod datachannel;
+// Mercury: (MED-2) the backend-neutral peer connection trait, `peer.rs`. See MERCURY.md.
+pub mod peer;
 pub mod thread;
 
 pub use datachannel::{

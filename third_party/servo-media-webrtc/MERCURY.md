@@ -12,8 +12,18 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-None yet. For each change, say what it does, why Mercury needs it, the upstream
-file and line it changes, how it is tested and when it can be dropped.
+1. **`peer.rs` (new file) and `lib.rs` (one `pub mod peer;` line)** (lane MED-2, 2026-12-09).
+   `peer.rs` is the backend-neutral peer connection interface: `PeerBackend`, `PeerObserver` and
+   their plain-data types (configuration with ICE servers and transport policy, transceivers and
+   send encodings, senders, data channels, stats). Upstream's `WebRtcControllerBackend` is the
+   2013 stream model (one STUN server, `add_stream`, no transceivers, encodings or stats), which
+   cannot express unified plan; the DOM is written against the new trait and gets a
+   `Box<dyn PeerBackend>` from `servo_media::Backend::create_peer` (that servo-media change is a
+   separate patch). Implementations live in `crates/mercury-webrtc` (libwebrtc on Apple Silicon,
+   GStreamer `webrtcbin` elsewhere, a fake in tests), so no backend type appears here. Tested by
+   `crates/mercury-webrtc`'s tests against the fake. It can be dropped when upstream's WebRTC
+   component has a backend-neutral peer interface of its own; the old trait stays untouched until
+   then.
 
 ## Removing this directory
 
