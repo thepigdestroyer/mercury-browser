@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-panes"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The pure layout model of split view, glance and web panels: a pane tree with split
+# ratios, focus order and rectangle layout, with no engine, window or disk inside. The
+# desktop app instantiates `PaneTree<TabId>`; this crate names no tab type.
+#
+# No dependencies on purpose (like mercury-tab-snapshots): the model is generic over the
+# pane's content, so it needs neither talaria-core nor a UI toolkit to be tested.
