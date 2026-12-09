@@ -451,6 +451,25 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes: clipboard, lane txt-2 (T3)
+
+### 23. Clipboard writes and reads carry their source, origin and reply (EB13, ED16) — new `dom/mercury_clipboard.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/clipboard/clipboard.rs`
+
+- **What:** the copy, cut, paste and drag-data writes send `TextMsg::ClipboardWrite` with a `ClipboardSource` (`UserAction` here) and the page's
+  `ClipboardOrigin` (origin, top-level origin, top-level flag, same-origin with top, transient activation), instead of the bare
+  `SetClipboardText`/`GetClipboardText`. `Clipboard.writeText` and `Clipboard.readText` send with `AsyncApi`, after a gate: a transient
+  activation and a same-origin document with the top level (spec D7). A failed gate rejects `NotAllowedError` with no message to the
+  embedder. A refusal from the embedder, or a dropped reply, rejects `NotAllowedError` on the clipboard task source; the old
+  `callback_promise` unwrapped the reply and would have panicked.
+- **Removed:** `write_blobs_and_option_to_the_clipboard`, `handle_response` and the two `RepresentationData*` handlers in `dom/clipboard/clipboard.rs`
+  (no caller after the change; the same handlers in `clipboarditem.rs` stay).
+- **Not changed:** the context-menu Copy Link and Copy Image Link in `dom/document/document_embedder_controls.rs` still send `SetClipboardText`;
+  they move to the request in a later change.
+- **Why:** the browser must see who copies or reads, and from which origin, to show an access prompt and to refuse writes it has not
+  allowed (EB13). A page must not wait forever for a reply that never comes.
+- **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

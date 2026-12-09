@@ -75,3 +75,9 @@ test = false
 name = "mercury_context_menu"
 path = "../../third_party/servo/tests/mercury_context_menu.rs"
 test = false
+
+# Mercury: the clipboard engine tests of the text lane (TXT-2 T3).
+[[test]]
+name = "mercury_clipboard"
+path = "../../third_party/servo/tests/mercury_clipboard.rs"
+test = false
