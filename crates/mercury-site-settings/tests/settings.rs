@@ -751,6 +751,45 @@ fn a_non_canonical_spelling_of_a_handler_origin_is_rewritten() {
 }
 
 #[test]
+fn resetting_one_pattern_consumes_only_its_unknown_rows() {
+    let (mut model, report) = SiteSettings::load(
+        snapshot(vec![
+            row("site:a.com", "teleport", "allow"),
+            row("site:b.com", "teleport", "allow"),
+        ]),
+        NOW,
+    );
+    assert_eq!(report.ignored, 2);
+
+    assert_eq!(model.reset_pattern(&pattern("site:c.com")), 0);
+    assert!(
+        !model.has_pending_changes(),
+        "a pattern with no unknown rows must not be journaled"
+    );
+
+    assert_eq!(model.reset_pattern(&pattern("site:a.com")), 0);
+    assert_eq!(
+        model.take_changes(),
+        vec![SiteSettingChange::RemovePattern {
+            pattern: "site:a.com".into(),
+        }]
+    );
+    assert_eq!(model.reset_pattern(&pattern("site:a.com")), 0);
+    assert!(
+        !model.has_pending_changes(),
+        "the consumed unknown row must not be journaled twice"
+    );
+
+    assert_eq!(model.reset_pattern(&pattern("site:b.com")), 0);
+    assert_eq!(
+        model.take_changes(),
+        vec![SiteSettingChange::RemovePattern {
+            pattern: "site:b.com".into(),
+        }]
+    );
+}
+
+#[test]
 fn restored_changes_go_back_ahead_of_newer_ones() {
     let mut model = SiteSettings::new();
     let first = SiteSettingChange::RemoveAll;

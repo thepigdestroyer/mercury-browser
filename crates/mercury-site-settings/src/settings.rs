@@ -6,7 +6,7 @@
 //! [`SiteSettingChange`] on a journal; the owner drains it with
 //! [`take_changes`](SiteSettings::take_changes) and has the profile-data worker apply it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use mercury_store::{SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot};
@@ -217,7 +217,9 @@ pub struct SiteSettings {
     pub(crate) handlers: HandlerTable,
     pub(crate) journal: Vec<SiteSettingChange>,
     pub(crate) meta: BTreeMap<String, String>,
-    pub(crate) unknown_rows: usize,
+    /// The raw pattern text of rows this build ignored and left in the file, so a reset of
+    /// that pattern can still delete them.
+    pub(crate) unknown_rows: BTreeSet<String>,
 }
 
 impl SiteSettings {
@@ -287,24 +289,27 @@ impl SiteSettings {
             HandlerTable::from_rows(snapshot.handlers, &mut model.journal);
         model.handlers = handlers;
         model.meta = snapshot.meta.into_iter().collect();
-        model.unknown_rows = report.ignored;
         report.ignored += ignored_handlers;
         (model, report)
     }
 
     fn load_row(&mut self, row: &SiteSettingRow, now: UnixMillis) -> LoadedRow {
         let Some(axis) = Axis::parse(&row.axis) else {
+            self.unknown_rows.insert(row.pattern.clone());
             return LoadedRow::Ignored;
         };
         let Ok(pattern) = OriginPattern::parse(&row.pattern) else {
+            self.unknown_rows.insert(row.pattern.clone());
             return LoadedRow::Ignored;
         };
         let Some(value) = Value::decode(axis, &row.value) else {
+            self.unknown_rows.insert(row.pattern.clone());
             return LoadedRow::Ignored;
         };
         if value == Value::Data(DataRule::FollowGlobal)
             || check_qualifier(axis, &row.qualifier).is_err()
         {
+            self.unknown_rows.insert(row.pattern.clone());
             return LoadedRow::Ignored;
         }
         let key = RuleKey {
@@ -316,6 +321,7 @@ impl SiteSettings {
             return LoadedRow::Duplicate(key);
         }
         if self.rules.len() >= MAX_RULES {
+            self.unknown_rows.insert(row.pattern.clone());
             return LoadedRow::Ignored;
         }
         let lifetime = match row.expires_at {
@@ -612,7 +618,11 @@ impl SiteSettings {
         for key in &keys {
             self.rules.remove(key);
         }
-        if !keys.is_empty() || self.unknown_rows > 0 {
+        let unknown_before = self.unknown_rows.len();
+        self.unknown_rows.retain(|raw| {
+            OriginPattern::parse(raw).ok().as_ref() != Some(pattern)
+        });
+        if !keys.is_empty() || self.unknown_rows.len() != unknown_before {
             self.journal.push(SiteSettingChange::RemovePattern {
                 pattern: pattern.to_string(),
             });
@@ -624,7 +634,7 @@ impl SiteSettings {
     /// and the import marker stay.
     pub fn reset_all(&mut self) {
         self.rules.clear();
-        self.unknown_rows = 0;
+        self.unknown_rows.clear();
         self.journal.push(SiteSettingChange::RemoveAll);
     }
 
