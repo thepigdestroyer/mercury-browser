@@ -3,8 +3,8 @@
 //! Rules, how a question about a site is answered, lists, loading and the journal.
 
 use mercury_site_settings::{
-    AutoplayPolicy, Axis, DataRule, Error, HOUR_MS, Lifetime, LoadReport, Origin, OriginPattern,
-    Setting, SiteSettings, Source, Value,
+    AutoplayPolicy, Axis, DataRule, Error, HOUR_MS, Lifetime, LoadReport, MAX_RULES, Origin,
+    OriginPattern, Setting, SiteSettings, Source, Value,
 };
 use mercury_store::{ProtocolHandlerRow, SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot};
 
@@ -612,6 +612,42 @@ fn reset_pattern_also_removes_rows_this_build_cannot_read() {
             pattern: "site:example.com".into(),
         }]
     );
+}
+
+#[test]
+fn load_stops_at_the_cap() {
+    let rows: Vec<SiteSettingRow> = (0..MAX_RULES + 5)
+        .map(|i| row(&format!("https://h{i}.example"), "camera", "allow"))
+        .collect();
+    let (model, report) = SiteSettings::load(snapshot(rows), NOW);
+    assert_eq!(report.loaded, MAX_RULES);
+    assert_eq!(report.ignored, 5);
+    assert_eq!(model.rules(NOW).len(), MAX_RULES);
+}
+
+#[test]
+fn set_over_the_cap_is_an_error_and_replacing_is_not() {
+    let rows: Vec<SiteSettingRow> = (0..MAX_RULES)
+        .map(|i| row(&format!("https://h{i}.example"), "camera", "allow"))
+        .collect();
+    let (mut model, report) = SiteSettings::load(snapshot(rows), NOW);
+    assert_eq!(report.loaded, MAX_RULES);
+
+    let extra = pattern("https://extra.example");
+    assert_eq!(
+        model.set(
+            &extra,
+            Axis::Camera,
+            allow(),
+            Lifetime::Permanent,
+            NOW
+        ),
+        Err(Error::TooManyRules)
+    );
+    let existing = pattern("https://h0.example");
+    model
+        .set(&existing, Axis::Camera, block(), Lifetime::Permanent, NOW)
+        .expect("replacing a rule at the cap");
 }
 
 #[test]
