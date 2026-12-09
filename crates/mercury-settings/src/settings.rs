@@ -47,6 +47,9 @@ pub struct Settings {
     pub appearance: AppearanceSettings,
     /// Privacy and security.
     pub privacy: PrivacySettings,
+    /// The protections model's settings (level, custom table, GPC, compatibility, local-network
+    /// policy). A file that predates it loads the default (protections-ui).
+    pub protection: mercury_protection::ProtectionSettings,
     /// The password manager.
     pub passwords: PasswordSettings,
     /// Web-platform features.

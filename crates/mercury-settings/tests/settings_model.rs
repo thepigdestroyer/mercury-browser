@@ -59,6 +59,24 @@ const DEFAULT_FILE: &str = r#"{
       "cache": false
     }
   },
+  "protection": {
+    "level": "standard",
+    "custom": {
+      "ads_and_trackers": "standard",
+      "social_trackers": "standard",
+      "cross_site_cookies": "standard",
+      "fingerprinting": "standard",
+      "cryptominers": "standard",
+      "cookie_banners": "standard",
+      "bounce_tracking": "standard",
+      "url_cleaning": "standard",
+      "local_network": "standard"
+    },
+    "gpc": true,
+    "compat_baseline": true,
+    "compat_convenience": false,
+    "lna": "block"
+  },
   "passwords": {
     "offer_to_save": true,
     "never_save_origins": []

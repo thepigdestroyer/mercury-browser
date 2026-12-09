@@ -6246,6 +6246,7 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "mercury-protection",
  "serde",
  "serde_json",
  "tempfile",
