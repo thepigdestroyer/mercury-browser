@@ -20,3 +20,4 @@ pub mod request;
 pub mod runtime;
 pub mod schema;
 pub mod storage;
+pub mod tabs;

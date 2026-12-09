@@ -10,8 +10,9 @@ use crate::id::ExtensionId;
 use crate::manifest::{Manifest, ManifestVersion};
 use crate::permissions::ApiPermission;
 
-use super::request::{ApiError, ValidatedCall};
-use super::schema::{SchemaError, Value};
+use super::registry::ApiRegistry;
+use super::request::{ApiError, ApiRequest, ValidatedCall, validate};
+use super::schema::{ApiVersion, SchemaError, Value};
 
 /// What a handler answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -348,7 +349,84 @@ pub fn field_bool(
     }
 }
 
-/// Checks that a call it the function it should be, for handlers that match on the member.
+/// The state behind the API, as the shell provides it. Each namespace's accessor returns its
+/// state when that namespace is available in this context (a popup has no `tabs` model of its
+/// own, a worker has no popup), and `None` otherwise, which the dispatcher answers with
+/// `ApiError::NoHost` (Chrome's "not available in this context").
+pub trait ApiHost {
+    /// The storage areas.
+    fn storage(&mut self) -> Option<&mut super::storage::StorageAreaSet> {
+        None
+    }
+
+    /// The runtime state.
+    fn runtime(&mut self) -> Option<&mut super::runtime::RuntimeState> {
+        None
+    }
+
+    /// The tabs.
+    fn tabs(&mut self) -> Option<&mut super::tabs::TabModel> {
+        None
+    }
+
+    /// The extension making the call.
+    fn extension(&self) -> &ExtensionContext;
+
+    /// The current time, in unix milliseconds.
+    fn now(&self) -> i64 {
+        0
+    }
+
+    /// The browser version whose API surface is offered.
+    fn api_version(&self) -> ApiVersion {
+        ApiVersion::new(u32::MAX, 0)
+    }
+
+    /// Whether the extension holds a permission (the manifest's required ones by default; the
+    /// shell overrides this with the user's grants).
+    fn has_permission(&self, permission: &ApiPermission) -> bool {
+        self.extension().declares_permission(permission)
+    }
+}
+
+fn no_host(call: &ValidatedCall) -> ApiResponse {
+    ApiResponse::Error(ApiError::NoHost {
+        namespace: call.namespace.to_owned(),
+        member: call.member.to_owned(),
+    })
+}
+
+/// Validates `request` and runs it against the host's state.
+pub fn dispatch(
+    host: &mut dyn ApiHost,
+    registry: &ApiRegistry,
+    request: &ApiRequest,
+) -> ApiResponse {
+    let ctx = host.extension().clone();
+    let version = host.api_version();
+    let validated = match validate(registry, request, &version, |p| host.has_permission(p)) {
+        Ok(validated) => validated,
+        Err(error) => return ApiResponse::Error(error),
+    };
+    let now = host.now();
+    match validated.namespace {
+        "storage" => match host.storage() {
+            Some(state) => super::storage::dispatch_storage(state, &ctx, &validated),
+            None => no_host(&validated),
+        },
+        "runtime" => match host.runtime() {
+            Some(state) => super::runtime::dispatch_runtime(state, &ctx, now, &validated),
+            None => no_host(&validated),
+        },
+        "tabs" => match host.tabs() {
+            Some(state) => super::tabs::dispatch_tabs(state, &ctx, now, &validated),
+            None => no_host(&validated),
+        },
+        _ => no_host(&validated),
+    }
+}
+
+/// Checks that a call is the function it should be, for handlers that match on the member.
 pub fn expect_function(call: &ValidatedCall) -> Result<(), ApiError> {
     if call.function().is_some() {
         Ok(())
@@ -486,6 +564,85 @@ mod tests {
         assert_eq!(field_str(&object, "n").unwrap(), None);
         assert_eq!(field_str(&object, "missing").unwrap(), None);
         assert!(field_int(&object, "s").is_err());
+    }
+
+    #[test]
+    fn dispatch_routes_to_the_namespace_state() {
+        struct Host {
+            tabs: crate::api::tabs::TabModel,
+            ctx: ExtensionContext,
+        }
+        impl ApiHost for Host {
+            fn tabs(&mut self) -> Option<&mut crate::api::tabs::TabModel> {
+                Some(&mut self.tabs)
+            }
+            fn extension(&self) -> &ExtensionContext {
+                &self.ctx
+            }
+        }
+        let mut tabs = crate::api::tabs::TabModel::new(crate::api::limits::Limits::default());
+        tabs.add_window(1);
+        let mut host = Host {
+            tabs,
+            ctx: context(),
+        };
+        let request = ApiRequest::call(
+            "tabs",
+            "create",
+            vec![Value::Object(std::collections::BTreeMap::new())],
+        );
+        let response = dispatch(&mut host, &ApiRegistry::new(), &request);
+        assert!(!response.is_error());
+        assert_eq!(host.tabs.tabs.len(), 1);
+    }
+
+    #[test]
+    fn dispatch_refuses_a_namespace_without_a_handler() {
+        struct Host {
+            ctx: ExtensionContext,
+        }
+        impl ApiHost for Host {
+            fn extension(&self) -> &ExtensionContext {
+                &self.ctx
+            }
+        }
+        let mut host = Host { ctx: context() };
+        let request = ApiRequest::call("i18n", "getUILanguage", Vec::new());
+        let response = dispatch(&mut host, &ApiRegistry::new(), &request);
+        assert!(matches!(
+            response,
+            ApiResponse::Error(ApiError::NoHost { .. })
+        ));
+    }
+
+    #[test]
+    fn dispatch_refuses_a_missing_permission() {
+        struct Host {
+            storage: crate::api::storage::StorageAreaSet,
+            ctx: ExtensionContext,
+        }
+        impl ApiHost for Host {
+            fn storage(&mut self) -> Option<&mut crate::api::storage::StorageAreaSet> {
+                Some(&mut self.storage)
+            }
+            fn extension(&self) -> &ExtensionContext {
+                &self.ctx
+            }
+        }
+        // The manifest of `context()` has no storage permission.
+        let mut host = Host {
+            storage: crate::api::storage::StorageAreaSet::new(crate::api::limits::Limits::default()),
+            ctx: context(),
+        };
+        let response = dispatch(
+            &mut host,
+            &ApiRegistry::new(),
+            &ApiRequest::call("storage", "local.get", Vec::new()),
+        );
+        assert!(matches!(
+            response,
+            ApiResponse::Error(ApiError::PermissionMissing { .. })
+        ));
     }
 
     #[test]
