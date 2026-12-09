@@ -46,6 +46,20 @@ fn tracking_parameters_are_removed_on_any_site() {
 }
 
 #[test]
+fn a_numeric_s_is_removed_only_on_twitter_and_x() {
+    assert_eq!(
+        navigate("https://news.example/list?s=2024&page=2"),
+        "https://news.example/list?s=2024&page=2",
+        "s is an ordinary search parameter elsewhere"
+    );
+    assert_eq!(
+        navigate("https://twitter.com/a/status/1?s=20"),
+        "https://twitter.com/a/status/1"
+    );
+    assert_eq!(navigate("https://x.com/a?s=20"), "https://x.com/a");
+}
+
+#[test]
 fn ordinary_parameters_are_kept() {
     for text in [
         "https://news.example/a?id=7",

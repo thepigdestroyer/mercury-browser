@@ -32,12 +32,18 @@
       "_ga",
       "_gl",
       {
-        "name": "s",
-        "value_regex": "^\\d+$"
-      },
-      {
         "name": "mc_cid",
         "requires": "mc_eid"
+      }
+    ]
+  },
+  {
+    "include": ["*://*.twitter.com/*", "*://*.x.com/*"],
+    "exclude": [],
+    "params": [
+      {
+        "name": "s",
+        "value_regex": "^\\d+$"
       }
     ]
   }
