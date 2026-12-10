@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
-//! The system's power state behind a trait (energy-1 lane): Low Power Mode today, and the
-//! place the Energy saver (energy-2) reads the rest from.
+//! The system's power state behind a trait (energy-1 lane): Low Power Mode and the AC/battery
+//! source, with listeners that accumulate (the visibility and sleep governors both react).
 //!
-//! The macOS source (`NSProcessInfo`) is only created in an interactive launch. Automated runs
-//! and other platforms get a constant source that says "off" and never calls back, and tests
-//! use `FakePowerSource`, so no test or screenshot run asks the system anything.
+//! The macOS source (`NSProcessInfo` and IOKit) is only created in an interactive launch.
+//! Automated runs and other platforms get a constant source that says "off" and never calls
+//! back, and tests use `FakePowerSource`, so no test or screenshot run asks the system anything.
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -19,12 +19,29 @@ pub(crate) trait PowerSource {
     fn kind(&self) -> ServiceKind;
     /// Cheap (an atomic read): called on every engine pump.
     fn low_power_mode(&self) -> bool;
-    /// Replaces the listener. It is called after `low_power_mode` has changed.
+    /// Whether the machine runs on its battery: the Energy saver's second input. Called on
+    /// every pump too; the real source reads the system (one small IOKit snapshot).
+    fn on_battery(&self) -> bool;
+    /// Adds a listener: it is called after `low_power_mode` or `on_battery` changed. Listeners
+    /// accumulate (the visibility and sleep governors both need a wake), they do not replace
+    /// each other.
     fn on_change(&mut self, listener: ChangeListener);
 }
 
 /// A source whose state never changes: automated runs and platforms without the service.
-pub(crate) struct ConstantPowerSource(pub(crate) bool);
+pub(crate) struct ConstantPowerSource {
+    pub(crate) low_power_mode: bool,
+    pub(crate) on_battery: bool,
+}
+
+impl ConstantPowerSource {
+    pub(crate) const fn new(low_power_mode: bool, on_battery: bool) -> Self {
+        Self {
+            low_power_mode,
+            on_battery,
+        }
+    }
+}
 
 impl PowerSource for ConstantPowerSource {
     fn kind(&self) -> ServiceKind {
@@ -32,7 +49,11 @@ impl PowerSource for ConstantPowerSource {
     }
 
     fn low_power_mode(&self) -> bool {
-        self.0
+        self.low_power_mode
+    }
+
+    fn on_battery(&self) -> bool {
+        self.on_battery
     }
 
     fn on_change(&mut self, _listener: ChangeListener) {}
@@ -45,14 +66,15 @@ pub(crate) fn power_source(interactive: bool) -> Box<dyn PowerSource> {
     if interactive {
         let source = macos::SystemPowerSource::new();
         log::info!(
-            "power: {:?} source, Low Power Mode {}",
+            "power: {:?} source, Low Power Mode {}, on battery {}",
             source.kind(),
-            if source.low_power_mode() { "on" } else { "off" }
+            if source.low_power_mode() { "on" } else { "off" },
+            if source.on_battery() { "yes" } else { "no" }
         );
         return Box::new(source);
     }
     let _ = interactive;
-    Box::new(ConstantPowerSource(false))
+    Box::new(ConstantPowerSource::new(false, false))
 }
 
 #[cfg(test)]
@@ -69,7 +91,8 @@ mod fake {
     #[derive(Default)]
     struct State {
         low_power: AtomicBool,
-        listener: Mutex<Option<ChangeListener>>,
+        on_battery: AtomicBool,
+        listeners: Mutex<Vec<ChangeListener>>,
     }
 
     /// A power source the test drives. Clones share their state, so a test keeps one and hands
@@ -80,11 +103,24 @@ mod fake {
     }
 
     impl FakePowerSource {
-        pub(crate) fn set_low_power(&self, on: bool) {
-            let changed = self.state.low_power.swap(on, Ordering::SeqCst) != on;
-            if changed && let Some(listener) = self.state.listener.lock().unwrap().as_ref() {
-                listener();
+        fn changed(&self, was: bool, is: bool) {
+            if was != is
+                && let Ok(listeners) = self.state.listeners.lock()
+            {
+                for listener in listeners.iter() {
+                    listener();
+                }
             }
+        }
+
+        pub(crate) fn set_low_power(&self, on: bool) {
+            let was = self.state.low_power.swap(on, Ordering::SeqCst);
+            self.changed(was, on);
+        }
+
+        pub(crate) fn set_on_battery(&self, on: bool) {
+            let was = self.state.on_battery.swap(on, Ordering::SeqCst);
+            self.changed(was, on);
         }
     }
 
@@ -97,8 +133,12 @@ mod fake {
             self.state.low_power.load(Ordering::SeqCst)
         }
 
+        fn on_battery(&self) -> bool {
+            self.state.on_battery.load(Ordering::SeqCst)
+        }
+
         fn on_change(&mut self, listener: ChangeListener) {
-            *self.state.listener.lock().unwrap() = Some(listener);
+            self.state.listeners.lock().unwrap().push(listener);
         }
     }
 }
@@ -128,6 +168,7 @@ mod tests {
         let (calls, listener) = counting_listener();
         source.on_change(listener);
         assert!(!source.low_power_mode());
+        assert!(!source.on_battery());
 
         handle.set_low_power(true);
         assert!(source.low_power_mode());
@@ -136,9 +177,29 @@ mod tests {
         handle.set_low_power(true);
         assert_eq!(calls.load(Ordering::SeqCst), 1, "no change, no call");
 
+        handle.set_on_battery(true);
+        assert!(source.on_battery());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
         handle.set_low_power(false);
         assert!(!source.low_power_mode());
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn every_listener_hears_a_change() {
+        let handle = FakePowerSource::default();
+        let mut source = handle.clone();
+        let (first, first_listener) = counting_listener();
+        let (second, second_listener) = counting_listener();
+        source.on_change(first_listener);
+        source.on_change(second_listener);
+
+        handle.set_low_power(true);
+        handle.set_on_battery(true);
+
+        assert_eq!(first.load(Ordering::SeqCst), 2, "the first is not replaced");
+        assert_eq!(second.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -171,14 +232,16 @@ mod tests {
 
     #[test]
     fn the_constant_source_never_changes_and_never_calls_its_listener() {
-        let mut off = ConstantPowerSource(false);
-        let mut on = ConstantPowerSource(true);
+        let mut off = ConstantPowerSource::new(false, false);
+        let mut on = ConstantPowerSource::new(true, true);
         let (calls, listener) = counting_listener();
         off.on_change(listener);
         on.on_change(Box::new(|| {}));
 
         assert!(!off.low_power_mode());
+        assert!(!off.on_battery());
         assert!(on.low_power_mode());
+        assert!(on.on_battery());
         assert_eq!(off.kind(), ServiceKind::Logging);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -189,6 +252,7 @@ mod tests {
 
         assert_eq!(source.kind(), ServiceKind::Logging);
         assert!(!source.low_power_mode());
+        assert!(!source.on_battery());
     }
 
     /// Reads the real system once; by hand only (`-- --ignored`), see deferred-hands-on.md.
@@ -202,5 +266,6 @@ mod tests {
 
         assert_eq!(source.kind(), ServiceKind::System);
         let _ = source.low_power_mode();
+        let _ = source.on_battery();
     }
 }
