@@ -431,6 +431,9 @@ fn system_selector(action: SystemAction) -> Sel {
         SystemAction::Minimize => sel!(performMiniaturize:),
         SystemAction::Zoom => sel!(performZoom:),
         SystemAction::ToggleFullScreen => sel!(toggleFullScreen:),
+        // nav-basics: AppKit's own picker and dictation, down the responder chain
+        SystemAction::EmojiAndSymbols => sel!(orderFrontCharacterPalette:),
+        SystemAction::StartDictation => sel!(startDictation:),
     }
 }
 
@@ -508,12 +511,23 @@ fn build(mtm: MainThreadMarker) -> NativeMenu {
     }
 }
 
+/// Turns off AppKit's own Emoji & Symbols and Start Dictation items, so the Edit menu's
+/// explicit pair (nav-basics) is the only one.
+fn disable_appkits_automatic_items() {
+    use objc2_foundation::{NSUserDefaults, ns_string};
+
+    let defaults = NSUserDefaults::standardUserDefaults();
+    defaults.setBool_forKey(true, ns_string!("NSDisabledCharacterPaletteMenuItem"));
+    defaults.setBool_forKey(true, ns_string!("NSDisabledDictationMenuItem"));
+}
+
 /// Builds the menu bar and makes it the application's main menu.
 pub(super) fn install() {
     let Some(mtm) = MainThreadMarker::new() else {
         log::warn!("the menu bar can only be built on the main thread");
         return;
     };
+    disable_appkits_automatic_items();
     NATIVE.with(|native| {
         if native.borrow().is_none() {
             native.replace(Some(build(mtm)));

@@ -25,8 +25,6 @@ pub(crate) enum MenuCommand {
     // Seams other lanes fill in (`seams.rs`); disabled until they do.
     /// An entry of the bookmarks bar's first level, by its stable id.
     OpenBookmark(super::seams::BookmarkId),
-    // No engine API in Servo 0.8.0: always disabled.
-    Stop,
     // tabs-plus
     /// Pinning and "close other tabs" for the active tab (`tab_strip.rs`).
     TabStrip(crate::tab_strip::TabStripCommand),
@@ -57,6 +55,11 @@ pub(crate) enum SystemAction {
     Minimize,
     Zoom,
     ToggleFullScreen,
+    // nav-basics
+    /// Edit ▸ "Emoji & Symbols" (Ctrl+Cmd+Space).
+    EmojiAndSymbols,
+    /// Edit ▸ "Start Dictation…".
+    StartDictation,
 }
 
 /// Pages opened in a new tab from the Help menu and the About window.
@@ -450,6 +453,8 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                     key('l', CMD),
                     Shortcut(A::FocusAddressBar),
                 ),
+                // nav-basics
+                action("Open File…", key('o', CMD), Shortcut(A::OpenFile)),
                 Separator,
                 action("Close Tab", key('w', CMD), Shortcut(A::CloseTab)),
                 // tabs-plus
@@ -488,14 +493,32 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                     key('g', SHIFT_CMD),
                     Shortcut(A::FindPrevious),
                 ),
+                Separator,
+                // nav-basics: AppKit's own picker and dictation, sent down the responder chain.
+                // Its automatic pair is switched off (macos.rs), so they appear once.
+                action(
+                    "Emoji & Symbols",
+                    key(' ', CONTROL_CMD),
+                    System(SystemAction::EmojiAndSymbols),
+                ),
+                action(
+                    "Start Dictation…",
+                    None,
+                    System(SystemAction::StartDictation),
+                ),
             ],
         },
         Menu {
             title: "View",
             items: vec![
                 action("Reload Page", key('r', CMD), Shortcut(A::Reload)),
-                // Servo 0.8.0's `WebView` cannot stop a load.
-                action("Stop", None, Stop),
+                // nav-basics: the stop button's action; enabled only while the page loads
+                action("Stop", key('.', CMD), Shortcut(A::Stop)),
+                action(
+                    "Reload Without Cache",
+                    key('r', SHIFT_CMD),
+                    Shortcut(A::ReloadBypassingCache),
+                ),
                 Separator,
                 action("Actual Size", key('0', CMD), Shortcut(A::ZoomReset)),
                 action("Zoom In", key('=', CMD), Shortcut(A::ZoomIn)),
@@ -527,6 +550,11 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
             items: vec![
                 action("Back", key('[', CMD), Shortcut(A::Back)),
                 action("Forward", key(']', CMD), Shortcut(A::Forward)),
+                // nav-basics: the same popups as a long press on the buttons
+                action("Back History", None, Shortcut(A::ShowBackList)),
+                action("Forward History", None, Shortcut(A::ShowForwardList)),
+                Separator,
+                action("Home", key('h', SHIFT_CMD), Shortcut(A::Home)),
                 Separator,
                 // History lane: its window and its dialog, through its shortcuts.
                 action("Show All History", key('y', CMD), Shortcut(A::ShowHistory)),
@@ -613,7 +641,6 @@ pub(crate) const fn is_available(command: MenuCommand) -> bool {
     match command {
         Shortcut(_) | About | Edit(_) | OpenDocument(_) | System(_) | ImportBrowserData => true,
         OpenBookmark(_) => super::seams::BOOKMARKS_AVAILABLE,
-        Stop => false,
         // tabs-plus
         TabStrip(_) => true,
         // sh-pages
@@ -653,6 +680,8 @@ pub(crate) const fn edit_target(
 pub(crate) struct MenuSnapshot {
     pub(crate) can_go_back: bool,
     pub(crate) can_go_forward: bool,
+    /// nav-basics: the active tab is loading, so Stop is enabled.
+    pub(crate) loading: bool,
     pub(crate) tab_titles: Vec<String>,
     pub(crate) active_tab_index: usize,
     /// The bookmarks bar's first level, in order: each entry's stable id and title (bookmarks
@@ -685,6 +714,10 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
     match command {
         Shortcut(ShortcutAction::Back) => snapshot.can_go_back,
         Shortcut(ShortcutAction::Forward) => snapshot.can_go_forward,
+        // nav-basics
+        Shortcut(ShortcutAction::Stop) => snapshot.loading,
+        Shortcut(ShortcutAction::ShowBackList) => snapshot.can_go_back,
+        Shortcut(ShortcutAction::ShowForwardList) => snapshot.can_go_forward,
         Shortcut(ShortcutAction::NextTab | ShortcutAction::PreviousTab) => {
             snapshot.tab_titles.len() > 1
         }
@@ -966,6 +999,8 @@ mod tests {
                 ("Hide Mercury Browser", "⌘H".to_owned()),
                 ("Hide Others", "⌥⌘H".to_owned()),
                 ("Close Other Tabs", "⌥⌘W".to_owned()),
+                // nav-basics: our own Emoji & Symbols item, AppKit's being switched off
+                ("Emoji & Symbols", "⌃⌘ ".to_owned()),
                 ("Enter Full Screen", "⌃⌘F".to_owned()),
                 ("Minimize", "⌘M".to_owned()),
             ]
@@ -1091,13 +1126,12 @@ mod tests {
     }
 
     #[test]
-    fn actions_that_do_not_exist_yet_are_disabled() {
+    fn every_menu_item_has_an_action() {
+        // nav-basics: Stop was the last item without one; it stops the page now.
         let snapshot = MenuSnapshot::default();
-        // Stop is the one item left without an action: Servo 0.8.0 has no API for it.
-        assert!(
-            !is_enabled(MenuCommand::Stop, &snapshot, EditTarget::AddressBar),
-            "Stop"
-        );
+        for (title, _, command) in actions() {
+            assert!(is_available(command), "{title}");
+        }
         assert!(is_enabled(
             MenuCommand::Shortcut(ShortcutAction::NewTab),
             &snapshot,
@@ -1303,7 +1337,11 @@ mod tests {
         );
         assert_eq!(item_for_key(&character("5"), CMD, 3), None);
         assert_eq!(item_for_key(&character("k"), CMD, 1), None);
-        assert_eq!(item_for_key(&character("h"), SHIFT_CMD, 1), None);
+        // nav-basics: Shift+Cmd+H is History ▸ Home now.
+        assert_eq!(
+            item_for_key(&character("h"), SHIFT_CMD, 1),
+            Some(Shortcut(ShortcutAction::Home))
+        );
     }
 
     fn matched(command: MenuCommand, enabled: bool) -> Option<MatchedItem> {
@@ -1323,9 +1361,8 @@ mod tests {
         let quit = matched(Shortcut(ShortcutAction::Quit), true);
         let close = matched(Shortcut(ShortcutAction::CloseTab), true);
         let hide = matched(System(SystemAction::Hide), true);
-        // Stop is the one item that is always disabled (no engine API in Servo 0.8.0). Find and
-        // Show All History are real, enabled shortcut items now.
-        let stop = matched(Stop, false);
+        // nav-basics: Stop is a real item now, enabled while the page loads.
+        let stop = matched(Shortcut(ShortcutAction::Stop), false);
         let copy_disabled = matched(Edit(EditCommand::Copy), false);
         let undo_disabled = matched(Edit(EditCommand::Undo), false);
 
@@ -1353,7 +1390,7 @@ mod tests {
             ("w", CMD, Native, false, close, Perform),
             ("w", CMD, Native, true, close, Swallow),
             ("t", CMD, Native, true, new_tab, Swallow),
-            // No item of ours: AppKit's own items (Services, Emoji & Symbols) or nothing.
+            // No item of ours: AppKit's own items (Services) or nothing.
             ("k", CMD, Browser, false, Option::None, Perform),
             ("k", CMD, Browser, true, Option::None, Perform),
             ("t", CMD, KeyWindow::None, false, new_tab, Perform),

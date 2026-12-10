@@ -92,6 +92,19 @@ pub(crate) enum ShortcutAction {
     /// Cmd+Option+U on macOS, Ctrl+U elsewhere: the page's source in a new tab
     /// (`view_source::shortcut`).
     ViewSource,
+    // nav-basics
+    /// Esc while the page loads and nothing else wants it, Cmd+. on macOS.
+    Stop,
+    /// Shift+Cmd+R on macOS, Ctrl+Shift+R and Ctrl+F5 elsewhere.
+    ReloadBypassingCache,
+    /// Shift+Cmd+H on macOS, Alt+Home elsewhere.
+    Home,
+    /// Cmd+O on macOS, Ctrl+O elsewhere.
+    OpenFile,
+    /// No default key: History ▸ "Back History".
+    ShowBackList,
+    /// No default key: History ▸ "Forward History".
+    ShowForwardList,
 }
 
 impl ShortcutAction {
@@ -198,6 +211,30 @@ pub(crate) fn shortcut_action(
     if matches!(key, Key::Named(NamedKey::Tab)) && control && !alt && !command {
         return Some(if shift { PreviousTab } else { NextTab });
     }
+    // nav-basics: Ctrl+PageUp/PageDown switch tabs on macOS too (Ctrl is the "other" key
+    // there, so this is checked before it sends the key to the page).
+    if platform == Platform::MacOs
+        && control
+        && !alt
+        && !command
+        && !shift
+        && let Key::Named(page @ (NamedKey::PageDown | NamedKey::PageUp)) = key
+    {
+        return Some(if *page == NamedKey::PageDown {
+            NextTab
+        } else {
+            PreviousTab
+        });
+    }
+    // nav-basics: Cmd+Option+Left/Right switch tabs on macOS (Option+Cmd is outside the
+    // `primary && !alt` block below).
+    if platform == Platform::MacOs && command && alt && !control && !shift {
+        match key {
+            Key::Named(NamedKey::ArrowRight) => return Some(NextTab),
+            Key::Named(NamedKey::ArrowLeft) => return Some(PreviousTab),
+            _ => {}
+        }
+    }
 
     let (primary, secondary) = match platform {
         Platform::MacOs => (command, control),
@@ -229,6 +266,11 @@ pub(crate) fn shortcut_action(
             (Some("t"), true) => Some(ReopenClosedTab),
             (Some("w"), false) => Some(CloseTab),
             (Some("r"), false) => Some(Reload),
+            // nav-basics
+            (Some("r"), true) => Some(ReloadBypassingCache),
+            (Some("h"), true) if platform == Platform::MacOs => Some(Home),
+            (Some("o"), false) => Some(OpenFile),
+            (Some("."), false) if platform == Platform::MacOs => Some(Stop),
             (Some("l"), false) => Some(FocusAddressBar),
             (Some("q"), false) => Some(Quit),
             (Some("=" | "+"), _) => Some(ZoomIn),
@@ -268,6 +310,8 @@ pub(crate) fn shortcut_action(
             (Platform::MacOs, Key::Named(NamedKey::ArrowRight), _, false) => Some(Forward),
             (Platform::Other, Key::Named(NamedKey::PageDown), _, false) => Some(NextTab),
             (Platform::Other, Key::Named(NamedKey::PageUp), _, false) => Some(PreviousTab),
+            // nav-basics: Ctrl+F5 is a hard reload (Ctrl is "primary" off macOS)
+            (Platform::Other, Key::Named(NamedKey::F5), _, false) => Some(ReloadBypassingCache),
             // tabs-plus
             (Platform::Other, Key::Named(NamedKey::PageUp), _, true) => Some(MoveTabLeft),
             (Platform::Other, Key::Named(NamedKey::PageDown), _, true) => Some(MoveTabRight),
@@ -289,6 +333,8 @@ pub(crate) fn shortcut_action(
         return None;
     }
     match (key, character, alt) {
+        // nav-basics: Alt+Home goes home
+        (Key::Named(NamedKey::Home), _, true) => Some(Home),
         (Key::Named(NamedKey::ArrowLeft), _, true) => Some(Back),
         // tabs-plus: the browser menu, as other browsers open theirs
         (_, Some("f" | "e"), true) => Some(ShowBrowserMenu),
@@ -333,6 +379,25 @@ pub(crate) fn exits_fullscreen(key: &Key, page_fullscreen: bool) -> bool {
     page_fullscreen && matches!(key, Key::Named(NamedKey::Escape))
 }
 
+/// nav-basics: Esc stops the active tab's load, but only when nothing else wants Esc (a popup,
+/// the find bar, the address field or fullscreen are checked by the caller) and it is a plain
+/// Esc. The key is consumed only when a load was stopped.
+pub(crate) fn stop_on_escape(
+    key: &Key,
+    modifiers: ModifiersState,
+    loading: bool,
+    text_focused: bool,
+) -> Option<ShortcutAction> {
+    (loading
+        && !text_focused
+        && matches!(key, Key::Named(NamedKey::Escape))
+        && !modifiers.shift_key()
+        && !modifiers.alt_key()
+        && !modifiers.control_key()
+        && !modifiers.super_key())
+    .then_some(ShortcutAction::Stop)
+}
+
 /// The browser action for a key press, including Escape while a page is fullscreen.
 pub(crate) fn browser_action(
     key: &Key,
@@ -364,6 +429,19 @@ pub(crate) fn handle_browser_shortcut(
                 .filter(|_| {
                     !(yields_to_focused_text(&event.logical_key, platform)
                         && (web_view_focused.get() || window.get_text_input_focused()))
+                })
+                // nav-basics: Esc stops a loading page when nothing else claimed the key (the
+                // popup, the find bar and the other handlers checked earlier in `keyboard.rs`)
+                .or_else(|| {
+                    stop_on_escape(
+                        &event.logical_key,
+                        modifiers,
+                        matches!(
+                            controller.borrow().active_state().load_state(),
+                            talaria_core::LoadState::Loading
+                        ),
+                        window.get_text_input_focused(),
+                    )
                 });
             shortcut_keys.press(event.physical_key, event.repeat, action)
         }
@@ -504,6 +582,18 @@ pub(crate) fn run_shortcut(
         ShortcutAction::ViewSource => {
             crate::view_source::open_source_of_active_tab(window, controller)
         }
+        // nav-basics
+        ShortcutAction::Stop => controller.borrow_mut().queue_command(BrowserCommand::Stop),
+        ShortcutAction::ReloadBypassingCache => {
+            window.invoke_accept_address_draft();
+            controller
+                .borrow_mut()
+                .queue_command(BrowserCommand::ReloadBypassingCache);
+        }
+        ShortcutAction::Home => window.invoke_go_home(),
+        ShortcutAction::OpenFile => crate::nav::open_file_panel(window, controller),
+        ShortcutAction::ShowBackList => crate::nav::show_history_popup(window, controller, false),
+        ShortcutAction::ShowForwardList => crate::nav::show_history_popup(window, controller, true),
     }
 }
 
@@ -595,6 +685,63 @@ mod tests {
     #[test]
     fn command_9_selects_the_last_tab() {
         assert_eq!(mac(character("9"), CMD), Some(SelectLastTab));
+    }
+
+    // nav-basics
+    #[test]
+    fn navigation_keys_on_macos() {
+        assert_eq!(mac(character("."), CMD), Some(Stop));
+        assert_eq!(mac(character("r"), CMD | SHIFT), Some(ReloadBypassingCache));
+        assert_eq!(mac(character("r"), CMD), Some(Reload));
+        assert_eq!(mac(character("h"), CMD | SHIFT), Some(Home));
+        assert_eq!(mac(character("o"), CMD), Some(OpenFile));
+        assert_eq!(mac(named(NamedKey::ArrowRight), CMD | ALT), Some(NextTab));
+        assert_eq!(
+            mac(named(NamedKey::ArrowLeft), CMD | ALT),
+            Some(PreviousTab)
+        );
+        assert_eq!(mac(named(NamedKey::PageDown), CTRL), Some(NextTab));
+        assert_eq!(mac(named(NamedKey::PageUp), CTRL), Some(PreviousTab));
+        assert_eq!(mac(named(NamedKey::Tab), CTRL), Some(NextTab), "unchanged");
+    }
+
+    // nav-basics
+    #[test]
+    fn navigation_keys_elsewhere() {
+        assert_eq!(
+            other(character("r"), CTRL | SHIFT),
+            Some(ReloadBypassingCache)
+        );
+        assert_eq!(other(named(NamedKey::F5), CTRL), Some(ReloadBypassingCache));
+        assert_eq!(other(named(NamedKey::F5), NONE), Some(Reload));
+        assert_eq!(other(named(NamedKey::Home), ALT), Some(Home));
+        assert_eq!(other(character("o"), CTRL), Some(OpenFile));
+    }
+
+    // nav-basics
+    #[test]
+    fn escape_stops_only_a_loading_page_nothing_else_wants() {
+        let escape = named(NamedKey::Escape);
+        assert_eq!(stop_on_escape(&escape, NONE, true, false), Some(Stop));
+        assert_eq!(stop_on_escape(&escape, NONE, false, false), None);
+        assert_eq!(stop_on_escape(&escape, NONE, true, true), None);
+        assert_eq!(stop_on_escape(&escape, SHIFT, true, false), None);
+        assert_eq!(stop_on_escape(&escape, CMD, true, false), None);
+        assert_eq!(stop_on_escape(&character("r"), NONE, true, false), None);
+        // Not a `shortcut_action` key: only the load decides.
+        assert_eq!(shortcut_action(&escape, NONE, Platform::MacOs), None);
+    }
+
+    // nav-basics
+    #[test]
+    fn the_history_popup_actions_have_no_default_key() {
+        for platform in [Platform::MacOs, Platform::Other] {
+            assert!(
+                !bound_keys(platform)
+                    .keys()
+                    .any(|action| action == "ShowBackList" || action == "ShowForwardList")
+            );
+        }
     }
 
     #[test]
@@ -713,7 +860,9 @@ mod tests {
 
     #[test]
     fn extra_modifiers_turn_a_shortcut_off() {
-        assert_eq!(mac(character("r"), CMD | SHIFT), None);
+        // nav-basics: Cmd+Shift+R is now the hard reload.
+        assert_eq!(mac(character("r"), CMD | SHIFT), Some(ReloadBypassingCache));
+        assert_eq!(mac(character("r"), CMD | ALT), None);
         assert_eq!(mac(character("t"), CMD | ALT), None);
         assert_eq!(other(character("w"), CTRL | SHIFT), None);
     }
@@ -796,6 +945,13 @@ mod tests {
             (FindNext, true),
             (FindPrevious, true),
             (ViewSource, false), // sh-pages
+            // nav-basics
+            (Stop, false),
+            (ReloadBypassingCache, false),
+            (Home, false),
+            (OpenFile, false),
+            (ShowBackList, false),
+            (ShowForwardList, false),
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -834,6 +990,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
+                Stop | ReloadBypassingCache | Home | OpenFile | ShowBackList | ShowForwardList => {} // nav-basics
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1272,12 +1429,26 @@ mod tests {
             row("CloseTab", &["cmd+w"], &["ctrl+w"]),
             row(
                 "NextTab",
-                &["ctrl+tab", "cmd+shift+]", "cmd+shift+}"],
+                &[
+                    "ctrl+tab",
+                    "cmd+shift+]",
+                    "cmd+shift+}",
+                    // nav-basics
+                    "cmd+alt+right",
+                    "ctrl+pagedown",
+                ],
                 &["ctrl+tab", "ctrl+pagedown"],
             ),
             row(
                 "PreviousTab",
-                &["ctrl+shift+tab", "cmd+shift+[", "cmd+shift+{"],
+                &[
+                    "ctrl+shift+tab",
+                    "cmd+shift+[",
+                    "cmd+shift+{",
+                    // nav-basics
+                    "cmd+alt+left",
+                    "ctrl+pageup",
+                ],
                 &["ctrl+shift+tab", "ctrl+pageup"],
             ),
             row("SelectLastTab", &["cmd+9"], &["ctrl+9"]),
@@ -1328,6 +1499,18 @@ mod tests {
             ),
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
+            // nav-basics: Esc for Stop is not a `shortcut_action` key (see `stop_on_escape`);
+            // the history popup actions have no key.
+            row(
+                "ReloadBypassingCache",
+                &["cmd+shift+r"],
+                &["ctrl+shift+r", "ctrl+f5"],
+            ),
+            row("Home", &["cmd+shift+h"], &["alt+home"]),
+            row("OpenFile", &["cmd+o"], &["ctrl+o"]),
+            row("Stop", &["cmd+."], &[]),
+            row("ShowBackList", &[], &[]),
+            row("ShowForwardList", &[], &[]),
         ];
         for number in 1..=8_usize {
             table.push(row(

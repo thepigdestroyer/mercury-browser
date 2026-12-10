@@ -108,6 +108,8 @@ pub(crate) fn sync(controller: &BrowserController) {
     let snapshot = MenuSnapshot {
         can_go_back: state.can_go_back(),
         can_go_forward: state.can_go_forward(),
+        // nav-basics: Stop is enabled while the page loads
+        loading: matches!(state.load_state(), talaria_core::LoadState::Loading),
         tab_titles: controller
             .tabs()
             .map(|tab| tab.state().page_title().to_owned())
@@ -148,6 +150,10 @@ pub(crate) fn observe_window_event(
     #[cfg(target_os = "macos")]
     macos::remember_browser_window(window);
     observe_event(event, shortcut_keys);
+    // nav-basics: a file dropped on the window opens in a tab (or the new-tab page)
+    if let WindowEvent::DroppedFile(path) = event {
+        crate::nav::file_dropped(path);
+    }
 }
 
 fn observe_event(event: &WindowEvent, shortcut_keys: &mut ShortcutKeys) {
@@ -215,7 +221,6 @@ fn run_command(
         MenuCommand::System(_) => {}
         MenuCommand::ImportBrowserData => crate::import_ui::show_import_window(window),
         MenuCommand::OpenBookmark(id) => seams::open_bookmark(window, id),
-        MenuCommand::Stop => {}
         // tabs-plus
         MenuCommand::TabStrip(command) => {
             crate::tab_strip::run_strip_command(window, controller, command);
