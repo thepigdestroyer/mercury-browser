@@ -118,6 +118,68 @@ fn malformed_and_unknown_documents_are_refused() {
 }
 
 #[test]
+fn the_total_css_is_bounded_across_records_and_user_styles() {
+    // The spec's MAX_CSS_BYTES is per record and total: two records cannot hold 2 MiB.
+    let half = "a".repeat(mercury_boosts::MAX_CSS_BYTES / 2 + 1);
+    let mut boosts = Boosts::new();
+    assert!(boosts.set_css(&site("one.example"), &half).is_ok());
+    assert!(matches!(
+        boosts.set_css(&site("two.example"), &half),
+        Err(BoostsError::Record(
+            mercury_boosts::RecordError::CssTooLarge
+        ))
+    ));
+
+    // One record and one user style share the same total.
+    let mut boosts = Boosts::new();
+    assert!(boosts.set_css(&site("one.example"), &half).is_ok());
+    assert!(boosts.add_user_style(UserStyle::everywhere(&half)).is_err());
+}
+
+#[test]
+fn a_document_the_writer_builds_is_one_the_reader_reads() {
+    // 31 scripts at the per-script limit stay under the stored document limit.
+    let mut boosts = Boosts::new();
+    let source = "a".repeat(mercury_boosts::MAX_SCRIPT_BYTES);
+    for index in 0..31 {
+        boosts
+            .add_user_script(UserScript {
+                scope: Scope::Everywhere,
+                name: format!("s{index}"),
+                source: source.clone(),
+                run_at: RunAt::Idle,
+            })
+            .expect("under the per-script limit");
+    }
+    let text = boosts.to_json().expect("under the stored limit");
+    assert!(
+        text.len() <= mercury_boosts::MAX_DOCUMENT_BYTES,
+        "{}",
+        text.len()
+    );
+    assert_eq!(
+        Boosts::from_json(&text)
+            .expect("a saved document reads back")
+            .user_scripts()
+            .count(),
+        31
+    );
+
+    // Two more cross the stored limit: the writer refuses what the reader refuses.
+    for index in 31..33 {
+        boosts
+            .add_user_script(UserScript {
+                scope: Scope::Everywhere,
+                name: format!("s{index}"),
+                source: source.clone(),
+                run_at: RunAt::Idle,
+            })
+            .expect("the collection itself has no document limit");
+    }
+    assert!(matches!(boosts.to_json(), Err(BoostsError::TooLarge)));
+}
+
+#[test]
 fn an_oversized_document_is_refused_without_being_parsed() {
     let big = format!(
         r#"{{"version":1,"user_styles":[{{"scope":"everywhere","css":"{}"}}]}}"#,

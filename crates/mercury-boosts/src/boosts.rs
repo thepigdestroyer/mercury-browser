@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::record::{
-    BoostRecord, FontSetting, MAX_ASSEMBLED_CSS_BYTES, MAX_DOCUMENT_BYTES, MAX_RECORDS,
-    MAX_SELECTORS, RecordError, RunAt, Scope, UserScript, UserStyle, check_css, check_selector,
+    BoostRecord, FontSetting, MAX_ASSEMBLED_CSS_BYTES, MAX_CSS_BYTES, MAX_DOCUMENT_BYTES,
+    MAX_RECORDS, MAX_SELECTORS, RecordError, RunAt, Scope, UserScript, UserStyle, check_css,
+    check_selector,
 };
 use crate::site::{Site, SiteError};
 
@@ -106,8 +107,23 @@ impl Boosts {
     }
 
     /// Sets the user's CSS for `site` (creating the record).
+    ///
+    /// The CSS kept across all records and user styles stays within [`MAX_CSS_BYTES`].
     pub fn set_css(&mut self, site: &Site, css: &str) -> Result<(), BoostsError> {
         check_css(css)?;
+        let previous = self
+            .records
+            .iter()
+            .find(|record| record.site == *site)
+            .map_or(0, |record| record.css.len());
+        if self
+            .total_css_bytes()
+            .saturating_sub(previous)
+            .saturating_add(css.len())
+            > MAX_CSS_BYTES
+        {
+            return Err(RecordError::CssTooLarge.into());
+        }
         self.record_mut(site)?.css = css.to_owned();
         Ok(())
     }
@@ -153,10 +169,15 @@ impl Boosts {
     }
 
     /// Adds a user style sheet.
+    ///
+    /// The CSS kept across all records and user styles stays within [`MAX_CSS_BYTES`].
     pub fn add_user_style(&mut self, style: UserStyle) -> Result<(), BoostsError> {
         style.validate()?;
         if let Scope::Site(site) = &style.scope {
             site.validate()?;
+        }
+        if self.total_css_bytes().saturating_add(style.css.len()) > MAX_CSS_BYTES {
+            return Err(RecordError::CssTooLarge.into());
         }
         if self.user_styles.len() >= MAX_RECORDS {
             return Err(RecordError::TooManyRecords.into());
@@ -278,8 +299,22 @@ impl Boosts {
     }
 
     /// The stored form of this collection.
+    ///
+    /// Refused with [`BoostsError::TooLarge`] when it would not fit [`MAX_DOCUMENT_BYTES`], the
+    /// same limit [`Boosts::from_json`] reads with: a saved document is always one that loads.
     pub fn to_json(&self) -> Result<String, BoostsError> {
-        Ok(serde_json::to_string(self)?)
+        let text = serde_json::to_string(self)?;
+        if text.len() > MAX_DOCUMENT_BYTES {
+            return Err(BoostsError::TooLarge);
+        }
+        Ok(text)
+    }
+
+    /// The CSS kept in the records and the user styles, in bytes.
+    fn total_css_bytes(&self) -> usize {
+        let records: usize = self.records.iter().map(|record| record.css.len()).sum();
+        let styles: usize = self.user_styles.iter().map(|style| style.css.len()).sum();
+        records.saturating_add(styles)
     }
 
     fn validate(&self) -> Result<(), BoostsError> {
@@ -294,6 +329,9 @@ impl Boosts {
             if count > MAX_RECORDS {
                 return Err(RecordError::TooManyRecords.into());
             }
+        }
+        if self.total_css_bytes() > MAX_CSS_BYTES {
+            return Err(RecordError::CssTooLarge.into());
         }
 
         let mut seen = HashSet::new();
