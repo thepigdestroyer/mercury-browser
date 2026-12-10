@@ -210,7 +210,7 @@ moves to `p256` 0.14.
 
 ## Testing
 
-`cargo test --release -p mercury-passkeys` (about 257 tests, no engine, no device, no Touch ID; the Keychain tests use
+`cargo test --release -p mercury-passkeys` (about 262 tests, no engine, no device, no Touch ID; the Keychain tests use
 temporary keychain files with user interaction switched off). `--features testing` exposes `FakeVerifier`,
 `FakeSecurityKey` and `FakeTransport` to other crates' tests. Real-device checks are in `sdd/deferred-hands-on.md`,
 section G.
