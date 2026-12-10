@@ -141,9 +141,15 @@ fn reserved_modifiers_leave_home_end_and_page_to_the_page() {
     );
     // Alt+Home is the browser's home page on every platform.
     assert_eq!(command_for_key(CaretKey::Home, alt(), Platform::Mac), None);
-    assert_eq!(command_for_key(CaretKey::Home, alt(), Platform::Other), None);
+    assert_eq!(
+        command_for_key(CaretKey::Home, alt(), Platform::Other),
+        None
+    );
     // Elsewhere Alt/Meta+Home and Ctrl/Meta+Page are the chrome's.
-    assert_eq!(command_for_key(CaretKey::Home, meta(), Platform::Other), None);
+    assert_eq!(
+        command_for_key(CaretKey::Home, meta(), Platform::Other),
+        None
+    );
     assert_eq!(
         command_for_key(CaretKey::PageDown, ctrl(), Platform::Other),
         None
@@ -201,7 +207,8 @@ fn a_page_step_is_ninety_percent() {
 fn word_boundaries_go_forward_and_back() {
     // UAX #29 word boundaries of "Hello, world" are 0, 5, 6, 7, 12: the word ends,
     // the punctuation, the space and the next word start are all reachable.
-    let boundary = |offset, direction| text_boundary_offset("Hello, world", offset, TextUnit::Word, direction);
+    let boundary =
+        |offset, direction| text_boundary_offset("Hello, world", offset, TextUnit::Word, direction);
     assert_eq!(boundary(0, CaretDirection::Forward), Some(5));
     assert_eq!(boundary(5, CaretDirection::Forward), Some(6));
     assert_eq!(boundary(6, CaretDirection::Forward), Some(7));
@@ -363,7 +370,12 @@ fn viewport_point_inverts_the_fragment_transform() {
         Some((2.5, 3.5))
     );
     assert_eq!(
-        viewport_point(accesskit::Affine::scale(0.0), (0.0, 0.0), (0.0, 0.0), (5.0, 7.0)),
+        viewport_point(
+            accesskit::Affine::scale(0.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            (5.0, 7.0)
+        ),
         None
     );
 }
@@ -388,7 +400,12 @@ fn viewport_point_with_non_zero_origins_pins_each_axis() {
     // Identity: p + (11 - 2, 3 - 7) = (5 + 9, 7 - 4) = (14, 3). A flipped delta gives
     // (-4, 11) and an x-only delta gives (14, 16).
     assert_eq!(
-        viewport_point(accesskit::Affine::IDENTITY, (2.0, 7.0), (11.0, 3.0), (5.0, 7.0)),
+        viewport_point(
+            accesskit::Affine::IDENTITY,
+            (2.0, 7.0),
+            (11.0, 3.0),
+            (5.0, 7.0)
+        ),
         Some((14.0, 3.0))
     );
     // Translation: T^-1(p + frag - ref) = (8, 11) - (10, 20) = (-2, -9). A flipped delta
