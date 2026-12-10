@@ -107,3 +107,69 @@ pub(crate) fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
         super::reset_data();
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use mercury_protection::{Category, LnaPolicy, ProtectionLevel, Setting};
+
+    use super::*;
+    use crate::settings::tests::init_slint;
+
+    fn window_and_handle() -> (SettingsWindow, Rc<SettingsHandle>) {
+        init_slint();
+        let handle = SettingsHandle::start(None);
+        let window = SettingsWindow::new().expect("a window");
+        fill(&window, &handle.settings());
+        connect(&window, Rc::downgrade(&handle));
+        (window, handle)
+    }
+
+    #[test]
+    fn every_control_edits_the_protection_settings() {
+        let (window, handle) = window_and_handle();
+
+        window.invoke_protection_level_chosen(1);
+        assert_eq!(
+            handle.settings().protection.level,
+            ProtectionLevel::Strict
+        );
+
+        // A chip of the Custom table edits its category (and switches to Custom).
+        window.invoke_protection_category_chosen("ads_and_trackers".into(), 0);
+        let protection = handle.settings().protection;
+        assert_eq!(protection.level, ProtectionLevel::Custom);
+        assert_eq!(
+            protection.custom.get(Category::AdsAndTrackers),
+            Setting::Off
+        );
+
+        window.invoke_protection_lna_chosen(1);
+        assert_eq!(handle.settings().protection.lna, LnaPolicy::Ask);
+
+        window.invoke_protection_compat_changed("baseline".into(), false);
+        assert!(!handle.settings().protection.compat_baseline);
+        window.invoke_protection_compat_changed("convenience".into(), true);
+        assert!(handle.settings().protection.compat_convenience);
+
+        window.invoke_protection_gpc_toggled(false);
+        assert!(!handle.settings().protection.gpc);
+
+        window.invoke_protection_block_cookies_toggled(false);
+        assert!(!handle.settings().privacy.block_third_party_cookies);
+    }
+
+    #[test]
+    fn resetting_from_the_block_empties_what_it_can() {
+        let (window, handle) = window_and_handle();
+        // It does not touch the level and the switches.
+        window.invoke_protection_level_chosen(1);
+        window.invoke_protection_reset_data();
+        assert_eq!(
+            handle.settings().protection.level,
+            ProtectionLevel::Strict,
+            "the reset removes the counts and exceptions, not the settings"
+        );
+    }
+}

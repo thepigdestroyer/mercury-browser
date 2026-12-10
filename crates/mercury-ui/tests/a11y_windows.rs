@@ -23,7 +23,7 @@ use mercury_ui::settings_sections::section;
 use mercury_ui::{
     AboutLink, AboutWindow, BookmarkBarItem, BookmarkMenuRow, BookmarkRowKind, BookmarksManager,
     BookmarksPreview, ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow, LoginListRow,
-    PasswordManagerUi, SearchEngineRow, SettingsWindow,
+    PasswordManagerUi, ProtectionRow, SearchEngineRow, SettingsWindow,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -696,6 +696,40 @@ fn settings_log(window: &SettingsWindow) -> Log {
     log
 }
 
+/// The protections block's own callbacks, logged in order (protections-ui).
+fn protections_log(window: &SettingsWindow) -> Log {
+    let log = log();
+    window.on_protection_level_chosen({
+        let log = Rc::clone(&log);
+        move |index| log.borrow_mut().push(format!("level {index}"))
+    });
+    window.on_protection_category_chosen({
+        let log = Rc::clone(&log);
+        move |id, index| log.borrow_mut().push(format!("category {id} {index}"))
+    });
+    window.on_protection_lna_chosen({
+        let log = Rc::clone(&log);
+        move |index| log.borrow_mut().push(format!("lna {index}"))
+    });
+    window.on_protection_compat_changed({
+        let log = Rc::clone(&log);
+        move |list, on| log.borrow_mut().push(format!("compat {list} {on}"))
+    });
+    window.on_protection_gpc_toggled({
+        let log = Rc::clone(&log);
+        move |on| log.borrow_mut().push(format!("gpc {on}"))
+    });
+    window.on_protection_block_cookies_toggled({
+        let log = Rc::clone(&log);
+        move |on| log.borrow_mut().push(format!("cookies {on}"))
+    });
+    window.on_protection_reset_data({
+        let log = Rc::clone(&log);
+        move || log.borrow_mut().push("reset".into())
+    });
+    log
+}
+
 const SECTIONS: [&str; 7] = section::NAMES;
 
 #[test]
@@ -992,6 +1026,71 @@ fn the_privacy_controls_do_what_a_click_does_and_disabled_ones_do_nothing() {
     press(&window, Role::Button, "Update now");
     press(&window, Role::Button, "Clear browsing data…");
     assert_eq!(entries(&log).len(), 3, "nothing more happened");
+}
+
+#[test]
+fn the_protections_controls_do_what_a_click_does() {
+    let window = settings_window(section::PRIVACY);
+    let log = protections_log(&window);
+
+    press(&window, Role::Checkbox, "Send Global Privacy Control");
+    press(&window, Role::Checkbox, "Block third-party cookies");
+    press(&window, Role::Checkbox, "Use the baseline web-compatibility list");
+    press(&window, Role::Checkbox, "Use the convenience web-compatibility list");
+    press(&window, Role::Button, "Reset all protections…");
+
+    assert_eq!(
+        entries(&log),
+        [
+            "gpc false",
+            "cookies false",
+            "compat baseline false",
+            "compat convenience true",
+            "reset",
+        ]
+    );
+}
+
+#[test]
+fn the_custom_protection_table_names_each_choice_with_its_category() {
+    let window = settings_window(section::PRIVACY);
+    let rows = [
+        ("ads_and_trackers", "Ads and trackers"),
+        ("social_trackers", "Social trackers"),
+        ("cross_site_cookies", "Cross-site cookies"),
+        ("fingerprinting", "Fingerprinting protection"),
+        ("cryptominers", "Cryptominers"),
+        ("cookie_banners", "Cookie banners"),
+        ("bounce_tracking", "Bounce tracking"),
+        ("url_cleaning", "Tracking parameters"),
+        ("local_network", "Local network"),
+    ];
+    window.set_protection_level_index(2);
+    window.set_protection_rows(ModelRc::new(VecModel::from(
+        rows.into_iter()
+            .map(|(id, name)| ProtectionRow {
+                id: id.into(),
+                name: name.into(),
+                setting_index: 1,
+            })
+            .collect::<Vec<_>>(),
+    )));
+
+    let nodes = freeze(&window, "windows-settings-privacy-custom");
+
+    // Nine rows of three, each chip named for its category and setting (no nine "Off"s).
+    let radios = names(&nodes, Role::RadioButton);
+    assert_eq!(radios.len(), 27);
+    assert_eq!(
+        radios
+            .iter()
+            .filter(|label| label.starts_with("Ads and trackers: "))
+            .count(),
+        3
+    );
+    let log = protections_log(&window);
+    press(&window, Role::RadioButton, "Ads and trackers: Off");
+    assert_eq!(entries(&log), ["category ads_and_trackers 0"]);
 }
 
 #[test]
