@@ -4,17 +4,49 @@
 diff --git a/indexeddb.rs b/indexeddb.rs
 --- a/indexeddb.rs
 +++ b/indexeddb.rs
-@@ -328,6 +328,20 @@
+@@ -313,6 +313,23 @@
+         callback: GenericCallback<BackendResult<Vec<IndexedDBRecord>>>,
+         key_range: IndexedDBKeyRange,
+     },
++    // Mercury: the records of one index, read from the index's own rows instead of derived
++    // from the whole object store (STO-1b). `key_range` applies to the index key; the records
++    // come in index order (key, then primary key) with `key` = index key, `primary_key` = object
++    // store key, and `value` = the stored value only when `needs_values`.
++    IterateIndex {
++        callback: GenericCallback<BackendResult<Vec<IndexedDBRecord>>>,
++        index_name: String,
++        key_range: IndexedDBKeyRange,
++        count: Option<u32>,
++        needs_values: bool,
++    },
++    // Mercury: how many records of one index are in a key range (STO-1b).
++    CountIndex {
++        callback: GenericCallback<BackendResult<u64>>,
++        index_name: String,
++        key_range: IndexedDBKeyRange,
++    },
+ }
+
+ impl AsyncReadOnlyOperation {
+@@ -324,10 +341,54 @@
+             Self::GetAllItems { callback, .. } => callback.send(Err(error)),
+             Self::Count { callback, .. } => callback.send(Err(error)),
+             Self::Iterate { callback, .. } => callback.send(Err(error)),
++            // Mercury: the index queries (STO-1b).
++            Self::IterateIndex { callback, .. } => callback.send(Err(error)),
++            Self::CountIndex { callback, .. } => callback.send(Err(error)),
+         };
      }
  }
 
-+// Mercury: the keys that one record has in one unique index of its object store (net-1 review, finding 3).
-+// The backend stores values as opaque structured-clone blobs and cannot evaluate a key path, so the script
-+// computes the keys and sends them with the put; the backend keeps them in `unique_index_data`, whose primary
-+// key makes a second record with the same key in the same index a constraint violation.
-+/// The keys of a record in one unique index.
++// Mercury: the keys that one record has in one index of its object store (net-1 review, finding 3;
++// every index since STO-1b). The backend stores values as opaque structured-clone blobs and cannot
++// evaluate a key path, so the script computes the keys and sends them with the put; the backend
++// keeps them in `index_data` (non-unique) or `unique_index_data` (unique, whose primary key makes a
++// second record with the same key a constraint violation).
++/// The keys of a record in one index.
 +#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
-+pub struct UniqueIndexKeys {
++pub struct IndexKeys {
 +    /// The name of the index.
 +    pub index_name: String,
 +    /// One key, or one per member of a multiEntry key. Empty when the value has no valid key for the index
@@ -22,19 +54,87 @@ diff --git a/indexeddb.rs b/indexeddb.rs
 +    pub keys: Vec<IndexedDBKeyType>,
 +}
 +
++// Mercury: one record's rows for an index that is backfilled (STO-1b): the record's primary key, the
++// keys it has in the index, and the hash of its stored bytes at the time they were extracted.
++/// The keys of one stored record in one index, for a backfill.
++#[derive(Clone, Debug, Deserialize, MallocSizeOf, Serialize)]
++pub struct IndexBackfillEntry {
++    pub primary_key: IndexedDBKeyType,
++    pub keys: Vec<IndexedDBKeyType>,
++    /// [`record_hash`] of the stored value the keys were extracted from. The backend applies the entry
++    /// only while the record still has those bytes, so a write between the scan and the backfill is
++    /// not overwritten with stale keys.
++    pub value_hash: u64,
++}
++
++// Mercury: a stable hash of a stored record's bytes, shared by script and backend so that a backfill
++// can tell whether a record changed since it was scanned (STO-1b). FNV-1a 64: no dependency, the
++// same result everywhere.
++/// The hash of a stored record's bytes, used by [`IndexBackfillEntry`].
++pub fn record_hash(data: &[u8]) -> u64 {
++    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
++    for byte in data {
++        hash ^= u64::from(*byte);
++        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
++    }
++    hash
++}
++
  #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
  pub enum AsyncReadWriteOperation {
      /// Sets the value of the given key in the associated idb data
-@@ -338,6 +352,9 @@
+@@ -338,6 +399,8 @@
          should_overwrite: bool,
          /// New object store key generator current number to persist if the put succeeds.
          key_generator_current_number: Option<i64>,
-+        // Mercury: the record's keys in each unique index of the store, see `UniqueIndexKeys`. Empty for
-+        // a store with no unique index.
-+        unique_index_keys: Vec<UniqueIndexKeys>,
++        // Mercury: the record's keys in each index of the store, see `IndexKeys`.
++        index_keys: Vec<IndexKeys>,
      },
 
      /// Removes the key/value pair for the given key in the associated idb data
+@@ -390,14 +453,25 @@
+     DeleteObjectStore {
+         callback: GenericCallback<BackendError>,
+     },
++    // Mercury: fills the rows of an index that was created on a store that already has records
++    // (STO-1b). `entries` carries the keys the script extracted from each stored value.
++    BackfillIndex {
++        callback: GenericCallback<BackendError>,
++        index_name: String,
++        entries: Vec<IndexBackfillEntry>,
++    },
+ }
+
+ impl AsyncSchemaOperation {
+     pub fn notify_error(&self, error: BackendError) {
+         match self {
+-            AsyncSchemaOperation::CreateIndex { .. } |
+-            AsyncSchemaOperation::RenameIndex { .. } |
+-            AsyncSchemaOperation::DeleteIndex { .. } => {},
++            AsyncSchemaOperation::CreateIndex { .. }
++            | AsyncSchemaOperation::RenameIndex { .. }
++            | AsyncSchemaOperation::DeleteIndex { .. } => {},
++            // Mercury: a backfill that cannot be queued aborts the upgrade with its error (STO-1b).
++            AsyncSchemaOperation::BackfillIndex { callback, .. } => {
++                let _ = callback.send(error);
++            },
+             AsyncSchemaOperation::CreateObjectStore { callback, .. } => {
+                 let _ = callback.send(error);
+             },
+@@ -682,4 +756,13 @@
+         assert!(!full_range.is_singleton());
+         assert!(full_range.as_singleton().is_none());
+     }
++
++    // Mercury: the backfill guard (STO-1b).
++    #[test]
++    fn record_hash_is_stable_and_changes_with_the_bytes() {
++        assert_eq!(record_hash(b""), 0xcbf2_9ce4_8422_2325);
++        assert_eq!(record_hash(b"a"), record_hash(b"a"));
++        assert_ne!(record_hash(b"a"), record_hash(b"b"));
++        assert_ne!(record_hash(b"ab"), record_hash(b"ba"));
++    }
+ }
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
