@@ -1530,17 +1530,13 @@ where
             EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                 self.handle_set_network_online_state(online);
             },
-<<<<<<< ours
             // Mercury: every lane message goes through one arm (mercury/mod.rs).
             EmbedderToConstellationMessage::Mercury(message) => {
                 self.handle_mercury_embedder_message(message);
             },
-||||||| original
-=======
             EmbedderToConstellationMessage::StoreCacheToDisk(sender) => {
                 self.public_resource_threads.store_cache_to_disk(sender);
             },
->>>>>>> theirs
         }
     }
 
@@ -2145,13 +2141,10 @@ where
                     }
                 },
             },
-<<<<<<< ours
             // Mercury: every lane message goes through one arm (mercury/mod.rs).
             ScriptToConstellationMessage::Mercury(message) => {
                 self.handle_mercury_script_message(webview_id, source_pipeline_id, message);
             },
-||||||| original
-=======
             ScriptToConstellationMessage::AddTupleToUpgradeInsecureNavigationsSet(tuple) => {
                 let browsing_context_id = match self.pipelines.get(&source_pipeline_id) {
                     Some(pipeline) => pipeline.browsing_context_id,
@@ -2177,7 +2170,6 @@ where
 
                 upgrade_insecure_navigations_set.insert(tuple);
             },
->>>>>>> theirs
         }
     }
 

@@ -432,10 +432,8 @@ impl WheelEvent {
 pub enum ImeEvent {
     /// See [CompositionEvent].
     Composition(CompositionEvent),
-<<<<<<< ours
     /// The input method committed text. Note that this can be sent without
     /// an active composition.
-    // Mercury: backport of servo/servo#49400 (13fbe153e). Drop at the bump that has it.
     Commit(String),
     // Mercury: marked text with the IME's selected range, its clauses and an optional range to
     // replace (EB11, the text lane). Ranges are in UTF-16 code units.
@@ -461,13 +459,6 @@ pub enum ImeEvent {
         replacement: Option<ImeReplacement>,
     },
     /// The input method was dismissed.
-||||||| original
-=======
-    /// The input method committed text. Note that this can be sent without
-    /// an active composition.
-    Commit(String),
-    /// The input method was dismissed.
->>>>>>> theirs
     Dismissed,
 }
 

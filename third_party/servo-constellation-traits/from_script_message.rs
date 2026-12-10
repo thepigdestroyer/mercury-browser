@@ -22,16 +22,10 @@ use fonts_traits::SystemFontServiceProxySender;
 use http::{HeaderMap, Method};
 use malloc_size_of_derive::MallocSizeOf;
 use net_traits::policy_container::PolicyContainer;
-<<<<<<< ours
 use net_traits::pub_domains::Site;
-use net_traits::request::{Destination, InsecureRequestsPolicy, Referrer, RequestBody};
-||||||| original
-use net_traits::request::{Destination, InsecureRequestsPolicy, Referrer, RequestBody};
-=======
 use net_traits::request::{
     Destination, InsecureRequestsPolicy, Referrer, RequestBody, UpgradeInsecureNavigations,
 };
->>>>>>> theirs
 use net_traits::{ReferrerPolicy, ResourceThreads};
 use paint_api::CrossProcessPaintApi;
 use profile_traits::mem::MemoryReportResult;
@@ -900,17 +894,13 @@ pub enum ScriptToConstellationMessage {
     /// aggregate lock count and notify the provider only when the count transitions from N to 0.
     /// <https://w3c.github.io/screen-wake-lock/#dfn-release-wake-lock>
     ReleaseWakeLock(WakeLockType),
-<<<<<<< ours
     // Mercury: one variant for every Mercury lane message, so a lane adds its own messages in
     // `mercury/<lane>.rs` and never in this enum (K0 engine base, R14 section 3.4).
     /// A message from script to the constellation for one of Mercury's lanes. See
     /// [`MercuryScriptToConstellation`].
     Mercury(MercuryScriptToConstellation),
-||||||| original
-=======
     /// Add tuple to upgrade insecure navigations set to keep in sync with global scope.
     AddTupleToUpgradeInsecureNavigationsSet(UpgradeInsecureNavigations),
->>>>>>> theirs
 }
 
 impl fmt::Debug for ScriptToConstellationMessage {

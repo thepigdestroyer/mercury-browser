@@ -84,13 +84,9 @@ mod from_embedder {
                 Self::ForwardAccessibilityAction(..) => target!("ForwardAccessibilityAction"),
                 Self::ClearSessionHistory(..) => target!("ClearHistory"),
                 Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
-<<<<<<< ours
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
-||||||| original
-=======
                 Self::StoreCacheToDisk(..) => target!("StoreCacheToDisk"),
->>>>>>> theirs
             }
         }
     }
@@ -213,15 +209,11 @@ mod from_script {
                 Self::TriggerGarbageCollection => target!("TriggerGarbageCollection"),
                 Self::AcquireWakeLock(..) => target!("AcquireWakeLock"),
                 Self::ReleaseWakeLock(..) => target!("ReleaseWakeLock"),
-<<<<<<< ours
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
-||||||| original
-=======
                 Self::AddTupleToUpgradeInsecureNavigationsSet(..) => {
                     target!("AddTupleToUpgradeInsecureNavigationsSet")
                 },
->>>>>>> theirs
             }
         }
     }

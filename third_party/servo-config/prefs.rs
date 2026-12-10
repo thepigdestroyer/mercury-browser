@@ -684,7 +684,6 @@ impl Preferences {
             user_agent: String::new(),
             viewport_meta_enabled: false,
             expose_servointernals_globally: false,
-<<<<<<< ours
             // Mercury (K0): Servo 0.8's behaviour for every one of them.
             dom_media_source_enabled: false,
             dom_media_capabilities_enabled: false,
@@ -706,10 +705,7 @@ impl Preferences {
             media_autoplay_block_origins: String::new(),
             media_webrtc_ip_policy: String::new(),
             stylo_prefs: String::new(),
-||||||| original
-=======
             embedder_name: String::new(),
->>>>>>> theirs
         }
     }
 
