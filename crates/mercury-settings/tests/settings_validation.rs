@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_URL_BYTES,
-    Repair, SearchEngine, Settings, canonical_origin, homepage_url, is_plausible_language_tag,
+    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_DEVICE_NAME_BYTES, MAX_NEVER_SAVE_ORIGINS,
+    MAX_QUOTED_BYTES, MAX_URL_BYTES, Repair, SearchEngine, Settings, canonical_origin,
+    homepage_url, is_plausible_language_tag,
 };
 
 fn custom(id: &str, keyword: &str) -> SearchEngine {
@@ -214,6 +215,40 @@ fn custom_engines_beyond_the_limit_are_dropped() {
         "{}",
         repairs[0].reason
     );
+}
+
+#[test]
+fn a_camera_or_microphone_name_is_trimmed_and_kept_short() {
+    let long = "x".repeat(MAX_DEVICE_NAME_BYTES + 20);
+    let settings = Settings {
+        web: mercury_settings::WebSettings {
+            media_device_camera: "  FaceTime\u{7} HD Camera \n".to_owned(),
+            media_device_microphone: long.clone(),
+            ..mercury_settings::WebSettings::default()
+        },
+        ..Settings::default()
+    };
+
+    let (validated, repairs) = settings.validated();
+
+    assert_eq!(validated.web.media_device_camera, "FaceTime HD Camera");
+    assert_eq!(
+        validated.web.media_device_microphone,
+        "x".repeat(MAX_DEVICE_NAME_BYTES)
+    );
+    assert_eq!(
+        fields(&repairs),
+        vec!["web.media_device_camera", "web.media_device_microphone"]
+    );
+    // A name that is already plain is left alone.
+    let settings = Settings {
+        web: mercury_settings::WebSettings {
+            media_device_camera: "USB Camera".to_owned(),
+            ..mercury_settings::WebSettings::default()
+        },
+        ..Settings::default()
+    };
+    assert!(settings.validated().1.is_empty());
 }
 
 #[test]
