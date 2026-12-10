@@ -280,37 +280,130 @@ fn wrapper_address(include: &str, param: &str, value: &str) -> String {
     format!("{base}{separator}{param}={encoded}")
 }
 
+/// The scheme and host of an include pattern, as a URL the pattern matches.
+fn pattern_base(include: &str) -> String {
+    let base = include
+        .replacen("*://*.", "https://www.", 1)
+        .replacen("*://", "https://", 1);
+    base.split('/').take(3).collect::<Vec<_>>().join("/")
+}
+
+/// A concrete path matching `source`, with `capture` in its first capture group. The bundled
+/// expressions are simple (literals, `.`, `.*`, `[..]`, `?`), so a small walk is enough; the
+/// test checks that the result really matches before using it.
+fn path_for(source: &str, capture: &str) -> String {
+    let mut out = String::new();
+    let mut chars = source.chars().peekable();
+    let mut group = 0;
+    while let Some(c) = chars.next() {
+        match c {
+            '^' | '$' => {}
+            '(' => {
+                group += 1;
+                if group == 1 {
+                    out.push_str(capture);
+                    // Skip this group's expression entirely: it is what `capture` stands for.
+                    let mut depth = 1;
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // Other groups are walked like the rest (their literals matter).
+            }
+            ')' => {}
+            '[' => {
+                let mut class = String::new();
+                for c in chars.by_ref() {
+                    if c == ']' {
+                        break;
+                    }
+                    class.push(c);
+                }
+                out.push(if class.contains("23") { '2' } else { 'x' });
+            }
+            '.' => {
+                out.push('x');
+                if chars.peek() == Some(&'*') {
+                    chars.next();
+                }
+            }
+            '?' => {
+                // The previous token is optional: drop it, which also keeps the include pattern
+                // (a plain path) matching.
+                out.pop();
+            }
+            '\\' => out.extend(chars.next()),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Every rule in Brave's debounce data, whatever its kind, unwraps a URL built from it.
 #[test]
-fn every_redirect_entry_unwraps_a_url_built_from_its_first_include() {
+fn every_debounce_entry_unwraps_a_url_built_from_its_pattern() {
     use base64::Engine;
     let entries: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../data/debounce.json")).expect("debounce.json parses");
     let planted = "https://news.example/a?id=7";
+    // Rules whose include is a bare query cannot be given a wrapper address; this is the only one.
+    const SKIPPED: [&str; 1] = ["*://t.lever-analytics.com/email-link?"];
     let mut checked = 0;
     for entry in &entries {
         let action = entry["action"].as_str().expect("an action");
-        if !matches!(action, "redirect" | "base64,redirect") {
-            continue;
-        }
         let include = entry["include"][0].as_str().expect("an include pattern");
         let param = entry["param"].as_str().expect("a param");
-        let value = if action == "base64,redirect" {
-            base64::engine::general_purpose::STANDARD.encode(planted)
-        } else {
-            planted.to_owned()
-        };
-        if include.ends_with('?') {
+        if SKIPPED.contains(&include) {
             continue;
         }
-        let address = wrapper_address(include, param, &value);
+        let (address, expected) = match action {
+            "redirect" | "base64,redirect" => {
+                let value = if action == "base64,redirect" {
+                    base64::engine::general_purpose::STANDARD.encode(planted)
+                } else {
+                    planted.to_owned()
+                };
+                (wrapper_address(include, param, &value), planted.to_owned())
+            }
+            "regex-path" => {
+                let path = path_for(param, &encoded(planted));
+                let expression = regex::Regex::new(param).expect("a bundled expression");
+                assert!(expression.is_match(&path), "{param} does not match {path}");
+                (format!("{}{path}", pattern_base(include)), planted.to_owned())
+            }
+            "regex-path-template" => {
+                let capture = "dQw4w9WgXcQ";
+                let path = path_for(param, capture);
+                let expression = regex::Regex::new(param).expect("a bundled expression");
+                assert!(expression.is_match(&path), "{param} does not match {path}");
+                let template = entry["redirect_url_template"]
+                    .as_str()
+                    .expect("a template");
+                (
+                    format!("{}{path}", pattern_base(include)),
+                    template.replace("$1", capture),
+                )
+            }
+            other => panic!("unknown bundled action {other}"),
+        };
         let cleaned = Cleaner::bundled().clean(&url(&address), Purpose::Navigate, Options::ALL);
-        assert_eq!(cleaned.url.as_str(), planted, "{include} via {address}");
+        assert_eq!(cleaned.url.as_str(), expected, "{include} via {address}");
         checked += 1;
     }
-    assert_eq!(
-        checked, 36,
-        "every redirect and base64 entry except the bare-query Lever pattern"
-    );
+    assert_eq!(checked, entries.len() - SKIPPED.len());
+}
+
+fn encoded(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
 #[test]
