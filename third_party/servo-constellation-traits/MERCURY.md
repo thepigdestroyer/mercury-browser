@@ -45,11 +45,13 @@ Changes made by lane net-1 (21 Nov 2026).
 
 ### The page lane's constellation types — new `mercury/page.rs`
 
-- **What:** `mercury/page.rs` (Mercury's file) holds `PageScriptMsg::UnloadChecked`, `PageEmbedderMsg` (`StopLoading`,
-  `PermitUnload`, `ReloadBypassingCache`, `LoadWithPolicy`, `AllowNavigationWithPolicy`), `apply_scripts_policy`,
-  `WakeLockLedger`, `UnloadTracker` (with `expired_for`, the 30-second timeout of one web view's questions) and
-  `UNLOAD_TIMEOUT`. `Debug` on both messages prints only the variant name.
-- **Why:** the constellation's state for the page lane (wake-lock counts per pipeline, pending unload questions).
+- **What:** `mercury/page.rs` (Mercury's file) holds `PageScriptMsg::UnloadChecked` and
+  `UnloadTimeout` (the constellation's own timer), `PageEmbedderMsg` (`StopLoading`, `PermitUnload`,
+  `ReloadBypassingCache`, `LoadWithPolicy`, `AllowNavigationWithPolicy`), `apply_scripts_policy`,
+  `WakeLockLedger`, `UnloadTracker` (keyed by the pipeline asked and the request id, with each
+  question's deadline) and `UNLOAD_TIMEOUT`. `Debug` on both messages prints only the variant name.
+- **Why:** the constellation's state for the page lane (wake locks per pipeline, unload questions
+  with their askers and deadlines).
 - **Tested by:** the unit tests in `mercury/page.rs`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 

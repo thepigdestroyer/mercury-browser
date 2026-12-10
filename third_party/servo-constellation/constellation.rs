@@ -499,10 +499,6 @@ pub struct Constellation<STF, SWF> {
     /// Pipeline ID of the active media session.
     active_media_session: Option<PipelineId>,
 
-    /// Aggregate screen wake lock count across all webviews. The provider is notified
-    /// only when this transitions 0→1 (acquire) or N→0 (release).
-    screen_wake_lock_count: u32,
-
     /// Provider for OS-level screen wake lock acquisition and release.
     wake_lock_provider: Box<dyn WakeLockDelegate>,
 
@@ -759,7 +755,6 @@ where
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
                     active_media_session: None,
-                    screen_wake_lock_count: 0,
                     wake_lock_provider: state.wake_lock_provider,
                     #[cfg(feature = "multiprocess")]
                     broken_image_icon_data: broken_image_icon_data.clone(),
@@ -2071,18 +2066,11 @@ where
                     let _ = event_loop.send(ScriptThreadMessage::TriggerGarbageCollection);
                 }
             },
-            ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
-                WakeLockType::Screen => {
-                    // Mercury: the page lane's per-pipeline ledger counts the lock and drives the
-                    // delegate at the 0 -> 1 boundary (EB33), so nothing is counted twice here.
-                    self.mercury_wake_lock_acquire(source_pipeline_id);
-                },
+            ScriptToConstellationMessage::AcquireWakeLock(WakeLockType::Screen) => {
+                self.mercury_wake_lock_acquire(source_pipeline_id);
             },
-            ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
-                WakeLockType::Screen => {
-                    // Mercury: the ledger releases and drives the delegate at the 1 -> 0 boundary (EB33).
-                    self.mercury_wake_lock_release(source_pipeline_id);
-                },
+            ScriptToConstellationMessage::ReleaseWakeLock(WakeLockType::Screen) => {
+                self.mercury_wake_lock_release(source_pipeline_id);
             },
             // Mercury: every lane message goes through one arm (mercury/mod.rs).
             ScriptToConstellationMessage::Mercury(message) => {
@@ -2991,6 +2979,7 @@ where
     fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
         debug!("{}: Exited", pipeline_id);
         self.mercury_wake_lock_pipeline_gone(pipeline_id);
+        self.mercury_page_pipeline_gone(pipeline_id);
         self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
 
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {

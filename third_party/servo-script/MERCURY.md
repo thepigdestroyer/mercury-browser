@@ -484,7 +484,12 @@ The other three vendored crates compile without warnings.
   exist there, so the identity carries the real id and the top-level origin), the unload guard in `document.rs`, the
   open-hints capture in `windowproxy.rs`,
   `relations.rs` and `document_event_handler.rs`, the refused-scheme guard and cache bypass in `navigation.rs`. Every hook is a
-  call into `mercury_page`, which is a stub until the lane's tasks fill it.
+  call into `mercury_page`: `document_committed` announces each committed document's identity
+  (`PageMsg::DocumentIdentity`: pipeline and browsing-context id, origin, top-level origin, top-level flag) and, for a
+  top-level document with headers, its main-document response (status, final URL, content type and the allow-listed
+  headers only). The top-level origin is the top-level document's when this script thread has it, else the last entry of
+  the internal ancestor origin objects list (a cross-thread ancestor), the way `document.rs` determines the network
+  partition key. The unload check runs the existing `beforeunload` path and answers `PageScriptMsg::UnloadChecked`.
 - **Why:** the page lane's script half: identity, main-document response, unload question, stop, reload, open hints.
 - **Tested by:** `cargo check`; the lane's tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
