@@ -12,8 +12,8 @@
 //!
 //! Honoured only in `--screenshot` and `--background` runs. Without it, automated runs keep
 //! geolocation off, so no automated run ever reaches CoreLocation. Normal runs use the system's
-//! location service behind Mercury's permission prompt once `GEOLOCATION_OFFERED` is on (until
-//! the engine's same-origin frame gate lands, it is off and so is geolocation).
+//! location service behind Mercury's permission prompt (`GEOLOCATION_OFFERED`: the engine's
+//! same-origin frame gate is in, and macOS has a source).
 
 use talaria_servo::{
     FakeLocation, FixedPosition, GeolocationDiagnostic, GeolocationSetup, LocationError,
