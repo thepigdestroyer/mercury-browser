@@ -50,23 +50,6 @@ pub(crate) fn control(mods: ModifiersState) -> bool {
     mods.control_key()
 }
 
-/// ⌘ as Slint's `KeyEvent.modifiers` reports it: on macOS Slint sets `control` for ⌘ and `meta`
-/// for ⌃ (the hub-ring review found the swap), so the Command chord is the `control` flag.
-/// Nothing in the hooks reads Slint's modifiers today; code that ever does goes through this and
-/// [`slint_control`].
-pub(crate) fn slint_command(control: bool, _meta: bool) -> bool {
-    control
-}
-
-/// ⌃ as Slint's `KeyEvent.modifiers` reports it (see [`slint_command`]).
-pub(crate) fn slint_control(control: bool, meta: bool) -> bool {
-    if cfg!(target_os = "macos") {
-        meta
-    } else {
-        control
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The ring's ⌥ keys (D23).
 // ---------------------------------------------------------------------------------------------
@@ -454,19 +437,6 @@ mod tests {
         assert!(control(ModifiersState::CONTROL));
         assert!(!control(ModifiersState::SUPER));
         assert!(!command(ALT) && !control(ALT));
-    }
-
-    #[test]
-    fn slints_swapped_flags_are_read_through_one_helper() {
-        // On macOS Slint reports ⌘ as `control` and ⌃ as `meta`.
-        assert!(slint_command(true, false));
-        assert!(!slint_command(false, true));
-        if cfg!(target_os = "macos") {
-            assert!(slint_control(false, true));
-            assert!(!slint_control(true, false));
-        } else {
-            assert!(slint_control(true, false));
-        }
     }
 
     // ---- ring_option_char -------------------------------------------------------------------
