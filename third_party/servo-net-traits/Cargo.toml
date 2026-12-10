@@ -34,7 +34,7 @@ test-util = []
 [lib]
 name = "net_traits"
 path = "lib.rs"
-test = false
+test = true
 doctest = false
 
 [[test]]

@@ -272,7 +272,16 @@ test:
 	$(GSTREAMER_ENV) $(TEST_LIBRARY_PATH) "$(CARGO)" test $(CARGO_FLAGS) --workspace --all-features $(if $(TEST_ARGS),-- $(TEST_ARGS))
 	"$(CARGO)" test --target-dir target --manifest-path third_party/gaol/Cargo.toml --test shared-memory
 	"$(MAKE)" test-servo-net
+	"$(MAKE)" test-servo-net-traits
 	"$(MAKE)" test-servo-storage
+
+# servo-net-traits' own unit tests (third_party/servo-net-traits/permissions_policy.rs: the Permissions
+# Policy data). The crate has dev-dependencies and is excluded from the workspace (Cargo.toml), so
+# cargo runs it on its own manifest and Cargo.lock, like servo-net's. No GStreamer, no window.
+test-servo-net-traits:
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+		--manifest-path third_party/servo-net-traits/Cargo.toml \
+		--lib
 
 # servo-net's own tests (third_party/servo-net/tests/main.rs, 450 tests run, the certificate-exception ones and the 30 unit tests of
 # Mercury's two lib files among them), part of `make test` and run by their own CI job. The crate is vendored, has dev-dependencies and is

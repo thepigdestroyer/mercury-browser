@@ -33,8 +33,9 @@ members = [
     "crates/talaria-servo",
 ]
 # Mercury: servo-net is vendored and its tests need dev-dependencies, so they run on the crate's own
-# manifest (`make test-servo-net`), as gaol's do; servo-storage's too (`make test-servo-storage`).
-exclude = ["third_party/gaol", "third_party/servo-net", "third_party/servo-storage"]
+# manifest (`make test-servo-net`), as gaol's do; servo-storage's too (`make test-servo-storage`),
+# and servo-net-traits' (`make test-servo-net-traits`, its Permissions Policy unit tests).
+exclude = ["third_party/gaol", "third_party/servo-net", "third_party/servo-storage", "third_party/servo-net-traits"]
 
 [workspace.package]
 version = "0.2.0"
