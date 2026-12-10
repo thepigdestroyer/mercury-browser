@@ -168,6 +168,13 @@ impl UAShadowRoot<ShadowTree> for HTMLSelectElement {
             &local_name!("style"),
             CHEVRON_CONTAINER_STYLE.into(),
         );
+        // Mercury: ED32 (lane lay-2). The chevron is a UA decoration: layout builds no box for
+        // it when the select's used `appearance` is `none` (servo/servo#46211).
+        chevron_container.set_string_attribute(
+            cx,
+            &LocalName::from("data-servo-ua-decoration"),
+            "".into(),
+        );
         select_box
             .upcast::<Node>()
             .AppendChild(cx, chevron_container.upcast::<Node>())

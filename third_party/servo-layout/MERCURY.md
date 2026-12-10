@@ -151,6 +151,51 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Drop when:** the Servo bump that contains #42394 (or its successor): restore `fragment.rs`, `line.rs`, `inline/mod.rs`,
   `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `text_run.rs`; delete `ellipsis.rs` and its test.
 
+## Changes made by lane lay-2 (layout, 9 Dec 2026): line-clamp (ED8), author appearance (ED32)
+
+### `line-clamp` (ED8) — new `line_clamp.rs`; `flow/inline/mod.rs`, `lib.rs`, `tests/line_clamp.rs`
+
+- **What:** `line-clamp: <integer> [<string> | none]?` on a block container limits the inline formatting
+  context it lays out to that many line boxes: the IFC counts the non-phantom lines it places, its block
+  size is the block size of the kept lines, and the rest of the inline content is dropped. The last kept
+  line is elided with the clamp's marker (an ellipsis, the author's string, or nothing for
+  `line-clamp: <integer> none`) through the `text-overflow` code of lane txt-1 (`ellipsis.rs`, the
+  `LineElision` path in `flow/inline/line.rs`), even when `overflow-x` is not hidden or clip.
+  `line_clamp.rs` is the pure decision part (`LineClamp`, `ClampMarker`) with no Stylo or Servo type in it;
+  the hook in `flow/inline/mod.rs` reads the computed `line-clamp` from the containing block's style,
+  keeps `lines_placed` and `clamped` on `InlineFormattingContextLayout`, and stops the item loop in
+  `layout()` once the clamp is reached. `layout.css.line-clamp.enabled` is in Mercury's `STYLO_PREFS`.
+- **Why:** `-webkit-line-clamp` is the standard multi-line truncation for card titles, feed items and
+  message previews; Stylo 0.23 parses it but layout ignored it, so clamped text ran on for every line.
+- **Upstream:** no implementation found (servo/servo#30365 is counters; no line-clamp PR was found).
+  Gecko's `nsBlockFrame` line-clamp handling and Blink's LayoutNG block flow are the design references.
+  The legacy `display: -webkit-box` form is not handled: Stylo 0.23 parses `-webkit-box` only in its
+  Gecko build.
+- **Gap:** the clamp counts the lines of the element's own inline formatting context, not the lines of
+  nested block-level descendants (CSS Overflow 4 clamps across descendants); and a last line that fits
+  is clamped but not ellipsised, because the `text-overflow` marker is placed only in front of a cut run.
+- **Tested by:** `tests/line_clamp.rs` (pure, run by `make test` through `crates/mercury-engine-tests`);
+  `tests/pages/compat-line-clamp.html`.
+- **Drop when:** a Servo release implements `line-clamp` (follow the CSS Overflow 4 work upstream); then
+  delete `line_clamp.rs` and its test and restore `flow/inline/mod.rs`.
+
+### Author `appearance: none` hides the select chevron (ED32) — `dom_traversal.rs`; the marker is in `servo-script`'s `htmlselectelement.rs`
+
+- **What:** `appearance` (and `-webkit-appearance`) is parsed and computed from author CSS when
+  `layout.css.appearance.enabled` is on (Mercury's `STYLO_PREFS`). The select's UA chevron is a `<div>`
+  with a background image inside the select's UA shadow tree; `servo-script` marks it with
+  `data-servo-ua-decoration`, and `dom_traversal.rs` builds no box for a marked element when the UA widget
+  host's used `appearance` is `Appearance::None` (the flat-tree parent chain is walked up to
+  `is_root_of_user_agent_widget`). Without `appearance: none` nothing changes.
+- **Why:** `select { appearance: none; background-image: … }` showed both the author's arrow and Servo's
+  (servo/servo#46211); `appearance` was behind a Stylo pref Mercury never set.
+- **Upstream:** none.
+- **Gap:** the UA border and background of controls cannot be made conditional on a computed property in
+  a stylesheet, so only the chevron reacts to `appearance: none`; the other UA widget chrome of 0.8 is
+  not a shadow tree.
+- **Tested by:** `tests/pages/compat-appearance.html` (the computed values; the chevron is visual).
+- **Drop when:** Servo implements `appearance` for its UA widgets.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
