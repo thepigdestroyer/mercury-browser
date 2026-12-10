@@ -59,10 +59,7 @@ impl Fixture {
             "Save as PDF".into(),
             "Brother HL".into(),
         ])));
-        print.set_paper_names(ModelRc::new(VecModel::from(vec![
-            "A3".into(),
-            "A4".into(),
-        ])));
+        print.set_paper_names(ModelRc::new(VecModel::from(vec!["A3".into(), "A4".into()])));
         print.set_orientation_names(ModelRc::new(VecModel::from(vec![
             "Portrait".into(),
             "Landscape".into(),
@@ -110,7 +107,9 @@ fn render_ready_light_and_dark() {
     let fixture = Fixture::new();
     let nodes = fixture.nodes();
     assert!(
-        nodes.iter().any(|node| node.label.contains("Printed as pictures")),
+        nodes
+            .iter()
+            .any(|node| node.label.contains("Printed as pictures")),
         "the picture note is read:\n{}",
         a11y::dump(&nodes)
     );
@@ -132,7 +131,11 @@ fn preparing_disables_the_primary_button() {
     let primary = fixture.control(Role::Button, "Preparing…");
     assert_eq!(primary.accessible_enabled(), Some(false));
     primary.invoke_accessible_default_action();
-    assert_eq!(*fixture.primary.borrow(), 0, "a disabled button does nothing");
+    assert_eq!(
+        *fixture.primary.borrow(),
+        0,
+        "a disabled button does nothing"
+    );
 }
 
 #[test]

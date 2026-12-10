@@ -91,8 +91,14 @@ fn the_window_draws_in_both_schemes() {
                 .flat_map(|pixel| [pixel.red, pixel.green, pixel.blue, 255])
                 .collect::<Vec<_>>();
             let path = std::path::Path::new(&directory).join(format!("print-window-{scheme}.png"));
-            image::save_buffer(&path, &bytes, WIDTH, HEIGHT, image::ExtendedColorType::Rgba8)
-                .expect("the PNG is written");
+            image::save_buffer(
+                &path,
+                &bytes,
+                WIDTH,
+                HEIGHT,
+                image::ExtendedColorType::Rgba8,
+            )
+            .expect("the PNG is written");
         }
     }
 }
