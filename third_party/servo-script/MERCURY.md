@@ -451,6 +451,25 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes: smooth scrolling (lane scr-1, 10 Dec 2026)
+
+### The smooth-scroll easing and state (ED20) — new `dom/window/smooth_scroll.rs`, `dom/window/mod.rs`
+
+- **What:** `SmoothScrollTarget` (the viewport of a `Document`, or an `Element`), `SmoothScroll` (scroll id,
+  target, from, to, start time) and the DOM-free core: `bezier_ease` (cubic-bezier(0.25, 0.1, 0.25, 1.0) by
+  Newton iteration on x then evaluation of y, the curve of Gecko's `ScrollAnimationBezierPhysics`),
+  `interpolate` (clamped to the target) and `position_at` (the eased position, `None` at or after 300 ms).
+  `dom/window/mod.rs` gets `pub(crate) mod smooth_scroll;`. The module carries `#![allow(dead_code)]` until
+  the tick that drives it lands (SCR-1 T4).
+- **Why:** `behavior: 'smooth'` and CSS `scroll-behavior` must animate a scroll and `scrollend` must fire
+  when the animation ends; the pure core is what the unit tests can run without a window.
+- **Upstream:** `dom/window/window.rs` `perform_a_scroll` (its "TODO: Implement this when we have smooth
+  scrolling" steps).
+- **Tested by:** the unit tests in the file (`cargo test --release -p servo-script --lib smooth_scroll`):
+  the easing endpoints, monotonicity and front-loading, the interpolation clamp, and the position at the
+  duration.
+- **Drop when:** upstream implements smooth scrolling in `perform_a_scroll`.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in
