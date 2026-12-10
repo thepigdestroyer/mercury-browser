@@ -292,19 +292,19 @@ pub fn caret_advance(
 /// Fragment-space point to viewport point, the inverse of
 /// `StackingContextTree::offset_in_fragment`, for a transform and a reference-frame origin.
 ///
-/// The two origins are scalars in the spec's interface, so the same origin delta is applied to
-/// both axes; a caller with different x and y origins passes the difference it needs per axis
-/// (the geometry glue in `servo-layout` is the only caller). `None` when the transform has no
+/// Both origins are 2D: `offset_in_fragment` subtracts the reference frame's 2D offset from the
+/// content box's 2D origin, so the delta is applied per axis. `None` when the transform has no
 /// finite inverse.
 pub fn viewport_point(
     transform: accesskit::Affine,
-    reference_frame_origin: f32,
-    fragment_content_origin: f32,
+    reference_frame_origin: (f32, f32),
+    fragment_content_origin: (f32, f32),
     point_in_fragment: (f32, f32),
 ) -> Option<(f32, f32)> {
-    let origin_delta = f64::from(fragment_content_origin) - f64::from(reference_frame_origin);
-    let x = f64::from(point_in_fragment.0) + origin_delta;
-    let y = f64::from(point_in_fragment.1) + origin_delta;
+    let origin_delta_x = f64::from(fragment_content_origin.0) - f64::from(reference_frame_origin.0);
+    let origin_delta_y = f64::from(fragment_content_origin.1) - f64::from(reference_frame_origin.1);
+    let x = f64::from(point_in_fragment.0) + origin_delta_x;
+    let y = f64::from(point_in_fragment.1) + origin_delta_y;
     let inverse = transform.inverse();
     let [a, b, c, d, e, f] = inverse.as_coeffs();
     let viewport_x = a * x + c * y + e;

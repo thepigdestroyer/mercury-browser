@@ -259,21 +259,36 @@ fn caret_advance_walks_glyphs_and_justification() {
 fn viewport_point_inverts_the_fragment_transform() {
     let identity = accesskit::Affine::IDENTITY;
     assert_eq!(
-        viewport_point(identity, 0.0, 0.0, (5.0, 7.0)),
+        viewport_point(identity, (0.0, 0.0), (0.0, 0.0), (5.0, 7.0)),
         Some((5.0, 7.0))
     );
     let translated = accesskit::Affine::translate((10.0, 20.0));
     assert_eq!(
-        viewport_point(translated, 0.0, 0.0, (5.0, 7.0)),
+        viewport_point(translated, (0.0, 0.0), (0.0, 0.0), (5.0, 7.0)),
         Some((-5.0, -13.0))
     );
     let scaled = accesskit::Affine::scale(2.0);
     assert_eq!(
-        viewport_point(scaled, 0.0, 0.0, (5.0, 7.0)),
+        viewport_point(scaled, (0.0, 0.0), (0.0, 0.0), (5.0, 7.0)),
         Some((2.5, 3.5))
     );
     assert_eq!(
-        viewport_point(accesskit::Affine::scale(0.0), 0.0, 0.0, (5.0, 7.0)),
+        viewport_point(accesskit::Affine::scale(0.0), (0.0, 0.0), (0.0, 0.0), (5.0, 7.0)),
         None
+    );
+}
+
+#[test]
+fn viewport_point_applies_the_origin_delta_per_axis() {
+    // The inverse of offset_in_fragment: p + (fragment_content_origin - reference_frame_origin).
+    // ref=(100,200), frag=(40,60), p=(5,7) -> (5 + -60, 7 + -140) = (-55, -133).
+    assert_eq!(
+        viewport_point(
+            accesskit::Affine::IDENTITY,
+            (100.0, 200.0),
+            (40.0, 60.0),
+            (5.0, 7.0)
+        ),
+        Some((-55.0, -133.0))
     );
 }
