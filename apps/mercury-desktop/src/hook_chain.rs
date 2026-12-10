@@ -225,8 +225,8 @@ fn arm_ctrl_tab_timer(delay: Option<Duration>) {
 // F6 (D20).
 // ---------------------------------------------------------------------------------------------
 
-/// What the hook does with one classified F6 event. `blocked`: Orbit is open, a sheet covers the
-/// page or an IME composition is open, so F6 passes on unchanged.
+/// What the hook does with one classified F6 event. `blocked`: Orbit or the hub ring is open, a
+/// sheet covers the page or an IME composition is open, so F6 passes on unchanged.
 pub(crate) fn f6_decide(
     memory: &mut F6Memory,
     event: F6Event,
@@ -340,7 +340,30 @@ pub(crate) fn f6(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
-    let classified = with_hooks(|hooks| hooks.f6.event_from_winit(event, modifiers, is_synthetic));
+    f6_parts(
+        controller,
+        &event.physical_key,
+        event.state,
+        event.repeat,
+        modifiers,
+        is_synthetic,
+    )
+}
+
+/// [`f6`] over the parts of a winit key event (one cannot be built in a test).
+fn f6_parts(
+    controller: &RefCell<BrowserController>,
+    physical: &PhysicalKey,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+    is_synthetic: bool,
+) -> bool {
+    let classified = with_hooks(|hooks| {
+        hooks
+            .f6
+            .event(physical, state, repeat, modifiers, is_synthetic)
+    });
     if classified == F6Event::Pass {
         return false;
     }
@@ -350,7 +373,8 @@ pub(crate) fn f6(
     };
     let blocked = sheet
         || crate::ime::composition_active()
-        || orbit_host().is_some_and(|orbit| orbit.is_open());
+        || orbit_host().is_some_and(|orbit| orbit.is_open())
+        || ring_host().is_some_and(|ring| ring.is_open());
     let host = focus_host();
     // The memory is borrowed only to record the decision: the host is called outside it.
     let mut memory = with_hooks(|hooks| std::mem::take(&mut hooks.f6));
@@ -800,6 +824,42 @@ mod tests {
         assert!(host.focused.borrow().is_empty());
         let up = classify(&mut memory, ElementState::Released, NONE);
         assert!(!f6_decide(&mut memory, up, Some(&host), true));
+    }
+
+    #[test]
+    fn f6_passes_while_the_hub_ring_is_open() {
+        let _guard = fresh();
+        let ring = Rc::new(FakeRing::default());
+        ring.open.set(true);
+        crate::input_hooks::register_ring_host(ring.clone());
+        let focus = Rc::new(focus_host_with(Some(Region::Address)));
+        crate::input_hooks::register_focus_host(focus.clone());
+        let controller = RefCell::new(BrowserController::default());
+
+        assert!(
+            !f6_parts(
+                &controller,
+                &code(KeyCode::F6),
+                ElementState::Pressed,
+                false,
+                NONE,
+                false
+            ),
+            "the ring has the keys"
+        );
+        assert!(focus.focused.borrow().is_empty());
+
+        // Once the ring is closed F6 works again.
+        ring.open.set(false);
+        assert!(f6_parts(
+            &controller,
+            &code(KeyCode::F6),
+            ElementState::Pressed,
+            false,
+            NONE,
+            false
+        ));
+        assert_eq!(*focus.focused.borrow(), vec![Region::Toolbar]);
     }
 
     #[test]
