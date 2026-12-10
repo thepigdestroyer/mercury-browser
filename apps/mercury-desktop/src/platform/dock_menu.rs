@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mercury_ui::MainWindow;
-use talaria_core::{BrowserController, TabActivation, TabId};
+use talaria_core::{BrowserController, TabId};
 
 pub(crate) const MAX_DOCK_TABS: usize = 10;
 
@@ -32,10 +32,11 @@ pub(crate) enum DockEntry {
 /// become spaces.
 pub(crate) fn dock_entries(tabs: &[(TabId, String, String)], active: TabId) -> Vec<DockEntry> {
     let mut shown = tabs.iter().take(MAX_DOCK_TABS).collect::<Vec<_>>();
-    if shown.len() == MAX_DOCK_TABS && !shown.iter().any(|(id, _, _)| *id == active) {
-        if let Some(active_tab) = tabs.iter().find(|(id, _, _)| *id == active) {
-            shown[MAX_DOCK_TABS - 1] = active_tab;
-        }
+    if shown.len() == MAX_DOCK_TABS
+        && !shown.iter().any(|(id, _, _)| *id == active)
+        && let Some(active_tab) = tabs.iter().find(|(id, _, _)| *id == active)
+    {
+        shown[MAX_DOCK_TABS - 1] = active_tab;
     }
     let mut entries = vec![DockEntry::NewTab, DockEntry::Separator];
     entries.extend(shown.into_iter().map(|(id, title, url)| DockEntry::Tab {
@@ -87,11 +88,13 @@ pub(crate) trait DockActions {
     fn select_tab(&self, id: TabId);
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct RecordingDockActions {
     pub(crate) calls: RefCell<Vec<String>>,
 }
 
+#[cfg(test)]
 impl DockActions for RecordingDockActions {
     fn new_tab(&self) {
         self.calls.borrow_mut().push("new_tab".to_owned());
@@ -311,10 +314,10 @@ mod tests {
 
         let actions = RecordingDockActions::default();
         for entry in entries_for(&RefCell::new(controller)) {
-            if let DockEntry::Tab { id, active, .. } = entry {
-                if !active {
-                    actions.select_tab(id);
-                }
+            if let DockEntry::Tab { id, active, .. } = entry
+                && !active
+            {
+                actions.select_tab(id);
             }
         }
         assert_eq!(
