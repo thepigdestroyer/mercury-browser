@@ -15,6 +15,7 @@ use layout_api::{
     ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage, BoxAreaType, LayoutElement, LayoutNode,
     LayoutNodeType, SUPPORTED_ARIA_ROLES,
 };
+use mercury_a11y::text::RunSpec;
 use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
@@ -110,6 +111,13 @@ pub(super) struct AccessibilityNode {
     // them, so they are owned here and reconciled by `text_runs::update_children`, not by the DOM
     // child diff. Empty for every node that is not a text node or a text control.
     text_run_children: Vec<ArcRefCell<AccessibilityNode>>,
+    // Mercury: A11Y-2 EE6-C. The run specs behind `text_run_children`, in the same order: what the
+    // selection maths (`mercury_a11y::text`) needs to clip a document selection to this node.
+    text_run_specs: Vec<RunSpec>,
+    // Mercury: A11Y-2 EE6-C. On a text-run node: the DOM offset of each of its characters, plus one
+    // past the end. Empty for every other node. It is how a `SetTextSelection` action's run
+    // positions become DOM offsets.
+    text_run_dom_offsets: Vec<usize>,
     // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
     // do (`aria-hidden`, `inert`, `visibility: hidden`); two flags, so that one does not clear the other.
     layout_hidden: bool,
@@ -139,6 +147,8 @@ impl AccessibilityNode {
             last_scrolled: None, // Mercury: A11Y-2 EE10
             dirty_state: DirtyState::empty(),
             text_run_children: vec![], // Mercury: A11Y-2 EE6-B
+            text_run_specs: vec![],    // Mercury: A11Y-2 EE6-C
+            text_run_dom_offsets: vec![], // Mercury: A11Y-2 EE6-C
             layout_hidden: false,   // Mercury: a11y-1 item 4
             semantic_hidden: false, // Mercury: a11y-1 item 4
             id_signature: None,     // Mercury: a11y-1 item 4
@@ -689,6 +699,45 @@ impl AccessibilityNode {
     // Mercury: A11Y-2 EE6-B. The text runs the node had before the current reconciliation.
     pub(super) fn text_run_children(&self) -> &[ArcRefCell<AccessibilityNode>] {
         &self.text_run_children
+    }
+
+    // Mercury: A11Y-2 EE6-C. The specs of those runs, in the same order.
+    pub(super) fn text_run_specs(&self) -> &[RunSpec] {
+        &self.text_run_specs
+    }
+
+    pub(super) fn set_text_run_specs(&mut self, specs: Vec<RunSpec>) {
+        self.text_run_specs = specs;
+    }
+
+    // Mercury: A11Y-2 EE6-C. On a run: its DOM offsets, one per character plus one past the end.
+    pub(super) fn set_text_run_dom_offsets(&mut self, offsets: Vec<usize>) {
+        self.text_run_dom_offsets = offsets;
+    }
+
+    /// The DOM offset of the character at `index` of this run (the end for the last index).
+    pub(super) fn text_run_dom_offset(&self, index: usize) -> usize {
+        self.text_run_dom_offsets
+            .get(index)
+            .copied()
+            .or_else(|| self.text_run_dom_offsets.last().copied())
+            .unwrap_or(index)
+    }
+
+    // Mercury: A11Y-2 EE6-C. Set or clear the node's text selection; damage only when it changed.
+    pub(super) fn set_text_selection(
+        &mut self,
+        selection: Option<accesskit::TextSelection>,
+    ) -> LocalAccessibilityDamage {
+        if self.accesskit_node.text_selection() == selection.as_ref() {
+            return LocalAccessibilityDamage::empty();
+        }
+        match selection {
+            Some(selection) => self.accesskit_node.set_text_selection(selection),
+            None => self.accesskit_node.clear_text_selection(),
+        }
+        self.dirty_state |= DirtyState::Updated;
+        LocalAccessibilityDamage::TextChanged
     }
 
     // Mercury: A11Y-2 EE6-B. Append the synthetic text-run children after the DOM children, in the

@@ -504,6 +504,23 @@ lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
 
+## Changes: accessibility selection (lane a11y-2, 9 Dec 2026)
+
+### Selection state to layout and `SetTextSelection` (EE6-C) — `dom/document/accessibility_attributes.rs`, `dom/document/accessibility_actions.rs`, `dom/selection.rs`, `dom/window/window.rs`, `dom/html/form_controls/{htmlinputelement,htmltextareaelement}.rs`
+
+- **What:** `accessibility_attributes::selection_state(document)` (the document selection's anchor and focus as UTF-32
+  offsets in their text nodes, and the focused text control's range with its direction), passed in the
+  `ReflowRequestAccessibility` that `window.rs` builds; `damage_for_selection_change(node)` from
+  `VisibleSelectionFlagUpdate::set_character_data_selection` and both controls' `maybe_update_shared_selection`;
+  `Selection::composed_focus_position` beside upstream's `composed_anchor_position`; and the `Action::SetTextSelection`
+  arm of `accessibility_actions.rs`, which maps the request back to DOM offsets (layout translated the run positions,
+  `text_runs::action_data_in_dom_offsets`) and sets the control's selection range or the document selection, focusing
+  the control first.
+- **Why:** an assistive technology reads and sets the selection of a page; a text input's selection is its own.
+- **Upstream:** none in 0.8 (`SetTextSelection` was unimplemented).
+- **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
+- **Drop when:** upstream implements `SetTextSelection` and reports selection to layout.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release

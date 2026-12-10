@@ -1058,7 +1058,8 @@ impl LayoutThread {
             stacking_context_tree,
             focused_element: reflow_accessibility.focused_element,
             rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
-            announcements: reflow_accessibility.announcements,
+            selection: reflow_accessibility.selection, // Mercury: A11Y-2 EE6-C
+            announcements: reflow_accessibility.announcements, // Mercury: A11Y-2 EE8
         };
 
         let action_requests = self.pending_accessibility_actions.take();

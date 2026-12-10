@@ -27,7 +27,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 pub use accessibility::{
-    ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage, Announcement,
+    ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage,
+    AccessibilitySelection, Announcement, ControlSelection, DomSelectionEnds,
     SUPPORTED_ARIA_ROLES,
 };
 use accesskit::{Action, ActionData, ActionRequest};
@@ -784,6 +785,9 @@ pub struct ReflowRequestAccessibility {
     /// [`AccessibilityData`]. Only set if [`pref::expensive_accessibility_test_assertions_enabled`]
     /// is set.
     pub rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
+    /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
+    /// this reflow (`accessibility_attributes::selection_state`).
+    pub selection: AccessibilitySelection,
     /// Mercury: A11Y-2 (EE8). The `ariaNotify()` announcements queued since the last reflow.
     pub announcements: Vec<Announcement>,
 }

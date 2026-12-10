@@ -257,6 +257,18 @@ tasks that fill them in are named in each entry.
   `text-controls.html` (they need a GL context).
 - **Drop when:** upstream servo#47164 (and its text-run follow-ups) land.
 
+### Selection on the text runs (EE6-C) — `accessibility/text_runs.rs`, `accessibility/{accessibility_node,accessibility_tree}.rs`, `accessibility/mod.rs`, `layout_impl.rs`
+
+- **What:** the runs keep their specs (DOM offsets per character) so `text_runs::apply_selection` clips
+  the reflow's `AccessibilitySelection` (from `accessibility/mod.rs`'s context, filled by
+  `layout_impl.rs` from the reflow request) onto a `Label`'s runs or maps a text control's range,
+  setting `text_selection` on the node; a `SetTextSelection` action's run positions are translated
+  to DOM offsets in `AccessibilityUpdate::finalize`.
+- **Why:** AccessKit's selection is `TextPosition`s in the text runs; script needs DOM offsets back.
+- **Upstream:** none in 0.8.
+- **Tested by:** the engine selection tests in `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
+- **Drop when:** upstream resolves servo#47164 and handles accessibility selection itself.
+
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 
 - **What:** `update_tree` calls `tables::finish(self, &mut update)`. For every damaged table (the

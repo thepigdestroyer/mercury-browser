@@ -543,7 +543,8 @@ impl AccessibilityTree {
         node
     }
 
-    // Mercury: A11Y-2 (EE8): `pub(super)` for the live glue.
+    // Mercury: A11Y-2 EE6-C/EE8: `pub(super)`, the text-run action mapping in `text_runs.rs` looks
+    // runs up by id, and the live glue needs it too.
     pub(super) fn node_for_id(&self, id: NodeId) -> Option<ArcRefCell<AccessibilityNode>> {
         self.nodes.get(&id).cloned()
     }
@@ -911,10 +912,14 @@ impl<'update> AccessibilityUpdate<'update> {
                 // If the action is on a node which has been dropped, silently drop the action.
                 continue;
             };
+            // Mercury: A11Y-2 EE6-C. A selection action names text runs; translate it to DOM
+            // offsets (the target's text) before script reads it.
+            let data = super::text_runs::action_data_in_dom_offsets(tree, &action)
+                .or(action.data);
             let dom_action_request = AccessibilityActionRequest {
                 action: action.action,
                 target: opaque,
-                data: action.data,
+                data,
             };
             tree.pending_actions.push(dom_action_request);
         }

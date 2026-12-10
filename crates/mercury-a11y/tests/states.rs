@@ -1554,6 +1554,7 @@ fn actions_supported_list_is_pinned() {
             Action::Expand,
             Action::Collapse,
             Action::ShowContextMenu,
+            Action::SetTextSelection,
         ]
     );
     // No duplicates.

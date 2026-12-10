@@ -4,7 +4,16 @@
 diff --git a/accessibility.rs b/accessibility.rs
 --- a/accessibility.rs
 +++ b/accessibility.rs
-@@ -25,6 +25,10 @@
+@@ -8,6 +8,8 @@
+ use bitflags::bitflags;
+ use rustc_hash::{FxHashMap, FxHashSet};
+ use style::Atom;
++// Mercury: A11Y-2 EE6-C.
++use style::dom::OpaqueNode;
+
+ bitflags! {
+     #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+@@ -25,6 +27,10 @@
  }
  malloc_size_of::malloc_size_of_is_0!(AccessibilityDamage);
 
@@ -15,6 +24,37 @@ diff --git a/accessibility.rs b/accessibility.rs
  /// A safe-list of ARIA role attribute values which we map to AccessKit roles.
  ///
  /// This is currently just the roles that don't have any [supported] or [required] properties
+@@ -136,3 +142,30 @@
+     accesskit_to_aria.insert(Role::GenericContainer, Atom::from("none"));
+     accesskit_to_aria
+ });
++
++// Mercury: A11Y-2 EE6-C. What script knows about the selection at a reflow; layout maps it onto
++// the text runs of each Label and text control.
++
++/// The selection of this reflow: the document selection and the focused text control's.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct AccessibilitySelection {
++    pub document: Option<DomSelectionEnds>,
++    pub control: Option<ControlSelection>,
++}
++
++/// The document selection's ends: a node and a UTF-32 offset in its text.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct DomSelectionEnds {
++    pub anchor: (OpaqueNode, usize),
++    pub focus: (OpaqueNode, usize),
++}
++
++/// The selection of the focused text control: its node, the start and end of the selected range
++/// (UTF-32 offsets in its value, start <= end) and whether it was made backwards.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ControlSelection {
++    pub node: OpaqueNode,
++    pub start: usize,
++    pub end: usize,
++    pub backward: bool,
++}
 diff --git a/highlights.rs b/highlights.rs
 new file mode 100644
 --- /dev/null
@@ -619,6 +659,15 @@ diff --git a/lib.rs b/lib.rs
  mod largest_contentful_paint_candidate;
  mod layout_damage;
  mod layout_dom;
+@@ -26,7 +28,7 @@
+
+ pub use accessibility::{
+     ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage,
+-    SUPPORTED_ARIA_ROLES,
++    AccessibilitySelection, ControlSelection, DomSelectionEnds, SUPPORTED_ARIA_ROLES,
+ };
+ use accesskit::{Action, ActionData, ActionRequest};
+ use app_units::Au;
 @@ -36,6 +38,11 @@
  use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
  use euclid::{Point2D, Rect};
@@ -661,3 +710,13 @@ diff --git a/lib.rs b/lib.rs
 
  impl RestyleReason {
      pub fn needs_restyle(&self) -> bool {
+@@ -764,6 +784,9 @@
+     /// [`AccessibilityData`]. Only set if [`pref::expensive_accessibility_test_assertions_enabled`]
+     /// is set.
+     pub rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
++    /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
++    /// this reflow (`accessibility_attributes::selection_state`).
++    pub selection: AccessibilitySelection,
+ }
+
+ /// Information needed for a script-initiated reflow.
