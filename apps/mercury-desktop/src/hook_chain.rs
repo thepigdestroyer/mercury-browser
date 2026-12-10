@@ -17,8 +17,6 @@
 //! With no host registered (`input_hooks`) every call passes the event on and does nothing new
 //! (D5, D22).
 
-#![allow(dead_code)] // wired by keyboard.rs; kept separate so its tests need no window
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

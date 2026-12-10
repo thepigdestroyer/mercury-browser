@@ -18,13 +18,11 @@
 //! closed itself (Esc, a click, a tab chosen) ends the hold with no effect, and `close` is only
 //! called when this machine ended the hold.
 
-#![allow(dead_code)] // wired by the input-hooks `wire` item
-
 use std::time::Duration;
 
 use mercury_option_keys::{Key, Mods};
 use slint::winit_030::winit;
-use winit::event::{ElementState, KeyEvent};
+use winit::event::ElementState;
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
 use crate::input_hooks::RingHost;
@@ -117,6 +115,7 @@ pub(crate) struct CtrlTabOutcome {
 
 impl CtrlTabOutcome {
     /// Nothing consumed, nothing to do.
+    #[cfg(test)]
     pub(crate) const PASS: Self = Self {
         consume: false,
         effect: None,
@@ -241,6 +240,7 @@ impl CtrlTab {
     }
 
     /// Whether the machine has the ring open (it emitted `Open` and has not ended the hold).
+    #[cfg(test)]
     pub(crate) fn holding(&self) -> bool {
         self.state == State::Open
     }
@@ -419,21 +419,6 @@ pub(crate) fn key_from_parts(
         repeat,
         synthetic,
     }
-}
-
-/// [`key_from_parts`] for a winit `KeyEvent`.
-pub(crate) fn key_from_winit(
-    event: &KeyEvent,
-    mods: ModifiersState,
-    synthetic: bool,
-) -> CtrlTabKey {
-    key_from_parts(
-        &event.physical_key,
-        event.state,
-        event.repeat,
-        mods,
-        synthetic,
-    )
 }
 
 #[cfg(test)]

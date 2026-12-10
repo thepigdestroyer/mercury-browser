@@ -13,7 +13,7 @@
 //! The registry is a thread-local (the pattern of `option_keys.rs` and `ime.rs`): the winit hook,
 //! the Slint callbacks and the timers all run on the main thread.
 
-#![allow(dead_code)] // wired by the input-hooks `wire` item and by layout-switch
+#![allow(dead_code)] // input-hooks: layout-switch registers the four hosts; until then the seams are unused
 
 use std::cell::RefCell;
 use std::rc::Rc;

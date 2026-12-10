@@ -29,7 +29,7 @@
 //! redraw) and re-arms the hold timer (D15). The host is never called from inside
 //! `option_keys::with_machine`, so a host that calls back into the hook gets a defined answer.
 
-#![allow(dead_code)] // wired by the input-hooks `wire` item
+#![allow(dead_code)] // input-hooks: layout-switch registers the hosts; until then a few items are unused
 
 use std::cell::RefCell;
 use std::rc::Rc;
