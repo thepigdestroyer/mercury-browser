@@ -66,7 +66,22 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
 
  fn range_to_query(range: IndexedDBKeyRange) -> Condition {
      // Special case for optimization
-@@ -241,6 +243,9 @@
+@@ -113,7 +115,13 @@
+     fn init_db(path: &Path, db_info: &IndexedDBDescription) -> Result<Connection, Error> {
+         let connection = Connection::open(path)?;
+         if connection.table_exists(None, "database")? {
+-            // Database already exists, no need to initialize
++            // Database already exists, no need to initialize. Mercury: add the record lookup
++            // indexes if this database was created before them (once per open, STO-1b review).
++            if connection.table_exists(None, "index_data")? &&
++                connection.table_exists(None, "unique_index_data")?
++            {
++                create::ensure_record_lookups(&connection)?;
++            }
+             return Ok(connection);
+         }
+         info!("Initializing indexeddb database at {:?}", path);
+@@ -241,6 +249,9 @@
          value: Vec<u8>,
          should_overwrite: bool,
          key_generator_current_number: Option<i64>,
@@ -76,7 +91,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
      ) -> Result<PutItemResult, Error> {
          let no_overwrite = !should_overwrite;
          let serialized_key: Vec<u8> = encoding::serialize(&key);
-@@ -274,6 +279,8 @@
+@@ -274,6 +285,8 @@
                  params![next_key_generator_current_number, store.id],
              )?;
          }
@@ -85,7 +100,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
          Ok(PutItemResult::Key(key))
      }
 
-@@ -282,6 +289,11 @@
+@@ -282,6 +295,11 @@
          store: object_store_model::Model,
          key_range: IndexedDBKeyRange,
      ) -> Result<(), Error> {
@@ -97,7 +112,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
          let query = range_to_query(key_range);
          let (sql, values) = sea_query::Query::delete()
              .from_table(object_data_model::Column::Table)
-@@ -292,6 +304,10 @@
+@@ -292,6 +310,10 @@
      }
 
      fn clear(connection: &Connection, store: object_store_model::Model) -> Result<(), Error> {
@@ -108,7 +123,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
          connection.execute(
              "DELETE FROM object_data WHERE object_store_id = ?",
              params![store.id],
-@@ -440,6 +456,8 @@
+@@ -440,6 +462,8 @@
              |row| Ok(object_store_model::Model::try_from(row).unwrap()),
          )?;
 
@@ -117,7 +132,23 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
          // Delete the index if it exists
          let _ = connection.execute(
              "DELETE FROM object_store_index WHERE name = ? AND object_store_id = ?",
-@@ -554,6 +572,7 @@
+@@ -536,6 +560,15 @@
+                 let object_store = match object_store {
+                     Ok(Some(store)) => store,
+                     Ok(None) => {
++                        // Mercury: a backfill whose store was deleted in the same upgrade has
++                        // nothing to fill (its rows went with the store), and the upgrade must
++                        // not abort because of it (STO-1b review).
++                        if matches!(
++                            &request.operation,
++                            AsyncOperation::Schema(AsyncSchemaOperation::BackfillIndex { .. })
++                        ) {
++                            continue;
++                        }
+                         request.operation.notify_error(BackendError::StoreNotFound);
+                         continue;
+                     },
+@@ -554,6 +587,7 @@
                          value,
                          should_overwrite,
                          key_generator_current_number,
@@ -125,7 +156,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                      }) => {
                          let (key, key_generator_current_number) = match key {
                              Some(key) => (key, key_generator_current_number),
-@@ -585,7 +604,7 @@
+@@ -585,7 +619,7 @@
                              },
                          };
                          let _ = callback.send(
@@ -134,7 +165,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                                  &connection,
                                  object_store,
                                  key,
-@@ -592,6 +611,7 @@
+@@ -592,6 +626,7 @@
                                  value,
                                  should_overwrite,
                                  key_generator_current_number,
@@ -142,7 +173,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                              )
                              .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                          );
-@@ -674,6 +694,41 @@
+@@ -674,6 +709,41 @@
                                  .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                          );
                      },
@@ -184,7 +215,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                      AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetKey {
                          callback,
                          key_range,
-@@ -725,6 +780,21 @@
+@@ -725,6 +795,23 @@
                              let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                          }
                      },
@@ -193,12 +224,14 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
 +                        callback,
 +                        index_name,
 +                        entries,
++                        only_if_empty,
 +                    }) => {
 +                        if let Err(error) = index_rows::backfill(
 +                            &connection,
 +                            object_store.id,
 +                            &index_name,
 +                            &entries,
++                            only_if_empty,
 +                        ) {
 +                            let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
 +                        }
@@ -206,7 +239,19 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                  }
              }
              on_complete();
-@@ -1139,6 +1209,7 @@
+@@ -884,8 +971,9 @@
+         ClientStorageThreadHandle, StorageIdentifier, StorageProxyMap, StorageType,
+     };
+     use storage_traits::indexeddb::{
+-        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, CreateObjectResult,
+-        IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, KeyPath, PutItemResult,
++        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
++        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, KeyPath,
++        PutItemResult,
+     };
+     use url::Host;
+
+@@ -1139,6 +1227,7 @@
              vec![1, 2, 3],
              true,
              None,
@@ -214,7 +259,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
          )
          .expect("Failed to insert item");
 
-@@ -1224,6 +1295,7 @@
+@@ -1224,6 +1313,7 @@
                              value: vec![1, 2, 3],
                              should_overwrite: false,
                              key_generator_current_number: None,
@@ -222,7 +267,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                          }),
                      },
                      KvsOperation {
-@@ -1234,6 +1306,7 @@
+@@ -1234,6 +1324,7 @@
                              value: vec![4, 5, 6],
                              should_overwrite: false,
                              key_generator_current_number: None,
@@ -230,7 +275,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                          }),
                      },
                      KvsOperation {
-@@ -1247,6 +1320,7 @@
+@@ -1247,6 +1338,7 @@
                              value: vec![7, 8, 9],
                              should_overwrite: false,
                              key_generator_current_number: None,
@@ -238,7 +283,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                          }),
                      },
                      // Try to put a duplicate key without overwrite
-@@ -1258,6 +1332,7 @@
+@@ -1258,6 +1350,7 @@
                              value: vec![10, 11, 12],
                              should_overwrite: false,
                              key_generator_current_number: None,
@@ -246,7 +291,7 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                          }),
                      },
                      KvsOperation {
-@@ -1268,6 +1343,7 @@
+@@ -1268,6 +1361,7 @@
                              value: vec![13, 14, 15],
                              should_overwrite: true,
                              key_generator_current_number: None,
@@ -254,7 +299,66 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                          }),
                      },
                      KvsOperation {
-@@ -1384,6 +1460,7 @@
+@@ -1350,7 +1444,58 @@
+         clear.1.recv().unwrap().unwrap();
+     }
+
++    // Mercury: a backfill whose store was deleted in the same upgrade is skipped, not an error
++    // (its rows went with the store, and the upgrade must not abort; STO-1b review).
+     #[test]
++    fn test_backfill_of_a_deleted_store_does_not_fail_the_transaction() {
++        let (_temp_dir, path, created, _proxy_map, _handle) = create_db("test_db".to_string());
++        let db = SqliteEngine::new(
++            path,
++            created,
++            &IndexedDBDescription {
++                name: "test_db".to_string(),
++                origin: test_origin(),
++            },
++            get_pool(),
++        )
++        .unwrap();
++        db.create_store("test_store", None, false)
++            .expect("Failed to create store");
++
++        let (backfill_tx, backfill_rx) = std::sync::mpsc::channel();
++        let callback = GenericCallback::new(move |reply| {
++            // Only whether an error was reported matters: it would abort the upgrade.
++            let _ = backfill_tx.send(reply.is_ok());
++        })
++        .expect("Could not construct the backfill callback");
++        let (done_tx, done_rx) = std::sync::mpsc::channel();
++        db.process_transaction(
++            KvsTransaction {
++                mode: IndexedDBTxnMode::Versionchange,
++                requests: VecDeque::from(vec![KvsOperation {
++                    // The store was deleted before the backfill ran.
++                    store_name: "gone_store".to_owned(),
++                    operation: AsyncOperation::Schema(AsyncSchemaOperation::BackfillIndex {
++                        callback,
++                        index_name: "index".to_owned(),
++                        entries: vec![],
++                        only_if_empty: false,
++                    }),
++                }]),
++            },
++            Box::new(move || {
++                let _ = done_tx.send(());
++            }),
++        );
++        done_rx.recv().expect("the transaction did not complete");
++        // No error was reported: an error would abort the upgrade.
++        assert!(
++            !matches!(backfill_rx.try_recv(), Ok(_)),
++            "the backfill of a deleted store reported an error"
++        );
++    }
++
++    #[test]
+     fn test_delete_item_range_respects_open_bounds() {
+         fn remaining_keys_after_delete(
+             lower: i32,
+@@ -1384,6 +1529,7 @@
                      vec![key as u8],
                      false,
                      None,
@@ -262,11 +366,45 @@ diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
                  )
                  .expect("Failed to seed object store");
              }
+diff --git a/indexeddb/engines/sqlite/create.rs b/indexeddb/engines/sqlite/create.rs
+--- a/indexeddb/engines/sqlite/create.rs
++++ b/indexeddb/engines/sqlite/create.rs
+@@ -5,6 +5,21 @@
+ // Adapted from:
+ // https://github.com/mozilla-firefox/firefox/blob/ee102e926521b3e460293b0aea6b54b1a03f6f74/dom/indexedDB/DBSchema.cpp#L78
+
++// Mercury: a lookup by record, so that deleting the rows of one record does not scan the table (a
++// bulk load of N records would be O(N^2)). Created with the tables, and once when a database made
++// before them is opened (`SqliteEngine::init_db`), not on every put (STO-1b review).
++const LOOKUP_BY_RECORD_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS index_data_by_record \
++     ON index_data (object_store_id, object_data_key)";
++const LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS \
++     unique_index_data_by_record ON unique_index_data (object_store_id, object_data_key)";
++
++/// Creates the record lookup indexes if they are missing.
++pub(super) fn ensure_record_lookups(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
++    conn.execute(LOOKUP_BY_RECORD_INDEX_DATA, [])?;
++    conn.execute(LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA, [])?;
++    Ok(())
++}
++
+ pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+     const DATABASE: &str = r#"
+ create table database (
+@@ -78,5 +93,8 @@
+     REFERENCES object_data(object_store_id, key)
+ ) WITHOUT ROWID;"#;
+     conn.execute(UNIQUE_INDEX_DATA, [])?;
++
++    // Mercury: the lookup by record for the deletes of a record's index rows.
++    ensure_record_lookups(conn)?;
+     Ok(())
+ }
 diff --git a/indexeddb/engines/sqlite/index_rows.rs b/indexeddb/engines/sqlite/index_rows.rs
 new file mode 100644
 --- /dev/null
 +++ b/indexeddb/engines/sqlite/index_rows.rs
-@@ -0,0 +1,1128 @@
+@@ -0,0 +1,1383 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the rows of the indexes of an object store (net-1 review, finding 3; all indexes and
@@ -291,9 +429,10 @@ new file mode 100644
 +//! index that was created after its records.
 +//!
 +//! An index created before this change (or before `backfill` existed) has no rows until it is
-+//! deleted and created again: nothing can derive its keys without the script, and there is no
-+//! schema migration in this backend. A violation is reported as the SQLite error text
-+//! `ConstraintViolation`, which the script turns into a `ConstraintError`.
++//! migrated: the script scans the store on the next upgrade and sends them ([`backfill`] with
++//! `only_if_empty`), because only the script can derive its keys (the backend cannot evaluate a
++//! key path). A violation is reported as the SQLite error text `ConstraintViolation`, which the
++//! script turns into a `ConstraintError`.
 +
 +use std::collections::HashSet;
 +
@@ -305,14 +444,6 @@ new file mode 100644
 +};
 +
 +use super::{SqliteEngine, encoding, object_store_model};
-+
-+/// A lookup by record: deleting the rows of one record must not scan the table (a bulk load of N
-+/// records would be O(N^2)). `CREATE INDEX IF NOT EXISTS` is cheap once it exists and adds the
-+/// index to databases that were created before it.
-+const LOOKUP_BY_RECORD_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS index_data_by_record \
-+     ON index_data (object_store_id, object_data_key)";
-+const LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS \
-+     unique_index_data_by_record ON unique_index_data (object_store_id, object_data_key)";
 +
 +/// One index of an object store, as the row tables need it.
 +#[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -461,19 +592,21 @@ new file mode 100644
 +    Ok(())
 +}
 +
-+fn ensure_record_lookups(connection: &Connection) -> Result<(), Error> {
-+    connection.execute(LOOKUP_BY_RECORD_INDEX_DATA, [])?;
-+    connection.execute(LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA, [])?;
-+    Ok(())
-+}
-+
 +/// Removes the rows of one record from both row tables.
++///
++/// Mercury: `object_store_id` is part of the WHERE of the backfill deletes as well (STO-1b review
++/// M2): `index_data_by_record` is `(object_store_id, object_data_key)`, so a delete without it is
++/// a scan of the table per record (quadratic in a backfill).
++pub(super) const DELETE_ROWS_OF_RECORD_INDEX_DATA: &str =
++    "DELETE FROM index_data WHERE index_id = ? AND object_store_id = ? AND object_data_key = ?";
++pub(super) const DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA: &str = "DELETE FROM unique_index_data \
++     WHERE index_id = ? AND object_store_id = ? AND object_data_key = ?";
++
 +fn remove_rows_of_record(
 +    connection: &Connection,
 +    store_id: i32,
 +    serialized_key: &[u8],
 +) -> Result<(), Error> {
-+    ensure_record_lookups(connection)?;
 +    connection.execute(
 +        "DELETE FROM index_data WHERE object_store_id = ? AND object_data_key = ?",
 +        params![store_id, serialized_key],
@@ -494,7 +627,6 @@ new file mode 100644
 +    if serialized_keys.is_empty() {
 +        return Ok(());
 +    }
-+    ensure_record_lookups(connection)?;
 +    let mut index_statement = connection
 +        .prepare("DELETE FROM index_data WHERE object_store_id = ? AND object_data_key = ?")?;
 +    let mut unique_statement = connection.prepare(
@@ -548,11 +680,27 @@ new file mode 100644
 +    store_id: i32,
 +    index_name: &str,
 +    entries: &[IndexBackfillEntry],
++    // Mercury: an index that already has rows is left alone (the migration of an existing
++    // database, STO-1b review H1): its rows are the put's and may be complete already.
++    only_if_empty: bool,
 +) -> Result<(), Error> {
 +    let Some(index) = IndexRow::lookup(connection, store_id, index_name)? else {
 +        // The index was deleted again before the backfill ran; its rows are gone with it.
 +        return Ok(());
 +    };
++    if only_if_empty {
++        let has_rows: bool = connection.query_row(
++            &format!(
++                "SELECT EXISTS(SELECT 1 FROM {} WHERE index_id = ?)",
++                index.table()
++            ),
++            params![index.id],
++            |row| row.get(0),
++        )?;
++        if has_rows {
++            return Ok(());
++        }
++    }
 +    connection.execute_batch("SAVEPOINT mercury_backfill")?;
 +    let result = (|| {
 +        let mut stored_data = connection
@@ -573,13 +721,13 @@ new file mode 100644
 +            // ran after the scan wrote the same keys, the hash says the value is the same).
 +            if index.unique {
 +                connection.execute(
-+                    "DELETE FROM unique_index_data WHERE index_id = ? AND object_data_key = ?",
-+                    params![index.id, primary_key],
++                    DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA,
++                    params![index.id, store_id, primary_key],
 +                )?;
 +            } else {
 +                connection.execute(
-+                    "DELETE FROM index_data WHERE index_id = ? AND object_data_key = ?",
-+                    params![index.id, primary_key],
++                    DELETE_ROWS_OF_RECORD_INDEX_DATA,
++                    params![index.id, store_id, primary_key],
 +                )?;
 +            }
 +            let mut written: HashSet<Vec<u8>> = HashSet::new();
@@ -1304,6 +1452,7 @@ new file mode 100644
 +                backfill_entry(2.0, &[20], vec![text("Ann"), text("Bob")]),
 +                backfill_entry(3.0, &[30], vec![text("Cid")]),
 +            ],
++            false,
 +        )
 +        .unwrap();
 +        assert_eq!(rows(&connection, "index_data"), 4);
@@ -1339,6 +1488,7 @@ new file mode 100644
 +                backfill_entry(1.0, &[10], vec![text("Ann")]),
 +                backfill_entry(2.0, &[20], vec![text("Bob")]),
 +            ],
++            false,
 +        )
 +        .unwrap();
 +        assert_eq!(rows(&connection, "index_data"), 0);
@@ -1357,6 +1507,7 @@ new file mode 100644
 +                backfill_entry(1.0, &[10], vec![text("a@x")]),
 +                backfill_entry(2.0, &[20], vec![text("a@x")]),
 +            ],
++            false,
 +        )
 +        .expect_err("the key is taken");
 +        assert!(is_constraint_violation(&error), "{error:?}");
@@ -1373,6 +1524,7 @@ new file mode 100644
 +            store.id,
 +            "gone",
 +            &[backfill_entry(1.0, &[10], vec![text("Ann")])],
++            false,
 +        )
 +        .unwrap();
 +        assert_eq!(rows(&connection, "index_data"), 0);
@@ -1392,6 +1544,247 @@ new file mode 100644
 +            )
 +            .unwrap(),
 +            0
++        );
++    }
++
++    // Mercury: restored from net-1 (it was lost when `unique_index_rows.rs` became
++    // `index_rows.rs`): the members of a multiEntry key of a unique index are unique across
++    // records, and a member repeated in one record does not collide with itself (STO-1b review).
++    #[test]
++    fn multientry_members_are_unique_across_records_and_a_repeated_member_does_not_collide_with_itself()
++    {
++        let (connection, store) = database();
++        put(
++            &connection,
++            &store,
++            1.0,
++            10,
++            &keys("by_email", vec![text("red"), text("green"), text("red")]),
++        )
++        .unwrap();
++        assert_eq!(rows(&connection, "unique_index_data"), 2);
++
++        // Another record that shares one member is refused as a whole.
++        let error = put(
++            &connection,
++            &store,
++            2.0,
++            20,
++            &keys("by_email", vec![text("blue"), text("green")]),
++        )
++        .expect_err("`green` is taken");
++        assert!(is_constraint_violation(&error), "{error:?}");
++        assert_eq!(rows(&connection, "unique_index_data"), 2, "not even `blue` was kept");
++        assert_eq!(records(&connection, &store), vec![vec![10]]);
++
++        // A record with new members is fine.
++        put(
++            &connection,
++            &store,
++            3.0,
++            30,
++            &keys("by_email", vec![text("blue"), text("yellow")]),
++        )
++        .unwrap();
++        assert_eq!(rows(&connection, "unique_index_data"), 4);
++    }
++
++    // Mercury: the migration of an existing database only fills an index that has no rows; a
++    // put's rows (maybe complete already) are never rewritten by it (STO-1b review H1).
++    #[test]
++    fn a_backfill_that_may_only_fill_an_empty_index_leaves_existing_rows_alone() {
++        let (connection, store) = database();
++        put(
++            &connection,
++            &store,
++            1.0,
++            10,
++            &keys("by_name", vec![text("Ann")]),
++        )
++        .unwrap();
++        backfill(
++            &connection,
++            store.id,
++            "by_name",
++            &[backfill_entry(1.0, &[10], vec![text("Other")])],
++            true,
++        )
++        .unwrap();
++        assert_eq!(
++            all(&connection, &store, "by_name"),
++            vec![(text("Ann"), number(1.0))]
++        );
++
++        // Once the index has no rows again, the migration fills it.
++        connection.execute("DELETE FROM index_data", []).unwrap();
++        backfill(
++            &connection,
++            store.id,
++            "by_name",
++            &[backfill_entry(1.0, &[10], vec![text("Other")])],
++            true,
++        )
++        .unwrap();
++        assert_eq!(
++            all(&connection, &store, "by_name"),
++            vec![(text("Other"), number(1.0))]
++        );
++    }
++
++    // Mercury: the migration of an existing database (STO-1b review H1): an index whose table
++    // is empty is filled from a scan, and a later run that finds rows leaves them alone.
++    #[test]
++    fn an_existing_index_with_no_rows_is_migrated_and_one_with_rows_is_not() {
++        let (connection, store) = database();
++        put(&connection, &store, 1.0, 10, &[]).unwrap();
++        put(&connection, &store, 2.0, 20, &[]).unwrap();
++        // The index existed before the rows were kept: its table is empty.
++        assert_eq!(
++            count_records(
++                &connection,
++                store.id,
++                "by_name",
++                IndexedDBKeyRange::default()
++            )
++            .unwrap(),
++            0
++        );
++        backfill(
++            &connection,
++            store.id,
++            "by_name",
++            &[
++                backfill_entry(1.0, &[10], vec![text("Ann")]),
++                backfill_entry(2.0, &[20], vec![text("Bob")]),
++            ],
++            true,
++        )
++        .unwrap();
++        assert_eq!(
++            count_records(
++                &connection,
++                store.id,
++                "by_name",
++                IndexedDBKeyRange::default()
++            )
++            .unwrap(),
++            2
++        );
++
++        // A second run finds rows: they are not rewritten.
++        backfill(
++            &connection,
++            store.id,
++            "by_name",
++            &[backfill_entry(1.0, &[10], vec![text("Stale")])],
++            true,
++        )
++        .unwrap();
++        assert_eq!(
++            all(&connection, &store, "by_name"),
++            vec![(text("Ann"), number(1.0)), (text("Bob"), number(2.0))]
++        );
++    }
++
++    // Mercury: a backfill deletes a record's old rows by (index_id, object_store_id,
++    // object_data_key), which the record lookup index covers; without object_store_id the
++    // delete is a table scan per record, quadratic in a backfill (STO-1b review M2).
++    #[test]
++    fn the_backfill_delete_uses_the_record_lookup_index() {
++        let (connection, _store) = database();
++        let plan = |sql: &str| -> Vec<String> {
++            connection
++                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
++                .unwrap()
++                .query_map(params![0i64, 0i32, &[] as &[u8]], |row| {
++                    row.get::<_, String>(3)
++                })
++                .unwrap()
++                .collect::<Result<Vec<_>, _>>()
++                .unwrap()
++        };
++        for (sql, lookup) in [
++            (DELETE_ROWS_OF_RECORD_INDEX_DATA, "index_data_by_record"),
++            (
++                DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA,
++                "unique_index_data_by_record",
++            ),
++        ] {
++            let steps = plan(sql);
++            assert!(
++                steps.iter().any(|step| step.contains(lookup)),
++                "{sql}: {steps:?}"
++            );
++        }
++    }
++
++    // Mercury: a backfill of many records writes one row per key, and the delete of each
++    // record's old rows stays a lookup (STO-1b review M2).
++    #[test]
++    fn a_backfill_of_many_records_writes_one_row_per_key() {
++        let (connection, store) = database();
++        const RECORDS: u32 = 500;
++        for n in 1..=RECORDS {
++            put(&connection, &store, f64::from(n), n as u8, &[]).unwrap();
++        }
++        let entries: Vec<IndexBackfillEntry> = (1..=RECORDS)
++            .map(|n| {
++                backfill_entry(
++                    f64::from(n),
++                    &[n as u8],
++                    vec![text(&format!("k{n}")), text(&format!("shared{}", n % 10))],
++                )
++            })
++            .collect();
++        backfill(&connection, store.id, "by_name", &entries, false).unwrap();
++        assert_eq!(rows(&connection, "index_data"), i64::from(RECORDS) * 2);
++    }
++
++    // Mercury: the range applied in SQL (encoded keys, UTF-16 code unit order) and the range
++    // checked in script (the same order now) agree on "😀" against "\u{E000}"; count and getAll
++    // see the same records (STO-1b review M3).
++    #[test]
++    fn an_astral_key_and_a_bmp_key_are_ordered_the_same_way_by_a_range_count_and_getall() {
++        let (connection, store) = database();
++        put(
++            &connection,
++            &store,
++            1.0,
++            10,
++            &keys("by_name", vec![text("😀")]),
++        )
++        .unwrap();
++        put(
++            &connection,
++            &store,
++            2.0,
++            20,
++            &keys("by_name", vec![text("\u{E000}")]),
++        )
++        .unwrap();
++
++        // UTF-16 order: the surrogate pair of U+1F600 (D83D DE00) is less than U+E000.
++        assert_eq!(
++            all(&connection, &store, "by_name"),
++            vec![(text("😀"), number(1.0)), (text("\u{E000}"), number(2.0))]
++        );
++
++        let up_to_emoji = IndexedDBKeyRange::new(None, Some(text("😀")), false, false);
++        let records = get_records(
++            &connection,
++            store.id,
++            "by_name",
++            up_to_emoji.clone(),
++            None,
++            false,
++        )
++        .unwrap();
++        assert_eq!(records.len(), 1);
++        assert_eq!(records[0].primary_key, number(1.0));
++        assert_eq!(
++            count_records(&connection, store.id, "by_name", up_to_emoji).unwrap(),
++            records.len() as u64,
++            "count and getAll agree"
 +        );
 +    }
 +}
