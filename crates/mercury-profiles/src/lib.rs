@@ -33,6 +33,7 @@ pub use mode::Mode;
 pub use name::{IdError, MAX_NAME_CHARS, NameError, ProfileId, ProfileName};
 pub use profile::{DirectoryError, Profile, ProfilePaths, RelativeDirectory};
 pub use registry::{
-    FORMAT_VERSION, REGISTRY_FILE, Registry, RegistryError, RegistryLoad, RegistryProblem,
+    FORMAT_VERSION, MAX_REGISTRY_BYTES, REGISTRY_FILE, Registry, RegistryError, RegistryLoad,
+    RegistryProblem,
 };
 pub use selection::{SelectError, select};

@@ -7,6 +7,7 @@
 //! validated before it is used: an absolute executable and exactly `--profile <id>` or
 //! `--web-app <id>`.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use mercury_profiles::ProfileId;
@@ -18,6 +19,8 @@ use crate::identity::WebAppId;
 pub const LAUNCHER_EXECUTABLE: &str = "mercury-app-launcher";
 /// The configuration's file name in `Contents/Resources`.
 pub const LAUNCH_CONFIG_FILE: &str = "launch.json";
+/// The largest launch configuration read; a real one is a few hundred bytes.
+pub const MAX_LAUNCH_CONFIG_BYTES: usize = 64 * 1024;
 
 /// What a generated bundle starts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +52,9 @@ pub enum LaunchError {
     /// The file is not the JSON this code writes.
     #[error("the launch configuration cannot be read: {0}")]
     NotJson(String),
+    /// The file is larger than any launch configuration.
+    #[error("the launch configuration is larger than {MAX_LAUNCH_CONFIG_BYTES} bytes")]
+    TooLarge,
 }
 
 impl LaunchConfig {
@@ -97,8 +103,18 @@ impl LaunchConfig {
     /// `bundle_contents`.
     pub fn read(bundle_contents: &Path) -> Result<Self, LaunchError> {
         let path = bundle_contents.join("Resources").join(LAUNCH_CONFIG_FILE);
-        let bytes = std::fs::read(&path)
+        // Read at most one byte over the cap: the length is decided by what was read, not by
+        // a metadata check another process could race.
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|file| {
+                file.take((MAX_LAUNCH_CONFIG_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
             .map_err(|error| LaunchError::NotJson(format!("{}: {error}", path.display())))?;
+        if bytes.len() > MAX_LAUNCH_CONFIG_BYTES {
+            return Err(LaunchError::TooLarge);
+        }
         serde_json::from_slice(&bytes).map_err(|error| LaunchError::NotJson(error.to_string()))
     }
 }
@@ -106,6 +122,31 @@ impl LaunchConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new(label: &str) -> Self {
+            let directory = std::env::temp_dir().join(format!(
+                "mercury-launch-test-{label}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_nanos())
+            ));
+            Self(directory)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn a_profile_configuration_round_trips() {
@@ -185,5 +226,22 @@ mod tests {
     fn reading_a_missing_configuration_is_an_error_not_a_panic() {
         let result = LaunchConfig::read(Path::new("/nonexistent/bundle/Contents"));
         assert!(matches!(result, Err(LaunchError::NotJson(_))));
+    }
+
+    #[test]
+    fn an_oversized_configuration_is_refused() {
+        let directory = TestDirectory::new("oversized");
+        let contents = directory.path().join("Contents");
+        std::fs::create_dir_all(contents.join("Resources")).expect("the bundle");
+        std::fs::write(
+            contents.join("Resources").join(LAUNCH_CONFIG_FILE),
+            vec![b' '; MAX_LAUNCH_CONFIG_BYTES + 1],
+        )
+        .expect("a large file");
+
+        assert!(matches!(
+            LaunchConfig::read(&contents),
+            Err(LaunchError::TooLarge)
+        ));
     }
 }

@@ -31,7 +31,8 @@ pub use identity::{
 };
 pub use installability::{InstallRefusal, Installability, installability};
 pub use launch::{
-    LAUNCH_CONFIG_FILE, LAUNCHER_EXECUTABLE, LaunchConfig, LaunchError, LaunchTarget,
+    LAUNCH_CONFIG_FILE, LAUNCHER_EXECUTABLE, MAX_LAUNCH_CONFIG_BYTES, LaunchConfig, LaunchError,
+    LaunchTarget,
 };
 pub use manifest::{
     DisplayMode, IconSize, MAX_MANIFEST_BYTES, ManifestError, ManifestIcon, WebAppManifest,

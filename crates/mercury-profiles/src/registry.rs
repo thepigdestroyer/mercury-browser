@@ -31,6 +31,9 @@ use crate::profile::{
 
 /// The registry's file name in the application's data directory.
 pub const REGISTRY_FILE: &str = "profiles.json";
+/// The largest registry file read. Even a registry of hundreds of profiles is far smaller;
+/// the cap keeps a corrupted or hostile file from exhausting memory.
+pub const MAX_REGISTRY_BYTES: u64 = 1024 * 1024;
 /// The format version this code writes and the only one it reads.
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -225,6 +228,22 @@ impl Registry {
             return RegistryLoad {
                 registry: Self::synthesized(),
                 problem: Some(RegistryProblem::NotARegularFile { path }),
+            };
+        }
+        if metadata.len() > MAX_REGISTRY_BYTES {
+            let reason = format!(
+                "the file is {} bytes; at most {MAX_REGISTRY_BYTES} are read",
+                metadata.len()
+            );
+            return match move_aside(&path) {
+                Ok(moved_to) => RegistryLoad {
+                    registry: Self::synthesized(),
+                    problem: Some(RegistryProblem::Damaged { moved_to, reason }),
+                },
+                Err(error) => RegistryLoad {
+                    registry: Self::synthesized(),
+                    problem: Some(RegistryProblem::Unreadable { path, error }),
+                },
             };
         }
         let bytes = match std::fs::read(&path) {
@@ -776,6 +795,20 @@ mod tests {
         registry.save(directory.path()).expect("the registry");
         let loaded = Registry::load(directory.path()).registry;
         assert_eq!(loaded.last_used().expect("a last used profile").id, work);
+    }
+
+    #[test]
+    fn a_registry_larger_than_the_cap_is_moved_aside() {
+        let directory = TestDirectory::new("oversized");
+        let path = directory.path().join(REGISTRY_FILE);
+        std::fs::write(&path, vec![b' '; MAX_REGISTRY_BYTES as usize + 1])
+            .expect("a large file");
+
+        let RegistryLoad { registry, problem } = Registry::load(directory.path());
+
+        assert_eq!(registry.profiles().len(), 1);
+        assert!(matches!(problem, Some(RegistryProblem::Damaged { .. })));
+        assert!(!path.exists());
     }
 
     #[test]
