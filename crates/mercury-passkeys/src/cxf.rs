@@ -36,7 +36,7 @@
 //! wiped at all. Callers should hold the file they read in a [`Zeroizing`] buffer (see
 //! [`read_import_file`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
@@ -272,6 +272,7 @@ pub fn import_cxf(bytes: &[u8]) -> Result<Imported, PasskeyError> {
     }
 
     let mut records: Vec<PasskeyRecord> = Vec::new();
+    let mut seen = HashMap::new();
     let mut skipped = Vec::new();
     let mut skipped_kinds = BTreeMap::new();
     let mut credentials = 0usize;
@@ -283,11 +284,7 @@ pub fn import_cxf(bytes: &[u8]) -> Result<Imported, PasskeyError> {
             }
             match credential {
                 Credential::Passkey(passkey) => match import_passkey(item, passkey)? {
-                    Converted::Done(record) => {
-                        if !is_duplicate(&records, &record)? {
-                            records.push(*record);
-                        }
-                    }
+                    Converted::Done(record) => accept_passkey(&mut records, &mut seen, *record)?,
                     Converted::Skip(reason) => skipped.push(reason),
                 },
                 // An entry that says it is a passkey but did not parse as one falls through to
@@ -554,15 +551,21 @@ fn import_passkey(
     Ok(Converted::Done(Box::new(record)))
 }
 
-/// Whether `record` is already in `records`; an entry with the same passkey but another key is a
-/// conflict the file cannot be trusted over.
-fn is_duplicate(records: &[PasskeyRecord], record: &PasskeyRecord) -> Result<bool, PasskeyError> {
-    match records
-        .iter()
-        .find(|existing| existing.summary.key == record.summary.key)
-    {
-        None => Ok(false),
-        Some(existing) if existing.private_key.same_as(&record.private_key) => Ok(true),
+/// Adds `record` unless its passkey is already in `records`; `seen` maps each passkey to its
+/// position, so a file of many passkeys costs one lookup per record. An entry with the same
+/// passkey but another private key is a conflict the file cannot be trusted over.
+fn accept_passkey(
+    records: &mut Vec<PasskeyRecord>,
+    seen: &mut HashMap<PasskeyKey, usize>,
+    record: PasskeyRecord,
+) -> Result<(), PasskeyError> {
+    match seen.get(&record.summary.key) {
+        None => {
+            seen.insert(record.summary.key.clone(), records.len());
+            records.push(record);
+            Ok(())
+        }
+        Some(&position) if records[position].private_key.same_as(&record.private_key) => Ok(()),
         Some(_) => Err(refuse(
             "the file lists one passkey twice with different keys",
         )),
@@ -836,5 +839,44 @@ mod tests {
         let mut full = WipingWriter::default();
         assert!(full.write(&vec![0; MAX_IMPORT_BYTES]).is_ok());
         assert!(full.write(&[0]).is_err());
+    }
+
+    fn cheap_record(index: usize, key_byte: u8) -> PasskeyRecord {
+        PasskeyRecord {
+            summary: PasskeySummary {
+                key: PasskeyKey {
+                    rp_id: "example.com".to_owned(),
+                    credential_id: u64::try_from(index).expect("small").to_be_bytes().to_vec(),
+                },
+                user_handle: None,
+                username: String::new(),
+                display_name: String::new(),
+                algorithm: COSE_ES256,
+                counter: None,
+                created_at_ms: None,
+                modified_at_ms: None,
+            },
+            private_key: PrivateKey::new(vec![key_byte]),
+        }
+    }
+
+    #[test]
+    fn duplicate_detection_stays_linear_with_many_passkeys() {
+        let mut records = Vec::new();
+        let mut seen = HashMap::new();
+        // More records than one file may hold items: a quadratic scan would take minutes here.
+        for index in 0..200_000 {
+            accept_passkey(&mut records, &mut seen, cheap_record(index, 7)).expect("unique");
+        }
+        assert_eq!(records.len(), 200_000);
+        assert_eq!(seen.len(), 200_000);
+
+        accept_passkey(&mut records, &mut seen, cheap_record(1_234, 7)).expect("a duplicate");
+        assert_eq!(records.len(), 200_000, "a duplicate is not added twice");
+        assert!(
+            accept_passkey(&mut records, &mut seen, cheap_record(1_234, 8)).is_err(),
+            "the same passkey with another key is a conflict"
+        );
+        assert_eq!(records.len(), 200_000);
     }
 }
