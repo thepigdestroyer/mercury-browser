@@ -814,8 +814,10 @@ mod tests {
             .regions()
         };
 
-        let mut appearance = AppearanceSettings::default();
-        appearance.layout = "mercury".to_owned();
+        let mut appearance = AppearanceSettings {
+            layout: "mercury".to_owned(),
+            ..AppearanceSettings::default()
+        };
         appearance.tab_groups.ring = true;
         appearance.tab_groups.dock = false;
         let regions = regions_of(&appearance);
