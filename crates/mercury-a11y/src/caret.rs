@@ -223,8 +223,9 @@ pub fn text_boundary_offset(
             direction,
         ),
         TextUnit::Word => boundary_offset(
-            text.unicode_word_indices()
-                .flat_map(|(index, word)| [index, index + word.len()]),
+            text.split_word_bound_indices()
+                .map(|(index, _)| index)
+                .chain(std::iter::once(text.len())),
             byte,
             direction,
         ),

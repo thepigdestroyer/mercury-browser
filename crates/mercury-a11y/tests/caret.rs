@@ -159,21 +159,51 @@ fn a_page_step_is_ninety_percent() {
 
 #[test]
 fn word_boundaries_go_forward_and_back() {
+    // UAX #29 word boundaries of "Hello, world" are 0, 5, 6, 7, 12: the word ends,
+    // the punctuation, the space and the next word start are all reachable.
+    let boundary = |offset, direction| text_boundary_offset("Hello, world", offset, TextUnit::Word, direction);
+    assert_eq!(boundary(0, CaretDirection::Forward), Some(5));
+    assert_eq!(boundary(5, CaretDirection::Forward), Some(6));
+    assert_eq!(boundary(6, CaretDirection::Forward), Some(7));
+    assert_eq!(boundary(7, CaretDirection::Forward), Some(12));
+    assert_eq!(boundary(12, CaretDirection::Forward), None);
+    assert_eq!(boundary(12, CaretDirection::Backward), Some(7));
+    assert_eq!(boundary(7, CaretDirection::Backward), Some(6));
+    assert_eq!(boundary(6, CaretDirection::Backward), Some(5));
+    assert_eq!(boundary(5, CaretDirection::Backward), Some(0));
+    assert_eq!(boundary(0, CaretDirection::Backward), None);
+}
+
+#[test]
+fn word_boundaries_cover_punctuation_space_and_leading_space() {
+    // Punctuation run: every character is its own boundary.
+    for (offset, forward) in [(0, Some(1)), (1, Some(2)), (2, Some(3))] {
+        assert_eq!(
+            text_boundary_offset("!!!", offset, TextUnit::Word, CaretDirection::Forward),
+            forward
+        );
+    }
     assert_eq!(
-        text_boundary_offset("Hello, world", 0, TextUnit::Word, CaretDirection::Forward),
-        Some(5)
+        text_boundary_offset("!!!", 3, TextUnit::Word, CaretDirection::Backward),
+        Some(2)
+    );
+    // Whitespace run: one segment with both ends.
+    assert_eq!(
+        text_boundary_offset("  ", 0, TextUnit::Word, CaretDirection::Forward),
+        Some(2)
     );
     assert_eq!(
-        text_boundary_offset("Hello, world", 5, TextUnit::Word, CaretDirection::Forward),
-        Some(7)
+        text_boundary_offset("  ", 2, TextUnit::Word, CaretDirection::Backward),
+        Some(0)
+    );
+    // Leading whitespace: the start is reachable backward and the word after it forward.
+    assert_eq!(
+        text_boundary_offset("  word", 2, TextUnit::Word, CaretDirection::Backward),
+        Some(0)
     );
     assert_eq!(
-        text_boundary_offset("Hello, world", 12, TextUnit::Word, CaretDirection::Backward),
-        Some(7)
-    );
-    assert_eq!(
-        text_boundary_offset("Hello", 0, TextUnit::Word, CaretDirection::Backward),
-        None
+        text_boundary_offset("  word", 2, TextUnit::Word, CaretDirection::Forward),
+        Some(6)
     );
 }
 
