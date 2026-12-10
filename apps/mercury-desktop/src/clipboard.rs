@@ -66,6 +66,14 @@ fn pasteboard(choice: PasteboardChoice) -> Rc<dyn Pasteboard> {
     }
 }
 
+/// The clipboard the address bar's "Paste and Go" reads (omnibox-plus): the same one pages
+/// get, so an automated run never reads the user's.
+pub(crate) fn address_bar_pasteboard() -> Rc<dyn Pasteboard> {
+    let automated = AUTOMATED.with(Cell::get);
+    let seed = std::env::var(TEST_CLIPBOARD_TEXT_VARIABLE).ok();
+    pasteboard(pasteboard_for_run(automated, seed))
+}
+
 /// The system clipboard (`NSPasteboard.generalPasteboard` on macOS), opened at its first use.
 #[derive(Default)]
 struct SystemPasteboard {

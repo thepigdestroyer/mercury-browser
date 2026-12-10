@@ -76,8 +76,10 @@ pub(crate) mod bookmarks;
 pub(crate) mod downloads;
 mod history;
 pub(crate) mod import;
+// omnibox-plus: recent searches for the address bar.
 pub(crate) mod import_merge; // import-ui lane
 pub(crate) mod jobs;
+mod omnibox;
 #[cfg(test)]
 mod tests;
 mod worker;

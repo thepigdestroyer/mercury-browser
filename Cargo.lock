@@ -5985,6 +5985,7 @@ dependencies = [
  "mercury-filter-lists",
  "mercury-iconset",
  "mercury-import",
+ "mercury-omnibox",
  "mercury-option-keys",
  "mercury-password-manager",
  "mercury-passwords",

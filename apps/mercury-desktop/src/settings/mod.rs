@@ -412,6 +412,15 @@ pub(crate) fn search_engine_name(text: &str) -> Option<String> {
         .map(|handle| handle.search_engine_name(text))
 }
 
+// omnibox-plus
+/// A copy of the address bar's search settings (engines, default engine); `None` before they
+/// are loaded, when the built-in defaults apply.
+pub(crate) fn search_settings() -> Option<mercury_settings::SearchSettings> {
+    HANDLE
+        .with(|current| current.borrow().upgrade())
+        .map(|handle| handle.settings.borrow().search.clone())
+}
+
 /// The browser window is closing: close the settings window with it, so that the event loop,
 /// which runs while any window is open, ends.
 pub(crate) fn main_window_closing() {

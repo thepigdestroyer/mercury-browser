@@ -44,13 +44,38 @@ have. On Linux it is ++ctrl+m++, as in Firefox and Edge.
 
 On Linux, ++ctrl++ takes the place of ++cmd++, ++alt+left++ and ++alt+right++ go back and forward, ++f5++ reloads, ++f3++ and ++shift+f3++ go to the next and previous match (as do ++ctrl+g++ and ++ctrl+shift+g++), ++alt+d++ goes to the address bar, ++ctrl+page-down++ and ++ctrl+page-up++ switch tabs, ++ctrl+h++ opens the history, ++ctrl+shift+delete++ clears browsing data, ++ctrl+shift+o++ opens the bookmarks manager, and Close Other Tabs has no key.
 
+## The address bar
+
+The address bar does more than open addresses and searches:
+
+- **Answers.** Typing arithmetic (`2*(3+4)`), a unit conversion (`5 km to mi`, `100 f in c`) or a time question (`time in tokyo`, `3pm new york to london`) shows the answer as the first row. ++return++ (or a click) on it copies the answer; nothing is opened and the answer is not kept in your history. Phone numbers, dates, versions and IP addresses are never taken for arithmetic.
+- **Scopes.** `@tabs`, `@bookmarks`, `@history` and `@actions` at the start of what you type narrow the list to that source: open tabs, bookmarks, history, or browser actions (`mute`, `search-tabs`, `downloads`, `clear-data`, `settings`, filtered by what follows the scope word).
+- **Tab to search.** With a whole engine keyword or its bare name typed (`@wikipedia` or `wikipedia`), or a unique `@` prefix (`@wik`), ++tab++ turns it into `@wikipedia `. `@` alone lists the scopes and engines; choosing one fills the field.
+- **Switch to tab.** Typing text that matches another open tab shows up to three **Switch to tab** rows above history; choosing one goes to that tab. A tab's exact address puts it first.
+- **Recent searches.** Focusing the empty field lists your recent searches, newest first; typing filters them by their start; the × on a row forgets it. They are cleared with your browsing data.
+- **Search terms kept.** On your search engine's results page the field shows the terms you searched for, not the engine's address.
+- **Paste and Go** (Edit menu, when the address bar has the keyboard) opens the address on the clipboard, opens each line of a list of addresses in its own tab (up to 20), or searches the text. A `javascript:` or `data:` clipboard is ignored.
+
+++return++ with a modifier opens what you typed elsewhere:
+
+| Keys (macOS) | Keys (Linux) | Action |
+| --- | --- | --- |
+| ++return++ | ++return++ | Open here (on the selected row, if any) |
+| ++cmd+return++ | ++ctrl+return++ (on a bare word: adds `www.` and `.com`) | Open in a new tab in the background |
+| ++alt+return++ | ++alt+return++ | Open in a new tab in front |
+| ++shift+cmd+return++ | ++alt+shift+return++ | Open in a new tab in front |
+| ++shift+return++ | ++shift+return++ | Open in a new window (a new tab in front today) |
+| ++ctrl+return++ | | Add `www.` and `.com` to a bare word |
+
+++shift+return++ on a bare engine keyword (`@wikipedia`) opens that engine's home page here instead. A combination not in the table acts as plain ++return++.
+
 ## The menu bar
 
 | Menu | Items |
 | --- | --- |
 | Mercury Browser | About Mercury Browser, Settings…, Services, Hide, Hide Others, Show All, Quit |
 | File | New Tab, Duplicate Tab, Open Location…, Close Tab, Close Other Tabs, Reopen Closed Tab, Import… |
-| Edit | Undo, Redo, Cut, Copy, Paste, Select All, Find…, Find Next, Find Previous |
+| Edit | Undo, Redo, Cut, Copy, Paste, Paste and Go, Select All, Find…, Find Next, Find Previous |
 | View | Reload Page, Stop, Actual Size, Zoom In, Zoom Out, View Source, Block Images on This Site, Show Images on This Site, Enter Full Screen |
 | History | Back, Forward, Show All History, Clear Browsing Data…, Restore Previous Session |
 | Bookmarks | Bookmark This Page…, Show Bookmarks Bar, Bookmarks Manager, then one item per bookmark or folder on the bookmarks bar |

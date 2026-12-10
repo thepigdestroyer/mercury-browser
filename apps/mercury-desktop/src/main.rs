@@ -36,7 +36,9 @@ mod filter_lists; // blocklists
 mod find;
 mod geolocation;
 mod history_ui;
-mod ime; // txt-1: the IME composition state machine
+// omnibox-plus: the address bar's smart rows, keys and recent searches.
+mod ime;
+mod omnibox_plus; // txt-1: the IME composition state machine
 // hub-ring: installed by layout-switch (brief D7)
 #[allow(dead_code)]
 mod hub_ring;
@@ -268,6 +270,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         Rc::clone(&web_view_focused),
     );
     history_ui::connect(&window, Rc::clone(&controller), options.is_automated()); // history lane
+    omnibox_plus::connect(&window); // omnibox-plus: focus change and the recent-search delete
     passwords::connect_main_window(&window); // passwords-ui: a sign-in that could not be saved
     // tabs: the "Pop-up blocked" indicator
     page_tabs::connect_pop_up_indicator(&window, &controller);

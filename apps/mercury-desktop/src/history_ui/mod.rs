@@ -22,7 +22,7 @@
 
 mod days;
 mod listing;
-mod suggestions;
+pub(crate) mod suggestions;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,7 +39,7 @@ use talaria_core::{BrowserController, NavigationOrigin, TabActivation};
 use crate::profile_data::{self, Area, ProfileDataError};
 use crate::ui_sync::sync_ui;
 use listing::{Line, PAGE, Period, Removed};
-use suggestions::{Edit, Row, SUGGEST_DEBOUNCE_MS, SUGGESTION_ROWS, SearchRow, Session};
+use suggestions::{Edit, Row, RowKind, SUGGEST_DEBOUNCE_MS, SUGGESTION_ROWS, SearchRow, Session};
 
 /// How long typing in the history window's search field must pause before it searches.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -245,12 +245,54 @@ pub(crate) fn handle_key(window: &MainWindow, event: &KeyEvent) -> bool {
     .unwrap_or(false)
 }
 
+/// Shows rows the omnibox model built (the recent searches of an empty field), replacing what
+/// the list had. The next edit starts a fresh list.
+pub(crate) fn show_extra_rows(rows: Vec<suggestions::Row>) {
+    with_ui(|ui| {
+        ui.suggest_timer.stop();
+        ui.suggest.borrow_mut().show_extra(rows);
+        ui.show_session();
+        if let Some(window) = ui.window.upgrade() {
+            window.window().request_redraw();
+        }
+    });
+}
+
+/// Drops row `index` of the list shown (a deleted recent search) and answers the row's target
+/// when it was a deletable row.
+pub(crate) fn remove_row(index: usize) -> Option<String> {
+    with_ui(|ui| {
+        let term = {
+            let mut session = ui.suggest.borrow_mut();
+            let term = session
+                .rows()
+                .get(index)
+                .filter(|row| row.can_delete)
+                .map(|row| row.target.clone());
+            session.remove(index);
+            term
+        };
+        ui.show_session();
+        if let Some(window) = ui.window.upgrade() {
+            window.window().request_redraw();
+        }
+        term
+    })?
+}
+
 fn slint_rows(rows: &[Row]) -> ModelRc<SuggestionRow> {
     ModelRc::new(VecModel::from(
         rows.iter()
             .map(|row| SuggestionRow {
                 is_search: row.is_search,
                 is_bookmark: row.is_bookmark,
+                // omnibox-plus
+                is_answer: row.kind == RowKind::Answer,
+                is_switch: row.kind == RowKind::SwitchToTab,
+                is_recent_search: row.kind == RowKind::RecentSearch,
+                is_completion: row.kind == RowKind::Completion,
+                is_action: row.kind == RowKind::Action,
+                can_delete: row.can_delete,
                 title_before: row.title.before.as_str().into(),
                 title_match: row.title.matched.as_str().into(),
                 title_after: row.title.after.as_str().into(),
@@ -300,6 +342,16 @@ impl HistoryUi {
     // Suggestions.
 
     fn address_edited(self: &Rc<Self>, text: &str) {
+        // omnibox-plus: an empty field lists recent searches instead of closing the list.
+        if text.trim().is_empty() {
+            self.suggest_timer.stop();
+            self.suggest.borrow_mut().close();
+            self.show_closed();
+            if let Some(window) = self.window.upgrade() {
+                crate::omnibox_plus::show_recent_searches(&window);
+            }
+            return;
+        }
         let edit = self.suggest.borrow_mut().edited(text);
         let Edit::Ask { generation, .. } = edit else {
             self.show_closed();
@@ -359,25 +411,25 @@ impl HistoryUi {
             return;
         };
         let field = window.get_address();
-        let search = self
-            .suggest
-            .borrow()
-            .pending_input(generation)
-            .and_then(|input| self.search_row(&input));
-        let shown =
-            self.suggest
-                .borrow_mut()
-                .replied(generation, search, suggestions, field.as_str());
+        let input = self.suggest.borrow().pending_input(generation);
+        let search = input.as_deref().and_then(|input| self.search_row(input));
+        // omnibox-plus: the smart rows for what is typed (answer, tabs, scopes, recent).
+        let extra = input
+            .as_deref()
+            .map(|input| crate::omnibox_plus::extra_rows(input, &self.controller.borrow()))
+            .unwrap_or_default();
+        let shown = self.suggest.borrow_mut().replied_with_extra(
+            generation,
+            search,
+            suggestions,
+            &extra,
+            field.as_str(),
+        );
         // A stale reply: the list was closed or edited since.
         let Some(completion) = shown else {
             return;
         };
-        {
-            let session = self.suggest.borrow();
-            window.set_suggestions(slint_rows(session.rows()));
-            window.set_suggestion_selected(-1);
-            window.set_suggestions_open(session.is_open());
-        }
+        self.show_session();
         if let Some(completion) = completion {
             window.invoke_complete_address(
                 SharedString::from(completion.text),
@@ -386,6 +438,22 @@ impl HistoryUi {
             );
         }
         window.window().request_redraw();
+    }
+
+    /// Mirrors the suggestion session in the window.
+    fn show_session(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let session = self.suggest.borrow();
+        window.set_suggestions(slint_rows(session.rows()));
+        window.set_suggestion_selected(
+            session
+                .selected()
+                .and_then(|index| i32::try_from(index).ok())
+                .unwrap_or(-1),
+        );
+        window.set_suggestions_open(session.is_open());
     }
 
     fn move_selection(&self, down: bool) {
@@ -436,6 +504,11 @@ impl HistoryUi {
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        // omnibox-plus: an answer copies, a tab row switches, a recent row searches, a
+        // completion fills the field and an action runs.
+        if crate::omnibox_plus::chosen(&window, &self.controller, &choice) {
+            return;
+        }
         window.invoke_navigate(choice.target.into());
         if !choice.typed {
             let tab_id = self.controller.borrow().active_tab_id();

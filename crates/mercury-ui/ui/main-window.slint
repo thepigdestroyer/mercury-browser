@@ -174,10 +174,19 @@ export component MainWindow inherits Window {
     callback suggestion-chosen(int);
     // The field lost focus: the list closes, and a reply on its way is dropped.
     callback address-blurred();
+    // --- omnibox-plus ---
+    // The address field gained or lost focus: an empty field shows recent searches when it
+    // gains focus.
+    callback address-focus-changed(bool);
+    // The × of a recent-search row: delete row `index`.
+    callback suggestion-deleted(int);
+    // --- end omnibox-plus ---
     changed address-focused => {
         if !self.address-focused {
             root.address-blurred();
         }
+        // omnibox-plus
+        root.address-focus-changed(self.address-focused);
     }
     // Puts `text` in the address field and selects from `start` to `end` (UTF-8 offsets).
     public function complete-address(text: string, start: int, end: int) {
@@ -1553,6 +1562,10 @@ export component MainWindow inherits Window {
         selected: root.suggestion-selected;
         chosen(index) => {
             root.suggestion-chosen(index);
+        }
+        // omnibox-plus
+        deleted(index) => {
+            root.suggestion-deleted(index);
         }
     }
 

@@ -8,6 +8,15 @@ import { ChromePalette } from "../theme/chrome-palette.slint";
 export struct SuggestionRow {
     is-search: bool,
     is-bookmark: bool,
+    // omnibox-plus: what kind of smart row this is (an answer, a tab, a recent search, an
+    // engine/scope completion or a browser action).
+    is-answer: bool,
+    is-switch: bool,
+    is-recent-search: bool,
+    is-completion: bool,
+    is-action: bool,
+    // omnibox-plus: show the delete button (a recent search).
+    can-delete: bool,
     title-before: string,
     title-match: string,
     title-after: string,
@@ -60,6 +69,8 @@ export component SuggestionList inherits Rectangle {
     in property <[SuggestionRow]> rows;
     in property <int> selected: -1;
     callback chosen(int);
+    // omnibox-plus: the delete button of a recent-search row.
+    callback deleted(int);
 
     property <length> row-height: 46px;
 
@@ -94,6 +105,16 @@ export component SuggestionList inherits Rectangle {
             accessible-label: row.title-before + row.title-match + row.title-after;
             accessible-description: row.is-search
                 ? "Search suggestion"
+                : row.is-answer
+                ? "Answer, copies to the clipboard"
+                : row.is-switch
+                ? "Switch to tab, " + row.url-before + row.url-match + row.url-after
+                : row.is-recent-search
+                ? "Recent search"
+                : row.is-completion
+                ? "Completes to " + row.title-before
+                : row.is-action
+                ? "Browser action"
                 : (row.is-bookmark ? "Bookmark, " : "History, ") + row.url-before + row.url-match + row.url-after;
             accessible-item-selectable: true;
             accessible-item-selected: item.is-selected;
@@ -105,7 +126,8 @@ export component SuggestionList inherits Rectangle {
 
             HorizontalLayout {
                 padding-left: 12px;
-                padding-right: 12px;
+                // omnibox-plus: room for the delete button of a recent search.
+                padding-right: row.can-delete ? 36px : 12px;
                 spacing: 12px;
 
                 Rectangle {
@@ -120,8 +142,42 @@ export component SuggestionList inherits Rectangle {
                         accessible-role: none;
                     }
 
-                    // A magnifier for the search row, a clock for history.
-                    if !row.is-bookmark: Path {
+                    // omnibox-plus: an answer, a tab to switch to, a completion or an action.
+                    if row.is-answer: Text {
+                        text: "=";
+                        color: item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text-secondary;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    if row.is-switch: Text {
+                        text: "↗";
+                        color: item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text-secondary;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    if row.is-completion: Text {
+                        text: "@";
+                        color: item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text-secondary;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                    if row.is-action: Text {
+                        text: "›";
+                        color: item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text-secondary;
+                        font-size: 15px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    // A magnifier for the search row, a clock for history and recent searches.
+                    if !row.is-bookmark && !row.is-answer && !row.is-switch && !row.is-completion && !row.is-action: Path {
                         width: 14px;
                         height: 14px;
                         viewbox-width: 14;
@@ -160,6 +216,31 @@ export component SuggestionList inherits Rectangle {
             touch := TouchArea {
                 clicked => {
                     root.chosen(index);
+                }
+            }
+
+            // omnibox-plus: deleting a recent search, on top of the row's own touch area.
+            if row.can-delete: delete-touch := TouchArea {
+                x: parent.width - 32px;
+                width: 32px;
+                height: parent.height;
+                accessible-role: button;
+                accessible-label: "Delete recent search " + row.title-before;
+                accessible-action-default => {
+                    root.deleted(index);
+                }
+                clicked => {
+                    root.deleted(index);
+                }
+                Text {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    text: "×";
+                    color: delete-touch.has-hover
+                        ? (item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text)
+                        : (item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text-secondary);
+                    font-size: 15px;
+                    accessible-role: none;
                 }
             }
         }

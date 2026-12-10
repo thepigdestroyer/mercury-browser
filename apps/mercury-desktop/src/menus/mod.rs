@@ -239,8 +239,19 @@ fn run_edit(window: &MainWindow, controller: &RefCell<BrowserController>, edit: 
     if crate::pdf::handle_edit(edit == EditCommand::Copy) {
         return;
     }
+    // omnibox-plus: Paste and Go opens the clipboard's address or searches its text.
+    if edit == EditCommand::PasteAndGo {
+        if current_edit_target() == EditTarget::AddressBar {
+            crate::omnibox_plus::paste_and_go(window, controller);
+        }
+        return;
+    }
     match current_edit_target() {
-        EditTarget::AddressBar => window.invoke_edit_address_bar(address_bar_edit(edit)),
+        EditTarget::AddressBar => {
+            if let Some(command) = address_bar_edit(edit) {
+                window.invoke_edit_address_bar(command);
+            }
+        }
         EditTarget::Page => {
             let command = match edit {
                 EditCommand::Cut => ClipboardCommand::Cut,
@@ -248,6 +259,8 @@ fn run_edit(window: &MainWindow, controller: &RefCell<BrowserController>, edit: 
                 EditCommand::Paste => ClipboardCommand::Paste,
                 // No engine API: the item is disabled while the page has focus.
                 EditCommand::Undo | EditCommand::Redo | EditCommand::SelectAll => return,
+                // omnibox-plus: only the address bar has Paste and Go.
+                EditCommand::PasteAndGo => return,
             };
             controller
                 .borrow_mut()
@@ -274,15 +287,17 @@ fn current_edit_target() -> EditTarget {
     })
 }
 
-const fn address_bar_edit(edit: EditCommand) -> AddressBarEdit {
-    match edit {
+const fn address_bar_edit(edit: EditCommand) -> Option<AddressBarEdit> {
+    Some(match edit {
         EditCommand::Undo => AddressBarEdit::Undo,
         EditCommand::Redo => AddressBarEdit::Redo,
         EditCommand::Cut => AddressBarEdit::Cut,
         EditCommand::Copy => AddressBarEdit::Copy,
         EditCommand::Paste => AddressBarEdit::Paste,
+        // Handled by `run_edit` itself.
+        EditCommand::PasteAndGo => return None,
         EditCommand::SelectAll => AddressBarEdit::SelectAll,
-    }
+    })
 }
 
 const fn browser_menu_item(command: BrowserMenuCommand) -> BrowserMenuItem {

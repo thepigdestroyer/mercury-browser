@@ -1961,3 +1961,52 @@ fn clearing_the_list_names_the_partial_files_of_every_interrupted_record() {
             .is_empty()
     );
 }
+
+// omnibox-plus: recent searches.
+
+#[test]
+fn recent_searches_are_recorded_listed_and_deleted() {
+    let harness = Harness::new();
+    harness
+        .data
+        .record_search("Rust Book".into(), Some("duckduckgo".into()));
+    harness.sync();
+    let listed = harness
+        .ask(|data, reply| data.recent_searches(String::new(), 8, reply))
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].term, "Rust Book");
+
+    // The same term in another case and spacing: one row, counted twice.
+    harness.data.record_search("  rust   book ".into(), None);
+    harness.sync();
+    let listed = harness
+        .ask(|data, reply| data.recent_searches("ru".into(), 8, reply))
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].count, 2);
+
+    let deleted = harness
+        .ask(|data, reply| data.delete_recent_search("RUST BOOK".into(), reply))
+        .unwrap();
+    assert!(deleted);
+    let again = harness
+        .ask(|data, reply| data.delete_recent_search("rust book".into(), reply))
+        .unwrap();
+    assert!(!again);
+    assert!(
+        harness
+            .ask(|data, reply| data.recent_searches(String::new(), 8, reply))
+            .unwrap()
+            .is_empty()
+    );
+    // A refused term stores nothing.
+    harness.data.record_search("   ".into(), None);
+    harness.sync();
+    assert!(
+        harness
+            .ask(|data, reply| data.recent_searches(String::new(), 8, reply))
+            .unwrap()
+            .is_empty()
+    );
+}
