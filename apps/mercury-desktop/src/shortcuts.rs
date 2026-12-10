@@ -209,6 +209,13 @@ pub(crate) fn shortcut_action(
         Platform::MacOs => (command, control),
         Platform::Other => (control, command),
     };
+
+    // tab-organise-1: Escape clears the strip's selection (the page and text fields keep it
+    // when focused; see `handle_browser_shortcut`). Fullscreen is handled before this.
+    if matches!(key, Key::Named(NamedKey::Escape)) && !alt && !primary && !secondary && !shift {
+        return Some(ClearTabSelection);
+    }
+
     if secondary {
         return None;
     }
@@ -304,8 +311,6 @@ pub(crate) fn shortcut_action(
         (Key::Named(NamedKey::ArrowRight), _, true) => Some(Forward),
         (_, Some("d"), true) => Some(FocusAddressBar),
         (Key::Named(NamedKey::F5), _, false) => Some(Reload),
-        // tab-organise-1: Escape clears the strip's selection (the page keeps it when focused)
-        (Key::Named(NamedKey::Escape), _, false) => Some(ClearTabSelection),
         _ => None,
     }
 }
@@ -787,9 +792,10 @@ mod tests {
             browser_action(&named(NamedKey::Escape), NONE, Platform::MacOs, true),
             Some(ExitFullscreen)
         );
+        // Not fullscreen: Escape is the strip's clear-selection, which yields to the page.
         assert_eq!(
             browser_action(&named(NamedKey::Escape), NONE, Platform::MacOs, false),
-            None
+            Some(ClearTabSelection)
         );
         assert_eq!(
             browser_action(&character("t"), CMD, Platform::MacOs, true),
@@ -1036,8 +1042,8 @@ mod tests {
         assert_eq!(mac(character("a"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(mac(character("A"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("A"), CTRL | SHIFT), Some(SearchTabs));
-        // Cmd+A stays Select All.
-        assert_eq!(mac(character("a"), CMD), None);
+        // Cmd+A is the strip's select-all (the page keeps its own while focused).
+        assert_eq!(mac(character("a"), CMD), Some(SelectAllTabs));
     }
 
     #[test]
@@ -1372,6 +1378,9 @@ mod tests {
             ),
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
+            // tab-organise-1: only while the page and text fields are not focused
+            row("SelectAllTabs", &["cmd+a"], &["ctrl+a"]),
+            row("ClearTabSelection", &["escape"], &["escape"]),
         ];
         for number in 1..=8_usize {
             table.push(row(
