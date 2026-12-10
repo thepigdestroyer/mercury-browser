@@ -518,11 +518,11 @@ fn a_verifier_error_is_passed_on_and_nothing_is_stored() {
 #[test]
 fn origin_binding_a_page_at_evil_example_cannot_create_or_use_a_bank_example_passkey() {
     let h = harness();
-    let mut create = create_request("bank.example", b"user-1", "alice");
-    create.origin = "https://evil.example".to_owned();
+    let mut bad_create = create_request("bank.example", b"user-1", "alice");
+    bad_create.origin = "https://evil.example".to_owned();
     assert_eq!(
         h.authenticator
-            .make_credential(&create)
+            .make_credential(&bad_create)
             .expect_err("refused"),
         PasskeyError::InvalidInput("the origin does not belong to the relying party")
     );
