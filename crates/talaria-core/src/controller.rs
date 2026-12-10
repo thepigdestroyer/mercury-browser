@@ -74,6 +74,8 @@ pub struct BrowserController {
     groups: GroupBook,
     /// Counts activations: a tab's `last_shown` is the count when it last became active.
     activation_clock: u64,
+    // macos-1: Look Up's selection reads
+    selection_reads: crate::selection::SelectionReads,
 }
 
 impl BrowserController {
@@ -98,6 +100,7 @@ impl BrowserController {
             certificate_exceptions: BTreeSet::new(),
             groups: GroupBook::new(),
             activation_clock: 0,
+            selection_reads: crate::selection::SelectionReads::default(),
         };
         // groups-core: the first tab is the one shown
         controller.activate(initial_tab_id);
@@ -335,6 +338,8 @@ impl BrowserController {
         // openurl
         self.external_link_requests
             .retain(|(request_tab_id, _)| *request_tab_id != tab_id);
+        // macos-1: a closed tab answers no selection read any more
+        self.selection_reads.forget(tab_id);
         // groups-core: a group the closed tab was the last of is deleted, its key freed
         self.settle_groups();
     }
@@ -351,6 +356,23 @@ impl BrowserController {
         let tab_id = self.active_tab_id;
         let queued = self.queue_command_for(tab_id, command);
         debug_assert!(queued, "the active tab must accept commands");
+    }
+
+    // macos-1: Look Up
+
+    /// Asks the active tab for its selected text; the answer arrives as
+    /// `BrowserEvent::SelectionRead` and is read with [`Self::take_selection_read`].
+    pub fn request_selection(&mut self) -> u64 {
+        let tab_id = self.active_tab_id;
+        let request_id = self.selection_reads.request(tab_id);
+        self.queue_command_for(tab_id, BrowserCommand::ReadSelection { request_id });
+        request_id
+    }
+
+    /// The page's answer to `request_id`, once: `Some(None)` when the page has no selection,
+    /// `None` while it has not answered.
+    pub fn take_selection_read(&mut self, request_id: u64) -> Option<Option<String>> {
+        self.selection_reads.take(request_id)
     }
 
     pub fn queue_command_for(&mut self, tab_id: TabId, command: BrowserCommand) -> bool {
@@ -507,6 +529,13 @@ impl BrowserController {
                 self.download_signals.push((tab_id, signal));
                 return true;
             }
+        }
+        // macos-1: a selection read's answer, kept for the shell to take
+        if let BrowserEvent::SelectionRead { request_id, text } = &event {
+            if self.tabs.iter().any(|tab| tab.id() == tab_id) {
+                self.selection_reads.apply(*request_id, text.clone());
+            }
+            return false;
         }
         // dialogs
         self.observe_event_for_page_requests(tab_id, &event);

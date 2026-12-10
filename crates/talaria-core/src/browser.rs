@@ -186,6 +186,11 @@ pub enum BrowserCommand {
     /// Fills a login the user chose into the focused password field of the top-level document,
     /// if that document has the login's origin.
     FillLogin(LoginFill),
+    // macos-1
+    /// Reads the page's selection; answered by `SelectionRead` (Look Up).
+    ReadSelection {
+        request_id: u64,
+    },
 }
 
 impl BrowserCommand {
@@ -350,6 +355,13 @@ pub enum BrowserEvent {
     FindSelectionRead {
         request_id: u64,
         selection: Option<FindSelection>,
+    },
+    // macos-1
+    /// The answer to `ReadSelection`: the page's selected text, `None` if it has none or the
+    /// read failed.
+    SelectionRead {
+        request_id: u64,
+        text: Option<String>,
     },
     // site security
     /// The tab shows one of Mercury's own error pages for `url`.
@@ -689,6 +701,8 @@ impl BrowserState {
             BrowserEvent::PasswordFieldMenu { menu, field } => {
                 self.password_field_menu = Some((menu, field));
             }
+            // macos-1: kept by the controller for the shell, not shown here.
+            BrowserEvent::SelectionRead { .. } => {}
         }
     }
 

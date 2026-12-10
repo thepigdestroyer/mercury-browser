@@ -59,6 +59,8 @@ enum FakeCall {
     EndFind(EndFindRequest),
     // passwords
     FillLogin(LoginFill),
+    // macos-1
+    ReadSelection(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -217,6 +219,11 @@ impl WebView for FakeWebView {
     // passwords
     fn fill_login(&mut self, fill: LoginFill) -> Result<(), Self::Error> {
         self.record(FakeCall::FillLogin(fill))
+    }
+
+    // macos-1
+    fn read_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.record(FakeCall::ReadSelection(request_id))
     }
 }
 
@@ -593,6 +600,22 @@ fn find_commands_reach_the_web_view() {
             FakeCall::EndFind(end),
         ]
     );
+}
+
+// macos-1
+#[test]
+fn a_selection_read_reaches_the_web_view_once() {
+    let mut web_view = FakeWebView::default();
+
+    assert_eq!(
+        dispatch_command(
+            &mut web_view,
+            BrowserCommand::ReadSelection { request_id: 7 }
+        ),
+        Ok(())
+    );
+
+    assert_eq!(web_view.calls, vec![FakeCall::ReadSelection(7)]);
 }
 
 // passwords

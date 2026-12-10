@@ -1001,6 +1001,10 @@ mod tests {
         fn fill_login(&mut self, _fill: talaria_core::LoginFill) -> Result<(), Self::Error> {
             Ok(())
         }
+        // macos-1
+        fn read_selection(&mut self, _request_id: u64) -> Result<(), Self::Error> {
+            Ok(())
+        }
     }
 
     fn mark_engine_ready(controller: &RefCell<BrowserController>, tab_id: TabId) {

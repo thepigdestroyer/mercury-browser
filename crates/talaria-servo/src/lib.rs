@@ -28,12 +28,14 @@ mod opengl_context;
 mod openurl;
 mod page_defaults;
 mod page_feedback;
+// macos-1: the selection read for Look Up
 mod page_requests;
 mod page_tabs;
 mod panics;
 mod proxy;
 mod runtime;
 mod screen;
+pub mod selection;
 mod session_data;
 mod site_data;
 mod web_view;

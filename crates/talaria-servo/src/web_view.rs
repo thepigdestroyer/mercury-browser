@@ -28,6 +28,7 @@ use crate::embedder_controls::EmbedderControls;
 use crate::find_in_page;
 use crate::frame_ready::FrameReadySignal;
 use crate::geolocation::WebViewGeolocation;
+use crate::selection;
 // media session
 use crate::media_session::{
     ActionRoute, agent_key, mute_script, probe_from_js, probe_script, route_action,
@@ -449,6 +450,17 @@ impl TalariaWebView for ServoWebView {
 
     fn end_find(&mut self, request: EndFindRequest) -> Result<(), Self::Error> {
         self.evaluate_for_find(find_in_page::end_script(&request), |_result| None);
+        Ok(())
+    }
+
+    // macos-1: Look Up's selection read; nothing of the page's text is logged.
+    fn read_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.evaluate_for_find(selection::script(), move |result| {
+            Some(BrowserEvent::SelectionRead {
+                request_id,
+                text: selection::selection_read(result),
+            })
+        });
         Ok(())
     }
 

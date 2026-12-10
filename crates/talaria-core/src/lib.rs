@@ -20,6 +20,8 @@ mod navigation_policy;
 mod login_fill;
 mod page_icon;
 mod page_request;
+// macos-1: Look Up's selection read
+mod selection;
 mod site_security;
 mod tab;
 mod visits;
