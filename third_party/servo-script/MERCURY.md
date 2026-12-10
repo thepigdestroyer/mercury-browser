@@ -232,6 +232,26 @@ SpiderMonkey's security fixes); the same line is changed in `servo-script-bindin
 - **Why:** names, states and values are computed from the DOM; a stale answer is a wrong reading.
 - **Tested by:** `headless_servo_state_changes_reach_the_tree` and the frames tests in `crates/talaria-servo/tests/`.
 - **Drop when:** upstream servo#46241 and its follow-ups damage the tree for the same changes.
+
+## Changes: page accessibility (lane a11y-2, 9 Dec 2026)
+
+### `ariaNotify()` and the announcement queue (EE8) — new `dom/document/accessibility_notify.rs`; `dom/document/{mod,accessibility_data}.rs`, `dom/element/element.rs`, `dom/document/document.rs`, `dom/window/window.rs`
+
+- **What:** `Element::ariaNotify(text, {priority})` and `Document::ariaNotify(text, {priority})` (the
+  `ARIANotifyMixin` of `ARIANotify.webidl`, see `servo-script-bindings/MERCURY.md`) call
+  `accessibility_notify::queue`, which does nothing unless accessibility is active and otherwise
+  appends to a bounded queue in `AccessibilityData` (64 entries, 1,000 characters each, oldest
+  dropped, text truncated; never logged). `window.rs`: the `ReflowRequestAccessibility` literal
+  gains one field, the queue drained (`accessibility_data_mut().drain_announcements()`), so layout
+  turns each announcement into a transient live node.
+- **Why:** there is no embedder API for announcements; a page must be able to speak through the
+  same tree update as everything else, and must not learn whether an assistive technology is
+  attached (the method returns `undefined` either way).
+- **Upstream:** the W3C ARIA draft's `ARIANotifyMixin` (Baseline 2026); none of it is in Servo 0.8.
+- **Tested by:** unit tests of the queue in `accessibility_notify.rs` (compile-only in the
+  workspace: `servo-script` is not a member; the engine tests in
+  `crates/talaria-servo/tests/a11y_live.rs` cover the rest, run by `make test-a11y-pages`).
+- **Drop when:** upstream Servo implements `ariaNotify()`.
 ## Changes: text, lane txt-1 (21 Nov 2026)
 
 Typed highlights (EB7), IME composition (EB11) and two post-0.8 selection fixes. Nothing here is a backport of a pull request

@@ -1,0 +1,26 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+/*
+ * The origin of this IDL file is
+ * https://w3c.github.io/aria/#dom-window-arianotify
+ *
+ * Copyright © 2012 W3C® (MIT, ERCIM, Keio), All Rights Reserved. W3C
+ * liability, trademark and document use rules apply.
+ */
+
+interface mixin ARIANotifyMixin {
+  undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {});
+};
+
+dictionary AriaNotifyOptions {
+  AriaNotifyPriority priority = "normal";
+};
+
+enum AriaNotifyPriority {
+  "normal",
+  "high"
+};
+
+Element includes ARIANotifyMixin;
+Document includes ARIANotifyMixin;

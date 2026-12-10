@@ -191,11 +191,22 @@ tasks that fill them in are named in each entry.
 
 ### Live-region hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/live.rs`
 
-- **What:** `update_tree` calls `live::finish(self, &mut update)`. The stub changes nothing. Filled in by A11Y-2 task
-  12 (EE8): live regions and the announcement budget.
-- **Why:** live regions must reach the platform adapter as `live` nodes in the same update as the change.
-- **Tested by:** `cargo check`; the engine tests with task 12.
-- **Drop when:** as above.
+- **What:** `update_tree` calls `live::finish(self, &mut update, announcements)`, where `announcements`
+  are the `ariaNotify()` announcements drained from the reflow request into `AccessibilityContext`.
+  `live.rs` keeps the regions it has seen, their last text and a 20-per-second speech budget
+  (`mercury_a11y::live::Announcer`). A live node gets AccessKit's `live` and `live_atomic`; the text
+  spoken by `Announcer::observe` (nothing on first sight, the whole text of an atomic region, the
+  added text otherwise, nothing while `aria-busy`) becomes the node's `value` and `label`. Each
+  announcement becomes a transient `Alert` (`priority: "high"`) or `Status` child of the root with a
+  fresh node id, `live`, `value` and `label`; the next update removes it. The helpers this needs in
+  the tree's own files: `AccessibilityNode::{set_live, push_child, remove_child}`,
+  `AccessibilityTree::{opaque_for_id, root_node, insert_node}` and the shared `allocate_node_id`.
+- **Why:** live regions must reach the platform adapter as `live` nodes in the same update as the
+  change, and loading a page must stay silent (the value is held back on first sight).
+- **Tested by:** the pure rules in `crates/mercury-a11y/tests/{live,announce}.rs`; engine
+  `crates/talaria-servo/tests/a11y_live.rs` (`headless_servo_*`, run by `make test-a11y-pages` where
+  Servo can render).
+- **Drop when:** upstream implements live regions and an announcement API.
 
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 

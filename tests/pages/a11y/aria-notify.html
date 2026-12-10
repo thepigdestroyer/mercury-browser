@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ariaNotify</title>
+</head>
+<body>
+  <p id="target">target</p>
+  <script>
+    window.notifyElement = (text, priority) => {
+      document.getElementById("target").ariaNotify(text, { priority });
+    };
+    window.notifyDocument = (text) => {
+      document.ariaNotify(text);
+    };
+    window.hasNotify = () =>
+      typeof Element.prototype.ariaNotify === "function" &&
+      typeof Document.prototype.ariaNotify === "function";
+  </script>
+</body>
+</html>

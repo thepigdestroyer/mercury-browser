@@ -86,6 +86,9 @@ pub struct AccessibilityTree {
     /// (`aria-labelledby`, ...) or been a `<label for>`. Once set it stays set; until it is, the
     /// reverse maps of "whose name depends on this node" are not built (see `semantics.rs`).
     uses_idrefs: bool,
+    // Mercury: A11Y-2 (EE8): the live regions seen so far, the announcement budget and the
+    // transient announcement nodes of the last update (see `live.rs`).
+    pub(super) live: super::live::LiveRegions,
 }
 
 /// Changes which have occurred during the current update, and data required to process the update.
@@ -161,6 +164,7 @@ impl AccessibilityTree {
             pending_actions: vec![],
             debug: opts::get().debug.clone(),
             uses_idrefs: false, // Mercury: a11y-1 item 4
+            live: super::live::LiveRegions::new(), // Mercury: A11Y-2 EE8
         }
     }
 
@@ -181,7 +185,7 @@ impl AccessibilityTree {
         root_dom_node: &ServoLayoutNode<'update>,
         damage_from_dom: AccessibilityDamageMap<'update>,
         action_requests: Vec<ActionRequest>,
-        context: AccessibilityContext<'update>,
+        mut context: AccessibilityContext<'update>,
     ) -> (Option<accesskit::TreeUpdate>, UpdateCounters) {
         let mut update = AccessibilityUpdate::new(damage_from_dom, self);
 
@@ -197,8 +201,12 @@ impl AccessibilityTree {
         self.handle_pending_scroll_updates(&mut update);
         // Mercury: A11Y-2 EE11: stub until A11Y-2 task 8 (no-op now).
         super::damage::gate(self, &mut update);
-        // Mercury: A11Y-2 EE8: stub until A11Y-2 task 12 (no-op now).
-        super::live::finish(self, &mut update);
+        // Mercury: A11Y-2 EE8: live regions and the ariaNotify announcements of this reflow.
+        super::live::finish(
+            self,
+            &mut update,
+            std::mem::take(&mut context.announcements),
+        );
         // Mercury: A11Y-2 EE9: stub until A11Y-2 task 13 (no-op now).
         super::tables::finish(self, &mut update);
 
@@ -478,7 +486,8 @@ impl AccessibilityTree {
         node
     }
 
-    fn node_for_id(&self, id: NodeId) -> Option<ArcRefCell<AccessibilityNode>> {
+    // Mercury: A11Y-2 (EE8): `pub(super)` for the live glue.
+    pub(super) fn node_for_id(&self, id: NodeId) -> Option<ArcRefCell<AccessibilityNode>> {
         self.nodes.get(&id).cloned()
     }
 
@@ -604,12 +613,27 @@ impl AccessibilityTree {
 
     fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
         let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
-            static LAST_ID: AtomicU64 = AtomicU64::new(0);
-            let id = LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into();
+            let id = allocate_node_id();
             self.id_to_opaque_node.insert(id, opaque);
             id
         });
         *id
+    }
+
+    /// Mercury: A11Y-2 (EE8): the DOM node of an id, for the live glue.
+    pub(super) fn opaque_for_id(&self, id: NodeId) -> Option<OpaqueNode> {
+        self.id_to_opaque_node.get(&id).copied()
+    }
+
+    /// Mercury: A11Y-2 (EE8): the root node, for the live glue.
+    pub(super) fn root_node(&self) -> Option<ArcRefCell<AccessibilityNode>> {
+        self.root_node.clone()
+    }
+
+    /// Mercury: A11Y-2 (EE8): add a node with no DOM node of its own (a transient announcement).
+    pub(super) fn insert_node(&mut self, node: ArcRefCell<AccessibilityNode>) {
+        let id = node.borrow().id();
+        self.nodes.insert(id, node);
     }
 
     pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
@@ -737,6 +761,18 @@ impl<'update> AccessibilityUpdate<'update> {
         self.tree_changes.get(node_id) == Some(&TreeChange::New)
     }
 
+    /// Mercury: A11Y-2 (EE8): the nodes that changed in this update, for the live glue.
+    pub(super) fn changed_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.changed_nodes.iter().copied()
+    }
+
+    /// Mercury: A11Y-2 (EE8): the nodes removed from the tree in this update.
+    pub(super) fn removed_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.tree_changes
+            .iter()
+            .filter_map(|(id, change)| (*change == TreeChange::Removed).then_some(*id))
+    }
+
     /// Consume this `AccessibilityUpdate`, producing an [`accesskit::TreeUpdate`] if there have
     /// been any changes to `tree`.
     /// This will pass `self` into [`AccessibilityTree::remove_stale_nodes()`] to consume
@@ -839,6 +875,14 @@ impl<'update> AccessibilityUpdate<'update> {
             parent = unsafe { node.dangerous_flat_tree_parent() };
         }
     }
+}
+
+/// The next accesskit node id, unique in this process: DOM nodes and transient live
+/// announcements share the counter.
+// Mercury: A11Y-2 (EE8): split out of `get_or_create_id_for_opaque` so `live.rs` can allocate too.
+pub(super) fn allocate_node_id() -> NodeId {
+    static LAST_ID: AtomicU64 = AtomicU64::new(0);
+    LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into()
 }
 
 #[cfg(test)]

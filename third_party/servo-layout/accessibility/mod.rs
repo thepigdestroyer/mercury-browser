@@ -35,6 +35,8 @@ pub(crate) struct AccessibilityContext<'update> {
     pub(crate) stacking_context_tree: &'update StackingContextTree,
     pub(crate) focused_element: Option<OpaqueNode>,
     pub(crate) rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
+    // Mercury: A11Y-2 (EE8): the `ariaNotify()` announcements to turn into transient live nodes.
+    pub(crate) announcements: Vec<layout_api::Announcement>,
 }
 
 /// All the [`AccessibilityDamage`] which comes from outside the accessibility tree itself.

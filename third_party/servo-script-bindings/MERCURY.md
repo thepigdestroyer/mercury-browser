@@ -67,3 +67,14 @@ or Servo gives capture its own preference.
    `weakReferenceable` for `MediaSource` (the backend's event callback holds a weak reference). The Rust side is
    `third_party/servo-script/dom/mse/`; see `third_party/servo-script/MERCURY.md`. Drop when a Servo release has
    its own MSE (servo/servo#44403).
+
+### a11y-2: `ariaNotify()` WebIDL (EE8, 9 Dec 2026)
+
+7. **new `webidls/ARIANotify.webidl`:** the W3C ARIA draft's `ARIANotifyMixin`
+   (`undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {})`),
+   `AriaNotifyOptions { AriaNotifyPriority priority = "normal" }`, the enum
+   `AriaNotifyPriority { "normal", "high" }`, and `Element includes ARIANotifyMixin; Document includes
+   ARIANotifyMixin;`. No `Bindings.conf` entry: the method takes no `JSContext` and no realm. The
+   generated `AriaNotify` trait methods are implemented in `servo-script`'s `element.rs` and
+   `document.rs` (see `third_party/servo-script/MERCURY.md`). Drop when a Servo release carries the
+   same IDL.

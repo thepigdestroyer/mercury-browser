@@ -718,6 +718,75 @@ impl AccessibilityNode {
         self.dirty_state |= DirtyState::Updated;
     }
 
+    // Mercury: A11Y-2 (EE8): the live-region glue in `live.rs` needs to set `live`/`atomic` and the
+    // announcement text, and to add and remove transient announcement children of the root.
+    /// Set the live properties, and the text a platform announces when there is one.
+    pub(super) fn set_live(
+        &mut self,
+        live: accesskit::Live,
+        atomic: bool,
+        announcement: Option<&str>,
+    ) {
+        if self.accesskit_node.live() != Some(live) {
+            self.accesskit_node.set_live(live);
+            self.dirty_state |= DirtyState::Updated;
+        }
+        if self.accesskit_node.is_live_atomic() != atomic {
+            if atomic {
+                self.accesskit_node.set_live_atomic();
+            } else {
+                self.accesskit_node.clear_live_atomic();
+            }
+            self.dirty_state |= DirtyState::Updated;
+        }
+        if let Some(announcement) = announcement {
+            if self.accesskit_node.value() != Some(announcement) {
+                self.accesskit_node.set_value(announcement);
+                self.dirty_state |= DirtyState::Updated;
+            }
+            // Linux AT-SPI reads a live node's name; the value is what macOS and Windows read.
+            if self.accesskit_node.label() != Some(announcement) {
+                self.accesskit_node.set_label(announcement);
+                self.dirty_state |= DirtyState::Updated;
+            }
+        }
+    }
+
+    /// Append `child` as this node's last child (`parent` is this node's weak handle).
+    pub(super) fn push_child(
+        &mut self,
+        child: &ArcRefCell<AccessibilityNode>,
+        parent: WeakRefCell<AccessibilityNode>,
+    ) {
+        let id = child.borrow().id();
+        child.borrow_mut().parent_node = Some(parent);
+        self.child_nodes.push(child.clone());
+        self.accesskit_node.push_child(id);
+        self.dirty_state |= DirtyState::Updated;
+    }
+
+    /// Remove the child with this id, if it is still one; `false` when it is already gone.
+    pub(super) fn remove_child(&mut self, child_id: NodeId) -> bool {
+        let Some(index) = self
+            .child_nodes
+            .iter()
+            .position(|child| child.borrow().id() == child_id)
+        else {
+            return false;
+        };
+        self.child_nodes.remove(index);
+        let children: Vec<NodeId> = self
+            .accesskit_node
+            .children()
+            .iter()
+            .copied()
+            .filter(|id| *id != child_id)
+            .collect();
+        self.accesskit_node.set_children(children);
+        self.dirty_state |= DirtyState::Updated;
+        true
+    }
+
     fn set_transform(&mut self, transform: Affine) {
         // TODO(#47166): Right now a node will only ever have a single transform from a scroll
         // container, if any. Once we correctly support CSS transforms, a node may have multiple

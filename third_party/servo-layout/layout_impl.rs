@@ -1058,6 +1058,7 @@ impl LayoutThread {
             stacking_context_tree,
             focused_element: reflow_accessibility.focused_element,
             rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
+            announcements: reflow_accessibility.announcements,
         };
 
         let action_requests = self.pending_accessibility_actions.take();

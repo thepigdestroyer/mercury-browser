@@ -85,6 +85,9 @@ use crate::dom::animation::Animation;
 use crate::dom::animations::keyframeeffect::KeyframeEffect;
 use crate::dom::attr::{Attr, is_relevant_attribute};
 use crate::dom::bindings::cell::AtomicSafeBorrowMut;
+use crate::dom::bindings::codegen::Bindings::ARIANotifyBinding::{
+    AriaNotifyOptions, AriaNotifyPriority,
+};
 use crate::dom::bindings::codegen::Bindings::AttrBinding::AttrMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
 use crate::dom::bindings::codegen::Bindings::ElementBinding::{
@@ -124,6 +127,7 @@ use crate::dom::customelementregistry::{
     CustomElementState, is_valid_custom_element_name,
 };
 use crate::dom::document::Document;
+use crate::dom::document::accessibility_notify;
 use crate::dom::documentfragment::DocumentFragment;
 use crate::dom::domrect::DOMRect;
 use crate::dom::domrectlist::DOMRectList;
@@ -3017,6 +3021,17 @@ impl Element {
 }
 
 impl ElementMethods<crate::DomTypeHolder> for Element {
+    /// <https://w3c.github.io/aria/#dom-arianotifymixin-arianotify>
+    // Mercury: A11Y-2 (EE8): queue the announcement on the document; nothing unless accessibility
+    // is active.
+    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
+        accessibility_notify::queue(
+            &self.owner_document(),
+            announcement,
+            options.priority == AriaNotifyPriority::High,
+        );
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-element-namespaceuri>
     fn GetNamespaceURI(&self) -> Option<DOMString> {
         Node::namespace_to_string(self.namespace.clone())
