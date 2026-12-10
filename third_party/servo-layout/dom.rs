@@ -4,13 +4,7 @@
 
 use std::cell::OnceCell;
 use std::marker::PhantomData;
-<<<<<<< ours
-// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 use std::sync::atomic::Ordering;
-||||||| original
-=======
-use std::sync::atomic::Ordering;
->>>>>>> theirs
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use layout_api::{
@@ -434,7 +428,6 @@ impl GenericLayoutDataTrait for DOMLayoutData {
         }
         if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
             *text_run.borrow().run_data.selection.borrow_mut() = new_range;
-<<<<<<< ours
             text_run
                 .borrow()
                 .run_data
@@ -461,14 +454,6 @@ impl GenericLayoutDataTrait for DOMLayoutData {
         }
         if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
             *text_run.borrow().run_data.highlights.borrow_mut() = highlights;
-||||||| original
-=======
-            text_run
-                .borrow()
-                .run_data
-                .paints_caret
-                .store(new_paints_caret, Ordering::Relaxed);
->>>>>>> theirs
             true
         } else {
             false

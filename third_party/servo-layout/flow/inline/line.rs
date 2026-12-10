@@ -26,33 +26,18 @@ use unicode_script::Script;
 use super::inline_box::{InlineBoxContainerState, InlineBoxIdentifier, InlineBoxTreePathToken};
 use super::{InlineFormattingContextLayout, LineBlockSizes, line_height};
 use crate::cell::ArcRefCell;
-<<<<<<< ours
-use crate::ellipsis::{self, Direction as EllipsisDirection, GlyphMetrics};
-||||||| original
-=======
 use crate::containing_block::ContainingBlock;
->>>>>>> theirs
+use crate::ellipsis::{self, Direction as EllipsisDirection, GlyphMetrics};
 use crate::flow::inline::text_run::{FontAndScriptInfo, SharedTextRunData};
 use crate::fragment_tree::{
-<<<<<<< ours
-    BaseFragment, BaseFragmentInfo, BoxFragment, ElidedTextFragment, Fragment, FragmentFlags,
-    TextFragment,
+    BaseFragment, BaseFragmentInfo, BoxFragment, ElidedTextFragment, Fragment,
+    FragmentAndLogicalRect, FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment,
+    WithLogicalRect,
 };
 use crate::geom::{
     LogicalRect, LogicalSides, LogicalVec2, PhysicalRect, PhysicalSize, ToLogical,
     ToLogicalWithContainingBlock,
-||||||| original
-    BaseFragment, BaseFragmentInfo, BoxFragment, Fragment, FragmentFlags, TextFragment,
 };
-use crate::geom::{
-    LogicalRect, LogicalSides, LogicalVec2, PhysicalRect, PhysicalSize, ToLogical,
-    ToLogicalWithContainingBlock,
-=======
-    BaseFragment, BaseFragmentInfo, BoxFragment, Fragment, FragmentAndLogicalRect,
-    FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment, WithLogicalRect,
->>>>>>> theirs
-};
-use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalRect};
 use crate::positioned::{
     AbsolutelyPositionedBox, PositioningContext, PositioningContextLength, StaticPositionRect,
     relative_adjustement,
@@ -186,17 +171,12 @@ pub(super) struct LineItemLayout<'layout_data, 'layout> {
 
     /// Whether this line contains only a block-level box.
     for_block_level: bool,
-<<<<<<< ours
-
     /// Mercury: set when `text-overflow` elides the end of this line (hand-port of
     /// servo/servo#42394). See [`LineElisionState`].
     elision: Option<LineElisionState>,
-||||||| original
-=======
 
     /// The cumulative relative offset of all the current inline boxes due to relative positioning.
     cumulative_relative_offset: LogicalVec2<Au>,
->>>>>>> theirs
 }
 
 impl LineItemLayout<'_, '_> {
@@ -210,15 +190,9 @@ impl LineItemLayout<'_, '_> {
         justification_adjustment: Au,
         is_phantom_line: bool,
         for_block_level: bool,
-<<<<<<< ours
         // Mercury: text-overflow. `Some` for a line that overflows a block that elides its end.
         elision: Option<LineElision>,
-    ) -> Vec<Fragment> {
-||||||| original
-    ) -> Vec<Fragment> {
-=======
     ) -> Vec<FragmentAndLogicalRect> {
->>>>>>> theirs
         let baseline_offset = effective_block_advance.find_baseline_offset();
         // Mercury: text-overflow. Shaping the marker may fail, and then the line is left as it is.
         let elision = elision.and_then(|elision| LineElisionState::new(layout, elision));
@@ -237,12 +211,8 @@ impl LineItemLayout<'_, '_> {
             justification_adjustment,
             is_phantom_line,
             for_block_level,
-<<<<<<< ours
             elision,
-||||||| original
-=======
             cumulative_relative_offset: LogicalVec2::zero(),
->>>>>>> theirs
         }
         .layout(line_items)
     }
@@ -369,7 +339,6 @@ impl LineItemLayout<'_, '_> {
         // Move back to the root of the inline box tree, so that all boxes are ended.
         self.prepare_layout_for_inline_box(None);
 
-<<<<<<< ours
         // Mercury: text-overflow. The overflow marker is the last child of the line, so that it
         // is painted over everything else, such as the background of an inline box.
         if let Some(marker) = self
@@ -377,21 +346,10 @@ impl LineItemLayout<'_, '_> {
             .as_mut()
             .and_then(|elision| elision.marker_fragment.take())
         {
-            self.current_state.fragments_and_data.push(marker);
+            self.current_state.fragments_and_logical_rect.push(marker);
         }
 
-        FragmentAndData::resolve_physical_rects_and_adjust_floats(
-            std::mem::take(&mut self.current_state.fragments_and_data),
-            self.layout.containing_block(),
-        )
-||||||| original
-        FragmentAndData::resolve_physical_rects_and_adjust_floats(
-            std::mem::take(&mut self.current_state.fragments_and_data),
-            self.layout.containing_block(),
-        )
-=======
         std::mem::take(&mut self.current_state.fragments_and_logical_rect)
->>>>>>> theirs
     }
 
     fn current_positioning_context_mut(&mut self) -> &mut PositioningContext {
@@ -678,40 +636,8 @@ impl LineItemLayout<'_, '_> {
             inline_advance,
         );
         self.current_state
-<<<<<<< ours
-            .fragments_and_data
-            .push(FragmentAndData::new(fragment, content_rect));
-||||||| original
-            .fragments_and_data
-            .push(FragmentAndData::new(
-                Fragment::Text(Arc::new(TextFragment {
-                    base: BaseFragment::new(text_item.base_fragment_info, PhysicalRect::zero()),
-                    run_data: text_item.text_fragment_run_data,
-                    font_metrics: font_metrics.clone(),
-                    font_key,
-                    glyphs: text_item.text,
-                    justification_adjustment: self.justification_adjustment,
-                    character_range_in_dom_node: text_item.character_range_in_dom_node,
-                    is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
-                })),
-                content_rect,
-            ));
-=======
             .fragments_and_logical_rect
-            .push(FragmentAndLogicalRect::new(
-                Fragment::Text(Arc::new(TextFragment {
-                    base: BaseFragment::new(text_item.base_fragment_info, PhysicalRect::zero()),
-                    run_data: text_item.text_fragment_run_data,
-                    font_metrics: font_metrics.clone(),
-                    font_key,
-                    glyphs: text_item.text,
-                    justification_adjustment: self.justification_adjustment,
-                    character_range_in_dom_node: text_item.character_range_in_dom_node,
-                    is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
-                })),
-                content_rect,
-            ));
->>>>>>> theirs
+            .push(FragmentAndLogicalRect::new(fragment, content_rect));
     }
 
     fn layout_atomic(&mut self, atomic: AtomicLineItem) {
@@ -1216,7 +1142,7 @@ struct LineElisionState {
     cut_done: bool,
     /// The marker, placed where the first cut run ends, to be added as the last fragment of the
     /// line.
-    marker_fragment: Option<FragmentAndData>,
+    marker_fragment: Option<FragmentAndLogicalRect>,
 }
 
 impl LineElisionState {
@@ -1326,7 +1252,7 @@ impl LineItemLayout<'_, '_> {
                     inline: marker.advance,
                 },
             };
-            elision.marker_fragment = Some(FragmentAndData::new(
+            elision.marker_fragment = Some(FragmentAndLogicalRect::new(
                 Fragment::Text(marker.fragment.clone()),
                 content_rect,
             ));

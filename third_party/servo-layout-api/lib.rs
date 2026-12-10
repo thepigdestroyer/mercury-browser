@@ -101,22 +101,11 @@ pub trait GenericLayoutDataTrait: Any + MallocSizeOfTrait + Send + Sync + 'stati
     fn as_any(&self) -> &dyn Any;
 
     /// Returns whether `new_range` was successfully set on an existing text run
-<<<<<<< ours
-    fn set_text_run_selection(
-        &self,
-        new_range: Option<RangeAny<Utf32CodeUnits>>,
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-        new_paints_caret: bool,
-    ) -> bool;
-||||||| original
-    fn set_text_run_selection(&self, new_range: Option<RangeAny<Utf32CodeUnits>>) -> bool;
-=======
     fn set_text_run_selection(
         &self,
         new_range: Option<RangeAny<Utf32CodeUnits>>,
         new_paints_caret: bool,
     ) -> bool;
->>>>>>> theirs
 
     // Mercury: new method (lane txt-1, EB7), next to `set_text_run_selection` and independent of it.
     /// Returns whether `highlights` was successfully set on an existing text run. The highlights

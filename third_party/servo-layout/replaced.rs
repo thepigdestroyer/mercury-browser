@@ -163,8 +163,6 @@ pub(crate) enum ReplacedContentKind {
     Audio,
 }
 
-<<<<<<< ours
-// Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
 impl ReplacedContentKind {
     pub(crate) fn paints_selection_highlight(&self) -> bool {
         !matches!(
@@ -176,20 +174,6 @@ impl ReplacedContentKind {
     }
 }
 
-||||||| original
-=======
-impl ReplacedContentKind {
-    pub(crate) fn paints_selection_highlight(&self) -> bool {
-        !matches!(
-            self,
-            ReplacedContentKind::Audio |
-                ReplacedContentKind::IFrame(..) |
-                ReplacedContentKind::Canvas(..)
-        )
-    }
-}
-
->>>>>>> theirs
 impl ReplacedContents {
     pub fn for_element(node: ServoLayoutNode<'_>, context: &LayoutContext) -> Option<Self> {
         if let Some(ref data_attribute_string) = node.as_typeless_object_with_data_attribute() &&
@@ -252,15 +236,8 @@ impl ReplacedContents {
                 .handle_animated_image(node.opaque(), image.clone());
         }
 
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         let paint_selection_highlight =
             kind.paints_selection_highlight() && node.replaced_is_selected();
-||||||| original
-=======
-        let paint_selection_highlight =
-            kind.paints_selection_highlight() && node.replaced_is_selected();
->>>>>>> theirs
         Some(Self {
             base_fragment_info: node.into(),
             kind,
@@ -831,26 +808,10 @@ impl ReplacedContents {
     /// Set whether or not this [`ReplacedContents`] is selected. Returns `true` if anything
     /// changed.
     pub(crate) fn set_selection(&self, selected: bool) -> bool {
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         // Only build a display list if the value changed and its content actually paints a
         // selection highlight.
         self.kind.paints_selection_highlight() &&
             self.selected.swap(selected, Ordering::Relaxed) != selected
-||||||| original
-        // Only build a display list if the value changed and if this isn't an `<iframe>`
-        // or `<audio>` element as they do not paint a selection tint.
-        self.selected.swap(selected, Ordering::Relaxed) != selected &&
-            !matches!(
-                self.kind,
-                ReplacedContentKind::Audio | ReplacedContentKind::IFrame(..)
-            )
-=======
-        // Only build a display list if the value changed and its content actually paints a
-        // selection highlight.
-        self.kind.paints_selection_highlight() &&
-            self.selected.swap(selected, Ordering::Relaxed) != selected
->>>>>>> theirs
     }
 }
 

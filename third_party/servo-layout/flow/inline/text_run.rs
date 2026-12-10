@@ -357,19 +357,12 @@ pub(crate) struct SharedTextRunData {
     // TODO: make this more compact with a pair of `AtomicUsize`?
     pub selection: AtomicRefCell<Option<RangeAny<Utf32CodeUnits>>>,
     /// Whether a caret should be painted when the selection is an empty range (start == end)
-<<<<<<< ours
-    // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
     pub paints_caret: AtomicBool,
     // Mercury: lane txt-1 (EB7). Beside `selection`, which stays the fast path for the document
     // selection and the caret.
     /// The typed highlights (IME composition, find matches, spelling, ...) of this text run, in
     /// offsets of the originating DOM node's text like `selection`. Painted without a relayout.
     pub highlights: AtomicRefCell<layout_api::TextHighlights>,
-||||||| original
-    pub paints_caret: bool,
-=======
-    pub paints_caret: AtomicBool,
->>>>>>> theirs
     /// Whether a caret placeholder should be added for empty text runs or for empty
     /// lines after a forced line break.
     pub needs_caret_placeholder: bool,

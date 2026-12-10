@@ -475,25 +475,12 @@ marquee {
   white-space: nowrap;
 }
 
-<<<<<<< ours
-/* https://drafts.csswg.org/css-ui-4/#content-selection
-
-   There seem to be discrepencies between browsers about which input types should have
-   what `user-select` values. See
-   https://github.com/w3c/csswg-drafts/issues/9709#issuecomment-2041439088
-
-   Mercury: backport of servo/servo#49885 (afc9224b1), adds [type=file]. Drop at the bump that has it.
-*/
-||||||| original
-/* https://drafts.csswg.org/css-ui-4/#content-selection */
-=======
 /* https://drafts.csswg.org/css-ui-4/#content-selection
 
    There seem to be discrepencies between browsers about which input types should have
    what `user-select` values. See
    https://github.com/w3c/csswg-drafts/issues/9709#issuecomment-2041439088
 */
->>>>>>> theirs
 button, meter, progress, select,
 input:is(
     [type=button],

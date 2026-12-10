@@ -399,52 +399,23 @@ impl AccessibilityNode {
         role: Option<Role>,
     ) -> LocalAccessibilityDamage {
         let mut local_damage = LocalAccessibilityDamage::empty();
-<<<<<<< ours
         // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
         // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
         local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
-        if dom_node.type_id() == Some(LayoutNodeType::Text) {
-            let text_content = dom_node.text_content();
-            trace!("node text content = {text_content:?}");
-            // FIXME: this should take into account editing selection units (grapheme clusters?)
-            local_damage.insert(self.set_value(&text_content));
-||||||| original
-        local_damage.insert(self.set_role(role_from_dom_node(dom_node)));
-        if dom_node.type_id() == Some(LayoutNodeType::Text) {
-            let text_content = dom_node.text_content();
-            trace!("node text content = {text_content:?}");
-            // FIXME: this should take into account editing selection units (grapheme clusters?)
-            local_damage.insert(self.set_value(&text_content));
-=======
+        // Upstream's anchor URL, kept beside Mercury's semantics (which owns the role and the
+        // actions): <a> with href has an implicit role of `link` unless it is overridden.
         if let Some(href) = element.attribute(&ns!(), &local_name!("href")) {
-            // <a> with href has an implicit role of `link`, but the role may be overridden.
-            let role = role.unwrap_or(Role::Link);
-            local_damage.insert(self.set_role(role));
-
-            if role == Role::Link {
+            if role.unwrap_or(Role::Link) == Role::Link {
                 self.set_url(href);
             }
-
-            // Even if the role was overridden, the element is still intrinsically clickable
-            // and focusable.
-            self.add_action(Action::Click);
-            self.add_action(Action::Focus);
-            self.add_action(Action::Blur);
         } else {
-            // Without href, the <a> has a default role of `generic`. This may be overridden
-            // with the `link` role (or any other role), but the element is no longer
-            // interactive by default.
-            local_damage.insert(self.set_role(role.unwrap_or(Role::GenericContainer)));
-
             self.clear_url();
-
-            // TODO(#50373): check for click listeners
-            self.remove_action(Action::Click);
-
-            // TODO(#50374): check for tabindex
-            self.remove_action(Action::Focus);
-            self.remove_action(Action::Blur);
->>>>>>> theirs
+        }
+        if dom_node.type_id() == Some(LayoutNodeType::Text) {
+            let text_content = dom_node.text_content();
+            trace!("node text content = {text_content:?}");
+            // FIXME: this should take into account editing selection units (grapheme clusters?)
+            local_damage.insert(self.set_value(&text_content));
         }
 
         local_damage
@@ -921,41 +892,6 @@ fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role
         .cloned()
 }
 
-<<<<<<< ours
-#[allow(dead_code)] // Mercury: a11y-1 item 4: see `role_from_role_attribute`.
-fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
-    if let Some(dom_element) = dom_node.as_element() {
-        role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-            let local_name = dom_element.local_name().to_ascii_lowercase();
-            *HTML_ELEMENT_ROLE_MAPPINGS
-                .get(&local_name)
-                .unwrap_or(&Role::GenericContainer)
-        })
-    } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
-        Role::TextRun
-    } else {
-        Role::GenericContainer
-    }
-}
-
-||||||| original
-fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
-    if let Some(dom_element) = dom_node.as_element() {
-        role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-            let local_name = dom_element.local_name().to_ascii_lowercase();
-            *HTML_ELEMENT_ROLE_MAPPINGS
-                .get(&local_name)
-                .unwrap_or(&Role::GenericContainer)
-        })
-    } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
-        Role::TextRun
-    } else {
-        Role::GenericContainer
-    }
-}
-
-=======
->>>>>>> theirs
 struct AccessibilityNodeIterator<I>
 where
     I: Fn(&AccessibilityNode) -> Option<ArcRefCell<AccessibilityNode>>,

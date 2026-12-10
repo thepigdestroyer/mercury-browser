@@ -1829,14 +1829,7 @@ impl Fragment {
             return;
         }
 
-<<<<<<< ours
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         if !fragment.run_data.paints_caret.load(Ordering::Relaxed) {
-||||||| original
-        if !fragment.run_data.paints_caret {
-=======
-        if !fragment.run_data.paints_caret.load(Ordering::Relaxed) {
->>>>>>> theirs
             return;
         }
 
