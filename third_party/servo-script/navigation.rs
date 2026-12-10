@@ -45,6 +45,7 @@ use crate::dom::document::AbortReason;
 use crate::dom::element::Element;
 use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::node::node::NodeTraits;
+use crate::dom::security::csp::CspReporting;
 use crate::dom::window::Window;
 use crate::dom::windowproxy::WindowProxy;
 use crate::event_loop::script_thread::ScriptThread;
@@ -542,6 +543,23 @@ pub(crate) fn navigate(
     // Step 23. If sourceDocument is navigable's container document, then reserve deferred
     // fetch quota for navigable's container given url's origin.
     // TODO: Implement this.
+
+    // Mercury: PERM-1 (EC19): the CSP pre-navigation check for a form
+    // submission, so that `form-action` applies to http(s) forms too. The
+    // `javascript:` branch above runs the same check when it evaluates the URL.
+    if load_data.is_form_submission {
+        let initiator = load_data.creator_pipeline_id.and_then(ScriptThread::find_window);
+        let initiator_global = match initiator.as_deref() {
+            Some(initiator) => initiator.as_global_scope(),
+            None => window.as_global_scope(),
+        };
+        if initiator_global
+            .get_csp_list()
+            .should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
+        {
+            return;
+        }
+    }
 
     // Step 24. In parallel, run these steps:
     //
