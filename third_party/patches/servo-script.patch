@@ -172,6 +172,61 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
      }
 
      /// Returns the rendered text for this [`CharacterData`].
+diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
+--- a/dom/clipboard/clipboard.rs
++++ b/dom/clipboard/clipboard.rs
+@@ -28,6 +28,8 @@
+ use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
+ use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
+ use crate::dom::window::Window;
++// Mercury: `Window::Document()` for the frame gate (ENG-FG).
++use crate::script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
+ use crate::realms::enter_auto_realm;
+ use crate::routed_promise::{RoutedPromiseListener, callback_promise};
+
+@@ -104,6 +106,21 @@
+         // Step 2 Let p be a new promise in realm.
+         let p = Promise::new_in_realm(realm);
+
++        // Mercury (ENG-FG): a script's clipboard read is 'self' in frames, like geolocation
++        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
++        // document is refused before the embedder is asked, since the permission prompt is
++        // shown in the top-level site's name.
++        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
++        {
++            p.reject_error(
++                realm,
++                Error::NotAllowed(Some(
++                    "The clipboard is not available to this frame.".to_owned(),
++                )),
++            );
++            return p;
++        }
++
+         // Step 3 Run the following steps in parallel:
+
+         // TODO Step 3.1 Let r be the result of running check clipboard read permission.
+@@ -131,6 +148,20 @@
+         // Step 2 Let p be a new promise in realm.
+         let p = Promise::new_in_realm(realm);
+
++        // Mercury (ENG-FG): a script's clipboard write is 'self' in frames too
++        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
++        // document does not reach the user's clipboard.
++        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
++        {
++            p.reject_error(
++                realm,
++                Error::NotAllowed(Some(
++                    "The clipboard is not available to this frame.".to_owned(),
++                )),
++            );
++            return p;
++        }
++
+         // Step 3 Run the following steps in parallel:
+
+         // TODO write permission could be removed from spec
 diff --git a/dom/document/accessibility_actions.rs b/dom/document/accessibility_actions.rs
 new file mode 100644
 --- /dev/null
@@ -1183,7 +1238,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3641,19 @@
+@@ -3621,6 +3641,26 @@
          // Step 4. Return false.
          // TODO: All features are currently enabled for `Document`s because we do not
          // implement the Permissions Policy specification.
@@ -1200,10 +1255,17 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
 +                .top_level_document_if_local()
 +                .is_some_and(|top| top.origin().same_origin(&self.origin()));
 +        }
++        // Mercury (ENG-FG): geolocation is 'self' in frames too (EF16), like the camera and the
++        // microphone. See `mercury_page/frame.rs`.
++        if matches!(feature, PermissionName::Geolocation) &&
++            !crate::mercury_page::frame::document_permits_self_allowlist(self)
++        {
++            return false;
++        }
          true
      }
 
-@@ -4333,6 +4366,8 @@
+@@ -4333,6 +4373,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1212,7 +1274,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5168,8 @@
+@@ -5133,6 +5175,8 @@
              .collect()
      }
 
@@ -1221,7 +1283,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6830,18 @@
+@@ -6793,11 +6837,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1241,7 +1303,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6866,18 @@
+@@ -6822,11 +6873,18 @@
              vec![]
          };
 
@@ -12691,6 +12753,86 @@ diff --git a/lib.rs b/lib.rs
  pub(crate) mod messaging;
  pub(crate) mod mime;
  mod navigation;
+diff --git a/mercury_page/frame.rs b/mercury_page/frame.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_page/frame.rs
+@@ -0,0 +1,75 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the frame gate for powerful features (lane ENG-FG, EF16). One file per concern;
++// Mercury-only.
++
++use servo_url::MutableOrigin;
++
++use crate::dom::document::Document;
++
++/// Whether a document with `origin` may use a feature whose default allowlist is `'self'`,
++/// the Permissions Policy default of geolocation, camera, microphone and the clipboard: the
++/// top-level document and documents same origin with it.
++///
++/// `top_level_origin` is the origin of the top-level document, or `None` when that document
++/// is not in this process (site isolation): then nothing can be shown to be same origin with
++/// it, and the answer is no.
++pub(crate) fn permits_self_allowlist(
++    origin: &MutableOrigin,
++    top_level_origin: Option<&MutableOrigin>,
++) -> bool {
++    top_level_origin.is_some_and(|top_level_origin| origin.same_origin(top_level_origin))
++}
++
++/// [`permits_self_allowlist`] for `document`, read from its window.
++///
++/// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
++pub(crate) fn document_permits_self_allowlist(document: &Document) -> bool {
++    // The top-level document is not in this process: it cannot be shown to be same origin
++    // with this one, so the answer is no (the same rule as for the camera and the microphone).
++    let Some(top_level) = document.window().top_level_document_if_local() else {
++        return false;
++    };
++    permits_self_allowlist(&document.origin(), Some(&top_level.origin()))
++}
++
++#[cfg(test)]
++mod tests {
++    use servo_url::{ImmutableOrigin, ServoUrl};
++
++    use super::*;
++
++    fn origin_of(input: &str) -> MutableOrigin {
++        MutableOrigin::new(ServoUrl::parse(input).unwrap().origin())
++    }
++
++    #[test]
++    fn only_the_top_level_document_and_same_origin_frames_may_use_self_features() {
++        let page = origin_of("https://example.com/page");
++        let same = origin_of("https://example.com:443/other");
++        let other = origin_of("https://advert.example/");
++
++        assert!(permits_self_allowlist(&page, Some(&page)));
++        assert!(permits_self_allowlist(&same, Some(&page)));
++        assert!(!permits_self_allowlist(&other, Some(&page)));
++    }
++
++    #[test]
++    fn a_frame_whose_top_level_document_is_not_local_may_not_use_self_features() {
++        let page = origin_of("https://example.com/");
++        let same = origin_of("https://example.com/");
++        assert!(!permits_self_allowlist(&same, None));
++        assert!(!permits_self_allowlist(&page, None));
++    }
++
++    #[test]
++    fn a_frame_with_an_opaque_origin_may_not_use_self_features() {
++        let page = origin_of("https://example.com/");
++        let opaque = MutableOrigin::new(ImmutableOrigin::new_opaque());
++        assert!(!permits_self_allowlist(&opaque, Some(&page)));
++        // Opaque origins are only equal to themselves.
++        assert!(permits_self_allowlist(&opaque, Some(&opaque.clone())));
++    }
++}
 diff --git a/mercury_page/identity.rs b/mercury_page/identity.rs
 new file mode 100644
 --- /dev/null
@@ -12735,13 +12877,14 @@ diff --git a/mercury_page/mod.rs b/mercury_page/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/mod.rs
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
 +// Mercury: this directory is the page lane's script half. One file per concern; Mercury-only.
 +
++pub(crate) mod frame;
 +pub(crate) mod identity;
 +pub(crate) mod open;
 +pub(crate) mod refused;
