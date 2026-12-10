@@ -5,7 +5,6 @@
 // Mercury: the page lane's document identity. Read after the window proxy is set up (H4).
 
 use embedder_traits::{EmbedderMsg, MAX_ORIGIN_BYTES, MercuryEmbedderMsg, PageMsg, RequesterInfo};
-use servo_url::origin::DomainComparable;
 use servo_url::{ImmutableOrigin, ServoUrl};
 
 use crate::dom::document::Document;
