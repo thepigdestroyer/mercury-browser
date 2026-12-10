@@ -406,7 +406,12 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
-        load_data.policy_container = Some(window.as_global_scope().policy_container());
+        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
+            self,
+            &window.as_global_scope().policy_container(),
+            &load_data.url,
+        ));
         load_data.srcdoc = String::from(
             self.upcast::<Element>()
                 .get_string_attribute(&local_name!("srcdoc")),
@@ -527,7 +532,12 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
-        load_data.policy_container = Some(window.as_global_scope().policy_container());
+        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
+            self,
+            &window.as_global_scope().policy_container(),
+            &load_data.url,
+        ));
         if propagate_encoding_to_child_document {
             load_data.container_document_encoding = Some(document.encoding());
         }
@@ -587,7 +597,12 @@ impl HTMLIFrameElement {
         );
         load_data.is_initial_about_blank = true;
         load_data.destination = Destination::IFrame;
-        load_data.policy_container = Some(window.as_global_scope().policy_container());
+        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
+            self,
+            &window.as_global_scope().policy_container(),
+            &load_data.url,
+        ));
 
         // Step 7. Let navigable be a new navigable.
         let browsing_context_id = BrowsingContextId::new();

@@ -9,9 +9,8 @@ pub use content_security_policy::InlineCheckType;
 /// Used to report CSP violations in Fetch handlers
 pub use content_security_policy::Violation;
 use content_security_policy::{
-    CheckResult, CspList, Destination, Element as CspElement, Initiator, NavigationCheckType,
-    Origin, ParserMetadata, PolicyDisposition, PolicySource, Request, Response as CspResponse,
-    ViolationResource,
+    CheckResult, CspList, Element as CspElement, Initiator, Origin, ParserMetadata,
+    PolicyDisposition, PolicySource, Request, Response as CspResponse, ViolationResource,
 };
 use http::header::{HeaderMap, HeaderValue, ValueIter};
 use hyper_serde::Serde;
@@ -143,24 +142,30 @@ impl CspReporting for Option<CspList> {
         };
         let mut request = Request {
             url: load_data.url.clone().into_url(),
-            // TODO: Figure out how to propagate redirect data from LoadData into here
+            // Mercury (PERM-1, EC19): at request time nothing has been redirected yet,
+            // so request's current URL is its URL and the redirect count is 0. The
+            // response-phase check in `servoparser/mod.rs` uses the response's final URL.
             current_url: load_data.url.clone().into_url(),
             origin: match &load_data.load_origin {
                 LoadOrigin::Script(origin) => origin.immutable().clone().into_url_origin(),
                 _ => Origin::new_opaque(),
             },
-            // TODO: populate this field correctly
             redirect_count: 0,
-            destination: Destination::None,
+            // Mercury (PERM-1, EC19): the navigation's destination, not `Destination::None`.
+            destination: load_data.destination,
             initiator: Initiator::None,
             nonce: String::new(),
             integrity_metadata: String::new(),
             parser_metadata: ParserMetadata::None,
         };
-        // TODO: set correct navigation check type for form submission if applicable
+        // Mercury (PERM-1, EC19): `form-action` applies to a form submission only.
+        let navigation_check_type =
+            crate::dom::security::mercury_csp_navigation::navigation_check_type(
+                load_data.is_form_submission,
+            );
         let (result, violations) = csp_list.should_navigation_request_be_blocked(
             &mut request,
-            NavigationCheckType::Other,
+            navigation_check_type,
             |script_source| {
                 // Step 4. Let convertedScriptSource be the result of executing
                 // Process value with a default policy algorithm, with the following arguments:

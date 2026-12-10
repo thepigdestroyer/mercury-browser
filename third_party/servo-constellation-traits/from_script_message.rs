@@ -150,6 +150,10 @@ pub struct LoadData {
     /// <https://fetch.spec.whatwg.org/#concept-request-history-navigation-flag>
     /// A request has an associated history-navigation flag. Unless stated otherwise, it is unset.
     pub history_navigation: bool,
+    /// Mercury (PERM-1, EC19): this navigation is a form submission, so the
+    /// Content Security Policy pre-navigation check is a form-submission check
+    /// (`form-action`).
+    pub is_form_submission: bool,
     /// The result of evaluating a javascript scheme url.
     pub js_eval_result: Option<String>,
     /// The referrer.
@@ -207,6 +211,7 @@ impl LoadData {
             data: None,
             reload_navigation: false,
             history_navigation: false,
+            is_form_submission: false,
             js_eval_result: None,
             referrer,
             referrer_policy,

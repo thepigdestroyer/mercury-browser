@@ -3636,22 +3636,10 @@ impl Document {
         // Step 3. If the result of running is feature enabled in document for origin on
         // feature, document, and document's origin is "Enabled", then return true.
         // Step 4. Return false.
-        // TODO: All features are currently enabled for `Document`s because we do not
-        // implement the Permissions Policy specification.
         //
-        // Mercury: except camera and microphone, which get their default allowlist `'self'`:
-        // the top-level document and documents same origin with it. `allow=` on an iframe is
-        // not honoured. Servo labels every permission request with the top-level origin, so
-        // this also keeps a cross-origin frame from asking in its embedder's name.
-        if matches!(feature, PermissionName::Camera | PermissionName::Microphone) &&
-            !self.window.is_top_level()
-        {
-            return self
-                .window
-                .top_level_document_if_local()
-                .is_some_and(|top| top.origin().same_origin(&self.origin()));
-        }
-        true
+        // Mercury (PERM-1, EC18): Permissions Policy decides (header and iframe `allow`),
+        // instead of "all features are enabled".
+        crate::dom::permissionspolicy::allows(self, feature)
     }
 
     /// Add an [`IntersectionObserver`] to the [`Document`], to be processed in the [`Document`]'s event loop.

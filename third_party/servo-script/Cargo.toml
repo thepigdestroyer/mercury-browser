@@ -344,6 +344,10 @@ features = ["derive"]
 version = "1.0"
 features = ["preserve_order"]
 
+# Mercury: structured field values for the Permissions-Policy header (PERM-1, EC18).
+[dependencies.sfv]
+version = "0.16.1"
+
 [dependencies.servo-background-hang-monitor-api]
 version = "=0.8.0"
 

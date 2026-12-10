@@ -107,7 +107,7 @@ with these changes.
   cannot tell which frame it serves, so do not narrow the gate to
   cross-origin workers.
 - **Upstream:** `document.rs:3608-3625`; `permissions.rs:288-337`.
-- **Drop when:** Servo implements Permissions Policy and reports the asking frame.
+- **Drop when:** Servo implements Permissions Policy and reports the asking frame. Change 12 is the general Permissions Policy (PERM-1); it replaces the document-level rule above and keeps the worker rule.
 
 ### 7. (in servo-media-gstreamer) Showing a capture stream no longer crashes the tab
 
@@ -451,8 +451,48 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
-## Warnings
+## Changes: Permissions Policy and CSP navigation checks (lane PERM-1, 9 Dec 2026)
 
+### 12. Permissions Policy for documents (EC18) — new `dom/permissionspolicy/`, `dom/document/document.rs`, `dom/servoparser/mod.rs`, `event_loop/script_thread.rs`, `dom/html/embedded_content/htmliframeelement.rs`, `Cargo.toml`
+
+- **What:** the new module (`mod.rs`, `allowlist.rs`, `attribute.rs`, `header.rs`) implements
+  <https://w3c.github.io/webappsec-permissions-policy/>: the `Permissions-Policy` header (parsed with
+  `sfv` 0.16.1, added to `Cargo.toml`), the iframe `allow` and `allowfullscreen` attributes, allowlist
+  matching against origins, and inheritance (§9.1–§9.7, §9.10). `Document::allowed_to_use_feature`
+  delegates to it after its browsing-context and fully-active steps, instead of returning true for
+  every feature (change 6's camera/microphone origin rule is subsumed: camera and microphone have the
+  `'self'` default allowlist; the worker rule in `permissions.rs` stays). The policy rides in
+  `PolicyContainer.permissions_policy` (`servo-net-traits/MERCURY.md`): `servoparser` fills it from the
+  response header once the document origin is known, `script_thread`'s `pre_page_load` passes the
+  container policy from `LoadData`, and `htmliframeelement` resolves the child's inherited policy from
+  its `allow`/`allowfullscreen` attributes at its three `LoadData` sites.
+- **Why:** in 0.8 `allow=` is not honoured and every feature is enabled; a cross-origin frame could use
+  geolocation, fullscreen and WebAuthn in its embedder's name. R14c EC18.
+- **Upstream:** `document.rs:3614` (the function body), `servoparser/mod.rs` (`process_response`),
+  `script_thread.rs` (`pre_page_load`), `htmliframeelement.rs:404, 525, 585`. The new files are
+  Mercury's.
+- **Tested by:** the unit tests in `dom/permissionspolicy/` (header, attribute, allowlist matching,
+  inheritance matrix), run by `make engine-tests` (`cargo test -p servo-script --lib`); the test page
+  `tests/pages/permissions-policy.html` (a real window, `deferred-hands-on.md`).
+- **Drop when:** Servo implements Permissions Policy.
+
+### 13. CSP navigation checks (EC19) — `dom/security/csp.rs`, new `dom/security/mercury_csp_navigation.rs`, `dom/security/mod.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/servoparser/mod.rs`
+
+- **What:** the pre-navigation check's `Request` gets the navigation's real `destination`
+  (`load_data.destination`) instead of `Destination::None`, and a documented `redirect_count` of 0
+  (nothing has been redirected when the request-phase check runs). A form submission is checked with
+  `NavigationCheckType::FormSubmission`, so `form-action` applies: `LoadData.is_form_submission`
+  (`servo-constellation-traits/MERCURY.md`) is set by `HTMLFormElement` and read by the new
+  `mercury_csp_navigation.rs`. The response-phase check in `servoparser` now uses the response's final
+  URL after redirects instead of the URL the navigation started from.
+- **Why:** the three TODOs at `csp.rs:146, 152, 160` meant `form-action` was never enforced at navigation
+  time and a redirect could slip a navigation past the response check. R14c EC19.
+- **Upstream:** `csp.rs` (`should_navigation_request_be_blocked`), `htmlformelement.rs` (after
+  `LoadData::new`), `servoparser/mod.rs` (`should_navigation_response_to_navigation_request_be_blocked`).
+- **Tested by:** `mercury_csp_navigation.rs`'s unit test; the existing CSP tests unchanged.
+- **Drop when:** upstream fills the same TODOs.
+
+## Warnings
 Cargo does not cap lints for path dependencies, so compiling this crate in
 Mercury shows rustc warnings that crates.io builds hide. With Mercury's feature
 set (no `gamepad`, `webgpu`, testing hooks) and toolchain, the crate as

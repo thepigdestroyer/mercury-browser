@@ -303,6 +303,8 @@ pub(crate) mod performance;
 pub(crate) use self::performance::*;
 pub(crate) mod permission;
 pub(crate) use self::permission::*;
+// Mercury: Permissions Policy (PERM-1, EC18).
+pub(crate) mod permissionspolicy;
 pub(crate) mod promise;
 pub(crate) use self::promise::*;
 pub(crate) mod quotaexceedederror;

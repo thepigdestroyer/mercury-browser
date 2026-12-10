@@ -202,28 +202,23 @@ impl PermissionsPolicy {
     /// The enabled state of `feature` for `origin` (Permissions Policy §9.10,
     /// "is feature enabled in document for origin").
     ///
-    /// `matches_allowlist` decides whether an allowlist matches an origin; it
-    /// is a parameter because matching needs the URL crate, which lives in
-    /// servo-script. An opaque origin is passed as `None`.
-    pub fn is_feature_enabled(
+    /// `origin` is `None` for an opaque origin. `matches_allowlist` decides
+    /// whether an allowlist matches an origin; it is a parameter because the
+    /// matching needs the URL crate, which lives in servo-script.
+    pub fn is_feature_enabled<O>(
         &self,
         feature: PolicyFeature,
-        origin: Option<&str>,
-        matches_allowlist: impl Fn(&Allowlist, &str) -> bool,
+        origin: Option<&O>,
+        matches_allowlist: impl Fn(&Allowlist, &O) -> bool,
     ) -> bool {
         if !self.inherited.get(&feature).copied().unwrap_or(true) {
             return false;
         }
-        let Some(origin) = origin else {
-            // An opaque origin: only `*` can match.
-            return match self.declared.get(&feature) {
-                Some(allowlist) => allowlist.all,
-                None => true,
-            };
-        };
-        match self.declared.get(&feature) {
-            Some(allowlist) => matches_allowlist(allowlist, origin),
-            None => true,
+        match (self.declared.get(&feature), origin) {
+            (Some(allowlist), Some(origin)) => matches_allowlist(allowlist, origin),
+            // An opaque origin: only the special value `*` can match.
+            (Some(allowlist), None) => allowlist.all,
+            (None, _) => true,
         }
     }
 }
@@ -231,6 +226,25 @@ impl PermissionsPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn policy_with(
+        feature: PolicyFeature,
+        inherited: Option<bool>,
+        allowlist: Option<Allowlist>,
+    ) -> PermissionsPolicy {
+        let mut inherited_map = FxHashMap::default();
+        if let Some(value) = inherited {
+            inherited_map.insert(feature, value);
+        }
+        let mut declared = FxHashMap::default();
+        if let Some(allowlist) = allowlist {
+            declared.insert(feature, allowlist);
+        }
+        PermissionsPolicy {
+            inherited: inherited_map,
+            declared,
+        }
+    }
 
     #[test]
     fn every_feature_round_trips_through_its_token() {
@@ -251,19 +265,29 @@ mod tests {
 
     #[test]
     fn an_opaque_origin_matches_only_the_special_value() {
-        let mut policy = PermissionsPolicy::default();
-        assert!(policy.is_feature_enabled(PolicyFeature::Camera, None, |_, _| false));
-        policy.declared.insert(PolicyFeature::Camera, Allowlist::default());
-        assert!(!policy.is_feature_enabled(PolicyFeature::Camera, None, |_, _| false));
-        policy.declared.insert(PolicyFeature::Camera, Allowlist::all());
-        assert!(policy.is_feature_enabled(PolicyFeature::Camera, None, |_, _| false));
+        let policy = policy_with(PolicyFeature::Camera, None, None);
+        assert!(policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
+        let policy = policy_with(
+            PolicyFeature::Camera,
+            None,
+            Some(Allowlist::default()),
+        );
+        assert!(!policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
+        let policy = policy_with(PolicyFeature::Camera, None, Some(Allowlist::all()));
+        assert!(policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
     }
 
     #[test]
     fn a_disabled_inherited_policy_wins_over_a_declaration() {
-        let mut policy = PermissionsPolicy::default();
-        policy.inherited.insert(PolicyFeature::Camera, false);
-        policy.declared.insert(PolicyFeature::Camera, Allowlist::all());
-        assert!(!policy.is_feature_enabled(PolicyFeature::Camera, Some("https://a.example"), |_, _| true));
+        let policy = policy_with(
+            PolicyFeature::Camera,
+            Some(false),
+            Some(Allowlist::all()),
+        );
+        assert!(!policy.is_feature_enabled(
+            PolicyFeature::Camera,
+            Some("https://a.example"),
+            |_, _| true
+        ));
     }
 }

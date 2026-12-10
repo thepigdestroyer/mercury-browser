@@ -1,0 +1,380 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+//! Permissions Policy (PERM-1, EC18) in `servo-script`.
+//!
+//! <https://w3c.github.io/webappsec-permissions-policy/>
+//!
+//! The policy data lives in `servo-net-traits`' `PolicyContainer` (it travels
+//! with `LoadData` across processes); this module parses the header and the
+//! iframe `allow` attribute, matches allowlists, and answers
+//! `Document::allowed_to_use_feature`.
+
+mod allowlist;
+mod attribute;
+mod header;
+
+use std::sync::Arc;
+
+use content_security_policy::sandboxing_directive::SandboxingFlagSet;
+use html5ever::local_name;
+use http::HeaderMap;
+use hyper_serde::Serde;
+use net_traits::permissions_policy::{Allowlist, PermissionsPolicy, PolicyFeature};
+use net_traits::policy_container::PolicyContainer;
+use rustc_hash::FxHashMap;
+use servo_url::ServoUrl;
+use url::Origin;
+
+use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::document::Document;
+use crate::dom::element::Element;
+use crate::dom::html::embedded_content::htmliframeelement::HTMLIFrameElement;
+use crate::dom::node::NodeTraits;
+
+pub(crate) use self::allowlist::allowlist_matches;
+
+/// The policy-controlled feature a `PermissionName` names, if Mercury gates
+/// it. Features not listed here keep today's behaviour (allowed).
+pub(crate) fn policy_feature(feature: PermissionName) -> Option<PolicyFeature> {
+    Some(match feature {
+        PermissionName::Camera => PolicyFeature::Camera,
+        PermissionName::Microphone => PolicyFeature::Microphone,
+        PermissionName::Geolocation => PolicyFeature::Geolocation,
+        PermissionName::Midi => PolicyFeature::Midi,
+        PermissionName::Bluetooth => PolicyFeature::Bluetooth,
+        PermissionName::Gamepad => PolicyFeature::Gamepad,
+        PermissionName::Screen_wake_lock => PolicyFeature::ScreenWakeLock,
+        PermissionName::Speaker => PolicyFeature::SpeakerSelection,
+        _ => return None,
+    })
+}
+
+/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
+/// document for origin?").
+pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
+    let Some(feature) = policy_feature(feature) else {
+        return true;
+    };
+    let origin = document.origin().immutable().clone().into_url_origin();
+    let container = document.policy_container();
+    let policy = &container.permissions_policy;
+    let origin = if origin.is_tuple() {
+        Some(&origin)
+    } else {
+        None
+    };
+    policy.is_feature_enabled(feature, origin, allowlist_matches)
+}
+
+/// Apply a response's `Permissions-Policy` header to its document's policy
+/// container (PP §9.1, §9.2 and §9.6). Only features enabled by the inherited
+/// policy can be declared.
+pub(crate) fn apply_response_policy(
+    container: &mut PolicyContainer,
+    headers: &Option<Serde<HeaderMap>>,
+    origin: &Origin,
+    inherited: &PermissionsPolicy,
+) {
+    let declared = header::parse_header(headers, origin);
+    container.permissions_policy = PermissionsPolicy {
+        inherited: inherited.inherited.clone(),
+        declared: declared
+            .into_iter()
+            .filter(|(feature, _)| inherited.inherited.get(feature).copied().unwrap_or(true))
+            .collect(),
+    };
+}
+
+/// The policy container a child document loads with: the parent's, with the
+/// inherited policy resolved against the iframe's `allow`/`allowfullscreen`
+/// attributes and the child's origin (PP §9.4 and §9.7).
+pub(crate) fn policy_container_for_iframe(
+    iframe: &HTMLIFrameElement,
+    parent: &PolicyContainer,
+    child_url: &ServoUrl,
+) -> Arc<PolicyContainer> {
+    let document = iframe.owner_document();
+    let parent_origin = document.origin().immutable().clone().into_url_origin();
+    let child_origin = declared_origin(iframe, child_url);
+    let container_policy = container_policy_for_element(iframe, &parent_origin, &child_origin);
+
+    let mut inherited = FxHashMap::default();
+    for feature in PolicyFeature::ALL {
+        inherited.insert(
+            *feature,
+            define_inherited_policy(
+                *feature,
+                &parent.permissions_policy,
+                &parent_origin,
+                &container_policy,
+                &child_origin,
+            ),
+        );
+    }
+
+    let mut policy_container = parent.clone();
+    policy_container.permissions_policy = PermissionsPolicy {
+        inherited,
+        declared: Default::default(),
+    };
+    Arc::new(policy_container)
+}
+
+/// The origin the frame is expected to load (PP §7.2, "declared origin").
+fn declared_origin(iframe: &HTMLIFrameElement, url: &ServoUrl) -> Origin {
+    let document = iframe.owner_document();
+    let parent_origin = document.origin().immutable().clone().into_url_origin();
+    if iframe
+        .sandboxing_flag_set()
+        .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
+    {
+        return Origin::new_opaque();
+    }
+    if matches!(url.scheme(), "about" | "javascript") {
+        return parent_origin;
+    }
+    url.origin().into_url_origin()
+}
+
+/// PP §9.4, "process permissions policy attributes".
+fn container_policy_for_element(
+    element: &HTMLIFrameElement,
+    container: &Origin,
+    target: &Origin,
+) -> FxHashMap<PolicyFeature, Allowlist> {
+    let element = element.upcast::<Element>();
+    let allow = element.get_string_attribute(&local_name!("allow"));
+    let allow = allow.str();
+    let allowfullscreen = element.has_attribute(&local_name!("allowfullscreen"));
+    container_policy(&allow, allowfullscreen, container, target)
+}
+
+fn container_policy(
+    allow: &str,
+    allowfullscreen: bool,
+    container: &Origin,
+    target: &Origin,
+) -> FxHashMap<PolicyFeature, Allowlist> {
+    let mut policy = attribute::parse_allow_attribute(allow, container, Some(target));
+    if allowfullscreen && !policy.contains_key(&PolicyFeature::Fullscreen) {
+        policy.insert(PolicyFeature::Fullscreen, Allowlist::all());
+    }
+    policy
+}
+
+/// PP §9.7, "define an inherited policy for feature in container at origin".
+fn define_inherited_policy(
+    feature: PolicyFeature,
+    parent_policy: &PermissionsPolicy,
+    parent_origin: &Origin,
+    container_policy: &FxHashMap<PolicyFeature, Allowlist>,
+    origin: &Origin,
+) -> bool {
+    // The container is never null in this call path (a document has an
+    // iframe element or it is top-level, where this is not called).
+    //
+    // Steps 2-3: the parent document's policy must allow both the origin that
+    // will be loaded and the parent's own origin.
+    if !get_feature_value(feature, parent_policy, origin) {
+        return false;
+    }
+    if !get_feature_value(feature, parent_policy, parent_origin) {
+        return false;
+    }
+    // Steps 4-5: the container policy (the `allow` attribute).
+    if let Some(allowlist) = container_policy.get(&feature) {
+        return allowlist_matches(allowlist, origin);
+    }
+    // Steps 6-8: the default allowlist.
+    if feature.default_allowlist_is_all() {
+        return true;
+    }
+    origin == parent_origin
+}
+
+/// PP §9.8, "get feature value for origin".
+fn get_feature_value(feature: PolicyFeature, policy: &PermissionsPolicy, origin: &Origin) -> bool {
+    if !policy.inherited.get(&feature).copied().unwrap_or(true) {
+        return false;
+    }
+    match policy.declared.get(&feature) {
+        Some(allowlist) => allowlist_matches(allowlist, origin),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use url::Url;
+
+    fn origin(url: &str) -> Origin {
+        Url::parse(url).unwrap().origin()
+    }
+
+    fn declaration(feature: PolicyFeature, allowlist: Allowlist) -> PermissionsPolicy {
+        let mut policy = PermissionsPolicy::default();
+        policy.declared.insert(feature, allowlist);
+        policy
+    }
+
+    #[test]
+    fn permissionspolicy_permission_names_map_to_their_features() {
+        assert_eq!(
+            policy_feature(PermissionName::Camera),
+            Some(PolicyFeature::Camera)
+        );
+        assert_eq!(
+            policy_feature(PermissionName::Geolocation),
+            Some(PolicyFeature::Geolocation)
+        );
+        assert_eq!(policy_feature(PermissionName::Notifications), None);
+        assert_eq!(policy_feature(PermissionName::Push), None);
+    }
+
+    #[test]
+    fn permissionspolicy_cross_origin_frames_get_the_self_default() {
+        let parent = origin("https://a.example");
+        let same = origin("https://a.example");
+        let cross = origin("https://b.example");
+        let empty = FxHashMap::default();
+        let default = PermissionsPolicy::default();
+        assert!(define_inherited_policy(
+            PolicyFeature::Camera,
+            &default,
+            &parent,
+            &empty,
+            &same
+        ));
+        assert!(!define_inherited_policy(
+            PolicyFeature::Camera,
+            &default,
+            &parent,
+            &empty,
+            &cross
+        ));
+        // `sync-xhr` keeps its `*` default.
+        assert!(define_inherited_policy(
+            PolicyFeature::SyncXhr,
+            &default,
+            &parent,
+            &empty,
+            &cross
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_allow_grants_the_frames_own_origin_only() {
+        let parent = origin("https://a.example");
+        let cross = origin("https://b.example");
+        let container = attribute::parse_allow_attribute("camera", &parent, Some(&cross));
+        assert!(define_inherited_policy(
+            PolicyFeature::Camera,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &cross
+        ));
+        let other = origin("https://c.example");
+        assert!(!define_inherited_policy(
+            PolicyFeature::Camera,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &other
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_a_restricted_parent_cannot_be_regranted() {
+        let parent = origin("https://a.example");
+        let cross = origin("https://b.example");
+        let parent_policy = declaration(
+            PolicyFeature::Camera,
+            Allowlist {
+                self_origin: Some(parent.ascii_serialization()),
+                ..Allowlist::default()
+            },
+        );
+        let container = attribute::parse_allow_attribute("camera", &parent, Some(&cross));
+        assert!(!define_inherited_policy(
+            PolicyFeature::Camera,
+            &parent_policy,
+            &parent,
+            &container,
+            &cross
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_allowfullscreen_grants_fullscreen_and_allow_wins() {
+        let parent = origin("https://a.example");
+        let cross = origin("https://b.example");
+        let container = container_policy("", true, &parent, &cross);
+        assert!(define_inherited_policy(
+            PolicyFeature::Fullscreen,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &cross
+        ));
+        let container = container_policy("fullscreen 'self'", true, &parent, &cross);
+        assert!(!define_inherited_policy(
+            PolicyFeature::Fullscreen,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &cross
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_an_opaque_origin_matches_only_the_special_value() {
+        let parent = origin("https://a.example");
+        let opaque = Origin::new_opaque();
+        let container = attribute::parse_allow_attribute("camera *", &parent, Some(&opaque));
+        assert!(define_inherited_policy(
+            PolicyFeature::Camera,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &opaque
+        ));
+        let container = attribute::parse_allow_attribute("camera 'self'", &parent, Some(&opaque));
+        assert!(!define_inherited_policy(
+            PolicyFeature::Camera,
+            &PermissionsPolicy::default(),
+            &parent,
+            &container,
+            &opaque
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_the_response_header_cannot_widen_the_inherited_policy() {
+        let mut container = PolicyContainer::default();
+        let inherited = PermissionsPolicy {
+            inherited: FxHashMap::from_iter([(PolicyFeature::Camera, false)]),
+            ..PermissionsPolicy::default()
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("permissions-policy", "camera=*".parse().unwrap());
+        apply_response_policy(
+            &mut container,
+            &Some(Serde(headers)),
+            &origin("https://a.example"),
+            &inherited,
+        );
+        assert!(container.permissions_policy.declared.is_empty());
+        assert_eq!(
+            container
+                .permissions_policy
+                .inherited
+                .get(&PolicyFeature::Camera),
+            Some(&false)
+        );
+    }
+}

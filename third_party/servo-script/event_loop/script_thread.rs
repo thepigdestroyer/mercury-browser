@@ -4158,7 +4158,7 @@ impl ScriptThread {
         }
 
         let source_origin = origin_from_snapshot();
-        let context = ParserContext::new(
+        let mut context = ParserContext::new(
             incomplete.webview_id(),
             incomplete.pipeline_id,
             incomplete.load_data.url.clone(),
@@ -4167,6 +4167,9 @@ impl ScriptThread {
             incomplete.target_snapshot_params,
             source_origin,
         );
+        // Mercury (PERM-1, EC18): the container policy travels in the load data, so the
+        // response's Permissions Policy can be combined with it.
+        context.set_policy_container(incomplete.load_data.policy_container.clone());
         self.incomplete_parser_contexts
             .0
             .borrow_mut()

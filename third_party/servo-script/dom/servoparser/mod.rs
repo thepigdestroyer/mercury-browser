@@ -1065,6 +1065,9 @@ impl ParserContext {
             embedder_policy: Default::default(),
             // Step 5. Set result's referrer policy to the result of parsing the `Referrer-Policy` header given response. [REFERRERPOLICY]
             referrer_policy: ReferrerPolicy::parse_header_for_response(&metadata.headers),
+            // Mercury (PERM-1, EC18): the response's Permissions Policy is applied
+            // once the document's origin is known (see `apply_response_policy`).
+            permissions_policy: Default::default(),
         }
     }
 
@@ -1416,7 +1419,7 @@ impl ParserContext {
         // Step 21.9. Set responsePolicyContainer to the result of creating a
         // policy container from a fetch response given response and request's
         // reserved client.
-        let (policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
+        let (mut policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
             metadata
                 .as_ref()
                 .map(|metadata| {
@@ -1457,6 +1460,17 @@ impl ParserContext {
             self.source_origin.clone(),
         );
 
+        // Mercury (PERM-1, EC18): the Permissions Policy of the response header and of
+        // the container this document is loaded in (PP 9.1, 9.2, 9.6).
+        crate::dom::permissionspolicy::apply_response_policy(
+            &mut policy_container,
+            &metadata
+                .as_ref()
+                .and_then(|metadata| metadata.headers.clone()),
+            &origin.immutable().clone().into_url_origin(),
+            &self.navigation_params.policy_container.permissions_policy,
+        );
+
         let Some(document) = script_thread.handle_page_headers_available(
             cx,
             self.webview_id,
@@ -1492,7 +1506,13 @@ impl ParserContext {
         policy_container.csp_list.should_navigation_response_to_navigation_request_be_blocked(
             cx,
             window,
-            self.url.clone().into_url(),
+            // Mercury (PERM-1, EC19): the response's final URL after redirects, not the
+            // URL the navigation started from.
+            metadata
+                .as_ref()
+                .map(|metadata| metadata.final_url.clone())
+                .unwrap_or_else(|| self.url.clone())
+                .into_url(),
             &origin.immutable().clone().into_url_origin(),
         )
         // navigationParams's reserved environment is non-null and the result of

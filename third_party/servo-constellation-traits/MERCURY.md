@@ -12,6 +12,15 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+### Form-submission marker on `LoadData` (PERM-1, EC19) — `from_script_message.rs`
+
+- **What:** `LoadData` gains `is_form_submission: bool` (after `history_navigation`), `false` in
+  `LoadData::new`, set to `true` by `servo-script`'s `HTMLFormElement::submit`.
+- **Why:** the Content Security Policy pre-navigation check must know whether it is checking a form
+  submission, so that `form-action` applies (`NavigationCheckType::FormSubmission`).
+- **Tested by:** `servo-script`'s `dom/security/mercury_csp_navigation.rs` unit test.
+- **Drop when:** Servo carries the navigation type on `LoadData` itself.
+
 Changes made by lane K0 (engine base, 19 Nov 2026), part of the Mercury message scaffold (R14 section 3.4).
 
 ### Mercury messages between the script thread, the embedder and the constellation — `lib.rs`, `from_script_message.rs`, new `mercury/`
