@@ -191,7 +191,23 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -951,6 +966,12 @@
+@@ -863,11 +878,15 @@
+                 webview_id,
+                 pipeline_id,
+                 servo_url,
++                method,
++                is_top_level,
+             ) => {
+                 if let Some(webview) = self.get_webview_handle(webview_id) {
+                     let request = NavigationRequest {
+                         url: servo_url.into_url(),
+                         pipeline_id,
++                        method,
++                        is_top_level,
+                         constellation_proxy: self.constellation_proxy.clone(),
+                         response_sent: false,
+                     };
+@@ -951,6 +970,12 @@
                          .notify_media_session_event(webview, media_session_event);
                  }
              },
@@ -1545,7 +1561,18 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  use tokio::sync::mpsc::UnboundedSender as TokioSender;
  use tokio::sync::oneshot::Sender;
  use url::Url;
-@@ -56,6 +60,25 @@
+@@ -31,6 +35,10 @@
+ /// asynchronously. If not handled, the request will automatically be allowed.
+ pub struct NavigationRequest {
+     pub url: Url,
++    // Mercury: url-clean. The navigation's method and whether it is the web view's top-level
++    // document; only a top-level GET is link-cleaned.
++    pub method: String,
++    pub is_top_level: bool,
+     pub(crate) pipeline_id: PipelineId,
+     pub(crate) constellation_proxy: ConstellationProxy,
+     pub(crate) response_sent: bool,
+@@ -56,6 +64,25 @@
              ));
          self.response_sent = true;
      }
@@ -1571,7 +1598,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  }
 
  impl Drop for NavigationRequest {
-@@ -277,6 +300,21 @@
+@@ -277,6 +304,21 @@
              error_sender: self.error_sender,
          }
      }
@@ -1593,7 +1620,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  }
 
  /// An intercepted web resource load. This struct allows the client to send an alternative response
-@@ -1073,6 +1111,13 @@
+@@ -1073,6 +1115,13 @@
      /// <https://developer.mozilla.org/en-US/docs/Web/API/Console_API>
      fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, _message: String) {}
 
@@ -1607,7 +1634,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
      /// There is a new accessibility tree update from this [`WebView`].
      ///
      /// Generally the impl should send this update to an AccessKit adapter, but it may need to queue
-@@ -1223,6 +1268,10 @@
+@@ -1223,6 +1272,10 @@
              referrer_url: None,
              is_for_main_frame: false,
              is_redirect: false,
@@ -1618,7 +1645,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
          };
          let web_resource_response = || {
              WebResourceResponse::new(
-@@ -1299,4 +1348,66 @@
+@@ -1299,4 +1352,66 @@
          drop(request);
          assert!(errors.try_recv().is_none());
      }

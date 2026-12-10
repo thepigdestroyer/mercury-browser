@@ -81,7 +81,30 @@ diff --git a/constellation.rs b/constellation.rs
              );
              return;
          };
-@@ -6104,6 +6129,10 @@
+@@ -4136,12 +4161,21 @@
+             // cares about a navigation that follows it.
+             self.handle_allow_navigation_response(source_id, true);
+         } else {
+-            // Allow the embedder to handle the url itself
++            // Allow the embedder to handle the url itself. Mercury: url-clean sends the method
++            // and whether this is the top-level document, so link cleaning only runs for a
++            // top-level GET (see `mercury/core.rs`).
++            let is_top_level = self
++                .pipelines
++                .get(&source_id)
++                .and_then(|pipeline| self.browsing_contexts.get(&pipeline.browsing_context_id))
++                .is_some_and(|browsing_context| browsing_context.is_top_level());
+             self.constellation_to_embedder_proxy.send(
+                 ConstellationToEmbedderMsg::AllowNavigationRequest(
+                     webview_id,
+                     source_id,
+                     load_data.url,
++                    load_data.method.as_str().to_owned(),
++                    is_top_level,
+                 ),
+             );
+         }
+@@ -6104,6 +6138,10 @@
              return warn!("Tried closing unknown pipeline: {pipeline_id:?}");
          };
 
@@ -92,7 +115,7 @@ diff --git a/constellation.rs b/constellation.rs
          if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
              browsing_context.pipelines.remove(&pipeline_id);
          }
-@@ -6247,6 +6276,9 @@
+@@ -6247,6 +6285,9 @@
              return;
          };
          if webview.active_top_level_pipeline_id == Some(new_pipeline_id) {
@@ -102,7 +125,7 @@ diff --git a/constellation.rs b/constellation.rs
              return;
          }
 
-@@ -6282,6 +6314,9 @@
+@@ -6282,6 +6323,9 @@
              ),
              "Set accessibility active after closure",
          );
@@ -124,7 +147,17 @@ diff --git a/embedder.rs b/embedder.rs
  };
  use servo_base::generic_channel::GenericSender;
  use servo_base::id::{PipelineId, WebViewId};
-@@ -42,4 +42,9 @@
+@@ -36,10 +36,17 @@
+     ),
+     /// Whether or not to allow script to open a new tab/browser
+     AllowOpeningWebView(WebViewId, GenericSender<Option<NewWebViewDetails>>),
+-    /// Whether or not to allow a pipeline to load a url.
+-    AllowNavigationRequest(WebViewId, PipelineId, ServoUrl),
++    /// Whether or not to allow a pipeline to load a url. The method and whether the pipeline is
++    /// the web view's top-level one travel with it, so the embedder can tell a navigation it may
++    /// clean from a `POST` or a frame (Mercury: url-clean).
++    AllowNavigationRequest(WebViewId, PipelineId, ServoUrl, String, bool),
+     /// The history state has changed.
      HistoryChanged(WebViewId, Vec<ServoUrl>, usize),
      /// A pipeline exited, whether cleanly or because its content process died.
      PipelineExited(PipelineId),
@@ -413,7 +446,7 @@ diff --git a/mercury/core.rs b/mercury/core.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/core.rs
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,184 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -435,12 +468,16 @@ new file mode 100644
 +
 +/// Whether the embedder may replace the URL of a pending navigation from `method` in a top-level
 +/// document with `new`. Only a top-level `GET` between two `http(s)` addresses qualifies: a form
-+/// `POST` keeps its body, and an iframe does not move the page.
++/// `POST` keeps its body, and an iframe does not move the page. An https page is never moved to
++/// http, and the new address never carries credentials.
 +fn may_rewrite(method: &str, is_top_level: bool, old: &ServoUrl, new: &ServoUrl) -> bool {
 +    method == "GET"
 +        && is_top_level
 +        && is_http(old)
 +        && is_http(new)
++        && !(old.scheme() == "https" && new.scheme() == "http")
++        && new.username().is_empty()
++        && new.password().is_none()
 +        && old.as_str() != new.as_str()
 +}
 +
@@ -549,6 +586,38 @@ new file mode 100644
 +            true,
 +            &url("https://news.example/a"),
 +            &url("about:blank")
++        ));
++    }
++
++    #[test]
++    fn an_https_address_is_never_rewritten_to_http() {
++        assert!(!may_rewrite(
++            "GET",
++            true,
++            &url("https://click.example/r?q=1"),
++            &url("http://news.example/a")
++        ));
++        assert!(may_rewrite(
++            "GET",
++            true,
++            &url("http://click.example/r?q=1"),
++            &url("http://news.example/a")
++        ));
++    }
++
++    #[test]
++    fn an_address_with_credentials_is_never_rewritten_to() {
++        assert!(!may_rewrite(
++            "GET",
++            true,
++            &url("https://click.example/r?q=1"),
++            &url("https://user:pass@news.example/a")
++        ));
++        assert!(!may_rewrite(
++            "GET",
++            true,
++            &url("https://click.example/r?q=1"),
++            &url("https://user@news.example/a")
 +        ));
 +    }
 +
