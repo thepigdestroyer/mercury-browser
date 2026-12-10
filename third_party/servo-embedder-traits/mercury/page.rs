@@ -192,11 +192,23 @@ impl fmt::Debug for PageMsg {
 
 #[cfg(test)]
 mod tests {
-    use servo_base::id::{BrowsingContextId, PipelineId};
+    use std::cell::Cell;
+
+    use servo_base::id::{BrowsingContextId, PipelineId, PipelineNamespace, PipelineNamespaceId};
 
     use super::*;
 
+    thread_local! {
+        /// The pipeline namespace is per thread and can be installed only once.
+        static NAMESPACE_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+
     fn pipeline() -> PipelineId {
+        NAMESPACE_INSTALLED.with(|installed| {
+            if !installed.replace(true) {
+                PipelineNamespace::install(PipelineNamespaceId(7));
+            }
+        });
         PipelineId::new()
     }
 

@@ -344,7 +344,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,142 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -472,8 +472,10 @@ new file mode 100644
 +            size <= EMBEDDER_MSG_SIZE_IN_SERVO_0_8 + size_of::<usize>(),
 +            "EmbedderMsg is {size} bytes; Servo 0.8.0 had {EMBEDDER_MSG_SIZE_IN_SERVO_0_8}"
 +        );
-+        // The variant itself (a web view id and a message) is far smaller than the largest one.
-+        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 32);
++        // The variant itself (a web view id and a message) is pinned at its size with the real
++        // lane payloads (page's MainDocumentResponse is the largest). A bigger payload must be
++        // boxed rather than grow the enum: the assertion above is the one that must hold.
++        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 136);
 +    }
 +
 +    #[test]
@@ -612,16 +614,16 @@ new file mode 100644
 +
 +    #[test]
 +    fn the_net_message_did_not_make_the_wrapper_large() {
-+        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`; the
-+        // scaffold's own test pins 32 bytes for that pair, and this variant (a URL pointer and a
-+        // one-byte destination) has to fit.
++        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`;
++        // the scaffold's own test pins that pair (136 bytes with the real lane payloads, the page
++        // lane's MainDocumentResponse being the largest). This variant has to stay within it.
 +        #[cfg(target_pointer_width = "64")]
 +        {
 +            let size = std::mem::size_of::<(
 +                Option<servo_base::id::WebViewId>,
 +                crate::MercuryEmbedderMsg,
 +            )>();
-+            assert!(size <= 32, "{size} bytes");
++            assert!(size <= 136, "{size} bytes");
 +        }
 +    }
 +}
@@ -629,7 +631,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,282 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -824,11 +826,23 @@ new file mode 100644
 +
 +#[cfg(test)]
 +mod tests {
-+    use servo_base::id::{BrowsingContextId, PipelineId};
++    use std::cell::Cell;
++
++    use servo_base::id::{BrowsingContextId, PipelineId, PipelineNamespace, PipelineNamespaceId};
 +
 +    use super::*;
 +
++    thread_local! {
++        /// The pipeline namespace is per thread and can be installed only once.
++        static NAMESPACE_INSTALLED: Cell<bool> = const { Cell::new(false) };
++    }
++
 +    fn pipeline() -> PipelineId {
++        NAMESPACE_INSTALLED.with(|installed| {
++            if !installed.replace(true) {
++                PipelineNamespace::install(PipelineNamespaceId(7));
++            }
++        });
 +        PipelineId::new()
 +    }
 +

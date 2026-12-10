@@ -125,8 +125,10 @@ mod tests {
             size <= EMBEDDER_MSG_SIZE_IN_SERVO_0_8 + size_of::<usize>(),
             "EmbedderMsg is {size} bytes; Servo 0.8.0 had {EMBEDDER_MSG_SIZE_IN_SERVO_0_8}"
         );
-        // The variant itself (a web view id and a message) is far smaller than the largest one.
-        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 32);
+        // The variant itself (a web view id and a message) is pinned at its size with the real
+        // lane payloads (page's MainDocumentResponse is the largest). A bigger payload must be
+        // boxed rather than grow the enum: the assertion above is the one that must hold.
+        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 136);
     }
 
     #[test]

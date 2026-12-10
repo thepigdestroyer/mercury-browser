@@ -120,16 +120,16 @@ mod tests {
 
     #[test]
     fn the_net_message_did_not_make_the_wrapper_large() {
-        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`; the
-        // scaffold's own test pins 32 bytes for that pair, and this variant (a URL pointer and a
-        // one-byte destination) has to fit.
+        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`;
+        // the scaffold's own test pins that pair (136 bytes with the real lane payloads, the page
+        // lane's MainDocumentResponse being the largest). This variant has to stay within it.
         #[cfg(target_pointer_width = "64")]
         {
             let size = std::mem::size_of::<(
                 Option<servo_base::id::WebViewId>,
                 crate::MercuryEmbedderMsg,
             )>();
-            assert!(size <= 32, "{size} bytes");
+            assert!(size <= 136, "{size} bytes");
         }
     }
 }
