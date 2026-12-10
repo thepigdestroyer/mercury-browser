@@ -695,6 +695,19 @@ impl ResourceChannelManager {
                     sender.send_or_ignore(());
                 }
             },
+            // Mercury: the Site data viewer's HSTS and certificate-exception
+            // removal, on the HTTP state that holds them.
+            CoreResourceMsg::ListHstsHosts(sender) => {
+                sender.send_or_ignore(http_state.hsts_list.read().hosts());
+            },
+            CoreResourceMsg::ClearHstsHost(host) => {
+                let removed = http_state.hsts_list.write().remove_host(&host);
+                debug!("removed {removed} HSTS entr(ies) of {host}");
+            },
+            CoreResourceMsg::RevokeCertificateException(host) => {
+                let revoked = http_state.revoke_certificate_exception(&host);
+                debug!("revoked {revoked} certificate exception(s) of {host}");
+            },
             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                 let total = self

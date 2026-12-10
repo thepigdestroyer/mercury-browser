@@ -355,6 +355,20 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   flight" for good).
 - **Drop when:** Servo sends WebSockets through its proxy and prompts for non-navigation 401s itself.
 
+### 8. The Site data viewer removes HSTS hosts and certificate exceptions (site-data lane) — `hsts.rs`, `resource_thread.rs`
+
+- **What:** `HstsList::hosts()` (every live entry's host, sorted and once each) and
+  `HstsList::remove_host(host)` (the exact entry only, returning how many went; a parent's include-subdomains
+  entry that also covers the host stays). `resource_thread.rs` handles three new `CoreResourceMsg`s where the
+  HTTP state lives: `ListHstsHosts(sender)` answers with `hosts()`, `ClearHstsHost(host)` writes the list,
+  and `RevokeCertificateException(host)` calls the existing `HttpState::revoke_certificate_exception`
+  (certificate-exceptions lane). The HSTS file is written at exit as before, so a removal survives a quit.
+- **Why:** the Site data viewer (W2-17, MH42/MH46) must list and remove what the engine learned per host,
+  and a certificate exception must be removable without a restart.
+- **Tested by:** `third_party/servo-net/tests/hsts.rs` (Mercury's four: hosts sorted, once and live only;
+  exact removal; removing an include-subdomains entry drops its coverage), run by `make test-servo-net`.
+- **Drop when:** Servo offers HSTS-list inspection and mutation in its embedder API.
+
 **`Cargo.lock` of this crate** (listed as `unmarked` in `third_party/vendor.toml`, a lock file takes no comments) now records `servo-net-traits` and `servo-embedder-traits` as path packages without a registry source or checksum, because `make test-servo-net` patches the vendored copies in (see below).
 
 ## Running the tests

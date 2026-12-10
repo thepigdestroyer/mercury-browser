@@ -116,6 +116,10 @@ pub struct RuntimeOptions {
     /// What to clear at quit; also cleared before the engine starts, in case the last quit
     /// never got to it. Changed later through `ServoRuntime::switches`.
     pub clear_on_exit: ExitClearing,
+    // site-data
+    /// The origins kept when cookies and site data are cleared at quit (and at start).
+    /// Changed later through `ServoRuntime::switches`.
+    pub keep_on_exit: Vec<String>,
     /// The system's proxy settings, read at start; used unless the proxy environment
     /// variables are set. Servo builds its HTTP clients once, so a change applies at the
     /// next start.
@@ -143,6 +147,7 @@ impl Default for RuntimeOptions {
             experimental_web_features: true,
             block_ads_and_trackers: true,
             clear_on_exit: ExitClearing::default(),
+            keep_on_exit: Vec::new(),
             system_proxy: None,
             http_disk_cache_dir: None,
             geolocation: GeolocationSetup::Off,
@@ -190,6 +195,7 @@ impl ServoRuntime {
             runtime_options.block_ads_and_trackers,
             runtime_options.clear_on_exit,
         );
+        switches.set_keep_on_exit(runtime_options.keep_on_exit.clone());
         // Servo reads its saved files when it starts. Session cookies and HTTP credentials in
         // them belong to an earlier session that was not ended (killed, or cut short by the
         // shutdown watchdog); remove them from the files before Servo can load them.
@@ -198,6 +204,7 @@ impl ServoRuntime {
                 config_dir,
                 runtime_options.http_disk_cache_dir.as_deref(),
                 runtime_options.clear_on_exit,
+                &runtime_options.keep_on_exit,
             );
         }
         // Servo panics at start on some damaged caches; nothing has the file open yet.
@@ -502,7 +509,7 @@ impl Drop for ServoRuntime {
         drop(self.page_tabs.adopted.take());
         let clearing = self.switches.clear_on_exit();
         if clearing.clears_anything() {
-            clear_at_exit(&self.inner, clearing);
+            clear_at_exit(&self.inner, clearing, &self.switches.keep_on_exit());
         }
         if self.after_engine_cleanup.is_some() {
             end_session_cookies(&self.inner);

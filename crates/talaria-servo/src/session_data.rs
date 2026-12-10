@@ -193,9 +193,12 @@ pub(crate) fn clean_up_before_engine_start(
     config_dir: &Path,
     http_cache_dir: Option<&Path>,
     clearing: ExitClearing,
+    keep: &[String],
 ) {
+    // site-data: the shared store files hold every site, so they stay while some sites are
+    // kept; the per-origin stores of the sites that are not kept are pruned.
     if clearing.cookies_and_site_data {
-        remove_site_data_files(config_dir);
+        remove_site_data_files(config_dir, keep);
     }
     if clearing.cache
         && let Some(http_cache_dir) = http_cache_dir
@@ -241,7 +244,7 @@ impl Drop for AfterEngineCleanup {
     fn drop(&mut self) {
         let clearing = self.switches.clear_on_exit();
         if clearing.cookies_and_site_data {
-            remove_site_data_files(&self.config_dir);
+            remove_site_data_files(&self.config_dir, &self.switches.keep_on_exit());
         }
         if clearing.cache
             && let Some(http_cache_dir) = &self.http_cache_dir
@@ -634,7 +637,7 @@ mod tests {
     fn before_the_engine_starts_session_cookies_and_credentials_are_removed() {
         let directory = jar_directory("before-start", FIXTURE_JAR);
 
-        clean_up_before_engine_start(&directory, None, ExitClearing::default());
+        clean_up_before_engine_start(&directory, None, ExitClearing::default(), &[]);
         let saved = std::fs::read_to_string(directory.join(COOKIE_JAR_FILE)).expect("the jar");
         let leftovers = remaining_files(&directory);
         let _ = std::fs::remove_dir_all(&directory);
@@ -690,7 +693,7 @@ mod tests {
     fn site_data_is_cleared_at_start_when_asked_in_case_the_last_quit_did_not() {
         let directory = crate::exit_clearing::tests::servo_directory_with_site_data();
 
-        clean_up_before_engine_start(directory.path(), None, CLEAR_SITE_DATA);
+        clean_up_before_engine_start(directory.path(), None, CLEAR_SITE_DATA, &[]);
 
         assert_eq!(
             crate::exit_clearing::tests::remaining(directory.path()),
@@ -699,10 +702,30 @@ mod tests {
     }
 
     #[test]
+    fn kept_sites_keep_the_stores_at_start() {
+        let directory = crate::exit_clearing::tests::servo_directory_with_site_data();
+
+        clean_up_before_engine_start(
+            directory.path(),
+            None,
+            CLEAR_SITE_DATA,
+            &["https://a.test".to_owned()],
+        );
+
+        let left = crate::exit_clearing::tests::remaining(directory.path());
+        assert!(left.contains(&"cookie_jar.json".to_owned()), "{left:?}");
+        assert!(
+            left.iter().any(|path| path.starts_with("clientstorage/")),
+            "{left:?}"
+        );
+        assert!(!left.contains(&"auth_cache.json".to_owned()), "{left:?}");
+    }
+
+    #[test]
     fn site_data_is_kept_at_start_when_not_asked() {
         let directory = crate::exit_clearing::tests::servo_directory_with_site_data();
 
-        clean_up_before_engine_start(directory.path(), None, ExitClearing::default());
+        clean_up_before_engine_start(directory.path(), None, ExitClearing::default(), &[]);
 
         let left = crate::exit_clearing::tests::remaining(directory.path());
         assert!(left.contains(&"clientstorage/default_v1/reg.sqlite".to_owned()));
@@ -749,7 +772,7 @@ mod tests {
     fn the_disk_cache_is_removed_at_start_when_asked_in_case_the_last_quit_did_not() {
         let (config_dir, cache_dir) = directories_with_a_disk_cache();
 
-        clean_up_before_engine_start(config_dir.path(), Some(cache_dir.path()), CLEAR_CACHE);
+        clean_up_before_engine_start(config_dir.path(), Some(cache_dir.path()), CLEAR_CACHE, &[]);
 
         assert_eq!(cache_files(cache_dir.path()), 0);
     }
@@ -758,7 +781,12 @@ mod tests {
     fn the_disk_cache_is_kept_at_start_when_not_asked() {
         let (config_dir, cache_dir) = directories_with_a_disk_cache();
 
-        clean_up_before_engine_start(config_dir.path(), Some(cache_dir.path()), CLEAR_SITE_DATA);
+        clean_up_before_engine_start(
+            config_dir.path(),
+            Some(cache_dir.path()),
+            CLEAR_SITE_DATA,
+            &[],
+        );
 
         assert_eq!(cache_files(cache_dir.path()), 3);
     }

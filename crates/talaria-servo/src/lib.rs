@@ -84,7 +84,7 @@ pub use page_tabs::{
 pub use panics::{hard_fail_in_single_process, should_panic_hook_suppress_termination};
 pub use runtime::{EventLoopWaker, NEW_TAB_URL, RuntimeOptions, ServoRuntime};
 pub use screen::ScreenMetrics;
-pub use site_data::SiteDataKinds;
+pub use site_data::{SiteDataEntry, SiteDataKinds, origin_covers_site};
 // sh-pages: the sites whose images are refused (the desktop app fills it); the `view-source:`
 // handler's registration, public for the engine test (`tests/view_source_engine.rs`).
 pub use site_images::SiteImagesHandle;

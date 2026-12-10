@@ -2,7 +2,7 @@
 //! Browsing data the user asked to have cleared when the browser quits, and the switches the
 //! browser can change while the engine runs.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -43,6 +43,8 @@ pub struct EngineSwitches {
 struct SwitchState {
     content_blocking: Cell<bool>,
     clear_on_exit: Cell<ExitClearing>,
+    // site-data: the origins kept when cookies and site data are cleared at exit.
+    keep_on_exit: RefCell<Vec<String>>,
     // net: the engine's network policy (the process's own, unless a test brings one); the third-party
     // cookie switch is a setting of it, read by the network thread at every request.
     net_policy: NetPolicy,
@@ -64,6 +66,7 @@ impl EngineSwitches {
             state: Rc::new(SwitchState {
                 content_blocking: Cell::new(content_blocking),
                 clear_on_exit: Cell::new(clear_on_exit),
+                keep_on_exit: RefCell::new(Vec::new()),
                 net_policy,
             }),
         }
@@ -108,6 +111,17 @@ impl EngineSwitches {
     pub fn clear_on_exit(&self) -> ExitClearing {
         self.state.clear_on_exit.get()
     }
+
+    // site-data
+    /// Sets the origins kept when cookies and site data are cleared at exit (read by the
+    /// engine when it clears, so the last choice counts).
+    pub fn set_keep_on_exit(&self, origins: Vec<String>) {
+        self.state.keep_on_exit.replace(origins);
+    }
+
+    pub fn keep_on_exit(&self) -> Vec<String> {
+        self.state.keep_on_exit.borrow().clone()
+    }
 }
 
 impl Default for EngineSwitches {
@@ -118,24 +132,33 @@ impl Default for EngineSwitches {
 }
 
 /// Clears what `clearing` names while Servo still runs, so that the files it writes at exit
-/// no longer hold it. A failure is logged (see `run_contained`).
-pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing) {
+/// no longer hold it. A failure is logged (see `run_contained`). Sites covered by `keep` are
+/// left in place (site-data lane).
+pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing, keep: &[String]) {
     if clearing.cookies_and_site_data {
         run_contained("clearing cookies and site data at exit", || {
-            let site_data = servo.site_data_manager();
-            site_data.clear_cookies(None);
-            let storage = StorageType::Local | StorageType::Session;
-            let sites = site_data
-                .site_data(storage)
-                .into_iter()
-                .map(|site| site.name())
-                .collect::<Vec<_>>();
-            let sites = sites.iter().map(String::as_str).collect::<Vec<_>>();
-            site_data.clear_site_data(&sites, storage);
-            log::info!(
-                "cleared cookies and the storage of {} site(s) at exit",
-                sites.len()
-            );
+            if keep.is_empty() {
+                let site_data = servo.site_data_manager();
+                site_data.clear_cookies(None);
+                let storage = StorageType::Local | StorageType::Session;
+                let sites = site_data
+                    .site_data(storage)
+                    .into_iter()
+                    .map(|site| site.name())
+                    .collect::<Vec<_>>();
+                let sites = sites.iter().map(String::as_str).collect::<Vec<_>>();
+                site_data.clear_site_data(&sites, storage);
+                log::info!(
+                    "cleared cookies and the storage of {} site(s) at exit",
+                    sites.len()
+                );
+            } else {
+                let cleared = crate::site_data::clear_keeping(servo, keep);
+                log::info!(
+                    "kept {} chosen site(s) and cleared {cleared} other site(s) at exit",
+                    keep.len()
+                );
+            }
         });
     }
     if clearing.cache {
@@ -153,31 +176,108 @@ pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing) {
 const SITE_DATA_FILES: [&str; 2] = ["cookie_jar.json", "localstorage.json"];
 const SITE_DATA_DIRECTORIES: [&str; 3] = ["webstorage", "clientstorage", "cachestorage"];
 
-/// Removes cookies and site data from Servo's profile directory. Only ever call it while no
-/// Servo is running on that directory: before the engine starts, or after it has gone.
-/// Symbolic links are removed, never followed. Failures are logged.
-pub(crate) fn remove_site_data_files(config_dir: &Path) {
+/// Removes cookies and site data from Servo's profile directory, except for the sites covered
+/// by `keep` (site-data lane). Only ever call it while no Servo is running on that directory:
+/// before the engine starts, or after it has gone. Symbolic links are removed, never followed.
+/// With an exception, the stores that mix every site (the cookie and local-storage files, the
+/// opaque web storage) stay whole - the engine's own clear, which knows the exceptions, is
+/// what prunes them - and the per-origin directories of unkept sites are removed. Failures are
+/// logged.
+pub(crate) fn remove_site_data_files(config_dir: &Path, keep: &[String]) {
     let mut removed = 0;
-    for name in SITE_DATA_FILES.iter().chain(&SITE_DATA_DIRECTORIES) {
+    for name in SITE_DATA_FILES {
+        // One file holds every site's cookies (or local storage): with an exception it has to
+        // survive, or the kept site would lose its data too. The engine's own clear, which
+        // knows the exceptions, is what prunes it.
+        if keep.is_empty() {
+            removed += remove_store(&config_dir.join(name));
+        }
+    }
+    for name in SITE_DATA_DIRECTORIES {
         let path = config_dir.join(name);
         let Ok(metadata) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        // A symbolic link is a file to `remove_file`; `remove_dir_all` does not follow links
-        // inside the tree either.
-        let result = if metadata.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-        match result {
-            Ok(()) => removed += 1,
-            Err(error) => log::warn!("could not remove {}: {error}", path.display()),
+        // `webstorage` is named by an opaque per-origin id, so a kept site cannot be told
+        // from another: with an exception it stays whole, and the engine's own clear (which
+        // knows the exceptions) prunes it - as with the shared files above.
+        let opaque = name == "webstorage";
+        if keep.is_empty() || (!opaque && !metadata.is_dir()) {
+            // A symbolic link is a file to `remove_file`; it is never followed.
+            removed += remove_store(&path);
+        } else if !opaque {
+            removed += remove_unkept_entries(&path, keep);
         }
     }
     if removed > 0 {
         log::info!("removed {removed} stores of cookies and site data");
     }
+}
+
+fn remove_store(path: &Path) -> usize {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    // A symbolic link is a file to `remove_file`; `remove_dir_all` does not follow links
+    // inside the tree either.
+    let result = if metadata.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    match result {
+        Ok(()) => 1,
+        Err(error) => {
+            log::warn!("could not remove {}: {error}", path.display());
+            0
+        }
+    }
+}
+
+/// The host a storage directory is named after (`https+++example.com`), if it is an origin
+/// directory at all. A port after the host (`https+++example.com+8080`) is trimmed.
+fn origin_directory_host(name: &str) -> Option<String> {
+    let after_scheme = name.rsplit_once("+++")?.1;
+    let host = after_scheme.split('+').next()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// Removes everything under `root` except the origin directories whose host `keep` covers;
+/// empty directories left behind are pruned. Returns how many entries were removed.
+fn remove_unkept_entries(root: &Path, keep: &[String]) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.is_dir() {
+            if origin_directory_host(&name).is_some_and(|host| {
+                keep.iter()
+                    .any(|origin| crate::site_data::origin_covers_site(origin, &host))
+            }) {
+                continue; // kept whole
+            }
+            if origin_directory_host(&name).is_some() {
+                // An origin that is not kept: its whole store goes.
+                removed += remove_store(&path);
+            } else {
+                removed += remove_unkept_entries(&path, keep);
+                // Fails harmlessly while a kept origin remains inside.
+                let _ = std::fs::remove_dir(&path);
+            }
+        } else {
+            removed += remove_store(&path);
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -224,6 +324,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_clear_at_exit_exception_list_is_live_for_every_clone() {
+        let switches = EngineSwitches::default();
+        let held_by_the_engine = switches.clone();
+        assert!(held_by_the_engine.keep_on_exit().is_empty());
+
+        switches.set_keep_on_exit(vec!["https://keep.example".to_owned()]);
+
+        assert_eq!(
+            held_by_the_engine.keep_on_exit(),
+            vec!["https://keep.example".to_owned()]
+        );
+    }
+
+    #[test]
     fn clones_of_the_switches_share_their_values() {
         let switches = EngineSwitches::default();
         let held_by_the_engine = switches.clone();
@@ -253,6 +367,7 @@ pub(crate) mod tests {
         for nested in [
             "webstorage/0f6a/data",
             "clientstorage/default_v1/https+++a.test/idb",
+            "clientstorage/default_v1/https+++b.test/idb",
             "cachestorage/default_v1/https+++a.test",
         ] {
             std::fs::create_dir_all(root.join(nested)).expect("a directory");
@@ -287,12 +402,69 @@ pub(crate) mod tests {
     fn removing_site_data_keeps_hsts_and_credentials_only() {
         let directory = servo_directory_with_site_data();
 
-        remove_site_data_files(directory.path());
+        remove_site_data_files(directory.path(), &[]);
 
         assert_eq!(
             remaining(directory.path()),
             vec!["auth_cache.json", "hsts_list.json"]
         );
+    }
+
+    #[test]
+    fn origin_directories_are_read_by_host_and_port_is_trimmed() {
+        assert_eq!(
+            origin_directory_host("https+++Example.COM"),
+            Some("example.com".to_owned())
+        );
+        assert_eq!(
+            origin_directory_host("http+++example.com+8080"),
+            Some("example.com".to_owned())
+        );
+        assert_eq!(origin_directory_host("default_v1"), None);
+        assert_eq!(origin_directory_host("https+++"), None);
+    }
+
+    #[test]
+    fn removing_site_data_with_exceptions_keeps_the_kept_sites() {
+        let directory = servo_directory_with_site_data();
+
+        remove_site_data_files(directory.path(), &["https://a.test".to_owned()]);
+
+        let left = remaining(directory.path());
+        assert!(
+            left.iter().any(|path| path.contains("https+++a.test")),
+            "the kept site's stores survive: {left:?}"
+        );
+        assert!(
+            !left.iter().any(|path| path.contains("b.test")),
+            "nothing of another site survives: {left:?}"
+        );
+        assert!(left.contains(&"auth_cache.json".to_owned()), "{left:?}");
+        assert!(left.contains(&"hsts_list.json".to_owned()), "{left:?}");
+        assert!(
+            left.contains(&"cookie_jar.json".to_owned()),
+            "one file holds every site's cookies, so the kept site needs it: {left:?}"
+        );
+        // local storage is named by an opaque per-origin id, so it stays whole and the engine
+        // prunes it.
+        assert!(
+            left.iter().any(|path| path.starts_with("webstorage/")),
+            "the kept site's local storage needs the whole webstorage store: {left:?}"
+        );
+    }
+
+    #[test]
+    fn an_exception_for_a_subdomain_keeps_the_site_and_the_parent_covers_children() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let root = directory.path().join("clientstorage/default_v1");
+        std::fs::create_dir_all(root.join("https+++a.test")).expect("a directory");
+        std::fs::create_dir_all(root.join("https+++b.test")).expect("a directory");
+
+        // A rule for a subdomain covers the site the engine stores under the parent.
+        remove_site_data_files(directory.path(), &["https://www.a.test".to_owned()]);
+
+        assert!(root.join("https+++a.test").exists());
+        assert!(!root.join("https+++b.test").exists());
     }
 
     // history lane
@@ -317,7 +489,7 @@ pub(crate) mod tests {
         }
         std::fs::write(servo_directory.join("cookie_jar.json"), "{}").expect("a file");
 
-        remove_site_data_files(&servo_directory);
+        remove_site_data_files(&servo_directory, &[]);
 
         let mut kept = history_files.map(str::to_owned).to_vec();
         kept.sort();
@@ -331,7 +503,7 @@ pub(crate) mod tests {
     fn removing_site_data_that_is_not_there_is_harmless() {
         let directory = tempfile::tempdir().expect("a directory");
 
-        remove_site_data_files(directory.path());
+        remove_site_data_files(directory.path(), &[]);
 
         assert!(remaining(directory.path()).is_empty());
     }
@@ -346,9 +518,25 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(outside.path(), directory.path().join("clientstorage"))
             .expect("a link");
 
-        remove_site_data_files(directory.path());
+        remove_site_data_files(directory.path(), &[]);
 
         assert!(outside.path().join("default_v1/keep.txt").exists());
+        assert!(std::fs::symlink_metadata(directory.path().join("clientstorage")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_storage_root_is_unlinked_even_with_an_exception() {
+        let outside = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir_all(outside.path().join("default_v1/https+++a.test"))
+            .expect("a directory");
+        let directory = tempfile::tempdir().expect("a directory");
+        std::os::unix::fs::symlink(outside.path(), directory.path().join("clientstorage"))
+            .expect("a link");
+
+        remove_site_data_files(directory.path(), &["https://a.test".to_owned()]);
+
+        assert!(outside.path().join("default_v1/https+++a.test").exists());
         assert!(std::fs::symlink_metadata(directory.path().join("clientstorage")).is_err());
     }
 

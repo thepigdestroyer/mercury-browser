@@ -152,6 +152,38 @@ new file mode 100644
 +        assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
 +    }
 +}
+diff --git a/network_manager.rs b/network_manager.rs
+--- a/network_manager.rs
++++ b/network_manager.rs
+@@ -83,6 +83,28 @@
+         self.private_resource_threads.clear_cache();
+     }
+
++    // Mercury: the HSTS hosts the engine learned, and the removal of one HSTS
++    // host or one certificate exception. Both browsing contexts are covered.
++    pub fn hsts_hosts(&self) -> Vec<String> {
++        let mut hosts = self.public_resource_threads.hsts_hosts();
++        hosts.extend(self.private_resource_threads.hsts_hosts());
++        hosts.sort();
++        hosts.dedup();
++        hosts
++    }
++
++    pub fn clear_hsts_host(&self, host: &str) {
++        self.public_resource_threads.clear_hsts_host(host);
++        self.private_resource_threads.clear_hsts_host(host);
++    }
++
++    pub fn revoke_certificate_exception(&self, host: &str) {
++        self.public_resource_threads
++            .revoke_certificate_exception(host);
++        self.private_resource_threads
++            .revoke_certificate_exception(host);
++    }
++
+     /// Set the network online state. This controls the value of [`navigator.onLine`]
+     /// and may fire `online` and `offline` events in web content.
+     ///
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
 +++ b/servo.rs
