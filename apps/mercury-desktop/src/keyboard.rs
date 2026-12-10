@@ -509,10 +509,24 @@ impl PinchTracker {
     }
 }
 
-/// Orbit takes a pinch only when it exists in this layout and is not already open.
+/// Whether a pinch may drive Orbit (D14): both settings on, Orbit in this layout and not open.
+fn orbit_pinch_enabled_from(
+    settings: crate::option_hook::HookSettings,
+    host_available: bool,
+    host_open: bool,
+) -> bool {
+    settings.orbit_pinch && settings.orbit && host_available && !host_open
+}
+
+/// Orbit takes a pinch only when the settings allow it, it exists in this layout and it is not
+/// already open.
 fn orbit_pinch_enabled() -> bool {
-    // input-hooks: item 3 adds the orbit_pinch setting
-    crate::input_hooks::orbit_host().is_some_and(|host| host.available() && !host.is_open())
+    let settings = crate::option_hook::settings();
+    let host = crate::input_hooks::orbit_host();
+    let (available, open) = host
+        .as_ref()
+        .map_or((false, false), |host| (host.available(), host.is_open()));
+    orbit_pinch_enabled_from(settings, available, open)
 }
 
 pub(crate) fn physical_key_string(key: PhysicalKey) -> String {
@@ -739,6 +753,52 @@ mod tests {
                 "cumulative {cumulative}"
             );
         }
+    }
+
+    #[test]
+    fn the_pinch_setting_gate_comes_from_the_cached_settings_and_the_host() {
+        use crate::option_hook::HookSettings;
+
+        let settings = HookSettings {
+            orbit_pinch: true,
+            orbit: true,
+            ..HookSettings::default()
+        };
+        assert!(orbit_pinch_enabled_from(settings, true, false));
+        assert!(!orbit_pinch_enabled_from(settings, false, false), "no host");
+        assert!(
+            !orbit_pinch_enabled_from(settings, true, true),
+            "Orbit is open"
+        );
+
+        // SPEC section 6: "If orbit_pinch is off: always forward". A closing pinch that would
+        // otherwise commit at 0.7 stays the page's; so does one with Orbit turned off.
+        for settings in [
+            HookSettings {
+                orbit_pinch: false,
+                ..settings
+            },
+            HookSettings {
+                orbit: false,
+                ..settings
+            },
+        ] {
+            let enabled = orbit_pinch_enabled_from(settings, true, false);
+            assert!(!enabled, "{settings:?}");
+            let mut tracker = PinchTracker::default();
+            tracker.step(TAB_A, PinchPhase::Started, 0.0, enabled);
+            let step = tracker.step(TAB_A, PinchPhase::Moved, -0.3, enabled);
+            assert_eq!(step.route, PinchRoute::Forward, "{settings:?}");
+            assert_eq!(step.finished, None, "{settings:?}");
+        }
+
+        // The same gesture with the settings on is Orbit's, so the test above has teeth.
+        let mut tracker = PinchTracker::default();
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        assert!(matches!(
+            tracker.step(TAB_A, PinchPhase::Moved, -0.3, true).route,
+            PinchRoute::DriveOrbit { .. }
+        ));
     }
 
     #[test]
