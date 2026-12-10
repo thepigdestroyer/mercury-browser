@@ -75,6 +75,8 @@ export component FindBar inherits Rectangle {
     callback previous();
     callback close();
     callback toggle-match-case();
+    /// Ctrl+Return: open the link at the current match in a new tab.
+    callback open-link();
 
     // Does nothing while the bar is hidden, so an invisible field never takes the keys.
     public function focus-field() {
@@ -148,6 +150,12 @@ export component FindBar inherits Rectangle {
                     root.next();
                 }
                 key-pressed(event) => {
+                    // Ctrl+Return opens the link at the current match, before Return's
+                    // next-match handling (accepted is only emitted for what this rejects).
+                    if event.text == Key.Return && event.modifiers.control {
+                        root.open-link();
+                        return accept;
+                    }
                     if event.text == Key.Return && event.modifiers.shift {
                         root.previous();
                         return accept;

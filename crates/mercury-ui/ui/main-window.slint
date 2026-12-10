@@ -569,6 +569,8 @@ export component MainWindow inherits Window {
     callback find-previous();
     callback find-close();
     callback find-toggle-match-case();
+    /// Ctrl+Return in the find field: open the link at the current match.
+    callback find-open-link();
 
     public function find-focus-field() {
         find-bar.focus-field();
@@ -1040,6 +1042,9 @@ export component MainWindow inherits Window {
             }
             toggle-match-case => {
                 root.find-toggle-match-case();
+            }
+            open-link => {
+                root.find-open-link();
             }
         }
 

@@ -88,7 +88,7 @@ Mercury saves your open tabs as you browse. To get them back after you quit, set
 
 ## Find in a page
 
-++cmd+f++ opens the find bar under the toolbar, with the page's selected text in it if that is short. Type to search; the bar says "3 of 7". ++return++ and ++cmd+g++ go to the next match, ++shift+return++ and ++shift+cmd+g++ to the previous one, **Aa** matches the case, and ++escape++ closes the bar. Each tab keeps its own search.
+++cmd+f++ opens the find bar under the toolbar, with the page's selected text in it if that is short. Type to search; the bar says "3 of 7". ++return++ and ++cmd+g++ go to the next match, ++shift+return++ and ++shift+cmd+g++ to the previous one, **Aa** matches the case, and ++escape++ closes the bar. ++cmd+e++ searches the page's selection even while the bar is already open, and ++ctrl+return++ in the field opens the link at the current match in a new tab. Each tab keeps its own search.
 
 ## Downloads
 

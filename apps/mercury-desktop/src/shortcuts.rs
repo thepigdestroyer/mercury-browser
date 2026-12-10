@@ -88,6 +88,8 @@ pub(crate) enum ShortcutAction {
     Find,
     FindNext,
     FindPrevious,
+    /// Cmd+E (Ctrl+E elsewhere): the page's selection becomes the find query.
+    FindSelection,
     // sh-pages
     /// Cmd+Option+U on macOS, Ctrl+U elsewhere: the page's source in a new tab
     /// (`view_source::shortcut`).
@@ -247,6 +249,7 @@ pub(crate) fn shortcut_action(
             (Some("f"), false) => Some(Find),
             (Some("g"), false) => Some(FindNext),
             (Some("g"), true) => Some(FindPrevious),
+            (Some("e"), false) => Some(FindSelection),
             (Some(digit), false) => match digit.parse::<usize>() {
                 Ok(number @ 1..=8) => Some(SelectTab(number - 1)),
                 _ => None,
@@ -361,6 +364,12 @@ pub(crate) fn handle_browser_shortcut(
             let platform = Platform::current();
             let page_fullscreen = controller.borrow().active_state().is_fullscreen();
             let action = browser_action(&event.logical_key, modifiers, platform, page_fullscreen)
+                .filter(|action| {
+                    // find: Cmd+E is a text field's own command while one has focus ("Use
+                    // Selection for Find" edits the field's selection); the page's selection is
+                    // used only when no field of the window owns the key.
+                    *action != ShortcutAction::FindSelection || !window.get_text_input_focused()
+                })
                 .filter(|_| {
                     !(yields_to_focused_text(&event.logical_key, platform)
                         && (web_view_focused.get() || window.get_text_input_focused()))
@@ -500,6 +509,9 @@ pub(crate) fn run_shortcut(
             web_view_focused,
             action == ShortcutAction::FindNext,
         ),
+        ShortcutAction::FindSelection => {
+            crate::find::use_selection(window, controller, web_view_focused)
+        }
         // sh-pages
         ShortcutAction::ViewSource => {
             crate::view_source::open_source_of_active_tab(window, controller)
@@ -795,6 +807,7 @@ mod tests {
             (Find, false),
             (FindNext, true),
             (FindPrevious, true),
+            (FindSelection, false),
             (ViewSource, false), // sh-pages
         ];
         for (action, repeats) in expectations {
@@ -831,7 +844,8 @@ mod tests {
                 | ToggleMute
                 | Find
                 | FindNext
-                | FindPrevious => {}
+                | FindPrevious
+                | FindSelection => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
             }
@@ -867,7 +881,10 @@ mod tests {
         assert_eq!(mac(character("g"), CMD | SHIFT), Some(FindPrevious));
         // macOS reports the shifted character while Cmd is held.
         assert_eq!(mac(character("G"), CMD | SHIFT), Some(FindPrevious));
+        assert_eq!(mac(character("e"), CMD), Some(FindSelection));
         assert_eq!(mac(character("f"), CTRL), None);
+        // Ctrl+E is the page's on macOS (the secondary modifier is not a shortcut).
+        assert_eq!(mac(character("e"), CTRL), None);
         assert_eq!(mac(named(NamedKey::F3), NONE), None);
     }
 
@@ -876,6 +893,7 @@ mod tests {
         assert_eq!(other(character("f"), CTRL), Some(Find));
         assert_eq!(other(character("g"), CTRL), Some(FindNext));
         assert_eq!(other(character("g"), CTRL | SHIFT), Some(FindPrevious));
+        assert_eq!(other(character("e"), CTRL), Some(FindSelection));
         assert_eq!(other(named(NamedKey::F3), NONE), Some(FindNext));
         assert_eq!(other(named(NamedKey::F3), SHIFT), Some(FindPrevious));
         assert_eq!(other(character("f"), CMD), None);
@@ -1326,6 +1344,7 @@ mod tests {
                 &["cmd+shift+g"],
                 &["ctrl+shift+g", "shift+f3"],
             ),
+            row("FindSelection", &["cmd+e"], &["ctrl+e"]),
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
         ];

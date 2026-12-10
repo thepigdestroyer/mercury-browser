@@ -11,7 +11,9 @@ use mercury_ui::MainWindow;
 use slint::{ComponentHandle, Timer, TimerMode};
 #[cfg(feature = "diagnostics")]
 use talaria_core::LoadState;
-use talaria_core::{BrowserCommand, BrowserController, BrowserState, FindState, FindStatus, TabId};
+use talaria_core::{
+    BrowserCommand, BrowserController, BrowserState, FindState, FindStatus, TabActivation, TabId,
+};
 
 #[cfg(feature = "diagnostics")]
 use crate::cli::FindDiagnostic;
@@ -191,16 +193,60 @@ pub(crate) fn open_find_bar(
     controller: &RefCell<BrowserController>,
     web_view_focused: &Cell<bool>,
 ) {
+    leave_web_view(controller, web_view_focused);
+    controller.borrow_mut().open_find();
+    show_find_bar(window, controller);
+}
+
+/// Cmd+E: the page's selection replaces the query, even while the bar is already open. Like
+/// Cmd+F, the field takes focus (the user's own action).
+pub(crate) fn use_selection(
+    window: &MainWindow,
+    controller: &RefCell<BrowserController>,
+    web_view_focused: &Cell<bool>,
+) {
+    if window.get_pdf_viewer_shown() {
+        return; // pdf-viewer lane: the viewer owns find in a PDF
+    }
+    leave_web_view(controller, web_view_focused);
+    controller.borrow_mut().use_find_selection();
+    show_find_bar(window, controller);
+}
+
+fn leave_web_view(controller: &RefCell<BrowserController>, web_view_focused: &Cell<bool>) {
     if web_view_focused.replace(false) {
         controller
             .borrow_mut()
             .queue_command(BrowserCommand::FocusChanged { focused: false });
     }
-    controller.borrow_mut().open_find();
+}
+
+fn show_find_bar(window: &MainWindow, controller: &RefCell<BrowserController>) {
     sync_find_bar(window, controller.borrow().active_state());
     window.invoke_find_focus_field();
     crate::engine::request_pump();
     watch_for_answers();
+}
+
+/// Ctrl+Return in the find field: ask the page for the link around the current match. The answer
+/// opens it in the event pump (`open_requested_link`).
+fn open_link(window: &MainWindow, controller: &RefCell<BrowserController>) {
+    if window.get_pdf_viewer_shown() {
+        return; // pdf-viewer lane: a PDF has no page link to open
+    }
+    controller.borrow_mut().read_find_link();
+    crate::engine::request_pump();
+}
+
+/// The link read has answered: open it in a background tab, the same activation as the context
+/// menu's Open Link in New Tab. `false` if there was nothing to open.
+pub(crate) fn open_requested_link(controller: &mut BrowserController) -> bool {
+    let Some(url) = controller.take_find_link_to_open() else {
+        return false;
+    };
+    controller
+        .open_tab_with(Some(&url), TabActivation::Background)
+        .is_ok()
 }
 
 /// Cmd+G / Cmd+Shift+G. Focus stays where it is.
@@ -292,6 +338,15 @@ pub(crate) fn connect_find_bar(window: &MainWindow, controller: Rc<RefCell<Brows
         let tab_id = case_controller.borrow().active_tab_id();
         crate::pdf::search(&case_controller, tab_id);
         refresh(&case_controller, &case_window);
+    });
+
+    let link_controller = Rc::clone(&controller);
+    let link_window = window.as_weak();
+    window.on_find_open_link(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if let Some(window) = link_window.upgrade() {
+            open_link(&window, &link_controller);
+        }
     });
 
     let close_window = window.as_weak();
@@ -450,8 +505,9 @@ mod tests {
     use std::time::Instant;
 
     use talaria_core::FindMatches;
+    use talaria_core::{BrowserEvent, TabCommand};
     #[cfg(feature = "diagnostics")]
-    use talaria_core::{BrowserEvent, FindRequest, FindStep, TabCommand};
+    use talaria_core::{FindRequest, FindStep};
 
     use super::*;
 
@@ -503,6 +559,48 @@ mod tests {
         assert!(!has_no_matches(&matches(2, Some(0), false)));
         assert!(!has_no_matches(&FindStatus::Idle));
         assert!(!has_no_matches(&FindStatus::Failed));
+    }
+
+    #[test]
+    fn a_link_answer_opens_a_background_tab_once() {
+        let mut controller = BrowserController::default();
+        let tab_id = controller.active_tab_id();
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::AddressChanged {
+                url: "https://a.test/page".to_owned(),
+            },
+        );
+        assert!(controller.open_find());
+        while controller.next_command().is_some() {}
+
+        controller.read_find_link();
+        let commands = std::iter::from_fn(|| controller.next_command())
+            .map(TabCommand::into_command)
+            .collect::<Vec<_>>();
+        let [BrowserCommand::ReadFindLink { request_id }] = commands[..] else {
+            panic!("Ctrl+Return reads the link: {commands:?}");
+        };
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::FindLinkRead {
+                request_id,
+                link: Some("/about".to_owned()),
+            },
+        );
+
+        assert!(open_requested_link(&mut controller));
+        assert_eq!(controller.tabs().count(), 2);
+        assert_eq!(
+            controller.tabs().nth(1).expect("the new tab").state().url(),
+            "https://a.test/about"
+        );
+        assert_eq!(
+            controller.active_tab_id(),
+            tab_id,
+            "it opens in the background"
+        );
+        assert!(!open_requested_link(&mut controller), "only once");
     }
 
     #[test]
