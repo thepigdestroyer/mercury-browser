@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// The Print window: the pages of the print as thumbnails on the left, the options on the right,
+// and the buttons at the bottom. The logic is the desktop's (`apps/mercury-desktop/src/print/`):
+// this window only shows what it is given and reports what the user does. The pages are pictures,
+// so the window says that text cannot be selected.
+
+import { Button, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// One page of the print, as a thumbnail.
+export struct PrintThumb {
+    image: image,
+    number: int,
+    selected: bool,
+}
+
+component FieldLabel inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    vertical-alignment: center;
+}
+
+// One page in the list: its picture, its number, dimmed when it will not be printed.
+component Thumbnail inherits Rectangle {
+    in property <PrintThumb> page;
+    callback clicked;
+
+    width: 132px;
+    height: max(24px, page.image.height * 1px * (132px / max(1px, page.image.width * 1px))) + 20px;
+    border-radius: 4px;
+    border-width: page.selected ? 2px : 1px;
+    border-color: page.selected ? ChromePalette.accent : ChromePalette.field-border;
+    background: touch.has-hover ? ChromePalette.item-hover : ChromePalette.field-background;
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+        alignment: start;
+
+        Image {
+            width: 124px;
+            height: parent.width * (page.image.height * 1px / max(1px, page.image.width * 1px));
+            source: page.image;
+            image-fit: contain;
+            opacity: page.selected ? 1.0 : 0.4;
+            // The number below names the page.
+            accessible-role: none;
+        }
+
+        Text {
+            text: "Page " + page.number;
+            font-size: 11px;
+            horizontal-alignment: center;
+            color: page.selected ? ChromePalette.text : ChromePalette.text-muted;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    accessible-role: list-item;
+    accessible-label: "Page " + page.number;
+    accessible-item-selectable: true;
+    accessible-item-selected: page.selected;
+}
+
+export component PrintWindow inherits Window {
+    // The pages, in order; a thumbnail's `number` is its page number (from 1).
+    in property <[PrintThumb]> pages;
+    // The options, kept by the desktop between prints.
+    in-out property <int> paper-index: 0;
+    in-out property <int> orientation-index: 0;
+    in-out property <int> margins-index: 0;
+    in-out property <float> scale-percent: 100;
+    in-out property <int> copies: 1;
+    // The destination: 0 is "Save as PDF", then one per entry of `destinations`.
+    in-out property <int> destination-index: 0;
+    // The pages to print: "All", or ranges such as "1-3, 5, 8-".
+    in-out property <string> pages-text: "All";
+    in property <[string]> printers;
+    in property <[string]> destinations;
+    // The names of the choices, from the print model.
+    in property <[string]> paper-names;
+    in property <[string]> orientation-names;
+    in property <[string]> margins-names;
+    // A line under the options: an error, or what the print is doing.
+    in property <string> status;
+    // The capture is running: the thumbnails are not there yet and only Cancel works.
+    in property <bool> preparing;
+    // The page was taller than the 200 pages that can be printed.
+    in property <bool> truncated;
+    // The line that says the pages are pictures.
+    in property <string> label-note: "Printed as pictures: text in the PDF cannot be selected or searched.";
+
+    callback setup-changed();
+    callback pages-text-edited(string);
+    callback copies-changed(int);
+    callback destination-changed(int);
+    callback page-clicked(int);
+    callback primary-clicked();
+    callback cancel-clicked();
+
+    title: "Print";
+    preferred-width: 880px;
+    preferred-height: 640px;
+    min-width: 640px;
+    min-height: 480px;
+    background: ChromePalette.window-background;
+
+    // "Save as PDF" has no copies and no printer.
+    property <bool> to-a-printer: root.destination-index > 0;
+    property <bool> can-print: !root.preparing && root.pages.length > 0;
+    property <string> primary-label: root.preparing ? "Preparing…" : (root.to-a-printer ? "Print" : "Save as PDF");
+
+    init => {
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel-clicked();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 16px;
+
+                // Left: the pages.
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: ChromePalette.field-border;
+                    background: ChromePalette.content-background;
+
+                    if root.preparing: VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Preparing…";
+                            horizontal-alignment: center;
+                            font-size: 15px;
+                            color: ChromePalette.text-secondary;
+                        }
+                    }
+
+                    if !root.preparing: ScrollView {
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 8px;
+                            alignment: start;
+                            for page[index] in root.pages: Thumbnail {
+                                page: page;
+                                clicked => {
+                                    root.page-clicked(index + 1);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right: the options.
+                VerticalLayout {
+                    width: 300px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    FieldLabel { text: "Destination"; }
+                    ComboBox {
+                        accessible-label: "Destination";
+                        model: root.destinations;
+                        current-index <=> root.destination-index;
+                        selected(_value) => {
+                            root.destination-changed(self.current-index);
+                        }
+                    }
+
+                    FieldLabel { text: "Pages"; }
+                    LineEdit {
+                        accessible-label: "Pages";
+                        text <=> root.pages-text;
+                        edited(text) => {
+                            root.pages-text-edited(text);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        FieldLabel { text: "Copies"; }
+                        SpinBox {
+                            accessible-label: "Copies";
+                            minimum: 1;
+                            maximum: 99;
+                            value <=> root.copies;
+                            edited(_value) => {
+                                root.copies-changed(self.value);
+                            }
+                        }
+                    }
+
+                    FieldLabel { text: "Paper size"; }
+                    ComboBox {
+                        accessible-label: "Paper size";
+                        model: root.paper-names;
+                        current-index <=> root.paper-index;
+                        selected(_value) => {
+                            root.setup-changed();
+                        }
+                    }
+
+                    FieldLabel { text: "Orientation"; }
+                    ComboBox {
+                        accessible-label: "Orientation";
+                        model: root.orientation-names;
+                        current-index <=> root.orientation-index;
+                        selected(_value) => {
+                            root.setup-changed();
+                        }
+                    }
+
+                    FieldLabel { text: "Margins"; }
+                    ComboBox {
+                        accessible-label: "Margins";
+                        model: root.margins-names;
+                        current-index <=> root.margins-index;
+                        selected(_value) => {
+                            root.setup-changed();
+                        }
+                    }
+
+                    FieldLabel { text: "Scale"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Slider {
+                            minimum: 50;
+                            maximum: 200;
+                            value <=> root.scale-percent;
+                            accessible-label: "Scale";
+                            released(_value) => {
+                                root.setup-changed();
+                            }
+                        }
+                        Text {
+                            text: Math.round(root.scale-percent) + "%";
+                            width: 48px;
+                            font-size: 12px;
+                            color: ChromePalette.text;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.status != "": Text {
+                        text: root.status;
+                        font-size: 12px;
+                        color: ChromePalette.danger;
+                        wrap: word-wrap;
+                    }
+
+                    if root.truncated: Text {
+                        text: "Only the first 200 pages are included.";
+                        font-size: 12px;
+                        color: ChromePalette.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: root.label-note;
+                        font-size: 11px;
+                        color: ChromePalette.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                }
+            }
+
+            // Bottom: the buttons.
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                Button {
+                    text: "Cancel";
+                    clicked => {
+                        root.cancel-clicked();
+                    }
+                }
+
+                Button {
+                    text: root.primary-label;
+                    primary: true;
+                    enabled: root.can-print;
+                    accessible-description: root.can-print ? "" : (root.preparing ? "The pages are being prepared." : "There are no pages to print.");
+                    clicked => {
+                        // Disabled: nothing happens, even if assistive technology presses it.
+                        if root.can-print {
+                            root.primary-clicked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
