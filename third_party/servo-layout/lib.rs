@@ -19,6 +19,8 @@ mod dom;
 mod dom_traversal;
 // Mercury: lane txt-1 (ED7): text-overflow arithmetic.
 mod ellipsis;
+// Mercury: lane lay-2 (ED8): line-clamp decisions (pub for tests/line_clamp.rs).
+pub mod line_clamp;
 mod flexbox;
 pub mod flow;
 mod formatting_contexts;

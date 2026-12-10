@@ -50,6 +50,10 @@ name = "ellipsis"
 path = "../../third_party/servo-layout/tests/ellipsis.rs"
 
 [[test]]
+name = "line_clamp"
+path = "../../third_party/servo-layout/tests/line_clamp.rs"
+
+[[test]]
 name = "highlights"
 path = "../../third_party/servo-layout/tests/highlights.rs"
 
