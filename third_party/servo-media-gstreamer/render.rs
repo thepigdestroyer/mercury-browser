@@ -5,13 +5,8 @@
 use std::sync::Arc;
 
 use glib::prelude::*;
-<<<<<<< ours
-use gstreamer_video::prelude::*;
-||||||| original
-=======
 use gstreamer_video::prelude::*;
 use malloc_size_of_derive::MallocSizeOf;
->>>>>>> theirs
 use servo_media_gstreamer_render::Render;
 use servo_media_player::PlayerError;
 use servo_media_player::context::PlayerGLContext;
@@ -140,8 +135,6 @@ impl GStreamerRender {
             let caps = sample.caps()?;
             let info = gstreamer_video::VideoInfo::from_caps(caps).ok()?;
             let frame = gstreamer_video::VideoFrame::from_buffer_readable(buffer, &info).ok()?;
-<<<<<<< ours
-            // Mercury: servo/servo#49661 (EA0 backport), pack the rows when the decoder pads them.
             let row_bytes = info.width() as usize * 4; // BGRA => 4
             // This comes from the mapped frame, that respects GstVideoMeta.
             // Caps understate it when the decoder aligns rows, as VideoToolbox
@@ -149,16 +142,6 @@ impl GStreamerRender {
             let stride = usize::try_from(*frame.plane_stride().first()?)
                 .ok()
                 .filter(|stride| *stride >= row_bytes)?;
-||||||| original
-=======
-            let row_bytes = info.width() as usize * 4; // BGRA => 4
-            // This comes from the mapped frame, that respects GstVideoMeta.
-            // Caps understate it when the decoder aligns rows, as VideoToolbox
-            // does on macOS.
-            let stride = usize::try_from(*frame.plane_stride().first()?)
-                .ok()
-                .filter(|stride| *stride >= row_bytes)?;
->>>>>>> theirs
 
             VideoFrame::new(
                 info.width() as i32,

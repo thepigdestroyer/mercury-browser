@@ -464,14 +464,12 @@ impl CookieStorage {
     }
 }
 
-<<<<<<< ours
 // Mercury: the filter of `cookies_for_url` and `cookies_data_for_url`, which send every matching cookie.
 fn accept_every_cookie(_: &Cookie<'static>) -> bool {
     true
 }
 
-||||||| original
-=======
+
 /// <https://cookiestore.spec.whatwg.org/#observable-changes>
 fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<CookieChange> {
     // > The observable changes for url are the set of cookie changes to cookies in a cookie store
@@ -491,7 +489,6 @@ fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<Cook
         .collect()
 }
 
->>>>>>> theirs
 fn reg_host(url: &str) -> String {
     let host_for_ip_parse = url
         .strip_prefix('[')

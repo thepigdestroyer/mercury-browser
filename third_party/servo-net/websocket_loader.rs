@@ -346,24 +346,14 @@ pub(crate) async fn start_websocket(
         .port_or_known_default()
         .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
 
-<<<<<<< ours
-    // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
-    let try_socket =
-        mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
-    let socket = try_socket.map_err(Error::Io)?;
-    let connector = TlsConnector::from(Arc::new(tls_config));
-||||||| original
-    let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
-    let socket = try_socket.map_err(Error::Io)?;
-    let connector = TlsConnector::from(Arc::new(tls_config));
-=======
     // Race the entire connection attempt (including DNS, TCP and TLS) against
     // cancellation, so a stalled handshake cannot retain the DOM callback.
     let connection = async {
-        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
+        // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
+        let try_socket =
+            mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
         let socket = try_socket.map_err(Error::Io)?;
         let connector = TlsConnector::from(Arc::new(tls_config));
->>>>>>> theirs
 
         // TODO(pylbrecht): move request conversion to a separate function
         let mut original_url = client.original_url();

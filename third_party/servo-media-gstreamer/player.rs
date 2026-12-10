@@ -157,9 +157,7 @@ struct PlayerInner {
     cat: gstreamer::DebugCategory,
     #[conditional_malloc_size_of]
     enough_data: Arc<AtomicBool>,
-<<<<<<< ours
     /// To allow teardown to free seek_data that is waiting for the script thread.
-    /// Mercury: servo/servo#49784 (EA0 backport), with the weak references and the teardown in `Drop`.
     seek_lock: Option<SeekLock>,
     /// Mercury: (MED-1) what to do with a seek of a MediaSource player: `GstPlay` drops a seek until it
     /// has media info and `playbin3` refuses one until its first buffer has arrived, so a seek asked
@@ -167,11 +165,6 @@ struct PlayerInner {
     seek_hold: SeekHold,
     /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
     observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
-||||||| original
-=======
-    /// To allow teardown to free seek_data that is waiting for the script thread.
-    seek_lock: Option<SeekLock>,
->>>>>>> theirs
 }
 
 impl PlayerInner {
@@ -636,7 +629,6 @@ impl GStreamerPlayer {
         let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
         let pipeline = player.pipeline();
 
-<<<<<<< ours
         // Mercury: (MED-1) a MediaSource has no download to buffer: it is a pull source of coded frames.
         let media_source = self.media_source.lock().unwrap().clone();
         if self.stream_type == StreamType::MediaSource && media_source.is_none() {
@@ -650,16 +642,6 @@ impl GStreamerPlayer {
             self.stream_type != StreamType::MediaSource &&
             self.download_buffering_enabled.load(Ordering::Relaxed) &&
             ensure_download_directory()
-||||||| original
-        // FIXME(#282): The progressive downloading breaks playback on Windows and Android.
-        if !cfg!(any(target_os = "windows", target_os = "android")) &&
-            self.download_buffering_enabled.load(Ordering::Relaxed)
-=======
-        // FIXME(#43421): The progressive downloading breaks playback on Android.
-        if !cfg!(target_os = "android") &&
-            self.download_buffering_enabled.load(Ordering::Relaxed) &&
-            ensure_download_directory()
->>>>>>> theirs
         {
             // Set player to perform progressive downloading. This will make the
             // player store the downloaded media in a local temporary file for
@@ -803,14 +785,9 @@ impl GStreamerPlayer {
             last_metadata: None,
             cat: gstreamer::DebugCategory::get("servoplayer").unwrap(),
             enough_data: Arc::new(AtomicBool::new(false)),
-<<<<<<< ours
             seek_lock: None,
             seek_hold: SeekHold::new(), // Mercury: (MED-1)
             observer: self.observer.clone(),
-||||||| original
-=======
-            seek_lock: None,
->>>>>>> theirs
         })));
 
         let inner = self.inner.borrow();
@@ -831,7 +808,6 @@ impl GStreamerPlayer {
         let observer = self.observer.clone();
         // Handle `state-changed` signal.
         signal_adapter.connect_state_changed(move |_, play_state| {
-<<<<<<< ours
             let Some(inner_clone) = weak_inner.upgrade() else {
                 return;
             };
@@ -852,14 +828,6 @@ impl GStreamerPlayer {
             if let Some(decision) = released {
                 run_seek_decision(&player, &observer, decision);
             }
-||||||| original
-            inner_clone.lock().unwrap().play_state = play_state;
-=======
-            let Some(inner_clone) = weak_inner.upgrade() else {
-                return;
-            };
-            inner_clone.lock().unwrap().play_state = play_state;
->>>>>>> theirs
 
             let state = match play_state {
                 gstreamer_play::PlayState::Buffering => Some(PlaybackState::Buffering),
@@ -920,8 +888,6 @@ impl GStreamerPlayer {
                 }
             }
 
-<<<<<<< ours
-            // Mercury: servo/servo#49889 (EA0 backport), report a duration that arrives with the metadata.
             let new_duration = metadata.duration;
             let duration_changed = new_duration.is_some() &&
                 inner
@@ -929,16 +895,6 @@ impl GStreamerPlayer {
                     .as_ref()
                     .is_some_and(|last_metadata| last_metadata.duration != new_duration);
 
-||||||| original
-=======
-            let new_duration = metadata.duration;
-            let duration_changed = new_duration.is_some() &&
-                inner
-                    .last_metadata
-                    .as_ref()
-                    .is_some_and(|last_metadata| last_metadata.duration != new_duration);
-
->>>>>>> theirs
             inner.last_metadata = Some(metadata.clone());
             // Mercury: (MED-1) `GstPlay` has media info now: a seek held for it can go. It is done below,
             // after the lock is released: a signal handler must not call into the player with it held.
@@ -953,8 +909,6 @@ impl GStreamerPlayer {
             );
             let _ = notify!(observer, PlayerEvent::MetadataUpdated(metadata));
 
-<<<<<<< ours
-
             // We need to check this here because there is no guarantee that
             // duration-changed and media-info-updated come in the same order.
             // If the latter arrives before the former, it will look like the
@@ -969,23 +923,6 @@ impl GStreamerPlayer {
                 let _ = notify!(observer, PlayerEvent::DurationChanged(new_duration));
             }
 
-||||||| original
-=======
-            // We need to check this here because there is no guarantee that
-            // duration-changed and media-info-updated come in the same order.
-            // If the latter arrives before the former, it will look like the
-            // new duration was the old one.
-            if duration_changed {
-                gstreamer::info!(
-                    inner.cat,
-                    obj = &inner.player,
-                    "Duration changed with metadata: {:?}",
-                    new_duration
-                );
-                let _ = notify!(observer, PlayerEvent::DurationChanged(new_duration));
-            }
-
->>>>>>> theirs
             if send_pause_event {
                 let _ = notify!(observer, PlayerEvent::StateChanged(PlaybackState::Paused));
             }

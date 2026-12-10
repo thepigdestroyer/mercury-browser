@@ -475,30 +475,6 @@ impl ResourceChannelManager {
                     .delete_cookie_with_name(&request, name);
                 return true;
             },
-<<<<<<< ours
-            CoreResourceMsg::DeleteCookieAsync(cookie_store_id, url, name) => {
-                // Mercury: `cookieStore` messages carry no site, so they are answered as if no cookie
-                // existed while third-party blocking is on (EC5, decisions D5 and D7).
-                if mercury_cookies::async_cookie_messages_refused(http_state) {
-                    self.send_cookie_response(cookie_store_id, CookieData::Delete(Ok(())));
-                    return true;
-                }
-                http_state
-                    .cookie_jar
-                    .write()
-                    .delete_cookie_with_name(&url, name);
-                self.send_cookie_response(cookie_store_id, CookieData::Delete(Ok(())));
-            },
-||||||| original
-            CoreResourceMsg::DeleteCookieAsync(cookie_store_id, url, name) => {
-                http_state
-                    .cookie_jar
-                    .write()
-                    .delete_cookie_with_name(&url, name);
-                self.send_cookie_response(cookie_store_id, CookieData::Delete(Ok(())));
-            },
-=======
->>>>>>> theirs
             CoreResourceMsg::FetchRedirect(request_builder, res_init, sender) => {
                 let cancellation_listener =
                     self.get_or_create_cancellation_listener(request_builder.id);
