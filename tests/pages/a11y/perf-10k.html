@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>10,000 nodes</title>
+<style>
+  #scroller-a, #scroller-b { height: 200px; overflow: auto; }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  #animating { display: inline-block; width: 20px; height: 20px; background: #6a6; }
+</style>
+</head>
+<body>
+  <div id="scroller-a"></div>
+  <div id="scroller-b"></div>
+  <div id="animating">animated</div>
+  <div id="changing">change me</div>
+  <section id="main"></section>
+  <script>
+    const build = (host, count, tag) => {
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < count; i++) {
+        const item = document.createElement(tag);
+        item.textContent = `row ${i}`;
+        fragment.appendChild(item);
+      }
+      host.appendChild(fragment);
+    };
+    build(document.getElementById("scroller-a"), 2500, "p");
+    build(document.getElementById("scroller-b"), 2500, "p");
+    build(document.getElementById("main"), 2500, "span");
+
+    window.startAnimation = () => {
+      document.getElementById("animating").style.animation = "spin 1s linear infinite";
+    };
+    window.changeOneText = () => {
+      document.getElementById("changing").textContent = "changed once";
+    };
+  </script>
+</body>
+</html>

@@ -87,7 +87,8 @@ fn affects_accessibility(name: &LocalName) -> bool {
             "scope" |
             "span" |
             "colspan" |
-            "rowspan"
+            "rowspan" |
+            "headers"
     )
 }
 

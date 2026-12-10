@@ -2,161 +2,251 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Mercury: A11Y-2 EE8. Live regions and `ariaNotify()` announcements. The engine side of
-//! `mercury_a11y::live`.
+//! Mercury: A11Y-2 (EE8). New file: the engine side of `mercury_a11y::live` (see MERCURY.md).
 //!
-//! * A live region (a node whose `LiveState` the semantics computed) always gets the AccessKit
-//!   `live` property. Its `value` (and, for Linux, `label`) is the spoken text, and only when the
-//!   text changed after the node was first seen: a page that loads with `role=alert` says nothing,
-//!   a change later does (F3). The `Announcer` holds each region's last text and the per-second
-//!   budget.
-//! * An `ariaNotify()` announcement becomes one transient child of the root with a fresh id
-//!   (`Role::Alert` for high priority, `Role::Status` otherwise), removed in the next update: each
-//!   is a node-added event, so the same text twice is spoken twice (D-EE8-2).
+//! A node that is a live region (by role or `aria-live`) gets AccessKit's `live` and `live_atomic`
+//! properties, and its text is fed to [`Announcer`]: the first sight of a region (a full tree
+//! rebuild, i.e. page load) only remembers its text, a later change is spoken (the whole text of an
+//! atomic region, the added text otherwise) at most twenty times a second, and a `aria-busy` region
+//! waits until it clears. The spoken text goes into the node's `value` (what macOS and Windows read)
+//! and `label` (AT-SPI). Text is never logged: only the nodes and counts.
+//!
+//! `ariaNotify()` announcements are transient children of the root: one `Alert` (priority high) or
+//! `Status` node per announcement, with `live`, `value` and `label`, removed by the next update. A
+//! fresh node id each time makes the same text twice two announcements.
 
-use std::collections::VecDeque;
+use std::fmt;
+use std::time::Instant;
 
 use accesskit::{Live, NodeId, Role};
-use layout_api::Announcement;
+use layout_api::{Announcement, LayoutNode};
+use mercury_a11y::features::FEATURES;
+use mercury_a11y::live::{Announcer, LiveState, Politeness};
+use rustc_hash::FxHashSet;
+use script::layout_dom::ServoLayoutNode;
 
-use super::accessibility_node::{AccessibilityNode, DirtyState, LocalAccessibilityDamage};
-use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
+use super::accessibility_node::AccessibilityNode;
+use super::accessibility_tree::{
+    AccessibilityTree, AccessibilityUpdate, TreeChange,
+};
+use super::dom_adapter::{AccDocument, AccNode, document_root, layout_node_for_opaque};
 
-/// The most announcements spoken in one second per document (the `Announcer`'s budget): a log that
-/// scrolls cannot flood the screen reader.
-pub(super) const MAX_PER_SECOND: u32 = 20;
+/// The most live-region announcements per second (`mercury_a11y::live::Announcer` budget).
+const MAX_SPEECH_PER_SECOND: u32 = 20;
 
-/// The live regions and the `ariaNotify` announcements of this update.
+/// The live-region state kept across accessibility updates.
+pub(super) struct LiveRegions {
+    /// The node ids known to be live regions (their text is in the announcer).
+    regions: FxHashSet<NodeId>,
+    /// What each region said last, and the rate budget.
+    announcer: Announcer,
+    /// When the tree was created; the announcer's clock counts milliseconds from here.
+    started: Instant,
+    /// The transient announcement nodes of the last update, to remove next time.
+    announcement_nodes: Vec<NodeId>,
+}
+
+impl LiveRegions {
+    pub(super) fn new() -> Self {
+        Self {
+            regions: FxHashSet::default(),
+            announcer: Announcer::new(MAX_SPEECH_PER_SECOND),
+            started: Instant::now(),
+            announcement_nodes: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for LiveRegions {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Never the regions' text: only counts.
+        formatter
+            .debug_struct("LiveRegions")
+            .field("regions", &self.regions.len())
+            .field("announcement_nodes", &self.announcement_nodes.len())
+            .finish()
+    }
+}
+
+/// The layout node of an accessibility node id, while the update runs.
+fn dom_node_for<'update>(
+    tree: &AccessibilityTree,
+    id: NodeId,
+) -> Option<ServoLayoutNode<'update>> {
+    Some(layout_node_for_opaque(tree.opaque_for_id(id)?))
+}
+
+/// The live state of a node, read from the DOM exactly as `mercury_a11y::live` reads it.
+fn live_state_of(tree: &AccessibilityTree, id: NodeId) -> Option<LiveState> {
+    let dom_node = dom_node_for(tree, id)?;
+    if dom_node.as_element().is_none() {
+        return None;
+    }
+    let acc = AccNode::new(dom_node);
+    let root = document_root(acc);
+    let doc = AccDocument::new(root);
+    mercury_a11y::live::live_state(&doc, acc)
+}
+
+/// The text of a node's subtree as the accessibility tree holds it: the node's own value or label,
+/// else the children's text in order.
+fn text_of(node: &AccessibilityNode) -> String {
+    let accesskit_node = node.accesskit_node();
+    if let Some(value) = accesskit_node.value() {
+        return value.to_owned();
+    }
+    if let Some(label) = accesskit_node.label() {
+        return label.to_owned();
+    }
+    let mut text = String::new();
+    for child in node.children() {
+        text.push_str(&text_of(&child.borrow()));
+    }
+    text
+}
+
+/// Compute a live region's text, decide whether it is spoken and put `live` (always) and the spoken
+/// text (when there is one) on the node.
+fn speak(
+    tree: &mut AccessibilityTree,
+    update: &mut AccessibilityUpdate<'_>,
+    id: NodeId,
+    state: &LiveState,
+    initial: bool,
+    now_ms: u64,
+) {
+    let Some(node_ref) = tree.node_for_id(id) else {
+        return;
+    };
+    let text = text_of(&node_ref.borrow());
+    let live = match state.politeness {
+        Politeness::Off => Live::Off,
+        Politeness::Polite => Live::Polite,
+        Politeness::Assertive => Live::Assertive,
+    };
+    let spoken = tree
+        .live
+        .announcer
+        .observe(now_ms, id.0, state, &text, initial);
+    let announcement = spoken.as_ref().map(|spoken| spoken.text.as_str());
+    let mut node = node_ref.borrow_mut();
+    node.set_live(live, state.atomic, announcement);
+    if node.dirty_state().updated() {
+        update.add(&mut *node);
+    }
+}
+
+/// Add the transient nodes of this update's `ariaNotify()` announcements and remove the ones of the
+/// previous update.
+fn announce(
+    tree: &mut AccessibilityTree,
+    update: &mut AccessibilityUpdate<'_>,
+    announcements: Vec<Announcement>,
+) {
+    let Some(root_ref) = tree.root_node() else {
+        return;
+    };
+
+    let previous = std::mem::take(&mut tree.live.announcement_nodes);
+    let mut removed_any = false;
+    {
+        let mut root = root_ref.borrow_mut();
+        for id in previous {
+            // The child walk may already have removed it (it is not a DOM child of the root).
+            if root.remove_child(id) {
+                update.set_tree_state_change(id, TreeChange::Removed);
+                removed_any = true;
+            }
+        }
+        if removed_any {
+            update.add(&mut *root);
+        }
+    }
+
+    if announcements.is_empty() {
+        return;
+    }
+    let weak_root = root_ref.downgrade();
+    for announcement in announcements {
+        let (id, node_ref) = tree.create_synthetic_node(update);
+        {
+            let mut node = node_ref.borrow_mut();
+            let (role, live) = if announcement.high {
+                (Role::Alert, Live::Assertive)
+            } else {
+                (Role::Status, Live::Polite)
+            };
+            node.set_role(role);
+            node.set_live(live, false, Some(&announcement.text));
+        }
+        tree.live.announcement_nodes.push(id);
+        root_ref.borrow_mut().push_child(&node_ref, weak_root.clone());
+        let mut announcement_node = node_ref.borrow_mut();
+        update.add(&mut *announcement_node);
+        let mut root = root_ref.borrow_mut();
+        update.add(&mut *root);
+    }
+}
+
+/// The live-region pass at the end of an accessibility update.
 pub(super) fn finish(
     tree: &mut AccessibilityTree,
     update: &mut AccessibilityUpdate<'_>,
     announcements: Vec<Announcement>,
 ) {
-    if mercury_a11y::features::FEATURES.live_regions {
-        announce_live_regions(tree, update);
-    }
-    if mercury_a11y::features::FEATURES.aria_notify {
-        announce_notifications(tree, update, announcements);
-    }
-}
+    let now_ms = tree.live.started.elapsed().as_millis() as u64;
 
-/// Set `live` on every changed live region, and speak its text when it changed.
-fn announce_live_regions(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) {
-    let changed: Vec<NodeId> = update.changed_nodes().iter().copied().collect();
-    let now_ms = tree.live_now_ms();
+    for id in update.removed_nodes().collect::<Vec<_>>() {
+        if tree.live.regions.remove(&id) {
+            tree.live.announcer.forget(id.0);
+        }
+    }
+
+    let changed: Vec<NodeId> = update.changed_nodes().collect();
+    let mut touched: FxHashSet<NodeId> = FxHashSet::default();
+    let mut discovered: Vec<(NodeId, LiveState)> = Vec::new();
     for id in changed {
-        let Some(node) = tree.node_for_id(id) else {
+        let Some(node_ref) = tree.node_for_id(id) else {
             continue;
         };
-        // Read what the pass needs, then drop the borrow before changing anything.
-        let (state, text) = {
-            let node = node.borrow();
-            let Some(state) = node.live_state() else {
-                continue;
-            };
-            (state, region_text(&node))
-        };
-        // First sight is silent (D-EE8-1): a page that loads with an alert says nothing.
+        if tree.live.regions.contains(&id) {
+            touched.insert(id);
+        } else if let Some(state) = live_state_of(tree, id) {
+            discovered.push((id, state));
+        }
+        let ancestors: Vec<NodeId> = node_ref
+            .borrow()
+            .ancestors()
+            .map(|ancestor| ancestor.borrow().id())
+            .collect();
+        touched.extend(
+            ancestors
+                .into_iter()
+                .filter(|ancestor| tree.live.regions.contains(ancestor)),
+        );
+    }
+
+    if FEATURES.live_regions {
         let initial = update.is_full_rebuild();
-        let spoken = tree.announcer().observe(now_ms, id.0, &state, &text, initial);
-        let mut node = node.borrow_mut();
-        let mut damage = LocalAccessibilityDamage::empty();
-        // The `live` property is always there, so both adapters know the node is live.
-        damage.insert(node.set_live(match state.politeness {
-            mercury_a11y::live::Politeness::Off => Live::Off,
-            mercury_a11y::live::Politeness::Polite => Live::Polite,
-            mercury_a11y::live::Politeness::Assertive => Live::Assertive,
-        }));
-        // A generic container with `aria-live` needs a role the platform adapter keeps.
-        if node.role() == Role::GenericContainer {
-            let role = match state.politeness {
-                mercury_a11y::live::Politeness::Assertive => Some(Role::Alert),
-                mercury_a11y::live::Politeness::Polite => Some(Role::Status),
-                mercury_a11y::live::Politeness::Off => None,
-            };
-            if let Some(role) = role {
-                damage.insert(node.set_role(role));
+        for (id, state) in discovered {
+            tree.live.regions.insert(id);
+            // A full rebuild is the page loading: nothing is spoken. A region that appears
+            // later announces its text once.
+            speak(tree, update, id, &state, initial, now_ms);
+            touched.remove(&id);
+        }
+        for id in touched {
+            match live_state_of(tree, id) {
+                Some(state) => speak(tree, update, id, &state, false, now_ms),
+                None => {
+                    tree.live.regions.remove(&id);
+                    tree.live.announcer.forget(id.0);
+                },
             }
         }
-        if let Some(spoken) = spoken {
-            damage.insert(node.announce(&spoken.text));
-        }
-        if !damage.is_empty() {
-            update.add(&mut node);
-        }
     }
-}
 
-/// The text of a live region: every visible text run under it, in order.
-fn region_text(node: &AccessibilityNode) -> String {
-    let mut text = String::new();
-    let mut queue: VecDeque<_> = node.children().cloned().collect();
-    while let Some(child) = queue.pop_front() {
-        let child = child.borrow();
-        if child.is_hidden() {
-            continue;
-        }
-        if child.role() == Role::TextRun
-            && let Some(value) = child.accesskit_node().value()
-        {
-            text.push_str(value);
-        }
-        queue.extend(child.children().cloned());
+    if FEATURES.aria_notify {
+        announce(tree, update, announcements);
     }
-    text
-}
-
-/// Add one transient live node per announcement at the end of the root's children, after removing
-/// the ones of the previous update.
-fn announce_notifications(
-    tree: &mut AccessibilityTree,
-    update: &mut AccessibilityUpdate<'_>,
-    announcements: Vec<Announcement>,
-) {
-    let old = tree.take_announcement_nodes();
-    if !old.is_empty() {
-        let old_ids: rustc_hash::FxHashSet<NodeId> = old.iter().copied().collect();
-        if let Some(root) = tree.root_node() {
-            let mut root = root.borrow_mut();
-            root.remove_children_by_id(&old_ids);
-            update.add(&mut root);
-        }
-        for id in old {
-            tree.remove_synthetic_node(id);
-        }
-    }
-    if announcements.is_empty() {
-        return;
-    }
-    let Some(root) = tree.root_node() else {
-        return;
-    };
-    let parent = root.downgrade();
-    let mut ids = Vec::with_capacity(announcements.len());
-    let mut nodes = Vec::with_capacity(announcements.len());
-    for announcement in announcements {
-        let (id, node) = tree.create_synthetic_node(update);
-        {
-            let mut node = node.borrow_mut();
-            node.replace_accesskit_node(announcement_node(announcement.high, &announcement.text));
-            node.add_dirty_state(DirtyState::Updated);
-            update.add(&mut node);
-        }
-        ids.push(id);
-        nodes.push(node);
-    }
-    let mut root = root.borrow_mut();
-    root.append_synthetic_children(nodes, parent);
-    update.add(&mut root);
-    tree.set_announcement_nodes(ids);
-}
-
-/// The node of one announcement: live, with the text as value and (for Linux, F3) as label.
-fn announcement_node(high: bool, text: &str) -> accesskit::Node {
-    let role = if high { Role::Alert } else { Role::Status };
-    let mut node = accesskit::Node::new(role);
-    node.set_live(if high { Live::Assertive } else { Live::Polite });
-    node.set_value(text);
-    node.set_label(text);
-    node
 }

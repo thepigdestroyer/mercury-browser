@@ -45,9 +45,10 @@
 //!   are lowercase already, and the camel-case names of SVG elements correctly match nothing.
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 
 use a11y_dom::{ComputedStyle, Document, Node, NodeId, NodeKind, Rect, Rendering};
-use layout_api::{AxesOverflow, LayoutElement, LayoutNode};
+use layout_api::{AxesOverflow, LayoutElement, LayoutNode, TrustedNodeAddress};
 use mercury_a11y::{HostState, NativeFlags, RangeValue};
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
@@ -249,6 +250,15 @@ pub(super) fn flat_children<'a, 'dom>(
 ) -> impl Iterator<Item = ServoLayoutNode<'dom>> + 'a {
     let none = is_frame_element(node) || is_text_control_widget(node);
     node.flat_tree_children().filter(move |_| !none)
+}
+
+/// The layout node of an opaque node, while an accessibility update runs: the opaque node is the
+/// address of a DOM node that the update keeps alive.
+#[expect(unsafe_code)]
+pub(super) fn layout_node_for_opaque<'dom>(opaque: OpaqueNode) -> ServoLayoutNode<'dom> {
+    let address = TrustedNodeAddress(opaque.0 as *const c_void);
+    // SAFETY: see above.
+    unsafe { ServoLayoutNode::new(&address) }
 }
 
 /// A node of the layout DOM as `mercury-a11y` sees it: an element or a text node.
@@ -722,6 +732,20 @@ impl Rendering for AccDocument<'_> {
 }
 
 impl HostState for AccDocument<'_> {
+    /// Mercury: A11Y-2 EE9: the marker text of a list item, from its list style and its position
+    /// (the counter pass's number is not reachable from here; `value`/`start` are not applied).
+    fn list_marker_text<'n>(&'n self, node: AccNode<'n>) -> Option<String> {
+        if !node.is_element("li") {
+            return None;
+        }
+        let element = node.dom_node().as_element()?;
+        element.style_data()?;
+        let data = element.element_data();
+        let style = data.styles.get_primary()?;
+        let info = mercury_a11y::lists::list_item_info(self, node)?;
+        crate::lists::marker_string(&style.get_list().list_style_type, info.position as i32)
+    }
+
     fn native_flags<'n>(&'n self, node: AccNode<'n>) -> NativeFlags {
         let Some(element) = node.node.as_element() else {
             return NativeFlags::default();

@@ -7,7 +7,7 @@
 pub(crate) mod accessibility_actions;
 pub(crate) mod accessibility_attributes;
 pub(crate) mod accessibility_data;
-// Mercury: A11Y-2 EE8. `ariaNotify()`'s bounded queue.
+// Mercury: A11Y-2 (EE8): the `ariaNotify()` queue.
 pub(crate) mod accessibility_notify;
 mod animation_manager;
 #[expect(clippy::module_inception, reason = "The interface name is Document")]

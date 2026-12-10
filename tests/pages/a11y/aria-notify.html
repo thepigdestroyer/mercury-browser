@@ -1,5 +1,3 @@
-<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
-<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
 <!DOCTYPE html>
 <html>
 <head>
@@ -7,14 +5,17 @@
 <title>ariaNotify</title>
 </head>
 <body>
-<p id="text">Notify</p>
-<script>
-  function notify(text, high) {
-    document.getElementById('text').ariaNotify(text, { priority: high ? 'high' : 'normal' });
-  }
-  function notifyDocument(text) {
-    document.ariaNotify(text);
-  }
-</script>
+  <p id="target">target</p>
+  <script>
+    window.notifyElement = (text, priority) => {
+      document.getElementById("target").ariaNotify(text, { priority });
+    };
+    window.notifyDocument = (text) => {
+      document.ariaNotify(text);
+    };
+    window.hasNotify = () =>
+      typeof Element.prototype.ariaNotify === "function" &&
+      typeof Document.prototype.ariaNotify === "function";
+  </script>
 </body>
 </html>

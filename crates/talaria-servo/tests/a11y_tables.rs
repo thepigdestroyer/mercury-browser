@@ -1,56 +1,64 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
-//! Tables and lists in a live page (A11Y-2 EE9): counts and indices, the layout-table roles, ARIA
-//! grid indices, a table that grows, and a list item's position.
+//! Tables and lists in a headless Servo (A11Y-2, EE9): a data table has its counts and cell
+//! indices, a layout table reads as groups, an ARIA grid uses its own indices, a new row updates
+//! the counts, and a list item has its position, size and a marker.
 //!
 //! **Every test here starts a headless Servo, so every test is `#[ignore]`d** and named
-//! `headless_servo_<what>`; they run with `make test-a11y-pages` on a machine that renders.
+//! `headless_servo_<what>`: run them with `make test-a11y-pages`.
 
 mod common;
 
 use accesskit::Role;
+use accesskit_consumer::Node as TreeNode;
 use common::a11y_harness::A11yPage;
 
+/// The first visible node with this role.
 #[track_caller]
-fn first<'a>(page: &'a A11yPage, role: Role) -> accesskit_consumer::Node<'a> {
+fn first<'a>(page: &'a A11yPage, role: Role) -> TreeNode<'a> {
     page.nodes()
         .into_iter()
         .find(|node| node.role() == role)
-        .unwrap_or_else(|| panic!("no {role:?} in the page"))
+        .unwrap_or_else(|| panic!("no {role:?} in the page:\n{}", page.snapshot()))
+}
+
+/// The first visible node with this role whose subtree text is exactly `text`.
+#[track_caller]
+fn with_text<'a>(page: &'a A11yPage, role: Role, text: &str) -> TreeNode<'a> {
+    page.nodes()
+        .into_iter()
+        .find(|node| node.role() == role && page.text_of(node) == text)
+        .unwrap_or_else(|| panic!("no {role:?} with text {text:?}:\n{}", page.snapshot()))
 }
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
 fn headless_servo_a_data_table_has_counts_and_indices() {
     let page = A11yPage::load_page("tables-data.html");
+
     let table = first(&page, Role::Table);
-    assert_eq!(table.data().row_count(), Some(3));
+    // The header row and the three body rows.
+    assert_eq!(table.data().row_count(), Some(4));
     assert_eq!(table.data().column_count(), Some(2));
 
-    let cells: Vec<_> = page
-        .nodes()
-        .into_iter()
-        .filter(|node| node.role() == Role::Cell || node.role() == Role::ColumnHeader)
-        .collect();
-    assert!(!cells.is_empty(), "the table has cells");
-    let south = cells
-        .iter()
-        .find(|cell| page.text_of(cell).contains("South"))
-        .expect("the South cell");
-    assert_eq!(south.data().row_index(), Some(2));
-    assert_eq!(south.data().column_index(), Some(0));
+    let apple = with_text(&page, Role::Cell, "apple");
+    assert_eq!(apple.data().row_index(), Some(1));
+    assert_eq!(apple.data().column_index(), Some(0));
+    assert_eq!(apple.data().row_span(), Some(1));
+    assert_eq!(apple.data().column_span(), Some(1));
+
+    let both = with_text(&page, Role::Cell, "both");
+    assert_eq!(both.data().column_span(), Some(2));
 }
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
 fn headless_servo_a_layout_table_is_layout_table() {
     let page = A11yPage::load_page("tables-layout.html");
-    assert!(
-        page.nodes()
-            .iter()
-            .any(|node| node.role() == Role::LayoutTable)
-    );
+    first(&page, Role::LayoutTable);
+    first(&page, Role::LayoutTableRow);
+    first(&page, Role::LayoutTableCell);
 }
 
 #[test]
@@ -58,40 +66,47 @@ fn headless_servo_a_layout_table_is_layout_table() {
 fn headless_servo_an_aria_grid_uses_its_indices() {
     let page = A11yPage::load_page("tables-aria-grid.html");
     let grid = first(&page, Role::Grid);
-    assert_eq!(grid.data().row_count(), Some(10), "aria-rowcount wins");
-    assert_eq!(grid.data().column_count(), Some(3));
-    let cell = page
-        .nodes()
-        .into_iter()
-        .find(|node| node.role() == Role::GridCell)
-        .expect("a grid cell");
-    assert_eq!(cell.data().column_index(), Some(1), "aria-colindex");
+    assert_eq!(grid.data().row_count(), Some(10));
+    assert_eq!(grid.data().column_count(), Some(5));
+
+    let cell = with_text(&page, Role::GridCell, "cell one");
+    assert_eq!(cell.data().row_index(), Some(2));
+    assert_eq!(cell.data().column_index(), Some(1));
 }
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
 fn headless_servo_adding_a_row_updates_the_counts() {
     let mut page = A11yPage::load_page("tables-data.html");
-    assert_eq!(first(&page, Role::Table).data().row_count(), Some(3));
-    page.eval(
-        "const row = document.createElement('tr'); \
-         row.innerHTML = '<td>East</td><td>30</td>'; \
-         document.getElementById('sales').querySelector('tbody').appendChild(row)",
-    );
-    page.spin_until(|page| first(page, Role::Table).data().row_count() == Some(4));
+    let before = first(&page, Role::Table).data().row_count();
+    page.eval("addRow()");
+    page.settle();
+    let after = first(&page, Role::Table).data().row_count();
+    assert_eq!(after, before.map(|count| count + 1));
 }
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
-fn headless_servo_a_list_item_has_position_and_size() {
+fn headless_servo_a_list_item_has_position_and_size_and_a_marker() {
     let page = A11yPage::load_page("lists.html");
-    let items: Vec<_> = page
-        .nodes()
-        .into_iter()
-        .filter(|node| node.role() == Role::ListItem)
-        .collect();
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[0].data().position_in_set(), Some(1));
-    assert_eq!(items[0].data().size_of_set(), Some(3));
-    assert_eq!(items[2].data().position_in_set(), Some(3));
+
+    let two = with_text(&page, Role::ListItem, "two");
+    assert_eq!(two.data().position_in_set(), Some(2));
+    assert_eq!(two.data().size_of_set(), Some(3));
+
+    let marker = two
+        .children()
+        .find(|child| child.role() == Role::ListMarker)
+        .expect("the list item has a marker");
+    assert_eq!(marker.data().label(), Some("• "));
+
+    // An ordered list numbers from its position (the counter pass's value is not read here).
+    let second = with_text(&page, Role::ListItem, "second");
+    assert_eq!(second.data().position_in_set(), Some(2));
+    assert_eq!(second.data().size_of_set(), Some(2));
+    let marker = second
+        .children()
+        .find(|child| child.role() == Role::ListMarker)
+        .expect("the ordered item has a marker");
+    assert_eq!(marker.data().label(), Some("2. "));
 }

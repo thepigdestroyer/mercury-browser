@@ -30,6 +30,21 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
 - **What:** a comment only. Layout no longer limits a node's role to the safe list; `mercury_a11y::roles` maps the whole
   ARIA role set. The statics stay for script's `computedRole`.
 - **Drop when:** upstream servo#46241 lands.
+
+## Changes: page accessibility (lane a11y-2, 9 Dec 2026)
+
+### Announcements reach layout with the reflow request (EE8) — `accessibility.rs`, `lib.rs`
+
+- **What:** new `Announcement { text: String, high: bool }` (an `ariaNotify()` call: its text and whether
+  `priority` was `"high"`), and `ReflowRequestAccessibility` gains `announcements: Vec<Announcement>`.
+  Script queues the announcements of the document's `AccessibilityData` and drains them into this field
+  at reflow; layout turns each into a transient live node (see `servo-layout/MERCURY.md`).
+- **Why:** there is no embedder API for announcements, so `ariaNotify()` and live text reach the
+  platform adapter as ordinary tree updates.
+- **Upstream:** none.
+- **Tested by:** `crates/talaria-servo/tests/a11y_live.rs` (`headless_servo_*`, run by
+  `make test-a11y-pages` where Servo can render).
+- **Drop when:** upstream adds an announcement API to AccessKit or Servo.
 Changes made by lane txt-1 (text, 21 Nov 2026).
 
 ### Typed highlights for text runs (EB7) — new `highlights.rs`, `lib.rs`, `layout_node.rs`
@@ -63,15 +78,6 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
 - **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context) and the
   pure mapping tests in `servo-layout`'s `text_runs.rs`.
 - **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
-
-### `ariaNotify` announcements (EE8) — `accessibility.rs`, `lib.rs`
-
-- **What:** `Announcement { text, high }`, and `ReflowRequestAccessibility::announcements`, drained from
-  the document's queue by script and turned into transient live nodes by layout.
-- **Why:** the announcement text must reach layout in the reflow request.
-- **Upstream:** none in 0.8.
-- **Tested by:** the `headless_servo_*` tests of `crates/talaria-servo/tests/a11y_live.rs`.
-- **Drop when:** upstream models announcements in the reflow request.
 
 ## Removing this directory
 

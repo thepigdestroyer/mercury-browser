@@ -2,142 +2,235 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Mercury: A11Y-2 EE9. Table structure, table layout roles and list positions. The engine side of
-//! `mercury_a11y::tables` and `lists`.
+//! Mercury: A11Y-2 (EE9). New file: the engine side of `mercury_a11y::tables` and
+//! `mercury_a11y::lists` (see MERCURY.md).
 //!
-//! A table's model is computed once, on the table element, during the semantics pass (which has
-//! the DOM node): the analysis covers rows and cells whose accessibility nodes may not exist yet
-//! in this update. It is stored per `OpaqueNode` on the tree and applied after the tree walk by
-//! [`finish`], which is when every node of the table exists.
+//! For every table that was damaged (the table itself, a row or a cell changed), the table model is
+//! built once from the DOM and its data is copied onto the AccessKit nodes: row and column counts on
+//! the table, indices and spans on the cells, index texts and sort direction where the page gives
+//! them. A table the Firefox heuristic calls a layout table gets `LayoutTable`, `LayoutTableRow` and
+//! `LayoutTableCell` roles, which macOS maps to groups (read as text, not as a one-column table).
+//! A list item gets its position and size, and a `ListMarker` child with the marker text (kept
+//! apart from the DOM children like the text runs).
 
-use accesskit::Role;
 use a11y_dom::Node as _;
+use accesskit::{NodeId, Role, SortDirection};
 use layout_api::LayoutNode;
+use mercury_a11y::HostState;
+use mercury_a11y::tables::{TableAnalysis, TableKind, analyze_table};
+use rustc_hash::FxHashSet;
+use script::layout_dom::ServoLayoutNode;
+use style::dom::OpaqueNode;
 
 use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
-use super::dom_adapter::{AccDocument, AccNode, document_root};
-use mercury_a11y::lists::list_item_info;
-use mercury_a11y::tables::{TableKind, analyze_table};
+use super::dom_adapter::{AccDocument, AccNode, document_root, layout_node_for_opaque};
 
-/// What [`finish`] sets on one node of a table (or list).
-#[derive(Clone, Debug, Default)]
-pub(super) struct TableNodeInfo {
-    pub row_count: Option<usize>,
-    pub column_count: Option<usize>,
-    pub row_index: Option<usize>,
-    pub column_index: Option<usize>,
-    pub row_index_text: Option<String>,
-    pub column_index_text: Option<String>,
-    pub row_span: Option<usize>,
-    pub column_span: Option<usize>,
-    /// The table is a layout table: the node's role becomes the layout-table one.
-    pub layout: bool,
-    /// A list item's position in its list and the list's size.
-    pub list: Option<(usize, usize)>,
-}
-
-impl TableNodeInfo {
-    /// Fill this entry with what `other` knows (a node can be a cell and a list item).
-    pub fn merge(&mut self, other: TableNodeInfo) {
-        self.row_count = other.row_count.or(self.row_count);
-        self.column_count = other.column_count.or(self.column_count);
-        self.row_index = other.row_index.or(self.row_index);
-        self.column_index = other.column_index.or(self.column_index);
-        self.row_index_text = other.row_index_text.or(self.row_index_text.take());
-        self.column_index_text = other.column_index_text.or(self.column_index_text.take());
-        self.row_span = other.row_span.or(self.row_span);
-        self.column_span = other.column_span.or(self.column_span);
-        self.layout |= other.layout;
-        self.list = other.list.or(self.list);
-    }
-}
-
-/// Whether this element is a table (or an ARIA grid) whose model we compute.
-fn is_table(node: AccNode<'_>) -> bool {
-    node.local_name() == "table"
-        || matches!(
-            node.attr("role"),
-            Some("table") | Some("grid") | Some("treegrid")
-        )
-}
-
-/// Compute the model of `dom_node` if it is a table, and remember it for [`finish`].
-pub(super) fn note(tree: &mut AccessibilityTree, dom_node: script::layout_dom::ServoLayoutNode<'_>) {
-    let acc_node = AccNode::new(dom_node);
-    if acc_node.kind() == a11y_dom::NodeKind::Element && is_table(acc_node) {
-        let document = AccDocument::new(document_root(acc_node));
-        if let Some(analysis) = analyze_table(&document, acc_node) {
-            let layout = analysis.kind == TableKind::Layout;
-            tree.note_table_node(
-                acc_node.dom_node().opaque(),
-                TableNodeInfo {
-                    row_count: Some(analysis.row_count),
-                    column_count: Some(analysis.column_count),
-                    layout,
-                    ..Default::default()
-                },
-            );
-            for row in &analysis.rows {
-                tree.note_table_node(
-                    row.node.dom_node().opaque(),
-                    TableNodeInfo {
-                        row_index: Some(row.row_index),
-                        row_index_text: row.row_index_text.clone(),
-                        layout,
-                        ..Default::default()
-                    },
-                );
-            }
-            for (cell, info) in &analysis.cells {
-                tree.note_table_node(
-                    cell.dom_node().opaque(),
-                    TableNodeInfo {
-                        row_index: Some(info.row_index),
-                        column_index: Some(info.column_index),
-                        row_span: Some(info.row_span),
-                        column_span: Some(info.column_span),
-                        row_index_text: info.row_index_text.clone(),
-                        column_index_text: info.column_index_text.clone(),
-                        layout,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-    }
-    // A list item's position and its list's size.
-    if acc_node.kind() == a11y_dom::NodeKind::Element
-        && let Some(info) = list_item_info(&AccDocument::new(document_root(acc_node)), acc_node)
-    {
-        tree.note_table_node(
-            acc_node.dom_node().opaque(),
-            TableNodeInfo {
-                list: Some((info.position, info.size)),
-                ..Default::default()
-            },
-        );
-    }
-}
-
-/// Set everything [`note`] remembered on the nodes of this update.
+/// Copy the table model onto the tree for every damaged table, and the list data for every damaged
+/// list item.
 pub(super) fn finish(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) {
-    for (opaque, info) in tree.take_table_nodes() {
-        let Some(node) = tree.node_for_opaque(opaque) else {
+    let changed: Vec<NodeId> = update.changed_nodes().collect();
+    let mut analysed: FxHashSet<OpaqueNode> = FxHashSet::default();
+    for id in changed {
+        let Some(opaque) = tree.opaque_for_id(id) else {
             continue;
         };
-        let mut node = node.borrow_mut();
-        let mut damage = node.apply_table_info(&info);
-        if info.layout {
-            let role = match node.role() {
-                Role::Table => Role::LayoutTable,
-                Role::Row => Role::LayoutTableRow,
-                Role::Cell | Role::ColumnHeader | Role::RowHeader => Role::LayoutTableCell,
-                role => role,
-            };
-            damage.insert(node.set_role(role));
+        let dom_node = layout_node_for_opaque(opaque);
+        if dom_node.as_element().is_none() {
+            continue;
         }
-        if !damage.is_empty() {
-            update.add(&mut node);
+        let acc = AccNode::new(dom_node);
+        if acc.is_element("li") {
+            update_list_item(tree, update, dom_node);
+        }
+        let Some(table) = nearest_table(acc) else {
+            continue;
+        };
+        if analysed.insert(table.opaque()) {
+            update_table(tree, update, table);
         }
     }
+}
+
+/// The table this node belongs to (itself or the nearest ancestor).
+fn nearest_table(node: AccNode<'_>) -> Option<ServoLayoutNode<'_>> {
+    let mut current = Some(node);
+    while let Some(node) = current {
+        if node.is_element("table") || is_table_role(node) {
+            return Some(node.dom_node());
+        }
+        current = node.parent();
+    }
+    None
+}
+
+fn is_table_role(node: AccNode<'_>) -> bool {
+    matches!(
+        node.attr("role").and_then(|role| role.split_whitespace().next()),
+        Some("table" | "grid" | "treegrid")
+    )
+}
+
+/// The document the rules read, for one node.
+fn document_of<'dom>(node: AccNode<'dom>) -> AccDocument<'dom> {
+    AccDocument::new(document_root(node))
+}
+
+/// Build the model of `table` once and copy it onto its nodes.
+fn update_table(
+    tree: &mut AccessibilityTree,
+    update: &mut AccessibilityUpdate<'_>,
+    table: ServoLayoutNode<'_>,
+) {
+    let acc = AccNode::new(table);
+    let doc = document_of(acc);
+    let Some(analysis) = analyze_table(&doc, acc) else {
+        return;
+    };
+    let layout = analysis.kind == TableKind::Layout;
+
+    if let Some(table_node) = tree.node_for_opaque(table.opaque()) {
+        let mut node = table_node.borrow_mut();
+        if layout {
+            node.set_role(Role::LayoutTable);
+        }
+        node.with_accesskit_node(|accesskit| {
+            accesskit.set_row_count(analysis.row_count);
+            accesskit.set_column_count(analysis.column_count);
+        });
+        update.add(&mut node);
+    }
+
+    for row in &analysis.rows {
+        let Some(row_node) = tree.node_for_opaque(row.node.dom_node().opaque()) else {
+            continue;
+        };
+        let mut node = row_node.borrow_mut();
+        if layout {
+            node.set_role(Role::LayoutTableRow);
+        }
+        node.with_accesskit_node(|accesskit| accesskit.set_row_index(row.row_index));
+        update.add(&mut node);
+    }
+
+    for (cell, info) in &analysis.cells {
+        let Some(cell_node) = tree.node_for_opaque(cell.dom_node().opaque()) else {
+            continue;
+        };
+        let sort = sort_direction(cell.attr("aria-sort"));
+        let mut node = cell_node.borrow_mut();
+        if layout {
+            node.set_role(Role::LayoutTableCell);
+        }
+        node.with_accesskit_node(|accesskit| {
+            accesskit.set_row_index(info.row_index);
+            accesskit.set_column_index(info.column_index);
+            accesskit.set_row_span(info.row_span);
+            accesskit.set_column_span(info.column_span);
+            if let Some(text) = &info.row_index_text {
+                accesskit.set_row_index_text(text.clone());
+            }
+            if let Some(text) = &info.column_index_text {
+                accesskit.set_column_index_text(text.clone());
+            }
+            if let Some(sort) = sort {
+                accesskit.set_sort_direction(sort);
+            }
+        });
+        update.add(&mut node);
+    }
+
+    update_header_association(tree, update, &analysis);
+}
+
+/// `aria-sort` as AccessKit's sort direction.
+fn sort_direction(value: Option<&str>) -> Option<SortDirection> {
+    match value? {
+        "ascending" => Some(SortDirection::Ascending),
+        "descending" => Some(SortDirection::Descending),
+        "other" => Some(SortDirection::Other),
+        _ => None,
+    }
+}
+
+/// The header cells a cell's `headers` attribute names become its `labelled_by`.
+fn update_header_association(
+    tree: &mut AccessibilityTree,
+    update: &mut AccessibilityUpdate<'_>,
+    analysis: &TableAnalysis<AccNode<'_>>,
+) {
+    for (cell, headers) in &analysis.column_header_of {
+        let Some(cell_node) = tree.node_for_opaque(cell.dom_node().opaque()) else {
+            continue;
+        };
+        let header_ids: Vec<NodeId> = headers
+            .iter()
+            .filter_map(|header| tree.existing_id_for_opaque(header.dom_node().opaque()))
+            .collect();
+        if header_ids.is_empty() {
+            continue;
+        }
+        let mut node = cell_node.borrow_mut();
+        node.with_accesskit_node(|accesskit| accesskit.set_labelled_by(header_ids.clone()));
+        update.add(&mut node);
+    }
+}
+
+/// Position, size and marker of one list item.
+fn update_list_item(
+    tree: &mut AccessibilityTree,
+    update: &mut AccessibilityUpdate<'_>,
+    item: ServoLayoutNode<'_>,
+) {
+    let acc = AccNode::new(item);
+    let doc = document_of(acc);
+    let Some(info) = mercury_a11y::lists::list_item_info(&doc, acc) else {
+        return;
+    };
+    let marker_text = doc.list_marker_text(acc);
+    let Some(item_node) = tree.node_for_opaque(item.opaque()) else {
+        return;
+    };
+    let weak_self = item_node.downgrade();
+    let mut node = item_node.borrow_mut();
+    node.with_accesskit_node(|accesskit| {
+        accesskit.set_position_in_set(info.position);
+        accesskit.set_size_of_set(info.size);
+    });
+
+    let old_marker = node.list_marker_child().cloned();
+    match (old_marker, marker_text) {
+        (Some(marker), Some(text)) => {
+            {
+                let mut marker_ref = marker.borrow_mut();
+                if marker_ref.accesskit_node().label() != Some(text.as_str()) {
+                    marker_ref.with_accesskit_node(|accesskit| {
+                        accesskit.set_label(text.clone());
+                        accesskit.set_value(text);
+                    });
+                    update.add(&mut *marker_ref);
+                }
+            }
+            node.append_list_marker(marker, weak_self);
+        },
+        (None, Some(text)) => {
+            let (_, marker) = tree.create_synthetic_node(update);
+            {
+                let mut marker_ref = marker.borrow_mut();
+                marker_ref.set_role(Role::ListMarker);
+                marker_ref.with_accesskit_node(|accesskit| {
+                    accesskit.set_label(text.clone());
+                    accesskit.set_value(text);
+                });
+                update.add(&mut *marker_ref);
+            }
+            node.append_list_marker(marker, weak_self);
+        },
+        (Some(marker), None) => {
+            let id = marker.borrow().id();
+            node.clear_list_marker();
+            tree.remove_synthetic_node(id);
+        },
+        (None, None) => {},
+    }
+    update.add(&mut node);
 }

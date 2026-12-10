@@ -788,8 +788,7 @@ pub struct ReflowRequestAccessibility {
     /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
     /// this reflow (`accessibility_attributes::selection_state`).
     pub selection: AccessibilitySelection,
-    /// Mercury: A11Y-2 EE8. The `ariaNotify()` announcements queued since the last reflow
-    /// (`accessibility_notify::drain`); layout adds one transient live node per announcement.
+    /// Mercury: A11Y-2 (EE8). The `ariaNotify()` announcements queued since the last reflow.
     pub announcements: Vec<Announcement>,
 }
 

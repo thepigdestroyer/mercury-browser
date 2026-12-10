@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use accesskit::Role;
 use bitflags::bitflags;
+use malloc_size_of_derive::MallocSizeOf;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::Atom;
 // Mercury: A11Y-2 EE6-C.
@@ -26,6 +27,16 @@ bitflags! {
     }
 }
 malloc_size_of::malloc_size_of_is_0!(AccessibilityDamage);
+
+/// Mercury: A11Y-2 (EE8). One `ariaNotify()` announcement, queued by script and drained into the
+/// reflow request; layout turns it into a transient live node.
+#[derive(Clone, Debug, Default, PartialEq, Eq, MallocSizeOf)]
+pub struct Announcement {
+    /// The text to announce.
+    pub text: String,
+    /// `priority: "high"`: assertive (an alert) instead of polite (a status).
+    pub high: bool,
+}
 
 // Mercury: a11y-1 item 4: layout no longer consults `SUPPORTED_ARIA_ROLES` (or
 // `ARIA_ROLE_TO_ACCESSKIT_ROLE`) to decide a node's role: `mercury_a11y::roles` maps the whole ARIA role
@@ -168,12 +179,4 @@ pub struct ControlSelection {
     pub start: usize,
     pub end: usize,
     pub backward: bool,
-}
-
-/// Mercury: A11Y-2 EE8. One `ariaNotify()` announcement, for layout to turn into a transient live
-/// node of the root: `high` is assertive (Role::Alert), otherwise polite (Role::Status).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Announcement {
-    pub text: String,
-    pub high: bool,
 }

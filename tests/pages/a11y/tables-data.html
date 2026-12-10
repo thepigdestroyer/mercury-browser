@@ -1,16 +1,27 @@
-<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
-<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
 <!DOCTYPE html>
 <html>
-<head><meta charset="utf-8"><title>A data table</title></head>
+<head>
+<meta charset="utf-8">
+<title>Data table</title>
+</head>
 <body>
-<table id="sales">
-  <caption>Sales</caption>
-  <thead><tr><th>Region</th><th>Q1</th></tr></thead>
-  <tbody>
-    <tr id="north"><td>North</td><td>10</td></tr>
-    <tr><td>South</td><td>20</td></tr>
-  </tbody>
-</table>
+  <table id="data">
+    <caption>Inventory</caption>
+    <thead>
+      <tr><th scope="col">Item</th><th scope="col">Count</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>apple</td><td>3</td></tr>
+      <tr><td>pear</td><td>5</td></tr>
+      <tr><td colspan="2">both</td></tr>
+    </tbody>
+  </table>
+  <script>
+    window.addRow = () => {
+      const row = document.createElement("tr");
+      row.innerHTML = "<td>plum</td><td>7</td>";
+      document.querySelector("#data tbody").appendChild(row);
+    };
+  </script>
 </body>
 </html>

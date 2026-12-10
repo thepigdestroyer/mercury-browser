@@ -61,9 +61,6 @@ use profile_traits::{generic_channel as profile_generic_channel, path};
 use regex::bytes::Regex;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use script_bindings::callback::{RootedCallback, ThisReflector};
-use script_bindings::codegen::GenericBindings::ARIANotifyBinding::{
-    AriaNotifyOptions, AriaNotifyPriority,
-};
 use script_bindings::cell::{DomRefCell, Ref, RefMut};
 use script_bindings::domstring::TracedDOMString;
 use script_bindings::interfaces::DocumentHelpers;
@@ -102,6 +99,9 @@ use crate::dom::animationtimeline::AnimationTimeline;
 use crate::dom::attr::Attr;
 use crate::dom::beforeunloadevent::BeforeUnloadEvent;
 use crate::dom::bindings::callback::{ExceptionHandling, TracedCallback};
+use crate::dom::bindings::codegen::Bindings::ARIANotifyBinding::{
+    AriaNotifyOptions, AriaNotifyPriority,
+};
 use crate::dom::bindings::codegen::Bindings::AnimationFrameProviderBinding::FrameRequestCallback;
 use crate::dom::bindings::codegen::Bindings::BeforeUnloadEventBinding::BeforeUnloadEvent_Binding::BeforeUnloadEventMethods;
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::{
@@ -151,6 +151,7 @@ use crate::dom::css::stylesheetlist::{StyleSheetList, StyleSheetListOwner};
 use crate::dom::customelementregistry::{CustomElementReactionStack, CustomElementRegistry};
 use crate::dom::customevent::CustomEvent;
 use crate::dom::document::accessibility_data::AccessibilityData;
+use crate::dom::document::accessibility_notify;
 use crate::dom::document::animation_manager::AnimationManager;
 use crate::dom::document::focus::{DocumentFocusHandler, FocusableArea};
 use crate::dom::document::iframe_collection::IFrameCollection;
@@ -5674,6 +5675,16 @@ impl Document {
 }
 
 impl DocumentMethods<crate::DomTypeHolder> for Document {
+    /// <https://w3c.github.io/aria/#dom-arianotifymixin-arianotify>
+    // Mercury: A11Y-2 (EE8): queue the announcement; nothing unless accessibility is active.
+    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
+        accessibility_notify::queue(
+            self,
+            announcement,
+            options.priority == AriaNotifyPriority::High,
+        );
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-document-document>
     fn Constructor(
         cx: &mut JSContext,
@@ -7412,15 +7423,6 @@ impl DocumentMethods<crate::DomTypeHolder> for Document {
     }
 
     /// <https://w3c.github.io/selection-api/#dom-document-getselection>
-    // Mercury: A11Y-2 EE8. `ariaNotify()`: queue the announcement for the next reflow.
-    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
-        crate::dom::document::accessibility_notify::queue(
-            self,
-            &announcement.str(),
-            options.priority == AriaNotifyPriority::High,
-        );
-    }
-
     fn GetSelection(&self, cx: &mut JSContext) -> Option<DomRoot<Selection>> {
         if self.has_browsing_context {
             Some(self.selection.or_init(|| Selection::new(cx, self)))

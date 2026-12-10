@@ -269,21 +269,10 @@ pub(super) fn update_semantics<'update>(
     if !dom_node.is_element() {
         return node.set_role(Role::GenericContainer);
     }
-    // Mercury: A11Y-2 EE8. The live-region state, if this element is one; `live.rs` reads it to
-    // decide what to announce.
-    {
-        let acc_node = AccNode::new(*dom_node);
-        let document = AccDocument::new(document_root(acc_node));
-        node.set_live_state(mercury_a11y::live::live_state(&document, acc_node));
-    }
     if !update.is_full_rebuild() {
         update.semantics.note_changed(*dom_node);
     }
-    let damage = compute_element(node, dom_node, tree, update, false);
-    // Mercury: A11Y-2 EE9. A table's model (and a list item's position), applied after the walk by
-    // `tables::finish`.
-    super::tables::note(tree, *dom_node);
-    damage
+    compute_element(node, dom_node, tree, update, false)
 }
 
 /// The accesskit ids of the DOM nodes a relation names, and whether some were not in the tree yet.
