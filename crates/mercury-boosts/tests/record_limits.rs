@@ -22,6 +22,10 @@ fn a_selector_is_checked_before_it_can_reach_a_stylesheet() {
         ".ad { display: none }",
         ".ad\n.other",
         ".ad@import",
+        // A comment would swallow every rule after it, and a trailing escape the newline.
+        ".ad/*",
+        ".ad */",
+        ".ad\\",
     ] {
         assert!(check_selector(bad).is_err(), "{bad:?} should be refused");
     }

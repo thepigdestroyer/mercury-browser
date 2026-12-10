@@ -71,8 +71,10 @@ pub enum RecordError {
 
 /// Checks a selector before it can reach a generated stylesheet.
 ///
-/// Refused: empty or blank text, control characters, and `{`, `}` or `@`, which would end the
-/// selector's rule or start another. Anything longer than [`MAX_SELECTOR_LEN`] is refused too.
+/// Refused: empty or blank text, control characters, `{`, `}` or `@` (which would end the
+/// selector's rule or start another), a comment (`/*`, `*/`, which would swallow the rules after
+/// it) and a trailing backslash (which would escape the newline joining the rules). Anything
+/// longer than [`MAX_SELECTOR_LEN`] is refused too.
 pub fn check_selector(selector: &str) -> Result<(), RecordError> {
     if selector.trim().is_empty() {
         return Err(RecordError::EmptySelector);
@@ -83,6 +85,9 @@ pub fn check_selector(selector: &str) -> Result<(), RecordError> {
     if selector
         .chars()
         .any(|character| character.is_control() || matches!(character, '{' | '}' | '@'))
+        || selector.contains("/*")
+        || selector.contains("*/")
+        || selector.ends_with('\\')
     {
         return Err(RecordError::InvalidSelector(selector.to_owned()));
     }
