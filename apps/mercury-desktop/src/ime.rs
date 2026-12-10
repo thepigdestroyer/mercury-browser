@@ -603,7 +603,7 @@ pub(crate) fn take_native_events() -> Vec<NativeIme> {
 }
 
 /// Makes [`with_snapshot`] read `state` (`None`: no editable element has focus).
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) fn force_snapshot(state: Option<TextInputState>) {
     TEST_SNAPSHOT.with(|forced| *forced.borrow_mut() = Some(state));
 }
