@@ -83,6 +83,14 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_two_levels_above_the_registrable_domain_covers_too() {
+        // `a.b.example.co.uk` has the registrable domain `example.co.uk`, so the walk must visit
+        // `co.uk` and then `uk`. An implementation that stops after one ancestor stops at `co.uk`.
+        let listed = preload(&[("uk", true)]);
+        assert!(listed.is_host_secure("a.b.example.co.uk"));
+    }
+
+    #[test]
     fn an_entry_above_the_registrable_domain_covers_too() {
         // Nothing in the list is above a TLD, but the rule is "every ancestor to the last label",
         // so a flagged `com` would cover every `.com` name (as it would in Chromium).
