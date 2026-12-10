@@ -205,9 +205,11 @@ impl PanelSidebar {
         title: impl Into<String>,
     ) -> Result<PanelId, PanelError> {
         let url = url.into();
-        if url.trim().is_empty() {
+        let url = url.trim();
+        if url.is_empty() {
             return Err(PanelError::EmptyUrl);
         }
+        let url = url.to_owned();
         if let Some(existing) = self
             .panels
             .iter()
@@ -316,6 +318,21 @@ mod tests {
         assert_eq!(sidebar.width(), 400);
         sidebar.activate(second);
         assert_eq!(sidebar.width(), 400);
+    }
+
+    #[test]
+    fn a_url_is_trimmed_before_it_is_stored_and_compared() {
+        let mut sidebar = PanelSidebar::new();
+        let first = sidebar.add("  https://a.example  ", "A").expect("a panel");
+        let again = sidebar
+            .add("https://a.example", "A again")
+            .expect("the same panel");
+        assert_eq!(again, first);
+        assert_eq!(sidebar.panels().count(), 1);
+        assert_eq!(
+            sidebar.panel(first).map(WebPanel::url),
+            Some("https://a.example")
+        );
     }
 
     #[test]
