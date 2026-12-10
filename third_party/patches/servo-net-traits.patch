@@ -4,7 +4,33 @@
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -810,6 +810,25 @@
+@@ -619,6 +619,25 @@
+         let _ = receiver.recv();
+     }
+
++    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
++        let sites = sites.iter().map(|site| site.to_string()).collect();
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::ClearCacheForSites(sites, sender));
++        let _ = receiver.recv();
++    }
++
++    // Mercury: write the HTTP cache to disk (EF11, net-2).
++    pub fn store_cache_to_disk(&self) {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::StoreCacheToDisk(sender));
++        let _ = receiver.recv();
++    }
++
+     pub fn cookies(&self) -> Vec<SiteDescriptor> {
+         let (sender, receiver) = generic_channel::channel().unwrap();
+         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
+@@ -810,6 +829,25 @@
      ),
      /// Retrieve the stored cookies as a header string for a given URL.
      GetCookieStringForUrl(ServoUrl, GenericSender<Option<String>>, CookieSource),
@@ -30,6 +56,17 @@ diff --git a/lib.rs b/lib.rs
      /// Retrieve the stored cookies as a vector for the given URL.
      /// The response is sent via the provided sender.
      GetCookiesForUrl(
+@@ -859,6 +897,10 @@
+     GetCacheEntries(GenericSender<Vec<CacheEntryDescriptor>>),
+     /// Clear the network cache.
+     ClearCache(Option<GenericSender<()>>),
++    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++    ClearCacheForSites(Vec<String>, GenericSender<()>),
++    // Mercury: write the HTTP cache to disk (EF11, net-2).
++    StoreCacheToDisk(GenericSender<()>),
+     /// Send the service worker network mediator for an origin to CoreResourceThread
+     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
+     /// Message forwarded to file manager's handler
 diff --git a/request.rs b/request.rs
 --- a/request.rs
 +++ b/request.rs

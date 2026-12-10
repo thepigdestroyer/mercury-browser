@@ -1,6 +1,31 @@
 # Mercury's changes to servo-storage-traits 0.8.0, against the crate as published on crates.io
 # (SHA-256 e74add8ac3dcd4bd29c91f6f06e4aaeb9d047e903d74d3324d4dbfe8d3447640). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-storage-traits.
+diff --git a/client_storage.rs b/client_storage.rs
+--- a/client_storage.rs
++++ b/client_storage.rs
+@@ -178,7 +178,7 @@
+ }
+
+ /// <https://storage.spec.whatwg.org/#storage-identifier>
+-#[derive(Debug, Deserialize, Serialize)]
++#[derive(Clone, Debug, Deserialize, Serialize)]
+ pub enum StorageIdentifier {
+     Caches,
+     IndexedDB,
+@@ -269,5 +269,12 @@
+         origin: ImmutableOrigin,
+         sender: GenericCallback<Result<(u64, u64), String>>,
+     },
++    // Mercury: clear the client-side storage (IndexedDB, Cache Storage, service workers) of sites (EC11, net-2).
++    ClearSites {
++        sites: Vec<String>,
++        identifiers: Vec<StorageIdentifier>,
++        /// The number of storage shelves that were cleared.
++        sender: GenericSender<usize>,
++    },
+     Exit(GenericSender<()>),
+ }
 diff --git a/indexeddb.rs b/indexeddb.rs
 --- a/indexeddb.rs
 +++ b/indexeddb.rs
@@ -38,9 +63,12 @@ diff --git a/indexeddb.rs b/indexeddb.rs
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -10,11 +10,15 @@
+@@ -8,13 +8,19 @@
+ use servo_url::ImmutableOrigin;
+
  use crate::cache_storage::CacheStorageThreadMessage;
- use crate::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage};
+-use crate::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage};
++use crate::client_storage::{ClientStorageThreadHandle, ClientStorageThreadMessage, StorageIdentifier};
  use crate::indexeddb::IndexedDBThreadMsg;
 +// Mercury: Web Locks (servo/servo#47981).
 +use crate::weblocks::WebLocksThreadMsg;
@@ -49,12 +77,14 @@ diff --git a/lib.rs b/lib.rs
  pub mod cache_storage;
  pub mod client_storage;
  pub mod indexeddb;
++// Mercury: storage keys for third-party contexts (EC8, net-2).
++pub mod mercury_partition;
 +// Mercury: Web Locks (servo/servo#47981).
 +pub mod weblocks;
  pub mod webstorage_thread;
 
  #[derive(Clone, Debug, Deserialize, Serialize)]
-@@ -23,6 +27,8 @@
+@@ -23,6 +29,8 @@
      idb_thread: GenericSender<IndexedDBThreadMsg>,
      web_storage_thread: GenericSender<WebStorageThreadMsg>,
      cache_storage_thread: GenericSender<CacheStorageThreadMessage>,
@@ -63,7 +93,7 @@ diff --git a/lib.rs b/lib.rs
  }
 
  impl StorageThreads {
-@@ -31,6 +37,8 @@
+@@ -31,6 +39,8 @@
          idb_thread: GenericSender<IndexedDBThreadMsg>,
          web_storage_thread: GenericSender<WebStorageThreadMsg>,
          cache_storage_thread: GenericSender<CacheStorageThreadMessage>,
@@ -72,7 +102,7 @@ diff --git a/lib.rs b/lib.rs
      ) -> StorageThreads {
          StorageThreads {
              client_storage_thread,
-@@ -37,6 +45,8 @@
+@@ -37,6 +47,8 @@
              idb_thread,
              web_storage_thread,
              cache_storage_thread,
@@ -81,7 +111,32 @@ diff --git a/lib.rs b/lib.rs
          }
      }
 
-@@ -139,5 +149,16 @@
+@@ -97,6 +109,24 @@
+             ));
+         let _ = receiver.recv();
+     }
++
++    // Mercury: clear IndexedDB, Cache Storage and service-worker registrations of sites (EC11, net-2).
++    pub fn clear_client_storage_for_sites(
++        &self,
++        sites: &[&str],
++        identifiers: &[StorageIdentifier],
++    ) -> usize {
++        let sites = sites.iter().map(|site| site.to_string()).collect();
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .client_storage_thread
++            .send(ClientStorageThreadMessage::ClearSites {
++                sites,
++                identifiers: identifiers.to_vec(),
++                sender,
++            });
++        receiver.recv().unwrap_or(0)
++    }
+ }
+
+ impl GenericSend<ClientStorageThreadMessage> for StorageThreads {
+@@ -139,5 +169,16 @@
      }
  }
 
@@ -98,6 +153,121 @@ diff --git a/lib.rs b/lib.rs
 +
  // Ignore the sub-fields
  malloc_size_of_is_0!(StorageThreads);
+diff --git a/mercury_partition.rs b/mercury_partition.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_partition.rs
+@@ -0,0 +1,110 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: storage keys for third-party contexts (EC8, net-2 lane, decision N2-D5). A new Mercury file, written
++// from the HTML storage-key standard and the net-2 spec; nothing in it is copied from Servo or another project.
++// Design references (ideas only, no code): Firefox `OriginAttributes.partitionKey` / `StoragePrincipalHelper`
++// (MPL-2.0) and Chromium's storage key. The hooks are in `lib.rs`, `servo-storage/webstorage/mod.rs` and
++// `servo-script/dom/globalscope/mercury_storage_key.rs`; `MERCURY.md` lists them.
++
++//! Storage keys: the origin an embedded site's storage is kept under, so that `localStorage`, IndexedDB, Cache
++//! Storage, BroadcastChannel and SharedWorker of one third party are separate per top-level site.
++//!
++//! Everything in the storage code is keyed by [`ImmutableOrigin`], so a third-party context gets a
++//! **synthetic tuple origin** instead of a new key type: `scheme://<len>.<site>.<host>.partition.invalid:port`.
++//! `len` is the byte length of the top-level site, so the encoding is unambiguous even when the site and the
++//! host both contain dots. `partition.invalid` is reserved by RFC 2606 and never resolves, and no `http(s)`
++//! page can have such a host, so a page cannot forge a partition by naming one: a document whose own host ends
++//! in `partition.invalid` is a plain origin, and when it is embedded its origin is encoded again, nested.
++//!
++//! A first-party origin and an opaque origin are returned unchanged, so existing first-party data stays valid.
++
++use servo_url::{Host, ImmutableOrigin};
++
++/// The label that ends every synthetic partition host.
++pub const PARTITION_SUFFIX: &str = "partition.invalid";
++
++/// A decoded storage key: which top-level site a partition belongs to, and the embedded host it holds.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PartitionedOrigin {
++    pub top_level_site: String,
++    pub host: String,
++}
++
++/// The storage key of `origin` in a context whose top-level site is `top_level_site`.
++///
++/// `site_of_origin` is the site of `origin` (the registrable domain of its host, as the caller's public
++/// suffix list gives it). The origin is returned unchanged when it is opaque, when it is first party
++/// (its site is the top-level site) or when the top-level site is unknown (`None` or empty). A third-party
++/// origin is encoded as `<len>.<top-level site>.<host>.partition.invalid`.
++pub fn storage_origin(
++    origin: &ImmutableOrigin,
++    site_of_origin: &str,
++    top_level_site: Option<&str>,
++) -> ImmutableOrigin {
++    let ImmutableOrigin::Tuple(scheme, host, port) = origin else {
++        return origin.clone();
++    };
++    let Some(top_level_site) = top_level_site.filter(|site| !site.is_empty()) else {
++        return origin.clone();
++    };
++    if site_of_origin == top_level_site {
++        return origin.clone();
++    }
++    let host = host.to_string();
++    let partition_host = format!(
++        "{}.{}.{}.{}",
++        top_level_site.len(),
++        top_level_site,
++        host,
++        PARTITION_SUFFIX
++    );
++    ImmutableOrigin::Tuple(
++        scheme.clone(),
++        Host::Domain(partition_host),
++        *port,
++    )
++}
++
++/// The partition `origin` is a key of, if it is a synthetic storage key: the top-level site and the host it
++/// was made for. A corrupt name (no leading length, a length that does not fit, no suffix) answers `None`, and
++/// the origin is then treated as plain.
++pub fn partition_of_origin(origin: &ImmutableOrigin) -> Option<PartitionedOrigin> {
++    let ImmutableOrigin::Tuple(_, Host::Domain(domain), _) = origin else {
++        return None;
++    };
++    let rest = domain.strip_suffix(PARTITION_SUFFIX)?.strip_suffix('.')?;
++    let (len_label, rest) = rest.split_once('.')?;
++    let site_len: usize = len_label.parse().ok()?;
++    if site_len == 0 || site_len > rest.len() {
++        return None;
++    }
++    let (top_level_site, rest) = rest.split_at(site_len);
++    let host = rest.strip_prefix('.')?;
++    if host.is_empty() {
++        return None;
++    }
++    Some(PartitionedOrigin {
++        top_level_site: top_level_site.to_owned(),
++        host: host.to_owned(),
++    })
++}
++
++/// Whether `origin` belongs to `site`: its own host's site is `site`, or it is a partition keyed by `site`.
++/// `site_of_host` is the caller's site function (the registrable domain of a host).
++pub fn origin_belongs_to_site(
++    origin: &ImmutableOrigin,
++    site: &str,
++    site_of_host: &dyn Fn(&str) -> String,
++) -> bool {
++    if let Some(partition) = partition_of_origin(origin) {
++        return partition.top_level_site == site || partition.host == site
++            || site_of_host(&partition.host) == site;
++    }
++    let ImmutableOrigin::Tuple(_, host, _) = origin else {
++        return false;
++    };
++    match host {
++        Host::Domain(domain) => site_of_host(domain) == site,
++        host => host.to_string() == site,
++    }
++}
 diff --git a/weblocks.rs b/weblocks.rs
 new file mode 100644
 --- /dev/null

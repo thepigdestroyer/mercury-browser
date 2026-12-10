@@ -350,6 +350,7 @@ async fn http_cache_do_not_evict_unfinished_requests() {
     assert!(result.is_some());
 }
 
+// Mercury: persist the HTTP cache at exit and clear it per site (net-2, EF11/EC11).
 /// The disk-cache tests share the process-wide preferences, so they run one at a time.
 static DISK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

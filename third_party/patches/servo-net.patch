@@ -64,7 +64,7 @@ diff --git a/certificate_exceptions.rs b/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
 +++ b/certificate_exceptions.rs
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,462 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: certificate exceptions bound to the pair (host, certificate), failing closed. This is a new
@@ -94,9 +94,12 @@ new file mode 100644
 +//! Mercury application (which keeps the brackets of an IPv6 literal, as `url::Url::host_str()` does); the
 +//! tests of both carry the same table of cases.
 +//!
-+//! Revoking ([`HttpState::revoke_certificate_exception`]) affects new connections only. Connections that are
-+//! already open (HTTP/1 keep-alive, HTTP/2) stay authenticated until they close, because `hyper` offers no
-+//! per-host eviction of its pool. That is why Mercury offers no "remove exception" button yet.
++//! Revoking ([`HttpState::revoke_certificate_exception`]) also replaces the HTTP client
++//! ([`ClientSlot`](crate::mercury_client_slot::ClientSlot)), which drops the connections opened under the
++//! exception (HTTP/1 keep-alive, HTTP/2): `hyper` offers no per-host eviction, so the whole client goes. A
++//! request that is already in flight keeps the client it took and finishes on the old connections.
++//! [`HttpState::restore_certificate_exception`] adds a pair from a persisted user decision (the same
++//! refusals as accepting, except the ones about a recorded failure, which does not apply).
 +//!
 +//! HSTS. A response that came over a connection that only an exception made valid must not teach the HSTS list
 +//! (RFC 6797, section 8.1, which processes the header of a response only when the secure transport had no
@@ -482,14 +485,41 @@ new file mode 100644
 +    }
 +
 +    /// Forgets every exception of `host`, and the TLS sessions of the host, so that a new connection is
-+    /// verified again; returns how many exceptions it forgot. This affects new connections only:
-+    /// connections that are already open (HTTP keep-alive, HTTP/2) stay authenticated until they close.
-+    /// An unparsable host revokes nothing.
++    /// verified again; returns how many exceptions it forgot. When one was forgotten the HTTP client is
++    /// replaced too, which drops the connections that were opened under the exception (keep-alive, HTTP/2);
++    /// a request already in flight finishes on the old client. An unparsable host revokes nothing.
 +    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
-+        match server_name_for_host(host) {
-+            Some(name) => self.override_manager.lock().exceptions.revoke(&name),
-+            None => 0,
++        let Some(name) = server_name_for_host(host) else {
++            return 0;
++        };
++        let revoked = self.override_manager.lock().exceptions.revoke(&name);
++        if revoked > 0 {
++            self.client.rebuild();
 +        }
++        revoked
++    }
++
++    /// Restores an exception from a persisted user decision: the pair is added without a prior failure
++    /// record. The refusals are the ones of [`accept_failed_certificate`](Self::accept_failed_certificate)
++    /// that still apply: an unparsable host ([`InvalidHost`](CertificateExceptionRefusal::InvalidHost)) and
++    /// an HSTS host ([`HstsHost`](CertificateExceptionRefusal::HstsHost)). Nothing is added on a refusal.
++    pub fn restore_certificate_exception(
++        &self,
++        host: &str,
++        certificate: &[u8],
++    ) -> Result<(), CertificateExceptionRefusal> {
++        let name = server_name_for_host(host).ok_or(CertificateExceptionRefusal::InvalidHost)?;
++        // HSTS never applies to an IP address (`HstsEntry::new` refuses one).
++        if let ServerName::DnsName(dns_name) = &name {
++            if self.hsts_list.read().is_host_secure(dns_name.as_ref()) {
++                return Err(CertificateExceptionRefusal::HstsHost);
++            }
++        }
++        self.override_manager
++            .lock()
++            .exceptions
++            .insert(name, CertificateDer::from(certificate.to_vec()));
++        Ok(())
 +    }
 +
 +    /// Every certificate exception, sorted by host and then certificate hash.
@@ -892,6 +922,49 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      matches!(cookie.expiry_time, Some(date_time) if date_time <= SystemTime::now())
  }
 
+diff --git a/disk_cache.rs b/disk_cache.rs
+--- a/disk_cache.rs
++++ b/disk_cache.rs
+@@ -365,6 +365,39 @@
+         }
+     }
+
++    // Mercury: stores many entries at once, for the persist-at-exit path (mercury_cache.rs, EF11, net-2).
++    pub(crate) async fn store_all(&self, entries: Vec<(CacheKey, CacheEntry)>) {
++        for (key, entry) in entries {
++            self.store(key, entry).await;
++        }
++    }
++
++    // Mercury: removes every disk entry a predicate accepts (mercury_cache.rs, EC11, net-2).
++    pub(crate) async fn remove_where(&self, predicate: &dyn Fn(&CacheKey) -> bool) {
++        let mut inner = self.inner.lock().await;
++        let keys: Vec<String> = inner
++            .entries
++            .iter()
++            .filter(|metadata| predicate(&metadata.key))
++            .map(|metadata| metadata.key.as_ref().to_owned())
++            .collect();
++        for key in &keys {
++            let (query, values) = Query::delete()
++                .from_table(DiskCacheTable::Table)
++                .and_where(Expr::col(DiskCacheTable::Key).eq(key.as_str()))
++                .build_rusqlite(SqliteQueryBuilder);
++            if inner
++                .db
++                .execute(query.as_str(), &*values.as_params())
++                .is_err()
++            {
++                error!("Could not delete cached data from disk");
++            }
++        }
++        inner.entries.retain(|metadata| !predicate(&metadata.key));
++        inner.size = inner.entries.iter().map(|metadata| metadata.size).sum();
++    }
++
+     /// Clears the disk cache.
+     /// Should only be called in sync context and will panic.
+     #[servo_tracing::instrument(skip(self))]
 diff --git a/embedder.rs b/embedder.rs
 --- a/embedder.rs
 +++ b/embedder.rs
@@ -1170,6 +1243,34 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
              create_blank_reply(url_and_blob_lock.url(), request.timing_type())
          },
 
+diff --git a/http_cache.rs b/http_cache.rs
+--- a/http_cache.rs
++++ b/http_cache.rs
+@@ -128,6 +128,11 @@
+     pub fn from_url(url: ServoUrl) -> CacheKey {
+         CacheKey { url }
+     }
++
++    // Mercury: the URL of the entry, for per-site clearing (mercury_cache.rs, EC11, net-2).
++    pub(crate) fn url(&self) -> &ServoUrl {
++        &self.url
++    }
+ }
+
+ /// A complete cached resource.
+@@ -290,8 +295,10 @@
+ /// to modify the cached entries. This is ok because `CachedResource` are cheap to clone
+ pub struct HttpCache {
+     /// cached responses.
+-    entries: QuickCache,
+-    disk_cache: Option<std::sync::Arc<DiskCache>>,
++    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
++    pub(crate) entries: QuickCache,
++    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
++    pub(crate) disk_cache: Option<std::sync::Arc<DiskCache>>,
+ }
+
+ impl std::fmt::Debug for HttpCache {
 diff --git a/http_loader.rs b/http_loader.rs
 --- a/http_loader.rs
 +++ b/http_loader.rs
@@ -1181,7 +1282,12 @@ diff --git a/http_loader.rs b/http_loader.rs
  use crate::decoder::Decoder;
  #[cfg(feature = "devtools")]
  use crate::devtools::{
-@@ -99,6 +100,12 @@
+@@ -95,10 +96,17 @@
+ use crate::fetch::headers::{SecFetchDest, SecFetchMode, SecFetchSite, SecFetchUser};
+ use crate::fetch::methods::{Data, DoneChannel, FetchContext, Target, fetch, main_fetch};
+ use crate::hsts::HstsList;
++use crate::mercury_client_slot::ClientSlot;
+ use crate::http_cache::{
      CacheKey, CachedResourcesOrGuard, HttpCache, ValidationStatus, construct_response,
      invalidate_cached_resources, refresh,
  };
@@ -1194,8 +1300,13 @@ diff --git a/http_loader.rs b/http_loader.rs
  use crate::resource_thread::{AuthCache, AuthCacheEntry};
  use crate::websocket_loader::start_websocket;
 
-@@ -129,6 +136,8 @@
-     pub client: ServoClient,
+@@ -126,9 +134,12 @@
+     pub auth_cache: RwLock<AuthCache>,
+     pub cors_cache: RwLock<CorsCache>,
+     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
+-    pub client: ServoClient,
++    // Mercury: the client is replaceable, so that a revoke drops its pooled connections (EC27, net-2).
++    pub client: ClientSlot,
      pub override_manager: CertificateErrorOverrideManager,
      pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
 +    // Mercury: what the network layer allows (third-party cookies, SameSite, GPC, ...); see net_policy.rs.
@@ -1203,7 +1314,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  }
 
  impl HttpState {
-@@ -167,8 +176,16 @@
+@@ -167,8 +178,16 @@
          let for_proxy = response.status == StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
          // If this is not actually a navigation request return None.
@@ -1221,7 +1332,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
 
          let (sender, receiver) = tokio::sync::oneshot::channel();
-@@ -179,7 +196,12 @@
+@@ -179,7 +198,12 @@
                  for_proxy,
                  sender,
              ));
@@ -1235,7 +1346,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      }
  }
 
-@@ -355,33 +377,53 @@
+@@ -355,33 +379,53 @@
      }
  }
 
@@ -1294,7 +1405,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  ) {
      for cookie in headers.get_all(header::SET_COOKIE) {
          let cookie_bytes = cookie.as_bytes();
-@@ -389,7 +431,7 @@
+@@ -389,7 +433,7 @@
              continue;
          }
          if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
@@ -1303,7 +1414,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
  }
-@@ -1530,6 +1572,14 @@
+@@ -1530,6 +1574,14 @@
              .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
      }
 
@@ -1318,7 +1429,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      // Steps 8.16 to 8.18
      append_cache_data_to_headers(http_request);
 
-@@ -1555,12 +1605,23 @@
+@@ -1555,12 +1607,23 @@
      if include_credentials {
          // Substep 1
          // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
@@ -1348,7 +1459,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          // Substep 2
          if !http_request.headers.contains_key(header::AUTHORIZATION) {
              // Substep 3
-@@ -1969,9 +2030,10 @@
+@@ -1969,9 +2032,10 @@
      revalidation_request.service_workers_mode = ServiceWorkersMode::None;
 
      let context = context.clone();
@@ -1361,7 +1472,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      spawn_task(async move {
          let mut target = DiscardFetch;
-@@ -2183,9 +2245,11 @@
+@@ -2183,9 +2247,11 @@
      let url = request.current_url();
      let request_id = request.id.0;
      if log_enabled!(log::Level::Info) {
@@ -1376,7 +1487,20 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2279,9 +2343,14 @@
+@@ -2257,9 +2323,11 @@
+         // Let connection be the result of obtaining a connection, given networkPartitionKey,
+         // request’s current URL, includeCredentials, and newConnection.
+         _ => {
++            // Mercury: one client for the whole request; a revoke replaces the slot's, not this clone (EC27).
++            let client = context.state.client.get();
+             let response_future = obtain_response(
+                 fetch_params,
+-                &context.state.client,
++                &client,
+                 &url,
+                 body,
+                 Some(&request_id),
+@@ -2279,9 +2347,14 @@
      let request = &mut fetch_params.request;
 
      if log_enabled!(log::Level::Info) {
@@ -1394,7 +1518,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2327,9 +2396,9 @@
+@@ -2327,9 +2400,9 @@
      response.status = HttpStatus::new(response_stream.status(), status_text);
 
      info!(
@@ -1406,7 +1530,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      response.headers = response_stream.headers().clone();
      response.referrer = request.referrer.to_url().cloned();
-@@ -2411,7 +2480,7 @@
+@@ -2411,7 +2484,7 @@
                  future::ready(Ok(response_body_accumulator))
              })
              .and_then(move |complete_response_body| {
@@ -1415,7 +1539,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = complete_response_body.lock();
                  let mut completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2440,13 +2509,13 @@
+@@ -2440,13 +2513,13 @@
              })
              .map_err(move |error| {
                  if let std::io::ErrorKind::InvalidData = error.kind() {
@@ -1431,7 +1555,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = response_body2.lock();
                  let completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2475,14 +2544,27 @@
+@@ -2475,14 +2548,27 @@
 
      // TODO this step isn't possible yet
      // Step 15
@@ -1464,7 +1588,7 @@ diff --git a/http_loader.rs b/http_loader.rs
 
      // TODO these steps
      // Step 16
-@@ -2634,9 +2716,11 @@
+@@ -2634,9 +2720,11 @@
              return Response::network_error(NetworkError::CorsMethod);
          }
 
@@ -1530,7 +1654,7 @@ diff --git a/lib.rs b/lib.rs
  pub mod protocols;
  pub mod request_interceptor;
  pub mod resource_thread;
-@@ -27,6 +33,23 @@
+@@ -27,6 +33,28 @@
  pub mod test_util;
  mod websocket_loader;
 
@@ -1542,11 +1666,16 @@ diff --git a/lib.rs b/lib.rs
 +pub mod mercury_auth;
 +pub mod mercury_cookies;
 +mod mercury_mixed_content;
++// Mercury: the replaceable HTTP client (EC27, net-2), re-exported for the tests and the shell.
++mod mercury_client_slot;
++pub use mercury_client_slot::ClientSlot;
 +// Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
 +mod mercury_partitions;
-+mod mercury_rewrite;
-+// Mercury: the TLS facts of a main-frame document to the embedder (EC26).
++// Mercury: the TLS facts of a main-frame document to the embedder (EC26, net-2).
 +mod mercury_security_info;
++// Mercury: per-site clearing and persist-at-exit of the HTTP cache (EF11/EC11, net-2).
++mod mercury_cache;
++mod mercury_rewrite;
 +pub mod mercury_ws;
 +pub mod net_policy;
 +pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};
@@ -1915,6 +2044,144 @@ new file mode 100644
 +                .auth_limiter()
 +                .finish(self.webview, &self.origin, false);
 +        }
++    }
++}
+diff --git a/mercury_cache.rs b/mercury_cache.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_cache.rs
+@@ -0,0 +1,81 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: per-site clearing and persistence of the HTTP cache (EF11/EC11, net-2 lane). A new Mercury file,
++// written from the net-2 spec and the shape of Servo PR #49033 (the store-at-exit message); nothing in it is
++// copied from Servo or another project. The hooks are in `http_cache.rs`, `disk_cache.rs`,
++// `resource_thread.rs` and `servo-net-traits/lib.rs`; `MERCURY.md` lists them.
++
++//! The HTTP cache operations the shell needs but Servo 0.8 does not have: writing the memory cache to disk at
++//! exit (EF11), and removing the entries of a site when its data is cleared (EC11).
++//!
++//! Servo 0.8 only writes an entry to disk when it is evicted from the memory cache, so a short session leaves
++//! an empty disk cache. [`HttpCache::persist_to_disk`] stores every finished entry instead. Clearing matches
++//! by the registrable domain of the entry's URL, as site clearing does, and removes the entry from both the
++//! memory and the disk cache.
++
++use log::info;
++use net_traits::pub_domains::reg_suffix;
++use servo_url::ServoUrl;
++
++use crate::http_cache::{CacheEntry, CacheKey, HttpCache};
++
++/// Whether `url` belongs to one of `sites`: its host's registrable domain is one of them.
++fn url_belongs_to_sites(url: &ServoUrl, sites: &[String]) -> bool {
++    let Some(host) = url.host_str() else {
++        return false;
++    };
++    let site = reg_suffix(host).to_ascii_lowercase();
++    sites
++        .iter()
++        .any(|wanted| wanted.eq_ignore_ascii_case(&site))
++}
++
++impl HttpCache {
++    /// Removes the memory and disk entries of `sites` (EC11).
++    // Public because the integration tests in tests/ are a separate crate.
++    pub async fn clear_for_sites(&self, sites: &[String]) {
++        let keys: Vec<CacheKey> = self
++            .entries
++            .iter()
++            .filter(|(key, _)| url_belongs_to_sites(key.url(), sites))
++            .map(|(key, _)| key)
++            .collect();
++        for key in keys {
++            self.entries.remove(&key);
++        }
++        if let Some(disk_cache) = &self.disk_cache {
++            disk_cache
++                .remove_where(&|key: &CacheKey| url_belongs_to_sites(key.url(), sites))
++                .await;
++        }
++    }
++
++    /// Whether the disk cache holds an entry for `url`. For the tests: they read back what
++    /// [`persist_to_disk`](Self::persist_to_disk) wrote without building a second `HttpCache`, which would
++    /// race with the other tests on the process-wide disk-cache preference.
++    #[cfg(feature = "test-util")]
++    pub async fn disk_entry_exists_for_test(&self, url: ServoUrl) -> bool {
++        let Some(disk_cache) = self.disk_cache.clone() else {
++            return false;
++        };
++        disk_cache.get(CacheKey::from_url(url)).await.is_some()
++    }
++
++    /// Writes every entry of the memory cache to the disk cache (EF11). A no-op without a disk cache.
++    // Public because the integration tests in tests/ are a separate crate.
++    pub async fn persist_to_disk(&self) {
++        let Some(disk_cache) = self.disk_cache.clone() else {
++            return;
++        };
++        let entries: Vec<(CacheKey, CacheEntry)> = self
++            .entries
++            .iter()
++            .map(|(key, entry)| (key, entry))
++            .collect();
++        info!(
++            "Persisting {} HTTP cache entries to disk",
++            entries.len()
++        );
++        disk_cache.store_all(entries).await;
++    }
++}
+diff --git a/mercury_client_slot.rs b/mercury_client_slot.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_client_slot.rs
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the HTTP client of the resource thread, replaceable at run time (EC27, net-2 lane). A new Mercury
++// file, written from the net-2 spec; nothing in it is copied from Servo or another project. The hooks are in
++// `http_loader.rs`, `resource_thread.rs`, `certificate_exceptions.rs` and `lib.rs`; `MERCURY.md` lists them.
++
++//! A `ServoClient` behind a lock, with the factory that builds a fresh one.
++//!
++//! Revoking a certificate exception must drop the connections that were opened under it: `hyper` keeps
++//! them in the client's pool (HTTP/1 keep-alive, HTTP/2), and offers no per-host eviction. The only way to
++//! drop them is to replace the whole client, so [`HttpState`](crate::http_loader::HttpState) holds a
++//! [`ClientSlot`] instead of the client: a request takes one clone from [`ClientSlot::get`] at its start,
++//! and a revoke calls [`ClientSlot::rebuild`]. A request that is already in flight keeps the client it
++//! took, so it finishes on the old connections while the next request uses the new client.
++
++use parking_lot::RwLock;
++
++use crate::connector::ServoClient;
++
++/// A `ServoClient` that can be replaced by a newly built one.
++pub struct ClientSlot {
++    client: RwLock<ServoClient>,
++    factory: Box<dyn Fn() -> ServoClient + Send + Sync>,
++}
++
++impl ClientSlot {
++    /// Creates the slot, building the first client with `factory`.
++    pub fn new(factory: Box<dyn Fn() -> ServoClient + Send + Sync>) -> Self {
++        let client = factory();
++        ClientSlot {
++            client: RwLock::new(client),
++            factory,
++        }
++    }
++
++    /// A clone of the current client. A request keeps it for its whole life, so a later rebuild does not
++    /// change its connections.
++    pub fn get(&self) -> ServoClient {
++        self.client.read().clone()
++    }
++
++    /// Replaces the client with a newly built one, dropping the pooled connections of the old one (except
++    /// those a request in flight still holds).
++    pub fn rebuild(&self) {
++        *self.client.write() = (self.factory)();
 +    }
 +}
 diff --git a/mercury_cookies.rs b/mercury_cookies.rs
@@ -5749,18 +6016,39 @@ diff --git a/request_interceptor.rs b/request_interceptor.rs
 diff --git a/resource_thread.rs b/resource_thread.rs
 --- a/resource_thread.rs
 +++ b/resource_thread.rs
-@@ -66,6 +66,9 @@
+@@ -66,6 +66,11 @@
  use crate::hsts::{self, HstsList};
  use crate::http_cache::{HttpCache, HttpCacheAssignment};
  use crate::http_loader::{HttpState, http_redirect_fetch};
++// Mercury: the replaceable HTTP client of both `HttpState`s (EC27, net-2).
++use crate::mercury_client_slot::ClientSlot;
 +// Mercury: the cookie rules of the network policy, and the policy handle of both `HttpState`s.
 +use crate::mercury_cookies;
 +use crate::net_policy::NetPolicy;
  use crate::protocols::ProtocolRegistry;
  use crate::request_interceptor::RequestInterceptor;
  use crate::websocket_loader::create_handshake_request;
-@@ -227,6 +230,8 @@
-         )),
+@@ -220,13 +225,22 @@
+         cors_cache: RwLock::new(CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: HttpCache::new(HttpCacheAssignment::Public),
+-        client: create_http_client(create_tls_config(
+-            ca_certificates.clone(),
+-            ignore_certificate_errors,
+-            override_manager.clone(),
+-        )),
++        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
++        client: ClientSlot::new(Box::new({
++            let ca_certificates = ca_certificates.clone();
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    ca_certificates.clone(),
++                    ignore_certificate_errors,
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy: embedder_proxy.clone(),
 +        // Mercury: the one policy of this process, which Mercury configures (net_policy.rs).
@@ -5768,8 +6056,27 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      let override_manager = CertificateErrorOverrideManager::new();
-@@ -244,6 +249,8 @@
-         )),
+@@ -237,13 +251,22 @@
+         cors_cache: RwLock::new(CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: HttpCache::new(HttpCacheAssignment::Private),
+-        client: create_http_client(create_tls_config(
+-            ca_certificates,
+-            ignore_certificate_errors,
+-            override_manager.clone(),
+-        )),
++        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
++        client: ClientSlot::new(Box::new({
++            let ca_certificates = ca_certificates.clone();
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    ca_certificates.clone(),
++                    ignore_certificate_errors,
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy,
 +        // Mercury: the same policy as the public state: a private window blocks what a normal one does.
@@ -5777,7 +6084,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      (Arc::new(http_state), Arc::new(private_http_state))
-@@ -483,6 +490,12 @@
+@@ -483,6 +506,12 @@
                  return true;
              },
              CoreResourceMsg::DeleteCookieAsync(cookie_store_id, url, name) => {
@@ -5790,7 +6097,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  http_state
                      .cookie_jar
                      .write()
-@@ -523,6 +536,11 @@
+@@ -523,6 +552,11 @@
                  }
              },
              CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
@@ -5802,7 +6109,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  self.resource_manager.set_cookie_for_url(
                      &url,
                      cookie.into_inner().to_owned(),
-@@ -536,6 +554,27 @@
+@@ -536,6 +570,27 @@
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
              },
@@ -5830,7 +6137,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
              CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
-@@ -546,6 +585,11 @@
+@@ -546,6 +601,11 @@
                  consumer.send_or_ignore(cookies);
              },
              CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
@@ -5842,7 +6149,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookie = cookie_jar
-@@ -556,6 +600,11 @@
+@@ -556,6 +616,11 @@
                  self.send_cookie_response(cookie_store_id, CookieData::Get(cookie));
              },
              CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
@@ -5854,11 +6161,30 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookies = cookie_jar
+@@ -646,6 +711,18 @@
+                     sender.send_or_ignore(());
+                 }
+             },
++            // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++            CoreResourceMsg::ClearCacheForSites(sites, sender) => {
++                crate::async_runtime::spawn_blocking_task(
++                    http_state.http_cache.clear_for_sites(&sites),
++                );
++                sender.send_or_ignore(());
++            },
++            // Mercury: write the HTTP cache to disk at exit (EF11, net-2).
++            CoreResourceMsg::StoreCacheToDisk(sender) => {
++                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
++                sender.send_or_ignore(());
++            },
+             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
+             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
+                 let total = self
 diff --git a/tests/certificate_exceptions.rs b/tests/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/certificate_exceptions.rs
-@@ -0,0 +1,1099 @@
+@@ -0,0 +1,1260 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for certificate exceptions bound to (host, certificate); see certificate_exceptions.rs.
@@ -5871,6 +6197,7 @@ new file mode 100644
 +//! is reachable under several host names: `localhost`, `127.0.0.1` and `[::1]`.
 +
 +use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
 +
 +use base64::Engine as _;
 +use fst::Streamer;
@@ -5897,7 +6224,10 @@ new file mode 100644
 +use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 +use servo_url::ServoUrl;
 +
-+use crate::{create_http_state, fetch_with_context, make_body, make_ssl_server, new_fetch_context};
++use crate::{
++    create_http_state, create_http_state_counting_rebuilds, fetch_with_context, make_body,
++    make_ssl_server, new_fetch_context,
++};
 +
 +/// Host as given, and the spelling the exceptions list it under (`None`: no exception can name it).
 +///
@@ -6510,7 +6840,12 @@ new file mode 100644
 +
 +/// A GET of `https://<host>:<port>/`, `host` as it is written in a URL.
 +fn get(context: &mut FetchContext, host: &str, port: u16) -> Response {
-+    let url = ServoUrl::parse(&format!("https://{host}:{port}/")).expect("a url");
++    get_path(context, host, port, "/")
++}
++
++/// A GET of `https://<host>:<port><path>`.
++fn get_path(context: &mut FetchContext, host: &str, port: u16, path: &str) -> Response {
++    let url = ServoUrl::parse(&format!("https://{host}:{port}{path}")).expect("a url");
 +    let url = UrlWithBlobClaim::for_url(url).expect("not a blob url");
 +    let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
 +        .method(Method::GET)
@@ -6690,11 +7025,14 @@ new file mode 100644
 +pub fn state_that_ignores_certificate_errors() -> net::test::HttpState {
 +    let mut state = create_http_state(None);
 +    state.override_manager = CertificateErrorOverrideManager::new();
-+    state.client = create_http_client(create_tls_config(
-+        CACertificates::Default,
-+        true, /* ignore_certificate_errors */
-+        state.override_manager.clone(),
-+    ));
++    let override_manager = state.override_manager.clone();
++    state.client = net::ClientSlot::new(Box::new(move || {
++        create_http_client(create_tls_config(
++            CACertificates::Default,
++            true, /* ignore_certificate_errors */
++            override_manager.clone(),
++        ))
++    }));
 +    state
 +}
 +
@@ -6957,6 +7295,155 @@ new file mode 100644
 +        vec!["http_loader.rs", "websocket_loader.rs"],
 +        "the guard is called from the HTTP fetch and from the WebSocket handshake, and nowhere else"
 +    );
++}
++
++// ---------------------------------------------------------------------------------------------------
++// Revoking replaces the HTTP client, restoring re-adds a persisted decision (EC27, net-2).
++// ---------------------------------------------------------------------------------------------------
++
++/// A keep-alive TLS server (no `Connection: close`) that counts the requests that reach it, and on
++/// `/slow` revokes the exception of `localhost` from the server side while the request is in flight.
++fn keep_alive_tls_server(
++    state: Arc<net::test::HttpState>,
++) -> (Server, u16, Arc<AtomicUsize>) {
++    let requests = Arc::new(AtomicUsize::new(0));
++    let counted = requests.clone();
++    let handler = move |request: HyperRequest<Incoming>,
++                        response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++        counted.fetch_add(1, Ordering::SeqCst);
++        if request.uri().path() == "/slow" {
++            assert_eq!(state.revoke_certificate_exception("localhost"), 1);
++        }
++        // Nothing may be answered from Servo's HTTP cache: these tests are about connections.
++        response
++            .headers_mut()
++            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
++        *response.body_mut() = make_body(b"Yay!".to_vec());
++    };
++    let (server, url) = make_ssl_server(handler);
++    (server, url.port().expect("the server has a port"), requests)
++}
++
++#[test]
++fn revoking_an_exception_closes_pooled_connections_so_the_next_request_fails_verification() {
++    let mut context = new_fetch_context(None, None);
++    let state = context.state.clone();
++    let (server, port, requests) = keep_alive_tls_server(state.clone());
++    let certificate = server_certificate(&server);
++
++    assert_eq!(
++        certificate_error(&get(&mut context, "localhost", port)),
++        Some(certificate.to_vec())
++    );
++    assert_eq!(
++        state.accept_failed_certificate("localhost", certificate.as_ref()),
++        Ok(())
++    );
++    // This request opens a keep-alive connection.
++    assert!(loaded(&get(&mut context, "localhost", port)));
++    assert_eq!(requests.load(Ordering::SeqCst), 1);
++
++    assert_eq!(state.revoke_certificate_exception("localhost"), 1);
++    let response = get(&mut context, "localhost", port);
++    assert!(
++        certificate_error(&response).is_some(),
++        "the next request must not reuse the connection opened under the exception: {:?}",
++        response.get_network_error()
++    );
++    // The failed handshake never reached the handler: no request went over the old connection.
++    assert_eq!(requests.load(Ordering::SeqCst), 1);
++    server.close();
++}
++
++#[test]
++fn a_request_in_flight_during_a_revoke_finishes_on_the_old_client() {
++    let mut context = new_fetch_context(None, None);
++    let state = context.state.clone();
++    let (server, port, requests) = keep_alive_tls_server(state.clone());
++    let certificate = server_certificate(&server);
++
++    assert_eq!(
++        certificate_error(&get(&mut context, "localhost", port)),
++        Some(certificate.to_vec())
++    );
++    assert_eq!(
++        state.accept_failed_certificate("localhost", certificate.as_ref()),
++        Ok(())
++    );
++    assert!(loaded(&get(&mut context, "localhost", port)));
++
++    // The server revokes the exception while this request is in flight: it finishes on the client and
++    // the connection it took at its start.
++    assert!(loaded(&get_path(&mut context, "localhost", port, "/slow")));
++    assert!(state.certificate_exceptions().is_empty());
++
++    // The next request is a new connection, verified again, so it fails.
++    assert!(!loaded(&get(&mut context, "localhost", port)));
++    assert_eq!(requests.load(Ordering::SeqCst), 2);
++    server.close();
++}
++
++#[test]
++fn restore_adds_an_exception_without_a_prior_failure_and_refuses_hsts_hosts() {
++    let state = create_http_state(None);
++    let certificate = der(b"a certificate");
++    assert!(state.certificate_exceptions().is_empty());
++
++    assert_eq!(
++        state.restore_certificate_exception("nas.local", &certificate),
++        Ok(())
++    );
++    let entries = state.certificate_exceptions();
++    assert_eq!(entries.len(), 1);
++    assert_eq!(entries[0].host, "nas.local");
++
++    assert_eq!(
++        state.restore_certificate_exception("not a host", &certificate),
++        Err(CertificateExceptionRefusal::InvalidHost)
++    );
++
++    state.hsts_list.write().push(
++        HstsEntry::new("hsts.test".to_owned(), IncludeSubdomains::NotIncluded, None).unwrap(),
++    );
++    assert_eq!(
++        state.restore_certificate_exception("hsts.test", &certificate),
++        Err(CertificateExceptionRefusal::HstsHost)
++    );
++    assert_eq!(state.certificate_exceptions().len(), 1);
++}
++
++#[test]
++fn revoking_a_host_with_no_exception_does_not_rebuild_the_client() {
++    let (state, rebuilds) = create_http_state_counting_rebuilds();
++
++    assert_eq!(state.revoke_certificate_exception("nas.local"), 0);
++    assert_eq!(rebuilds.load(Ordering::SeqCst), 0);
++
++    state
++        .override_manager
++        .add_override("nas.local", &der(b"a certificate"))
++        .unwrap();
++    assert_eq!(state.revoke_certificate_exception("nas.local"), 1);
++    assert_eq!(rebuilds.load(Ordering::SeqCst), 1);
++}
++
++#[test]
++fn the_list_shows_restored_and_accepted_entries() {
++    let state = create_http_state(None);
++    state
++        .restore_certificate_exception("b.example", &der(b"two"))
++        .unwrap();
++    state
++        .override_manager
++        .add_override("a.example", &der(b"one"))
++        .unwrap();
++
++    let hosts: Vec<String> = state
++        .certificate_exceptions()
++        .into_iter()
++        .map(|entry| entry.host)
++        .collect();
++    assert_eq!(hosts, vec!["a.example".to_owned(), "b.example".to_owned()]);
 +}
 diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
@@ -8894,6 +9381,173 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
      }
 
      let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+diff --git a/tests/http_cache.rs b/tests/http_cache.rs
+--- a/tests/http_cache.rs
++++ b/tests/http_cache.rs
+@@ -349,3 +349,163 @@
+     println!("cache {:?}", cache);
+     assert!(result.is_some());
+ }
++
++// Mercury: persist the HTTP cache at exit and clear it per site (net-2, EF11/EC11).
++/// The disk-cache tests share the process-wide preferences, so they run one at a time.
++static DISK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++fn disk_preferences(path: &std::path::Path) -> Preferences {
++    Preferences {
++        network_http_cache_size: 4,
++        network_http_disk_cache: path.to_string_lossy().to_string(),
++        network_http_disk_cache_size: 1024 * 1024,
++        ..Default::default()
++    }
++}
++
++async fn store_test_entry(cache: &HttpCache, url: &str, body: &[u8]) {
++    let url = ServoUrl::parse(url).unwrap();
++    let request = RequestBuilder::new(
++        None,
++        UrlWithBlobClaim::new(url.clone(), None),
++        Referrer::NoReferrer,
++    )
++    .pipeline_id(Some(TEST_PIPELINE_ID))
++    .origin(url.origin())
++    .build();
++    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
++    let mut response = Response::new(url, timing);
++    response
++        .headers
++        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
++    *response.body.lock() = ResponseBody::Done(body.to_vec());
++    cache.store(&request, &response).await;
++}
++
++fn request_for(url: &str) -> net_traits::request::Request {
++    let url = ServoUrl::parse(url).unwrap();
++    RequestBuilder::new(
++        None,
++        UrlWithBlobClaim::new(url.clone(), None),
++        Referrer::NoReferrer,
++    )
++    .pipeline_id(Some(TEST_PIPELINE_ID))
++    .origin(url.origin())
++    .build()
++}
++
++#[tokio::test]
++async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_them() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    cache.persist_to_disk().await;
++
++    // The disk cache holds the entry, with a body that deserializes.
++    assert!(
++        cache
++            .disk_entry_exists_for_test(ServoUrl::parse("https://a.test/page").unwrap())
++            .await
++    );
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn persist_with_no_disk_cache_is_a_no_op() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    servo_config::prefs::set(Preferences {
++        network_http_cache_size: 4,
++        ..Default::default()
++    });
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    cache.persist_to_disk().await;
++    assert_eq!(cache.len(), 1);
++    let request = request_for("https://a.test/page");
++    assert!(cache.construct_response(&request, &mut None).await.is_some());
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn persist_with_an_empty_cache_writes_nothing() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    cache.persist_to_disk().await;
++    drop(cache);
++
++    let connection = rusqlite::Connection::open(&path).unwrap();
++    let rows: i64 = connection
++        .query_row("SELECT COUNT(*) FROM disk_cache;", [], |row| row.get(0))
++        .unwrap();
++    assert_eq!(rows, 0);
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    store_test_entry(&cache, "https://x.a.test/other", b"x").await;
++    store_test_entry(&cache, "https://b.test/page", b"b").await;
++    cache.persist_to_disk().await;
++
++    cache.clear_for_sites(&["a.test".to_owned()]).await;
++
++    // Memory: the x.a.test entry goes with a.test, b.test stays.
++    assert!(
++        cache
++            .construct_response(&request_for("https://a.test/page"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        cache
++            .construct_response(&request_for("https://x.a.test/other"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        cache
++            .construct_response(&request_for("https://b.test/page"), &mut None)
++            .await
++            .is_some()
++    );
++
++    // Disk: the same entries are gone, b.test is still there.
++    for url in ["https://a.test/page", "https://x.a.test/other"] {
++        assert!(
++            !cache
++                .disk_entry_exists_for_test(ServoUrl::parse(url).unwrap())
++                .await,
++            "{url} should have been cleared from the disk cache"
++        );
++    }
++    assert!(
++        cache
++            .disk_entry_exists_for_test(ServoUrl::parse("https://b.test/page").unwrap())
++            .await,
++        "b.test should still be on disk"
++    );
++    servo_config::prefs::set(Preferences::default());
++}
 diff --git a/tests/http_loader.rs b/tests/http_loader.rs
 --- a/tests/http_loader.rs
 +++ b/tests/http_loader.rs
@@ -8944,8 +9598,25 @@ diff --git a/tests/main.rs b/tests/main.rs
  use std::sync::Arc;
 
  use content_security_policy as csp;
-@@ -124,6 +138,8 @@
-         )),
+@@ -117,16 +131,42 @@
+         cors_cache: RwLock::new(net::fetch::cors_cache::CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: net::http_cache::HttpCache::new(net::http_cache::HttpCacheAssignment::Public),
+-        client: create_http_client(create_tls_config(
+-            net::connector::CACertificates::Default,
+-            false, /* ignore_certificate_errors */
+-            override_manager.clone(),
+-        )),
++        client: net::ClientSlot::new(Box::new({
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    net::connector::CACertificates::Default,
++                    false, /* ignore_certificate_errors */
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
 +        // Mercury: a policy that behaves as Servo 0.8 does; the tests of the policy switch it on.
@@ -8953,6 +9624,28 @@ diff --git a/tests/main.rs b/tests/main.rs
      }
  }
 
++/// A state whose HTTP client factory counts rebuilds, so a test can assert that a revoke rebuilds
++/// exactly when it removed an exception. The counter starts at zero after the initial client.
++pub fn create_http_state_counting_rebuilds() -> (HttpState, Arc<std::sync::atomic::AtomicUsize>) {
++    let rebuilds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++    let counted = rebuilds.clone();
++    let mut state = create_http_state(None);
++    let override_manager = state.override_manager.clone();
++    state.client = net::ClientSlot::new(Box::new(move || {
++        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++        create_http_client(create_tls_config(
++            CACertificates::Default,
++            false, /* ignore_certificate_errors */
++            override_manager.clone(),
++        ))
++    }));
++    rebuilds.store(0, std::sync::atomic::Ordering::SeqCst);
++    (state, rebuilds)
++}
++
+ fn new_fetch_context(
+     devtools_chan: Option<Sender<DevtoolsControlMsg>>,
+     fc: Option<GenericEmbedderProxy<NetToEmbedderMsg>>,
 diff --git a/tests/mercury_auth.rs b/tests/mercury_auth.rs
 new file mode 100644
 --- /dev/null

@@ -43,6 +43,45 @@ diff --git a/Cargo.toml b/Cargo.toml
  [dev-dependencies.profile]
  version = "=0.8.0"
  package = "servo-profile"
+diff --git a/client_storage.rs b/client_storage.rs
+--- a/client_storage.rs
++++ b/client_storage.rs
+@@ -50,6 +50,8 @@
+         permission_granted: bool,
+     ) -> Result<bool, String>;
+     fn estimate(&mut self, origin: ImmutableOrigin) -> Result<(u64, u64), String>;
++    // Mercury: clear the client-side storage of sites (EC11, net-2).
++    fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize;
+ }
+
+ struct SqliteEngine {
+@@ -663,6 +665,11 @@
+
+         Ok((usage, quota))
+     }
++
++    // Mercury: the logic is in mercury_clear.rs (EC11, net-2).
++    fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize {
++        crate::mercury_clear::clear_client_storage_for_sites(&mut self.connection, &sites, &identifiers)
++    }
+ }
+
+ pub trait ClientStorageThreadFactory {
+@@ -777,6 +784,14 @@
+                 ClientStorageThreadMessage::Estimate { origin, sender } => {
+                     let _ = sender.send(self.engine.estimate(origin));
+                 },
++                // Mercury: clear the client-side storage of sites (EC11, net-2).
++                ClientStorageThreadMessage::ClearSites {
++                    sites,
++                    identifiers,
++                    sender,
++                } => {
++                    let _ = sender.send(self.engine.clear_sites(sites, identifiers));
++                },
+                 ClientStorageThreadMessage::Exit(sender) => {
+                     let _ = sender.send(());
+                     break;
 diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
 --- a/indexeddb/engines/sqlite.rs
 +++ b/indexeddb/engines/sqlite.rs
@@ -625,22 +664,186 @@ new file mode 100644
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -7,6 +7,8 @@
+@@ -7,10 +7,16 @@
  mod indexeddb;
  pub(crate) mod shared;
  mod storage_thread;
 +// Mercury: Web Locks (servo/servo#47981, see weblocks/mod.rs).
 +mod weblocks;
  mod webstorage;
++// Mercury: site matching for the storage clearing paths (mercury_clear.rs).
++pub(crate) mod mercury_clear;
 
  pub use cache_storage::CacheStorageThreadFactory;
-@@ -13,4 +15,6 @@
  pub use client_storage::ClientStorageThreadFactory;
  pub(crate) use indexeddb::IndexedDBThreadFactory;
  pub use storage_thread::new_storage_threads;
 +// Mercury: public so that the tests can start the Web Locks thread by itself (tests/weblocks.rs).
 +pub use weblocks::WebLocksThreadFactory;
  pub(crate) use webstorage::WebStorageThreadFactory;
+diff --git a/mercury_clear.rs b/mercury_clear.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_clear.rs
+@@ -0,0 +1,158 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: site matching for the storage files and threads (EC8/EC11, net-2 lane). A new Mercury file; nothing
++// in it is copied from Servo or another project. The hooks are in `webstorage/mod.rs` (T6) and
++// `client_storage.rs` (T8); `MERCURY.md` lists them.
++
++//! Which stored origins belong to a site that the shell asked to clear.
++//!
++//! A stored origin can be a plain origin (`https://x.a.test`) or a synthetic partition key that
++//! `storage_traits::mercury_partition` made (`https://<len>.a.test.b.test.partition.invalid`). Clearing
++//! `a.test` must go into both: the entries of the site itself and every partition keyed by it (or holding it
++//! as the embedded host). An origin whose name cannot be parsed is not cleared, and it is not a panic either
++//! (the descriptor may come from a corrupt `localstorage.json` or an old version).
++
++use log::warn;
++use net_traits::pub_domains::reg_suffix;
++use rusqlite::{Connection, OptionalExtension};
++use servo_url::{ImmutableOrigin, ServoUrl};
++use storage_traits::client_storage::StorageIdentifier;
++use storage_traits::mercury_partition::origin_belongs_to_site;
++
++/// The origin of a stored origin descriptor name, if it parses.
++pub fn origin_of_descriptor(name: &str) -> Option<ImmutableOrigin> {
++    match ServoUrl::parse(name) {
++        Ok(url) => Some(url.origin()),
++        Err(_) => {
++            warn!("Skipping a storage origin descriptor that does not parse as a URL");
++            None
++        },
++    }
++}
++
++/// Whether a stored origin descriptor name belongs to one of `sites`.
++pub fn descriptor_belongs_to_sites(name: &str, sites: &[String]) -> bool {
++    let Some(origin) = origin_of_descriptor(name) else {
++        return false;
++    };
++    origin_belongs_to_sites(&origin, sites)
++}
++
++/// Whether `origin` belongs to one of `sites` (by its own site or by its partition key).
++pub fn origin_belongs_to_sites(origin: &ImmutableOrigin, sites: &[String]) -> bool {
++    sites
++        .iter()
++        .any(|site| origin_belongs_to_site(origin, site, &|host| reg_suffix(host).to_owned()))
++}
++
++/// Clears the client-side storage bottles of the requested `identifiers` for every shelf of the local shed
++/// whose origin belongs to one of `sites` (EC11, net-2). Returns the number of shelves that were cleared.
++///
++/// The rows are deleted by `ON DELETE CASCADE`; the directories of the databases are removed first, and a
++/// shelf whose directory could not be removed is kept so that the shell can report "restart to finish".
++pub fn clear_client_storage_for_sites(
++    connection: &mut Connection,
++    sites: &[String],
++    identifiers: &[StorageIdentifier],
++) -> usize {
++    let Ok(tx) = connection.transaction() else {
++        warn!("Could not start the transaction that clears client storage");
++        return 0;
++    };
++
++    let shelves = {
++        let Ok(mut statement) = tx.prepare(
++            "SELECT shelves.id, shelves.origin
++             FROM shelves
++             JOIN sheds ON shelves.shed_id = sheds.id
++             WHERE sheds.storage_type = 'local';",
++        ) else {
++            warn!("Could not read the storage shelves to clear");
++            return 0;
++        };
++        let rows = statement.query_map([], |row| {
++            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
++        });
++        match rows {
++            Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(),
++            Err(error) => {
++                warn!("Could not read the storage shelves to clear: {error:?}");
++                Vec::new()
++            },
++        }
++    };
++
++    let mut cleared = 0;
++    for (shelf_id, origin_name) in shelves {
++        let Some(origin) = origin_of_descriptor(&origin_name) else {
++            continue;
++        };
++        if !origin_belongs_to_sites(&origin, sites) {
++            continue;
++        }
++        let bucket_id: Option<i64> = tx
++            .query_row("SELECT id FROM buckets WHERE shelf_id = ?1;", [shelf_id], |row| {
++                row.get(0)
++            })
++            .optional()
++            .unwrap_or(None);
++        let Some(bucket_id) = bucket_id else {
++            continue;
++        };
++
++        let mut shelf_cleared = false;
++        for identifier in identifiers {
++            let bottles = {
++                let Ok(mut statement) =
++                    tx.prepare("SELECT id FROM bottles WHERE bucket_id = ?1 AND identifier = ?2;")
++                else {
++                    continue;
++                };
++                let rows = statement.query_map((bucket_id, identifier.as_str()), |row| {
++                    row.get::<_, i64>(0)
++                });
++                match rows {
++                    Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(),
++                    Err(_) => Vec::new(),
++                }
++            };
++            for bottle_id in bottles {
++                let paths = {
++                    let Ok(mut statement) = tx.prepare(
++                        "SELECT directories.path
++                         FROM directories
++                         JOIN databases ON directories.database_id = databases.id
++                         WHERE databases.bottle_id = ?1;",
++                    ) else {
++                        continue;
++                    };
++                    let rows = statement.query_map([bottle_id], |row| row.get::<_, String>(0));
++                    match rows {
++                        Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(),
++                        Err(_) => Vec::new(),
++                    }
++                };
++                let mut all_removed = true;
++                for path in paths {
++                    if let Err(error) = std::fs::remove_dir_all(&path) &&
++                        error.kind() != std::io::ErrorKind::NotFound
++                    {
++                        warn!("Could not remove a storage directory, keeping its shelf: {error:?}");
++                        all_removed = false;
++                    }
++                }
++                if all_removed && tx.execute("DELETE FROM bottles WHERE id = ?1;", [bottle_id]).is_ok() {
++                    shelf_cleared = true;
++                }
++            }
++        }
++        if shelf_cleared {
++            cleared += 1;
++        }
++    }
++
++    if let Err(error) = tx.commit() {
++        warn!("Could not commit the client storage clearing: {error:?}");
++    }
++    cleared
++}
 diff --git a/storage_thread.rs b/storage_thread.rs
 --- a/storage_thread.rs
 +++ b/storage_thread.rs
@@ -683,6 +886,213 @@ diff --git a/storage_thread.rs b/storage_thread.rs
      )
  }
 
+diff --git a/tests/client_storage.rs b/tests/client_storage.rs
+--- a/tests/client_storage.rs
++++ b/tests/client_storage.rs
+@@ -315,3 +315,203 @@
+     handle.estimate(origin, cb).unwrap();
+     assert!(rx.recv().unwrap().is_err());
+ }
++
++// Mercury: per-site clearing of IndexedDB, Cache Storage and service workers (net-2, EC11).
++fn clear_sites(
++    handle: &ClientStorageThreadHandle,
++    sites: &[&str],
++    identifiers: Vec<StorageIdentifier>,
++) -> usize {
++    let (sender, receiver) = generic_channel::channel().unwrap();
++    handle
++        .send(ClientStorageThreadMessage::ClearSites {
++            sites: sites.iter().map(|site| site.to_string()).collect(),
++            identifiers,
++            sender,
++        })
++        .unwrap();
++    receiver.recv().unwrap()
++}
++
++fn row_count(registry: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) -> i64 {
++    registry
++        .query_row(sql, params, |row| row.get(0))
++        .unwrap_or(0)
++}
++
++#[test]
++fn clearing_a_site_removes_its_indexeddb_bottle_and_database_directories() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let origin = ServoUrl::parse("https://a.test").unwrap().origin();
++
++    let idb = obtain_bottle_map(
++        &handle,
++        StorageType::Local,
++        None,
++        StorageIdentifier::IndexedDB,
++        origin.clone(),
++    );
++    let (idb_dir, created) = handle
++        .create_database(idb.bottle_id, "idb1".to_string())
++        .recv()
++        .unwrap()
++        .unwrap();
++    assert!(created);
++    std::fs::write(idb_dir.join("data.bin"), b"x").unwrap();
++    let caches = obtain_bottle_map(
++        &handle,
++        StorageType::Local,
++        None,
++        StorageIdentifier::Caches,
++        origin.clone(),
++    );
++    let (cache_dir, _) = handle
++        .create_database(caches.bottle_id, "cache1".to_string())
++        .recv()
++        .unwrap()
++        .unwrap();
++
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        1
++    );
++
++    // The IndexedDB directory, its database row and its bottle are gone.
++    assert!(std::fs::read_dir(&idb_dir).is_err());
++    let registry = open_registry(&tmp_dir);
++    assert_eq!(
++        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&idb.bottle_id]),
++        0
++    );
++    // The Caches bottle of the same shelf is untouched.
++    assert_eq!(
++        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&caches.bottle_id]),
++        1
++    );
++    assert!(std::fs::read_dir(&cache_dir).is_ok());
++}
++
++#[test]
++fn clearing_by_caches_leaves_indexeddb() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let origin = ServoUrl::parse("https://a.test").unwrap().origin();
++
++    let idb = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin.clone());
++    let (idb_dir, _) = handle
++        .create_database(idb.bottle_id, "idb1".to_string())
++        .recv()
++        .unwrap()
++        .unwrap();
++    let caches = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::Caches, origin);
++    let (cache_dir, _) = handle
++        .create_database(caches.bottle_id, "cache1".to_string())
++        .recv()
++        .unwrap()
++        .unwrap();
++
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::Caches]),
++        1
++    );
++
++    assert!(std::fs::read_dir(&cache_dir).is_err());
++    assert!(std::fs::read_dir(&idb_dir).is_ok());
++    let registry = open_registry(&tmp_dir);
++    assert_eq!(
++        row_count(&registry, "SELECT COUNT(*) FROM bottles WHERE id = ?1;", &[&idb.bottle_id]),
++        1
++    );
++}
++
++#[test]
++fn a_site_clear_matches_by_registrable_domain() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let origin = ServoUrl::parse("https://x.a.test").unwrap().origin();
++    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin);
++
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        1
++    );
++}
++
++#[test]
++fn a_partitioned_shelf_goes_with_its_top_level_site_and_with_its_own_site() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let a = ServoUrl::parse("https://a.test").unwrap().origin();
++    let b = ServoUrl::parse("https://b.test").unwrap().origin();
++    // A partition keyed by a.test holding b.test, and one keyed by c.test holding a.test.
++    let b_under_a = storage_traits::mercury_partition::storage_origin(&b, "b.test", Some("a.test"));
++    let a_under_c = storage_traits::mercury_partition::storage_origin(&a, "a.test", Some("c.test"));
++    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, b_under_a);
++    let _ = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, a_under_c);
++
++    // Both go: one is keyed by a.test, the other holds a.test.
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        2
++    );
++    // Their bottles are gone (the shelf rows stay).
++    let registry = open_registry(&tmp_dir);
++    assert_eq!(
++        row_count(
++            &registry,
++            "SELECT COUNT(*) FROM bottles WHERE identifier = 'indexeddb';",
++            &[]
++        ),
++        0
++    );
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        0
++    );
++}
++
++#[test]
++fn an_unrelated_site_is_untouched() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let origin = ServoUrl::parse("https://b.test").unwrap().origin();
++    let proxy = obtain_bottle_map(&handle, StorageType::Local, None, StorageIdentifier::IndexedDB, origin);
++    let (dir, _) = handle
++        .create_database(proxy.bottle_id, "idb1".to_string())
++        .recv()
++        .unwrap()
++        .unwrap();
++
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        0
++    );
++    assert!(std::fs::read_dir(&dir).is_ok());
++}
++
++#[test]
++fn clearing_nothing_returns_zero() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    assert_eq!(
++        clear_sites(&handle, &[], vec![StorageIdentifier::IndexedDB]),
++        0
++    );
++    assert_eq!(
++        clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]),
++        0
++    );
++}
 diff --git a/tests/indexeddb_schema_facts.rs b/tests/indexeddb_schema_facts.rs
 new file mode 100644
 --- /dev/null
@@ -1017,16 +1427,167 @@ new file mode 100644
 diff --git a/tests/main.rs b/tests/main.rs
 --- a/tests/main.rs
 +++ b/tests/main.rs
-@@ -4,5 +4,9 @@
+@@ -4,5 +4,11 @@
 
  mod cache_storage;
  mod client_storage;
 +// Mercury: facts about the index tables of the IndexedDB store (tests/indexeddb_schema_facts.rs, item 4).
 +mod indexeddb_schema_facts;
++// Mercury: the storage key encoding for third-party contexts (tests/mercury_partition.rs).
++mod mercury_partition;
  mod storage_thread;
 +// Mercury: Web Locks (tests/weblocks.rs).
 +mod weblocks;
  mod webstorage;
+diff --git a/tests/mercury_partition.rs b/tests/mercury_partition.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/mercury_partition.rs
+@@ -0,0 +1,144 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the pure tests of the storage key encoding (EC8, net-2 lane). The crate `servo-storage-traits` has
++// no test target, so they live here; `storage_origin` is in `storage_traits::mercury_partition`.
++
++use net_traits::pub_domains::reg_suffix;
++use servo_url::{Host, ImmutableOrigin, ServoUrl};
++use storage_traits::mercury_partition::{
++    PARTITION_SUFFIX, PartitionedOrigin, origin_belongs_to_site, partition_of_origin, storage_origin,
++};
++
++fn origin(url: &str) -> ImmutableOrigin {
++    ServoUrl::parse(url).unwrap().origin()
++}
++
++fn site_of_host(host: &str) -> String {
++    reg_suffix(host).to_owned()
++}
++
++#[test]
++fn a_first_party_origin_is_returned_unchanged() {
++    let origin = origin("https://a.test");
++    assert_eq!(storage_origin(&origin, "a.test", Some("a.test")), origin);
++}
++
++#[test]
++fn an_opaque_origin_is_unchanged() {
++    let origin = ImmutableOrigin::new_opaque();
++    assert_eq!(storage_origin(&origin, "a.test", Some("a.test")), origin);
++}
++
++#[test]
++fn a_third_party_origin_gets_a_host_ending_in_partition_invalid_and_parses_back() {
++    let third_party = origin("https://b.test");
++    let key = storage_origin(&third_party, "b.test", Some("a.test"));
++    let ImmutableOrigin::Tuple(scheme, Host::Domain(host), port) = &key else {
++        panic!("a third-party key must be a tuple origin, got {key:?}");
++    };
++    assert_eq!(scheme, "https");
++    assert_eq!(*port, 443);
++    assert!(host.ends_with(PARTITION_SUFFIX), "{host}");
++    assert_eq!(
++        partition_of_origin(&key),
++        Some(PartitionedOrigin {
++            top_level_site: "a.test".to_owned(),
++            host: "b.test".to_owned(),
++        })
++    );
++
++    // The port is kept, and an IP literal host is encoded too (its dots are fine).
++    let with_port = origin("https://b.test:8443");
++    let key = storage_origin(&with_port, "b.test", Some("a.test"));
++    assert_eq!(key.port(), Some(8443));
++    assert_eq!(partition_of_origin(&key).unwrap().host, "b.test");
++    let ip = origin("http://127.0.0.1:8080");
++    let key = storage_origin(&ip, "127.0.0.1", Some("a.test"));
++    assert_eq!(
++        partition_of_origin(&key),
++        Some(PartitionedOrigin {
++            top_level_site: "a.test".to_owned(),
++            host: "127.0.0.1".to_owned(),
++        })
++    );
++    assert_eq!(key.port(), Some(8080));
++}
++
++#[test]
++fn two_top_level_sites_give_two_origins_and_one_site_gives_one() {
++    let third_party = origin("https://b.test");
++    let under_a = storage_origin(&third_party, "b.test", Some("a.test"));
++    let under_c = storage_origin(&third_party, "b.test", Some("c.test"));
++    assert_ne!(under_a, under_c);
++    assert_eq!(
++        storage_origin(&third_party, "b.test", Some("a.test")),
++        under_a
++    );
++    // An unknown top-level site is not a partition: the plain origin is kept.
++    assert_eq!(storage_origin(&third_party, "b.test", None), third_party);
++}
++
++#[test]
++fn the_encoding_cannot_be_forged_by_a_real_page_origin() {
++    // A page cannot name a partition by pretending to be one: with no top-level key such an origin is
++    // kept as a plain origin (and no real page has one)...
++    let forged = origin("https://6.a.test.b.test.partition.invalid");
++    assert_eq!(storage_origin(&forged, "partition.invalid", None), forged);
++    // ... and when it is embedded, it is encoded again (nested), so it never equals the real partition of
++    // b.test under a.test.
++    let nested = storage_origin(&forged, "partition.invalid", Some("a.test"));
++    let real = storage_origin(&origin("https://b.test"), "b.test", Some("a.test"));
++    assert_ne!(nested, real);
++    assert_eq!(
++        partition_of_origin(&nested),
++        Some(PartitionedOrigin {
++            top_level_site: "a.test".to_owned(),
++            host: "6.a.test.b.test.partition.invalid".to_owned(),
++        })
++    );
++    assert_eq!(
++        partition_of_origin(&real),
++        Some(PartitionedOrigin {
++            top_level_site: "a.test".to_owned(),
++            host: "b.test".to_owned(),
++        })
++    );
++}
++
++#[test]
++fn a_site_with_a_dot_in_both_parts_is_unambiguous() {
++    let third_party = origin("https://b.test");
++    let under_x_y = storage_origin(&third_party, "b.test", Some("x.y"));
++    let under_x = storage_origin(&third_party, "b.test", Some("x"));
++    assert_ne!(under_x_y, under_x);
++    assert_eq!(
++        partition_of_origin(&under_x_y),
++        Some(PartitionedOrigin {
++            top_level_site: "x.y".to_owned(),
++            host: "b.test".to_owned(),
++        })
++    );
++    assert_eq!(
++        partition_of_origin(&under_x),
++        Some(PartitionedOrigin {
++            top_level_site: "x".to_owned(),
++            host: "b.test".to_owned(),
++        })
++    );
++}
++
++#[test]
++fn origin_belongs_to_site_matches_the_host_site_and_the_partition_site() {
++    let partitioned = storage_origin(&origin("https://b.test"), "b.test", Some("a.test"));
++    assert!(origin_belongs_to_site(&partitioned, "a.test", &site_of_host));
++    assert!(origin_belongs_to_site(&partitioned, "b.test", &site_of_host));
++    assert!(!origin_belongs_to_site(&partitioned, "c.test", &site_of_host));
++
++    let plain = origin("https://x.a.test");
++    assert!(origin_belongs_to_site(&plain, "a.test", &site_of_host));
++    assert!(!origin_belongs_to_site(&plain, "b.test", &site_of_host));
++
++    // A corrupt partition name is treated as a plain origin, not a panic.
++    let corrupt = origin("https://nonsense.partition.invalid");
++    assert_eq!(partition_of_origin(&corrupt), None);
++}
 diff --git a/tests/weblocks.rs b/tests/weblocks.rs
 new file mode 100644
 --- /dev/null
@@ -1735,6 +2296,117 @@ new file mode 100644
 +    };
 +    assert_eq!(held, ["y"], "the dead holder's lock is gone, the live one stays");
 +}
+diff --git a/tests/webstorage.rs b/tests/webstorage.rs
+--- a/tests/webstorage.rs
++++ b/tests/webstorage.rs
+@@ -399,6 +399,107 @@
+     test_clear_data_for_sites(test, WebStorageType::Local);
+ }
+
++// Mercury: the storage-key tests for third-party contexts (net-2, EC8).
++/// The storage key of a third-party context: a synthetic origin under `top_level_site` (net-2, EC8).
++fn partitioned_origin(url: &str, top_level_site: &str) -> ImmutableOrigin {
++    let origin = ServoUrl::parse(url).unwrap().origin();
++    let site = net_traits::pub_domains::reg_suffix(url_host(url)).to_owned();
++    storage_traits::mercury_partition::storage_origin(&origin, &site, Some(top_level_site))
++}
++
++fn url_host(url: &str) -> &str {
++    // `ServoUrl` has no accessor that outlives a temporary, so take the host out of the string.
++    let after_scheme = url.split("://").nth(1).unwrap_or(url);
++    after_scheme.split(['/', ':']).next().unwrap_or(after_scheme)
++}
++
++#[test]
++fn local_storage_of_a_third_party_context_is_separate_from_first_party_and_from_other_top_levels() {
++    let test = WebStorageTest::new();
++    let url = "https://b.test";
++    let first_party = ServoUrl::parse(url).unwrap().origin();
++    let under_a = partitioned_origin(url, "a.test");
++    let under_c = partitioned_origin(url, "c.test");
++    assert_ne!(under_a, first_party);
++
++    assert_eq!(
++        test.set_item(WebStorageType::Local, &first_party, "k", "first"),
++        Ok((true, None))
++    );
++    assert_eq!(
++        test.set_item(WebStorageType::Local, &under_a, "k", "a"),
++        Ok((true, None))
++    );
++    assert_eq!(
++        test.set_item(WebStorageType::Local, &under_c, "k", "c"),
++        Ok((true, None))
++    );
++
++    assert_eq!(
++        test.get_item(WebStorageType::Local, &first_party, "k"),
++        Some("first".into())
++    );
++    assert_eq!(
++        test.get_item(WebStorageType::Local, &under_a, "k"),
++        Some("a".into())
++    );
++    assert_eq!(
++        test.get_item(WebStorageType::Local, &under_c, "k"),
++        Some("c".into())
++    );
++    for origin in [&first_party, &under_a, &under_c] {
++        assert_eq!(test.length(WebStorageType::Local, origin), 1);
++    }
++}
++
++#[test]
++fn clear_data_for_sites_removes_partitions_keyed_by_the_site_and_hosted_on_it() {
++    let test = WebStorageTest::new();
++    let threads = test.threads();
++    let b = ServoUrl::parse("https://b.test").unwrap().origin();
++    let a = ServoUrl::parse("https://a.test").unwrap().origin();
++    let c = ServoUrl::parse("https://c.test").unwrap().origin();
++    // A partition keyed by a.test holding b.test, one keyed by c.test holding a.test, one unrelated.
++    let b_under_a = partitioned_origin("https://b.test", "a.test");
++    let a_under_c = partitioned_origin("https://a.test", "c.test");
++    let c_under_d = partitioned_origin("https://c.test", "d.test");
++    for origin in [&b, &a, &c, &b_under_a, &a_under_c, &c_under_d] {
++        let _ = test.set_item(WebStorageType::Local, origin, "k", "v");
++    }
++
++    threads.clear_webstorage_for_sites(WebStorageType::Local, &["a.test"]);
++
++    assert_eq!(test.length(WebStorageType::Local, &a), 0);
++    assert_eq!(test.length(WebStorageType::Local, &b_under_a), 0);
++    assert_eq!(test.length(WebStorageType::Local, &a_under_c), 0);
++    assert_eq!(test.length(WebStorageType::Local, &b), 1);
++    assert_eq!(test.length(WebStorageType::Local, &c), 1);
++    assert_eq!(test.length(WebStorageType::Local, &c_under_d), 1);
++}
++
++#[test]
++fn list_origins_after_a_restart_still_clears_the_partition() {
++    let test = WebStorageTest::new();
++    let partition = partitioned_origin("https://b.test", "a.test");
++    let _ = test.set_item(WebStorageType::Local, &partition, "k", "v");
++    assert_eq!(test.length(WebStorageType::Local, &partition), 1);
++
++    // A new thread on the same directory reads localstorage.json back.
++    let test = test.restart();
++    let threads = test.threads();
++    let descriptors = threads.webstorage_origins(WebStorageType::Local);
++    assert_eq!(descriptors.len(), 1);
++    assert!(descriptors[0].name.contains("partition.invalid"));
++
++    threads.clear_webstorage_for_sites(WebStorageType::Local, &["a.test"]);
++    // The `length` read re-creates the descriptor (the FIXME in `select_data`), so check the data
++    // itself: the partition's entry is empty, an unrelated one still has its item.
++    let unrelated = partitioned_origin("https://d.test", "e.test");
++    let _ = test.set_item(WebStorageType::Local, &unrelated, "k2", "v2");
++    assert_eq!(test.length(WebStorageType::Local, &partition), 0);
++    assert_eq!(test.length(WebStorageType::Local, &unrelated), 1);
++}
++
+ #[test]
+ fn clear_data_for_sites_local_in_memory() {
+     let test = WebStorageTest::new_in_memory();
 diff --git a/weblocks/mod.rs b/weblocks/mod.rs
 new file mode 100644
 --- /dev/null
@@ -2881,3 +3553,47 @@ new file mode 100644
 +        assert!(manager.is_idle());
 +    }
 +}
+diff --git a/webstorage/mod.rs b/webstorage/mod.rs
+--- a/webstorage/mod.rs
++++ b/webstorage/mod.rs
+@@ -14,7 +14,6 @@
+ use log::warn;
+ use malloc_size_of::MallocSizeOf;
+ use malloc_size_of_derive::MallocSizeOf;
+-use net_traits::pub_domains::registered_domain_name;
+ use profile_traits::mem::{
+     ProcessReports, ProfilerChan as MemProfilerChan, Report, ReportKind, perform_memory_report,
+ };
+@@ -25,7 +24,7 @@
+ use servo_base::id::WebViewId;
+ use servo_base::threadpool::ThreadPool;
+ use servo_base::{read_json_from_file, write_json_to_file};
+-use servo_url::{ImmutableOrigin, ServoUrl};
++use servo_url::ImmutableOrigin;
+ use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageThreadMsg, WebStorageType};
+ use uuid::Uuid;
+
+@@ -105,17 +104,12 @@
+         let mut result = Vec::new();
+
+         self.origin_descriptors.retain(|_, descriptor| {
+-            let url =
+-                ServoUrl::parse(&descriptor.name).expect("Should always be able to parse origins.");
+-
+-            let Some(domain) = registered_domain_name(&url) else {
+-                warn!("Failed to get a registered domain name for: {url}");
+-                return true;
+-            };
+-            let domain = domain.to_string();
+-
+-            if sites.contains(&domain) {
+-                result.push(url.origin());
++            // Mercury: match by site and by partition key, and skip (never panic on) a corrupt descriptor (EC8/EC11).
++            if crate::mercury_clear::descriptor_belongs_to_sites(&descriptor.name, sites) {
++                match crate::mercury_clear::origin_of_descriptor(&descriptor.name) {
++                    Some(origin) => result.push(origin),
++                    None => return true,
++                }
+                 false
+             } else {
+                 true

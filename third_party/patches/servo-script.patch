@@ -4045,6 +4045,19 @@ diff --git a/dom/gamepad/gamepad.rs b/dom/gamepad/gamepad.rs
                  None,
                  GamepadHand::_empty,
                  axis_bounds,
+diff --git a/dom/globalscope/broadcastchannel.rs b/dom/globalscope/broadcastchannel.rs
+--- a/dom/globalscope/broadcastchannel.rs
++++ b/dom/globalscope/broadcastchannel.rs
+@@ -94,7 +94,8 @@
+         let global = self.global();
+
+         let msg = BroadcastChannelMsg {
+-            origin: global.origin().immutable().clone(),
++            // Mercury: the storage key (EC8).
++            origin: global.storage_origin(),
+             channel_name: String::from(self.Name()),
+             data,
+         };
 diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 --- a/dom/globalscope/globalscope.rs
 +++ b/dom/globalscope/globalscope.rs
@@ -4144,6 +4157,55 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#concept-settings-object-policy-container>
+diff --git a/dom/globalscope/mercury_storage_key.rs b/dom/globalscope/mercury_storage_key.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/globalscope/mercury_storage_key.rs
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the storage key of a global scope (EC8, net-2 lane, decision N2-D5). A new Mercury file; nothing in
++// it is copied from Servo or another project. The call sites are in `dom/storage/*`, `dom/indexeddb/*`,
++// `dom/serviceworker/*`, `dom/globalscope/broadcastchannel.rs` and `dom/workers/sharedworker.rs`;
++// `MERCURY.md` lists them.
++
++//! The origin a global scope's storage is kept under: the plain origin for a first party, a synthetic
++//! partition origin for a third party (`storage_traits::mercury_partition::storage_origin`).
++//!
++//! The storage code of Servo 0.8 keys everything by `ImmutableOrigin`, so partitioning is one different value
++//! at every call site, not a new message field. A worker uses the key of the document that created it (its
++//! `network_partition_key`), as its requests do.
++
++use servo_url::ImmutableOrigin;
++use storage_traits::mercury_partition::storage_origin;
++
++use crate::dom::globalscope::GlobalScope;
++
++impl GlobalScope {
++    /// The storage key of this global: see the module comment.
++    pub(crate) fn storage_origin(&self) -> ImmutableOrigin {
++        let mutable_origin = self.origin();
++        let origin = mutable_origin.immutable();
++        let site = match origin.host() {
++            Some(host) => net_traits::pub_domains::reg_suffix(&host.to_string()).to_owned(),
++            None => return origin.clone(),
++        };
++        let top_level_site = self.network_partition_key().map(|site| match site {
++            net_traits::pub_domains::Site::Opaque(_) => String::new(),
++            net_traits::pub_domains::Site::Tuple { host, .. } => host.to_string().to_ascii_lowercase(),
++        });
++        storage_origin(origin, &site, top_level_site.as_deref())
++    }
++}
+diff --git a/dom/globalscope/mod.rs b/dom/globalscope/mod.rs
+--- a/dom/globalscope/mod.rs
++++ b/dom/globalscope/mod.rs
+@@ -11,3 +11,5 @@
+ pub(crate) mod messagechannel;
+ pub(crate) mod messageport;
+ pub(crate) mod origin;
++// Mercury: the storage key of a global (EC8, net-2).
++mod mercury_storage_key;
 diff --git a/dom/highlights.rs b/dom/highlights.rs
 new file mode 100644
 --- /dev/null
@@ -6197,6 +6259,15 @@ diff --git a/dom/indexeddb/idbdatabase.rs b/dom/indexeddb/idbdatabase.rs
 
          debug_assert!(
              &*current == transaction,
+@@ -202,7 +212,7 @@
+         // Note: rest of the steps run in the storage backend.
+         // TODO: `_forced` either needs to be used here or passed to the backend.
+         let operation = SyncOperation::CloseDatabase(
+-            self.global().origin().immutable().clone(),
++            self.global().storage_origin(),
+             self.id,
+             self.name.to_string(),
+         );
 @@ -265,7 +275,8 @@
          // stores named in scope.
          let durability = options.durability;
@@ -6219,7 +6290,14 @@ diff --git a/dom/indexeddb/idbdatabase.rs b/dom/indexeddb/idbdatabase.rs
              key_path: key_paths,
              auto_increment,
          };
-@@ -379,7 +392,10 @@
+@@ -373,13 +386,16 @@
+
+         self.get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.name.to_string(),
+                 store_name: name.to_string(),
                  operation,
                  transaction_serial_number: transaction.get_serial_number(),
              })
@@ -6242,7 +6320,7 @@ diff --git a/dom/indexeddb/idbdatabase.rs b/dom/indexeddb/idbdatabase.rs
          // Step 5
          self.object_store_names
              .borrow_mut()
-@@ -418,10 +438,9 @@
+@@ -418,18 +438,25 @@
          // FIXME:(arihant2math) Remove from index set ...
 
          // Step 7
@@ -6254,9 +6332,10 @@ diff --git a/dom/indexeddb/idbdatabase.rs b/dom/indexeddb/idbdatabase.rs
 +        if let Err(error) = self
 +            .get_idb_thread()
              .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                 origin: self.global().origin().immutable().clone(),
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
                  database_name: self.name.to_string(),
-@@ -429,7 +448,15 @@
+                 store_name: name.to_string(),
                  operation,
                  transaction_serial_number: transaction.get_serial_number(),
              })
@@ -6331,6 +6410,15 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
 
                  // Step 10.2: fire a version change event named versionchange at entry with db’s version and version.
                  connection.dispatch_versionchange(cx, old_version, Some(version));
+@@ -353,7 +364,7 @@
+                     id,
+                     name,
+                     old_version,
+-                    origin: global.origin().immutable().clone(),
++                    origin: global.storage_origin(),
+                 };
+                 if global
+                     .storage_threads()
 @@ -460,6 +471,10 @@
          let global = self.global();
          let request_id = request.get_id();
@@ -6351,6 +6439,33 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
          // Step 5: Run these steps in parallel:
          // Step 5.1: Let result be the result of opening a database connection,
          // with storageKey, name, version if given and undefined otherwise, and request.
+@@ -501,7 +514,7 @@
+                 (key.0.clone(), ids)
+             })
+             .collect();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
+         let Ok(proxy_map) = self.obtain_a_local_storage_bottle_map(&global, origin.clone()) else {
+             debug_assert!(false, "Failed to obtain a proxy map.");
+             return;
+@@ -582,7 +595,7 @@
+         // Note: switching to obtaining a storage bottle map,
+         // as per https://github.com/w3c/IndexedDB/pull/334/
+         let proxy_map =
+-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
++            self.obtain_a_local_storage_bottle_map(&global, global.storage_origin())?;
+
+         // Step 4: Let request be a new open request.
+         let request = IDBOpenDBRequest::new(cx, &self.global());
+@@ -617,7 +630,7 @@
+         // Note: switching to obtaining a storage bottle map,
+         // as per https://github.com/w3c/IndexedDB/pull/334/
+         let proxy_map =
+-            self.obtain_a_local_storage_bottle_map(&global, global.origin().immutable().clone())?;
++            self.obtain_a_local_storage_bottle_map(&global, global.storage_origin())?;
+
+         // Step 3: Let request be a new open request
+         let request = IDBOpenDBRequest::new(cx, &self.global());
 @@ -664,7 +677,14 @@
              .database_access_task_source()
              .to_sendable();
@@ -7112,6 +7227,15 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              new_name: new_name.to_string(),
          };
+@@ -616,7 +659,7 @@
+         if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
 @@ -625,18 +668,20 @@
              .is_err()
          {
@@ -7153,7 +7277,16 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              key_path: key_path.clone().into(),
              unique: options.unique,
-@@ -1071,11 +1117,14 @@
+@@ -1038,7 +1084,7 @@
+         if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
+@@ -1071,17 +1117,20 @@
          if !self.index_set.borrow().contains_key(&name) {
              return Err(Error::NotFound(None));
          }
@@ -7169,6 +7302,13 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
          };
          if self
+             .get_idb_thread()
+             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
++                origin: self.global().storage_origin(),
+                 database_name: self.db_name.to_string(),
+                 store_name: self.name.borrow().clone().into(),
+                 operation,
 diff --git a/dom/indexeddb/idbopendbrequest.rs b/dom/indexeddb/idbopendbrequest.rs
 --- a/dom/indexeddb/idbopendbrequest.rs
 +++ b/dom/indexeddb/idbopendbrequest.rs
@@ -7291,6 +7431,15 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
      request_id: u64,
  }
 
+@@ -133,7 +157,7 @@
+         // the request event, so the backend can reevaluate commit eligibility.
+         let send_result = global.storage_threads().send(IndexedDBThreadMsg::Sync(
+             SyncOperation::RequestHandled {
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(transaction.get_db_name()),
+                 txn: transaction.get_serial_number(),
+                 request_id,
 @@ -155,10 +179,12 @@
          let request = self.request.root();
          let global = request.global();
@@ -7422,11 +7571,6 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 -                                answer.handle_mut().set(ObjectValue(
 -                                    *cursor_with_value.reflector().get_jsobject(),
 -                                ));
--                            },
--                            None => {
--                                answer
--                                    .handle_mut()
--                                    .set(ObjectValue(*cursor.reflector().get_jsobject()));
 +                        };
 +                        let cursor = match iterate_cursor(&global, cx, param, &records) {
 +                            Ok(cursor) => cursor,
@@ -7441,6 +7585,11 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 +                                );
 +                                return;
                              },
+-                            None => {
+-                                answer
+-                                    .handle_mut()
+-                                    .set(ObjectValue(*cursor.reflector().get_jsobject()));
+-                            },
 +                        };
 +                        if let Some(cursor) = cursor {
 +                            match cursor.downcast::<IDBCursorWithValue>() {
@@ -7644,7 +7793,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              );
          } else {
              assert!(
-@@ -549,7 +709,8 @@
+@@ -549,11 +709,12 @@
 
          // Start is a backend database task (spec). Script does not model it with a
          // separate queued task, backend scheduling decides when requests begin.
@@ -7654,6 +7803,11 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              .global()
              .storage_threads()
              .send(IndexedDBThreadMsg::Async(
+-                global.origin().immutable().clone(),
++                global.storage_origin(),
+                 String::from(transaction.get_db_name()),
+                 String::from(source.get_name()),
+                 transaction.get_serial_number(),
 @@ -561,7 +722,15 @@
                  transaction_mode,
                  operation,
@@ -7739,7 +7893,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
          let backend_mode = match mode {
              IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
              IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
-@@ -192,7 +194,16 @@
+@@ -192,20 +194,35 @@
              .filter_map(|i| scope.Item(i))
              .map(String::from)
              .collect();
@@ -7757,7 +7911,11 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
          global
              .storage_threads()
-@@ -203,9 +214,15 @@
+             .send(IndexedDBThreadMsg::Sync(SyncOperation::CreateTransaction {
+                 sender,
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(db_name),
                  mode: backend_mode,
                  scope,
              }))
@@ -7804,7 +7962,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
                          this.finalize_abort();
                      }
-@@ -342,8 +368,12 @@
+@@ -342,12 +368,16 @@
                  // TODO: https://w3c.github.io/IndexedDB/#commit-a-transaction
                  // Backend commit/rollback is not yet atomic.
              }));
@@ -7819,7 +7977,12 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
          let commit_operation = SyncOperation::Commit(
              callback,
-@@ -534,11 +564,20 @@
+-            global.origin().immutable().clone(),
++            global.storage_origin(),
+             String::from(self.db.get_name()),
+             self.serial_number,
+         );
+@@ -534,20 +564,35 @@
              let task_source = task_source.clone();
              task_source.queue(task!(handle_abort_result: move || {
                  let this = this.root();
@@ -7842,8 +8005,8 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 +        };
          let operation = SyncOperation::Abort(
              callback,
-             global.origin().immutable().clone(),
-@@ -545,9 +584,15 @@
+-            global.origin().immutable().clone(),
++            global.storage_origin(),
              String::from(self.db.get_name()),
              self.serial_number,
          );
@@ -7861,7 +8024,34 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
      }
 
      fn notify_backend_transaction_finished(&self) {
-@@ -697,8 +742,8 @@
+@@ -554,7 +599,7 @@
+         let global = self.global();
+         let _ = self.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+             SyncOperation::TransactionFinished {
+-                origin: global.origin().immutable().clone(),
++                origin: global.storage_origin(),
+                 db_name: String::from(self.db.get_name()),
+                 txn: self.serial_number,
+             },
+@@ -597,7 +642,7 @@
+                     this.global()
+                         .ensure_indexeddb_factory(cx)
+                         .clear_open_request_transaction_for_txn(&this);
+-                    let origin = this.global().origin().immutable().clone();
++                    let origin = this.global().storage_origin();
+                     let db_name = String::from(this.db.get_name());
+                     let txn = this.serial_number;
+                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+@@ -667,7 +712,7 @@
+                     this.global()
+                         .ensure_indexeddb_factory(cx)
+                         .clear_open_request_transaction_for_txn(&this);
+-                    let origin = this.global().origin().immutable().clone();
++                    let origin = this.global().storage_origin();
+                     let db_name = String::from(this.db.get_name());
+                     let txn = this.serial_number;
+                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
+@@ -697,10 +742,10 @@
      ) -> Option<(IDBObjectStoreParameters, Vec<IndexedDBIndex>, Option<i64>)> {
          let global = self.global();
          let idb_sender = global.storage_threads().sender();
@@ -7870,8 +8060,11 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 +        // Mercury: no panic when the channel cannot be created; the caller handles `None`.
 +        let (sender, receiver) = channel(global.time_profiler_chan().clone())?;
 
-         let origin = global.origin().immutable().clone();
+-        let origin = global.origin().immutable().clone();
++        let origin = global.storage_origin();
          let db_name = String::from(self.db.get_name());
+         let object_store_name = object_store_name.to_string();
+
 @@ -730,7 +775,13 @@
          ))
      }
@@ -11023,6 +11216,52 @@ diff --git a/dom/selection_range.rs b/dom/selection_range.rs
      pub(crate) fn new_from_rooted(
          start: RootedSelectionBoundary,
          end: RootedSelectionBoundary,
+diff --git a/dom/serviceworker/cache.rs b/dom/serviceworker/cache.rs
+--- a/dom/serviceworker/cache.rs
++++ b/dom/serviceworker/cache.rs
+@@ -214,7 +214,8 @@
+             .send(CacheStorageThreadMessage::Keys {
+                 cache_name: self.name.to_string(),
+                 callback,
+-                origin: global.origin().immutable().clone(),
++                // Mercury: the storage key (EC8).
++                origin: global.storage_origin(),
+             })
+             .is_err()
+         {
+diff --git a/dom/serviceworker/cachestorage.rs b/dom/serviceworker/cachestorage.rs
+--- a/dom/serviceworker/cachestorage.rs
++++ b/dom/serviceworker/cachestorage.rs
+@@ -233,7 +233,8 @@
+
+         // Step 2: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        // Mercury: the storage key (EC8).
++        let origin = global.storage_origin();
+         let proxy_map = match relevant_name_to_cache_map(&global, origin.clone()) {
+             Ok(proxy_map) => proxy_map,
+             Err(err) => {
+@@ -273,7 +274,8 @@
+
+         // Step 2: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        // Mercury: the storage key (EC8).
++        let origin = global.storage_origin();
+         let proxy_map = match relevant_name_to_cache_map(&global, origin.clone()) {
+             Ok(proxy_map) => proxy_map,
+             Err(err) => {
+@@ -321,7 +323,8 @@
+
+         // Step 3: Run the following substeps in parallel:
+         let callback = self.get_or_setup_callback();
+-        let origin = global.origin().immutable().clone();
++        // Mercury: the storage key (EC8).
++        let origin = global.storage_origin();
+         let proxy_map = match relevant_name_to_cache_map(&global, origin.clone()) {
+             Ok(proxy_map) => proxy_map,
+             Err(err) => {
 diff --git a/dom/serviceworker/notification.rs b/dom/serviceworker/notification.rs
 --- a/dom/serviceworker/notification.rs
 +++ b/dom/serviceworker/notification.rs
@@ -11046,6 +11285,52 @@ diff --git a/dom/serviceworker/notification.rs b/dom/serviceworker/notification.
          for (request, resource_type) in pending_requests {
              self.fetch_and_show_when_ready(request, resource_type);
          }
+diff --git a/dom/storage/storage.rs b/dom/storage/storage.rs
+--- a/dom/storage/storage.rs
++++ b/dom/storage/storage.rs
+@@ -55,7 +55,8 @@
+     }
+
+     fn get_immutable_origin(&self) -> ImmutableOrigin {
+-        self.global().origin().immutable().clone()
++        // Mercury: the storage key (EC8).
++        self.global().storage_origin()
+     }
+
+     fn send_storage_msg(&self, msg: WebStorageThreadMsg) -> SendResult {
+diff --git a/dom/storage/storagemanager.rs b/dom/storage/storagemanager.rs
+--- a/dom/storage/storagemanager.rs
++++ b/dom/storage/storagemanager.rs
+@@ -153,7 +153,8 @@
+
+         if global
+             .storage_threads()
+-            .persisted(global.origin().immutable().clone(), callback.clone())
++            // Mercury: the storage key (EC8).
++            .persisted(global.storage_origin(), callback.clone())
+             .is_err() &&
+             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
+         {
+@@ -206,7 +207,8 @@
+         if global
+             .storage_threads()
+             .persist(
+-                global.origin().immutable().clone(),
++                // Mercury: the storage key (EC8).
++                global.storage_origin(),
+                 permission == PermissionState::Granted,
+                 callback.clone(),
+             )
+@@ -257,7 +259,8 @@
+
+         if global
+             .storage_threads()
+-            .estimate(global.origin().immutable().clone(), callback.clone())
++            // Mercury: the storage key (EC8).
++            .estimate(global.storage_origin(), callback.clone())
+             .is_err() &&
+             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
+         {
 diff --git a/dom/url/url.rs b/dom/url/url.rs
 --- a/dom/url/url.rs
 +++ b/dom/url/url.rs
@@ -12192,10 +12477,43 @@ diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedwo
                  };
 
                  let event_loop_sender = ScriptEventLoopSender::DedicatedWorker {
+diff --git a/dom/workers/sharedworker.rs b/dom/workers/sharedworker.rs
+--- a/dom/workers/sharedworker.rs
++++ b/dom/workers/sharedworker.rs
+@@ -120,7 +120,8 @@
+     fn for_window(global: &GlobalScope, window: &Window) -> Self {
+         // A storage key is a tuple consisting of an origin (an origin).
+         // This is expected to change; see Client-Side Storage Partitioning.
+-        let origin = global.obtain_storage_key_for_non_storage_purposes();
++        // Mercury: the storage key (EC8).
++        let origin = global.storage_origin();
+
+         let top_level_site = window
+             .top_level_document_if_local()
+@@ -461,7 +462,8 @@
+         else {
+             return Err(Error::Syntax(None));
+         };
+-        let constructor_origin = global.origin().immutable().clone();
++        // Mercury: the storage key (EC8).
++        let constructor_origin = global.storage_origin();
+         let constructor_url = worker_url.url();
+
+         // Step 6. Let outsidePort be a new MessagePort in outsideSettings's realm.
 diff --git a/dom/workers/sharedworkerglobalscope.rs b/dom/workers/sharedworkerglobalscope.rs
 --- a/dom/workers/sharedworkerglobalscope.rs
 +++ b/dom/workers/sharedworkerglobalscope.rs
-@@ -423,7 +423,9 @@
+@@ -392,7 +392,8 @@
+         let event_loop_id = ScriptEventLoopId::installed()
+             .expect("Should always be in a ScriptThread or in a worker");
+         let current_global = GlobalScope::current().expect("No current global object");
+-        let origin = current_global.origin().immutable().clone();
++        // Mercury: the storage key (EC8).
++        let origin = current_global.storage_origin();
+         let referrer = current_global.get_referrer();
+         let is_secure_context = current_global.is_secure_context();
+         let current_global_ancestor_trustworthy = current_global.has_trustworthy_ancestor_origin();
+@@ -423,7 +424,9 @@
                      is_nested_browsing_context,
                      insecure_requests_policy,
                      has_trustworthy_ancestor_origin: current_global_ancestor_trustworthy,

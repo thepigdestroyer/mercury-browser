@@ -316,6 +316,7 @@ fn test_storage_manager_operations_fail_for_opaque_origins() {
     assert!(rx.recv().unwrap().is_err());
 }
 
+// Mercury: per-site clearing of IndexedDB, Cache Storage and service workers (net-2, EC11).
 fn clear_sites(
     handle: &ClientStorageThreadHandle,
     sites: &[&str],

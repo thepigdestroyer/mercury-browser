@@ -399,6 +399,7 @@ fn clear_data_for_sites_local() {
     test_clear_data_for_sites(test, WebStorageType::Local);
 }
 
+// Mercury: the storage-key tests for third-party contexts (net-2, EC8).
 /// The storage key of a third-party context: a synthetic origin under `top_level_site` (net-2, EC8).
 fn partitioned_origin(url: &str, top_level_site: &str) -> ImmutableOrigin {
     let origin = ServoUrl::parse(url).unwrap().origin();
