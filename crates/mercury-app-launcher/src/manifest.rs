@@ -203,6 +203,11 @@ pub fn directory(url: &Url) -> Url {
 /// `#rgb` or `#rrggbb` as RGB.
 pub fn parse_hex_colour(text: &str) -> Option<[u8; 3]> {
     let hex = text.strip_prefix('#')?;
+    // A colour is ASCII hex only. Checking that before slicing keeps a multi-byte string
+    // (say `#aéabc`) from splitting a character and panicking.
+    if !hex.is_ascii() {
+        return None;
+    }
     let digit = |text: &str| u8::from_str_radix(text, 16).ok();
     match hex.len() {
         3 => {
@@ -409,6 +414,17 @@ mod tests {
         assert_eq!(parse_hex_colour("#abc"), Some([0xaa, 0xbb, 0xcc]));
         assert_eq!(parse_hex_colour("rebeccapurple"), None);
         assert_eq!(parse_hex_colour("#12345"), None);
+    }
+
+    #[test]
+    fn a_multibyte_colour_is_refused_instead_of_panicking() {
+        // Every one of these used to be able to split a character at a byte slice (or would
+        // have been read as hex); none of them is a colour.
+        for text in [
+            "#aéabc", "#ééé", "#é1234", "#12é45", "#1234é", "#aé", "#éa", "#🎨abc",
+        ] {
+            assert_eq!(parse_hex_colour(text), None, "{text:?} should be refused");
+        }
     }
 
     #[test]
