@@ -49,7 +49,7 @@ use crate::ui_sync::sync_ui;
 use model::{
     RestorePlan, SavedLayout, SavedOrigin, SessionTracker, WindowGeometry, duplicate_of_active,
     observed_bounds, place_window, plan_restore, recovery_label, reopen_closed_run,
-    restore_planned_groups, saved_origin,
+    restore_planned_groups, saved_origin, shown_position,
 };
 use saving::{Resolve, SaveState, Written};
 
@@ -134,7 +134,7 @@ pub(crate) fn start(
     if let Some(saved) = geometry_from
         && !window_size_given
     {
-        let geometry = apply_window_geometry(window, WindowGeometry::from_saved(saved));
+        let geometry = apply_window_geometry(window, WindowGeometry::from_saved(saved), false);
         tracker.observe_geometry(geometry);
     }
 
@@ -480,8 +480,13 @@ fn apply_plan(
 }
 
 /// Puts the window where the saved session had it (at start-up before it is shown, or when the
-/// user asks for a restore). Returns what was applied, as the session's geometry.
-fn apply_window_geometry(window: &MainWindow, saved: WindowGeometry) -> WindowGeometry {
+/// user asks for a restore, `shown`). Returns what was applied, as the session's geometry
+/// (always the content bounds, whatever origin the window is told).
+fn apply_window_geometry(
+    window: &MainWindow,
+    saved: WindowGeometry,
+    shown: bool,
+) -> WindowGeometry {
     let native = window.window();
     let mut geometry = WindowGeometry {
         bounds: None,
@@ -495,6 +500,13 @@ fn apply_window_geometry(window: &MainWindow, saved: WindowGeometry) -> WindowGe
     if let Some(bounds) = saved.bounds {
         let placement = place_window(bounds, &screens::screen_areas());
         if let Some((x, y)) = placement.position {
+            // A shown window takes the position as its outer origin; the saved bounds are the
+            // content's on macOS, so shift them back there (see `shown_position`).
+            let (x, y) = if shown {
+                shown_position((x, y), Platform::current())
+            } else {
+                (x, y)
+            };
             native.set_position(LogicalPosition::new(x as f32, y as f32));
         }
         let (width, height) = placement.size;
@@ -542,7 +554,7 @@ impl Session {
         {
             // The user asked for this session: the window goes where it was, and the next save
             // keeps it there.
-            let applied = apply_window_geometry(window, saved);
+            let applied = apply_window_geometry(window, saved, true);
             self.tracker.observe_geometry(applied);
         }
         let now = now_ms();
@@ -669,7 +681,7 @@ mod tests {
             fullscreen: false,
         };
 
-        let applied = apply_window_geometry(&window, saved);
+        let applied = apply_window_geometry(&window, saved, false);
 
         // The testing backend has no screens: the size is applied, the position is left to
         // the system, and what is recorded is what the window now is.

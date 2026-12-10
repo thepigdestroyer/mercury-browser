@@ -191,6 +191,21 @@ pub(crate) const fn saved_origin(platform: crate::shortcuts::Platform) -> SavedO
     }
 }
 
+/// The position to set on a window that is already shown, given saved content bounds. Before
+/// the first show, a position is stored in the window attributes and means the content's
+/// top-left (what was saved); on a shown window Slint calls winit's outer-position setter, so
+/// on macOS the title bar is taken off first. The recorded bounds stay the content's: this is
+/// only what the window is told.
+pub(crate) fn shown_position(
+    content: (i32, i32),
+    platform: crate::shortcuts::Platform,
+) -> (i32, i32) {
+    match saved_origin(platform) {
+        SavedOrigin::Content => (content.0, content.1 - TITLE_BAR_HEIGHT as i32),
+        SavedOrigin::Outer => content,
+    }
+}
+
 /// The bounds to take in: `position` when the platform tells it (Wayland does not), otherwise
 /// the last one known (or the origin, which is never applied where positions are unknown).
 pub(crate) fn observed_bounds(
@@ -936,6 +951,15 @@ mod tests {
     fn the_saved_origin_is_the_one_a_position_set_before_showing_means() {
         assert_eq!(saved_origin(Platform::MacOs), SavedOrigin::Content);
         assert_eq!(saved_origin(Platform::Other), SavedOrigin::Outer);
+    }
+
+    #[test]
+    fn a_shown_macos_window_is_told_the_outer_position_for_saved_content_bounds() {
+        // Saved content top-left 100, 200: the shown window's outer origin is one title bar
+        // above it, so the content lands back at 200.
+        assert_eq!(shown_position((100, 200), Platform::MacOs), (100, 172));
+        // Where the saved origin is already the outer one, nothing moves.
+        assert_eq!(shown_position((100, 200), Platform::Other), (100, 200));
     }
 
     #[test]
