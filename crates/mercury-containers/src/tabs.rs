@@ -248,6 +248,9 @@ mod tests {
         map.assign('c', shopping);
         assert_eq!(map.tabs_in(work), vec!['a', 'b']);
         assert_eq!(map.count_in(work), 2);
+        // The default never has explicit entries, so nothing is dropped.
+        assert!(map.forget_all_in(ContainerId::DEFAULT).is_empty());
+        assert_eq!(map.len(), 3);
         assert_eq!(map.move_all(work, shopping), 2);
         assert_eq!(map.count_in(work), 0);
         assert_eq!(map.tabs_in(shopping), vec!['a', 'b', 'c']);

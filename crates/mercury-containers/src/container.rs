@@ -343,7 +343,7 @@ impl ContainerBook {
         let next_id = next_id.max(max_id + 1).min(MAX_CONTAINER_ID + 1);
         Ok(Self {
             next_id,
-            containers,
+            containers: validated,
         })
     }
 
@@ -567,6 +567,14 @@ mod tests {
         let style = Style::new(ContainerColor::Mint, ContainerIcon::Globe);
         assert!(book.set_style(ContainerId::DEFAULT, style).is_ok());
         assert_eq!(book.get(ContainerId::DEFAULT).unwrap().style(), style);
+        assert_eq!(
+            book.set_style(ContainerId::new(999), style),
+            Err(ContainerError::UnknownContainer)
+        );
+        assert_eq!(
+            book.set_temporary(ContainerId::new(999), true),
+            Err(ContainerError::UnknownContainer)
+        );
     }
 
     #[test]
@@ -751,6 +759,10 @@ mod tests {
         assert_eq!(
             ContainerId::new(7).storage_key().as_deref(),
             Some("mercury-container-7")
+        );
+        assert_eq!(
+            ContainerId::new(MAX_CONTAINER_ID).storage_key().as_deref(),
+            Some("mercury-container-2147483647")
         );
     }
 
