@@ -99,6 +99,29 @@ fn the_stack_keeps_the_newest_states() {
 }
 
 #[test]
+fn the_stack_evicts_the_oldest_state() {
+    // One more change than the stack holds. Each change alternates Back between two
+    // positions, so every state differs from the one before it. The oldest states are the
+    // ones evicted: undoing to exhaustion must land on the state after the first extra
+    // changes, not on the opening layout.
+    const EXTRA: usize = 5;
+    let mut session = CustomiseSession::new(ToolbarLayout::default());
+    let mut after_first_extra = ToolbarLayout::default();
+    for step in 0..(MAX_UNDO + EXTRA) {
+        let index = if step % 2 == 0 { 1 } else { 0 };
+        session
+            .place(ToolbarItem::Back, ToolbarRegion::Leading, index)
+            .unwrap();
+        if step + 1 == EXTRA {
+            after_first_extra = session.layout().clone();
+        }
+    }
+    while session.undo() {}
+    assert_eq!(session.layout(), &after_first_extra);
+    assert_ne!(session.layout(), &ToolbarLayout::default());
+}
+
+#[test]
 fn done_returns_the_edited_layout() {
     let mut session = CustomiseSession::new(ToolbarLayout::default());
     session
