@@ -92,6 +92,8 @@ struct State {
     dock: Option<DockData>,
     dock_frame: DockFrame,
     ring: Option<RingBandsData>,
+    /// The fan the dial is showing (only while it is expanded), for its hover captions.
+    fan: Option<DialFan>,
     corner: DialCorner,
     expanded: bool,
     area: (f32, f32),
@@ -117,6 +119,7 @@ impl WindowFeed {
             dock: None,
             dock_frame: DockFrame::default(),
             ring: None,
+            fan: None,
             corner: DialCorner::default(),
             expanded: false,
             area: (0.0, 0.0),
@@ -302,7 +305,9 @@ impl WindowFeed {
         dial.set_animate_spinners(!rows.reduce_motion);
 
         if !expanded {
-            self.state.borrow_mut().ring = None;
+            let mut st = self.state.borrow_mut();
+            st.ring = None;
+            st.fan = None;
             return;
         }
         let geometry = DialGeometry::new(rows.area.0, rows.area.1);
@@ -323,7 +328,19 @@ impl WindowFeed {
         );
         self.ring_models.update(&fan.data);
         dial.set_caption(fan.caption(-1).unwrap_or_default());
-        self.state.borrow_mut().ring = Some(fan.data);
+        let mut st = self.state.borrow_mut();
+        st.ring = Some(fan.data.clone());
+        st.fan = Some(fan);
+    }
+
+    /// "Group · Title" at `hovered_tab`, from the fan the dial is showing; `None` when the fan is
+    /// closed or the tab is not on it.
+    pub fn caption(&self, hovered_tab: i32) -> Option<crate::DialCaption> {
+        self.state
+            .borrow()
+            .fan
+            .as_ref()
+            .and_then(|fan| fan.caption(hovered_tab))
     }
 
     /// The dock was shrunk or expanded (by the user or the desktop).

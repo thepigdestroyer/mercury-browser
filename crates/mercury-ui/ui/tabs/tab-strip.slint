@@ -58,7 +58,8 @@ export global TabStripMetrics {
     // How far the pointer moves with the button down before a press becomes a drag.
     out property <length> drag-threshold: 6px;
     // The width of a group's name chip, in front of its first tab; 0 draws the run's line only.
-    out property <length> group-label-width: 0px;
+    // The desktop pushes the one constant (`tab_strip_groups::GROUP_LABEL_WIDTH`) into it.
+    in-out property <length> group-label-width: 0px;
     // The thickness of the line under a group's run of tabs.
     out property <length> group-line-height: 3px;
 }
@@ -569,15 +570,17 @@ export component TabStrip inherits Rectangle {
     callback show-all-tabs;
 
     // Layout. Slots are where the tabs sit; a dragged tab follows the pointer instead.
-    property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
-    property <length> pinned-region: root.pinned-count * root.pinned-stride;
+    // out: the window forwards them to the application, which answers `drop-index-of` from
+    // the same slot model (layout-switch).
+    out property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
+    out property <length> pinned-region: root.pinned-count * root.pinned-stride;
     property <int> unpinned-count: root.tabs.length - root.pinned-count;
     property <length> min-content-width: root.pinned-region + root.unpinned-count * (TabStripMetrics.min-tab-width + TabStripMetrics.spacing) - TabStripMetrics.spacing;
     property <length> clip-width: root.overflowing ? root.width - TabStripMetrics.list-button-width - TabStripMetrics.spacing : root.width;
     property <length> tab-width: root.unpinned-count == 0
         ? TabStripMetrics.max-tab-width
         : clamp((root.clip-width - root.pinned-region + TabStripMetrics.spacing) / root.unpinned-count - TabStripMetrics.spacing, TabStripMetrics.min-tab-width, TabStripMetrics.max-tab-width);
-    property <length> stride: root.tab-width + TabStripMetrics.spacing;
+    out property <length> stride: root.tab-width + TabStripMetrics.spacing;
     property <length> content-width: root.pinned-region + root.unpinned-count * root.stride - TabStripMetrics.spacing;
     property <length> scroll-x: 0px;
     property <length> min-scroll: Math.min(0px, root.clip-width - root.content-width);
