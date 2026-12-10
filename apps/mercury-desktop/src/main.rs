@@ -215,7 +215,10 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let controller = Rc::new(RefCell::new(BrowserController::default()));
     // settings-ui: search engine, zoom and colour scheme before any address is resolved.
     settings::prepare_controller(&settings, &mut controller.borrow_mut(), &options.urls);
-    open_start_up_tabs(&mut controller.borrow_mut(), &options.urls);
+    open_start_up_tabs(
+        &mut controller.borrow_mut(),
+        &settings::start_up_addresses(&settings.settings(), &options.urls),
+    );
     profile_data::start(&profile, &mut controller.borrow_mut()); // history lane
     // sh-pages: the sites whose images are off, read once from the profile, before any page loads
     if let Some(paths) = &profile.paths {

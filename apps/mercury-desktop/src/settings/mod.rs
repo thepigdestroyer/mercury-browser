@@ -38,7 +38,7 @@ use crate::keyboard::color_scheme_from_winit;
 use crate::ui_sync::sync_ui;
 use saver::{SAVE_QUIET_PERIOD, SaveScheduler, WriteOutcome};
 
-pub(crate) use apply::new_tab_hint;
+pub(crate) use apply::{new_tab_hint, start_up_addresses};
 
 thread_local! {
     /// Lets the saving thread's reports reach the handle on the UI thread.

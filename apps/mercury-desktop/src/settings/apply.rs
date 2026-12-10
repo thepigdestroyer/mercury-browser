@@ -79,10 +79,26 @@ pub(crate) fn start_up_address(
     settings: &Settings,
     command_line_urls: &[String],
 ) -> Option<String> {
+    if !start_up_addresses(settings, command_line_urls).is_empty() {
+        return None;
+    }
     (settings.startup == StartupBehavior::Homepage
         && command_line_urls.is_empty()
         && !settings.homepage.is_empty())
     .then(|| settings.homepage.clone())
+}
+
+/// The addresses start-up opens, in order: the command line's when it names any, else the
+/// configured start-up pages (`settings.startup_pages`). A restored session is the choice
+/// itself, so the list is not opened on top of it.
+pub(crate) fn start_up_addresses(settings: &Settings, command_line_urls: &[String]) -> Vec<String> {
+    if !command_line_urls.is_empty() {
+        return command_line_urls.to_vec();
+    }
+    if settings.startup == StartupBehavior::RestoreSession {
+        return Vec::new();
+    }
+    settings.startup_pages.clone()
 }
 
 /// Everything the controller takes from the settings. Safe to repeat: it changes only what
@@ -339,6 +355,27 @@ mod tests {
 
         settings.homepage = "https://home.test/".to_owned();
         settings.startup = StartupBehavior::RestoreSession;
+        assert_eq!(start_up_address(&settings, &[]), None);
+    }
+
+    #[test]
+    fn the_start_up_pages_open_in_order_unless_the_command_line_or_the_session_wins() {
+        let mut settings = Settings::default();
+        assert_eq!(start_up_addresses(&settings, &[]), Vec::<String>::new());
+
+        settings.startup_pages = vec!["https://a.test/".to_owned(), "https://b.test/".to_owned()];
+        assert_eq!(start_up_addresses(&settings, &[]), settings.startup_pages);
+        // The command line wins.
+        assert_eq!(
+            start_up_addresses(&settings, &["c.test".to_owned()]),
+            ["c.test"]
+        );
+        // A restored session is the choice: the list is not opened on top of it.
+        settings.startup = StartupBehavior::RestoreSession;
+        assert_eq!(start_up_addresses(&settings, &[]), Vec::<String>::new());
+        // And the home page does not fill the first tab when a list opens.
+        settings.startup = StartupBehavior::Homepage;
+        settings.homepage = "https://home.test/".to_owned();
         assert_eq!(start_up_address(&settings, &[]), None);
     }
 
