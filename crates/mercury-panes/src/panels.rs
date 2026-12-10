@@ -193,7 +193,9 @@ impl PanelSidebar {
     }
 
     /// Adds a panel, or activates the one already showing `url`; the new panel becomes
-    /// active and the host visible.
+    /// active and the host visible. Adding a panel is a request to show it, so the
+    /// newest panel wins over the previous active one (plan task 8 expected the first
+    /// to stay active; task 15's "add a panel, the sidebar shows it" needs this one).
     pub fn add(
         &mut self,
         url: impl Into<String>,
@@ -278,7 +280,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_panel_is_added_in_order_and_the_first_is_active() {
+    fn a_panel_is_added_in_order_and_the_newest_is_active() {
         let mut sidebar = PanelSidebar::new();
         let first = sidebar.add("https://a.example", "A").expect("a panel");
         let second = sidebar.add("https://b.example", "B").expect("a panel");
