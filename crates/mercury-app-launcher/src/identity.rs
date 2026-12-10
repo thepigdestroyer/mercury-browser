@@ -95,17 +95,17 @@ pub fn bundle_identifier(kind: BundleKind, id: &str) -> String {
 pub fn bundle_file_name(display_name: &str, existing: &[String]) -> String {
     let base = format!("Mercury {}", sanitize(display_name));
     for number in 1..=999 {
-        let candidate = if number == 1 {
-            base.clone()
+        let suffix = if number == 1 {
+            String::new()
         } else {
-            format!("{base} ({number})")
+            format!(" ({number})")
         };
-        let candidate = cap(&candidate);
+        let candidate = cap_with_suffix(&base, &suffix);
         if !existing.iter().any(|name| name == &candidate) {
             return candidate;
         }
     }
-    cap(&format!("{base} ({})", std::process::id()))
+    cap_with_suffix(&base, &format!(" ({})", std::process::id()))
 }
 
 /// Replaces what a macOS file name cannot hold (or should not show) with `-`, collapses
@@ -129,10 +129,16 @@ fn sanitize(display_name: &str) -> String {
     }
 }
 
-/// Truncates to [`MAX_BUNDLE_NAME_CHARS`] characters, trimming a trailing space.
-fn cap(text: &str) -> String {
-    let capped = text.chars().take(MAX_BUNDLE_NAME_CHARS).collect::<String>();
-    capped.trim_end().to_owned()
+/// Appends `suffix` to `base`, capped at [`MAX_BUNDLE_NAME_CHARS`] characters *including the
+/// suffix*, so two different suffixes can never be truncated into the same name.
+fn cap_with_suffix(base: &str, suffix: &str) -> String {
+    let budget = MAX_BUNDLE_NAME_CHARS.saturating_sub(suffix.chars().count());
+    let mut capped = base.chars().take(budget).collect::<String>();
+    while capped.ends_with(' ') {
+        capped.pop();
+    }
+    capped.push_str(suffix);
+    capped
 }
 
 #[cfg(test)]
@@ -203,5 +209,24 @@ mod tests {
         let name = bundle_file_name(&long, &[]);
         assert_eq!(name.chars().count(), MAX_BUNDLE_NAME_CHARS);
         assert!(name.starts_with("Mercury "));
+    }
+
+    #[test]
+    fn a_name_at_the_cap_still_gets_a_unique_suffix() {
+        let long = "x".repeat(200);
+        let first = bundle_file_name(&long, &[]);
+        assert_eq!(first.chars().count(), MAX_BUNDLE_NAME_CHARS);
+
+        // The old uniquifier appended the suffix and then truncated it away, so the "next"
+        // name was the first one again - a second Dock app collided with the first.
+        let second = bundle_file_name(&long, std::slice::from_ref(&first));
+        assert_ne!(second, first);
+        assert_eq!(second.chars().count(), MAX_BUNDLE_NAME_CHARS);
+        assert!(second.ends_with(" (2)"), "{second}");
+
+        let third = bundle_file_name(&long, &[first.clone(), second.clone()]);
+        assert_ne!(third, first);
+        assert_ne!(third, second);
+        assert!(third.ends_with(" (3)"), "{third}");
     }
 }
