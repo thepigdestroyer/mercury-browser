@@ -465,11 +465,24 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   `PolicyContainer.permissions_policy` (`servo-net-traits/MERCURY.md`): `servoparser` fills it from the
   response header once the document origin is known, `script_thread`'s `pre_page_load` passes the
   container policy from `LoadData`, and `htmliframeelement` resolves the child's inherited policy from
-  its `allow`/`allowfullscreen` attributes at its three `LoadData` sites.
+  its `allow`/`allowfullscreen` attributes at its three `LoadData` sites. A document that navigates
+  itself (reload, `location`, form submission, meta refresh) carries its inherited policy in the new
+  `LoadData`, so it cannot shed a denial; an iframe's policy also keeps its §9.7 inputs, so a redirect
+  is re-resolved against the final response origin. Enforcement is at the entry points that exist
+  in this Servo version: fullscreen (`Document::get_allow_fullscreen`, so the header,
+  `allow="fullscreen"` and `allowfullscreen` all decide), autoplay
+  (`HTMLMediaElement::eligible_for_autoplay`) and clipboard read/write
+  (`Clipboard::ReadText`/`WriteText`), plus the `PermissionName` features above through
+  `allowed_to_use_feature`. The other table features (`publickey-credentials-*`, `payment`, `usb`, …)
+  are parsed and inherited but have no engine entry point to check in this version (there is no
+  WebAuthn `publicKey` option yet), so they are carried for when one is added.
 - **Why:** in 0.8 `allow=` is not honoured and every feature is enabled; a cross-origin frame could use
   geolocation, fullscreen and WebAuthn in its embedder's name. R14c EC18.
 - **Upstream:** `document.rs:3614` (the function body), `servoparser/mod.rs` (`process_response`),
-  `script_thread.rs` (`pre_page_load`), `htmliframeelement.rs:404, 525, 585`. The new files are
+  `script_thread.rs` (`pre_page_load`), `htmliframeelement.rs:404, 525, 585`, `navigation.rs`
+  (`navigate`), `window/location.rs` and `document.rs` (the self-navigation policy),
+  `fullscreen/lib.rs` (`get_allow_fullscreen`), `embedded_content/htmlmediaelement.rs`
+  (`eligible_for_autoplay`), `clipboard/clipboard.rs` (`ReadText`/`WriteText`). The new files are
   Mercury's.
 - **Tested by:** the unit tests in `dom/permissionspolicy/` (header, attribute, allowlist matching,
   inheritance matrix), run by `make engine-tests` (`cargo test -p servo-script --lib`); the test page
@@ -488,8 +501,9 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   URL after redirects instead of the URL the navigation started from.
 - **Why:** the three TODOs at `csp.rs:146, 152, 160` meant `form-action` was never enforced at navigation
   time and a redirect could slip a navigation past the response check. R14c EC19.
-- **Upstream:** `csp.rs` (`should_navigation_request_be_blocked`), `htmlformelement.rs` (after
-  `LoadData::new`), `servoparser/mod.rs` (`should_navigation_response_to_navigation_request_be_blocked`).
+- **Upstream:** `csp.rs` (`should_navigation_request_be_blocked`), `navigation.rs` (`navigate`,
+  the form-submission pre-navigation check), `htmlformelement.rs` (after `LoadData::new`),
+  `servoparser/mod.rs` (`should_navigation_response_to_navigation_request_be_blocked`).
 - **Tested by:** `mercury_csp_navigation.rs`'s unit test; the existing CSP tests unchanged.
 - **Drop when:** upstream fills the same TODOs.
 - **Mercury:** PERM-1 (EC19), lane `lane/perm-1`.

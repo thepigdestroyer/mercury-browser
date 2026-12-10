@@ -44,9 +44,11 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 
 - **What:** `PolicyContainer` gains `permissions_policy: PermissionsPolicy` (0.8.0 `policy_container.rs` line about 54).
   The new file holds `PolicyFeature` (the features Mercury can gate, with their tokens and default
-  allowlists), `Allowlist` (all / self-origin / src-origin / source expressions, as strings) and
-  `PermissionsPolicy` (the inherited per-feature state plus the document's declared allowlists).
-  `lib.rs` declares the module.
+  allowlists), `Allowlist` (all / self-origin / src-origin / source expressions, as strings),
+  `FrameResolution` (the §9.7 inputs a redirect re-resolves against) and `PermissionsPolicy` (the
+  inherited per-feature state, the document's declared allowlists and the frame resolution).
+  `lib.rs` declares the module. `Cargo.toml`'s `[lib] test` is `true` again, and the crate is in
+  `make vendored-tests`, so the file's unit tests run.
 - **Why:** Permissions Policy (the `Permissions-Policy` header and the iframe `allow` attribute) must follow a
   document into its process: the policy rides in the policy container, which `LoadData` and `Request` already
   carry across the constellation's process boundary. The parsing and matching are in
