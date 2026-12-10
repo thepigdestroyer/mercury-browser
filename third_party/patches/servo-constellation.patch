@@ -48,24 +48,31 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -2057,6 +2073,7 @@
+@@ -2057,24 +2073,21 @@
              },
              ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
                  WakeLockType::Screen => {
+-                    self.screen_wake_lock_count += 1;
+-                    if self.screen_wake_lock_count == 1 &&
+-                        let Err(e) = self.wake_lock_provider.acquire(type_)
+-                    {
+-                        warn!("Failed to acquire screen wake lock: {e}");
+-                    }
++                    // Mercury: the page lane's per-pipeline ledger counts the lock and drives the
++                    // delegate at the 0 -> 1 boundary (EB33), so nothing is counted twice here.
 +                    self.mercury_wake_lock_acquire(source_pipeline_id);
-                     self.screen_wake_lock_count += 1;
-                     if self.screen_wake_lock_count == 1 &&
-                         let Err(e) = self.wake_lock_provider.acquire(type_)
-@@ -2067,6 +2084,7 @@
+                 },
              },
              ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
                  WakeLockType::Screen => {
+-                    self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
+-                    if self.screen_wake_lock_count == 0 &&
+-                        let Err(e) = self.wake_lock_provider.release(type_)
+-                    {
+-                        warn!("Failed to release screen wake lock: {e}");
+-                    }
++                    // Mercury: the ledger releases and drives the delegate at the 1 -> 0 boundary (EB33).
 +                    self.mercury_wake_lock_release(source_pipeline_id);
-                     self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-                     if self.screen_wake_lock_count == 0 &&
-                         let Err(e) = self.wake_lock_provider.release(type_)
-@@ -2075,6 +2093,10 @@
-                     }
                  },
              },
 +            // Mercury: every lane message goes through one arm (mercury/mod.rs).
@@ -75,7 +82,7 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -2977,6 +2999,7 @@
+@@ -2977,6 +2990,7 @@
 
      fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
          debug!("{}: Exited", pipeline_id);
@@ -83,7 +90,7 @@ diff --git a/constellation.rs b/constellation.rs
          self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
 
          let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
-@@ -3268,6 +3291,8 @@
+@@ -3268,6 +3282,8 @@
              ScriptThreadMessage::SetAccessibilityActive(pipeline_id, active, epoch),
              "Set accessibility active after closure",
          );
@@ -92,7 +99,7 @@ diff --git a/constellation.rs b/constellation.rs
      }
 
      fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
-@@ -3277,8 +3302,11 @@
+@@ -3277,8 +3293,11 @@
              .copied()
              .find(|&pipeline_id| TreeId::from(pipeline_id) == action_request.target_tree)
          else {
@@ -105,7 +112,7 @@ diff --git a/constellation.rs b/constellation.rs
              );
              return;
          };
-@@ -3703,6 +3731,7 @@
+@@ -3703,6 +3722,7 @@
              opener_webview_id,
              opener_pipeline_id,
              response_sender,
@@ -113,7 +120,7 @@ diff --git a/constellation.rs b/constellation.rs
          } = load_info;
 
          let Some(browsing_context_group) =
-@@ -3718,6 +3747,7 @@
+@@ -3718,6 +3738,7 @@
              let _ = response_sender.send(None);
              return;
          };
@@ -121,7 +128,7 @@ diff --git a/constellation.rs b/constellation.rs
          self.constellation_to_embedder_proxy
              .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                  opener_webview_id,
-@@ -4169,6 +4199,7 @@
+@@ -4169,6 +4190,7 @@
                          pending.target_snapshot_params,
                      );
                  } else {
@@ -129,7 +136,7 @@ diff --git a/constellation.rs b/constellation.rs
                      if let Some((sender, id)) = &self.webdriver_load_status_sender &&
                          pipeline_id == *id
                      {
-@@ -6104,6 +6135,10 @@
+@@ -6104,6 +6126,10 @@
              return warn!("Tried closing unknown pipeline: {pipeline_id:?}");
          };
 
@@ -140,7 +147,7 @@ diff --git a/constellation.rs b/constellation.rs
          if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
              browsing_context.pipelines.remove(&pipeline_id);
          }
-@@ -6247,6 +6282,9 @@
+@@ -6247,6 +6273,9 @@
              return;
          };
          if webview.active_top_level_pipeline_id == Some(new_pipeline_id) {
@@ -150,7 +157,7 @@ diff --git a/constellation.rs b/constellation.rs
              return;
          }
 
-@@ -6282,6 +6320,9 @@
+@@ -6282,6 +6311,9 @@
              ),
              "Set accessibility active after closure",
          );
@@ -656,7 +663,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,307 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -724,6 +731,12 @@ new file mode 100644
 +                if !url_request.headers.is_empty() {
 +                    load_data.headers.extend(url_request.headers);
 +                }
++                // The document is created with these flags, and the parser's scripting
++                // decision (noscript, inline scripts) is made from them.
++                load_data.creation_sandboxing_flag_set = apply_scripts_policy(
++                    load_data.creation_sandboxing_flag_set,
++                    scripts_allowed,
++                );
 +                // The policy goes in both places: the creation flags of the new document and the
 +                // target snapshot flags of the navigation (spec D2).
 +                load_data.creation_sandboxing_flag_set =
@@ -924,10 +937,13 @@ new file mode 100644
 +        let mut target_snapshot_params = pending.target_snapshot_params;
 +        target_snapshot_params.sandboxing_flags =
 +            apply_scripts_policy(target_snapshot_params.sandboxing_flags, scripts_allowed);
++        let mut load_data = pending.load_data;
++        load_data.creation_sandboxing_flag_set =
++            apply_scripts_policy(load_data.creation_sandboxing_flag_set, scripts_allowed);
 +        self.load_url(
 +            webview_id,
 +            pipeline_id,
-+            pending.load_data,
++            load_data,
 +            pending.history_behaviour,
 +            target_snapshot_params,
 +        );

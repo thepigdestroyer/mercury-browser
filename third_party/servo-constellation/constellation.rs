@@ -2073,24 +2073,15 @@ where
             },
             ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
                 WakeLockType::Screen => {
+                    // Mercury: the page lane's per-pipeline ledger counts the lock and drives the
+                    // delegate at the 0 -> 1 boundary (EB33), so nothing is counted twice here.
                     self.mercury_wake_lock_acquire(source_pipeline_id);
-                    self.screen_wake_lock_count += 1;
-                    if self.screen_wake_lock_count == 1 &&
-                        let Err(e) = self.wake_lock_provider.acquire(type_)
-                    {
-                        warn!("Failed to acquire screen wake lock: {e}");
-                    }
                 },
             },
             ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
                 WakeLockType::Screen => {
+                    // Mercury: the ledger releases and drives the delegate at the 1 -> 0 boundary (EB33).
                     self.mercury_wake_lock_release(source_pipeline_id);
-                    self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-                    if self.screen_wake_lock_count == 0 &&
-                        let Err(e) = self.wake_lock_provider.release(type_)
-                    {
-                        warn!("Failed to release screen wake lock: {e}");
-                    }
                 },
             },
             // Mercury: every lane message goes through one arm (mercury/mod.rs).

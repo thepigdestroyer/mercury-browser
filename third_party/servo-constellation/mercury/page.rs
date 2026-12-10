@@ -65,6 +65,12 @@ where
                 if !url_request.headers.is_empty() {
                     load_data.headers.extend(url_request.headers);
                 }
+                // The document is created with these flags, and the parser's scripting
+                // decision (noscript, inline scripts) is made from them.
+                load_data.creation_sandboxing_flag_set = apply_scripts_policy(
+                    load_data.creation_sandboxing_flag_set,
+                    scripts_allowed,
+                );
                 // The policy goes in both places: the creation flags of the new document and the
                 // target snapshot flags of the navigation (spec D2).
                 load_data.creation_sandboxing_flag_set =
@@ -265,10 +271,13 @@ where
         let mut target_snapshot_params = pending.target_snapshot_params;
         target_snapshot_params.sandboxing_flags =
             apply_scripts_policy(target_snapshot_params.sandboxing_flags, scripts_allowed);
+        let mut load_data = pending.load_data;
+        load_data.creation_sandboxing_flag_set =
+            apply_scripts_policy(load_data.creation_sandboxing_flag_set, scripts_allowed);
         self.load_url(
             webview_id,
             pipeline_id,
-            pending.load_data,
+            load_data,
             pending.history_behaviour,
             target_snapshot_params,
         );

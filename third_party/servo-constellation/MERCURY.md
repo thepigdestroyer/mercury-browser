@@ -47,10 +47,13 @@ Changes made by lane a11y-1 (21 Nov 2026).
 ### Hooks to the page lane — `constellation.rs`, `mercury/page.rs`
 
 - **What:** the wake-lock acquire, release and pipeline-exit hooks (`handle_pipeline_exited`), the refused-navigation hook in
-  `handle_allow_navigation_response`, and the open-hints hook in `handle_script_new_auxiliary`. The handlers are stubs in
-  `mercury/page.rs` until the lane's tasks fill them.
-- **Why:** the constellation keeps the page lane's state (wake-lock counts, pending unload questions).
-- **Tested by:** `cargo check`; the lane's tests.
+  `handle_allow_navigation_response`, and the open-hints hook in `handle_script_new_auxiliary`. The `AcquireWakeLock` /
+  `ReleaseWakeLock` arms now call the page lane's ledger only: it counts per pipeline and drives `wake_lock_provider` at
+  the 0 -> 1 and 1 -> 0 boundaries, so the former inline count and provider calls would have doubled every acquire and
+  release. The handlers are in `mercury/page.rs`.
+- **Why:** the constellation keeps the page lane's state (wake-lock counts per pipeline, pending unload questions), and a
+  closed or crashed tab must not hold the display awake.
+- **Tested by:** `cargo check`; the `wake_lock_release` engine test.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
 ## Removing this directory
