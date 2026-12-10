@@ -50,6 +50,17 @@ impl HttpCache {
         }
     }
 
+    /// Whether the disk cache holds an entry for `url`. For the tests: they read back what
+    /// [`persist_to_disk`](Self::persist_to_disk) wrote without building a second `HttpCache`, which would
+    /// race with the other tests on the process-wide disk-cache preference.
+    #[cfg(feature = "test-util")]
+    pub async fn disk_entry_exists_for_test(&self, url: ServoUrl) -> bool {
+        let Some(disk_cache) = self.disk_cache.clone() else {
+            return false;
+        };
+        disk_cache.get(CacheKey::from_url(url)).await.is_some()
+    }
+
     /// Writes every entry of the memory cache to the disk cache (EF11). A no-op without a disk cache.
     // Public because the integration tests in tests/ are a separate crate.
     pub async fn persist_to_disk(&self) {

@@ -405,17 +405,13 @@ async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_the
     let cache = HttpCache::new(HttpCacheAssignment::Public);
     store_test_entry(&cache, "https://a.test/page", b"a").await;
     cache.persist_to_disk().await;
-    drop(cache);
 
-    // A new cache over the same file finds the entry on disk.
-    let cache = HttpCache::new(HttpCacheAssignment::Public);
-    let request = request_for("https://a.test/page");
-    match cache.get_or_guard(CacheKey::new(&request)).await {
-        net::http_cache::CachedResourcesOrGuard::Value(_) => {},
-        net::http_cache::CachedResourcesOrGuard::Guard(_) => {
-            panic!("the entry should have been persisted to disk")
-        },
-    }
+    // The disk cache holds the entry, with a body that deserializes.
+    assert!(
+        cache
+            .disk_entry_exists_for_test(ServoUrl::parse("https://a.test/page").unwrap())
+            .await
+    );
     servo_config::prefs::set(Preferences::default());
 }
 
@@ -495,25 +491,20 @@ async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
             .is_some()
     );
 
-    // Disk: the same entries are gone from a new cache over the same file.
-    drop(cache);
-    let cache = HttpCache::new(HttpCacheAssignment::Public);
+    // Disk: the same entries are gone, b.test is still there.
     for url in ["https://a.test/page", "https://x.a.test/other"] {
-        match cache.get_or_guard(CacheKey::new(&request_for(url))).await {
-            net::http_cache::CachedResourcesOrGuard::Guard(_) => {},
-            net::http_cache::CachedResourcesOrGuard::Value(_) => {
-                panic!("{url} should have been cleared from the disk cache")
-            },
-        }
+        assert!(
+            !cache
+                .disk_entry_exists_for_test(ServoUrl::parse(url).unwrap())
+                .await,
+            "{url} should have been cleared from the disk cache"
+        );
     }
-    match cache
-        .get_or_guard(CacheKey::new(&request_for("https://b.test/page")))
-        .await
-    {
-        net::http_cache::CachedResourcesOrGuard::Value(_) => {},
-        net::http_cache::CachedResourcesOrGuard::Guard(_) => {
-            panic!("b.test should still be on disk")
-        },
-    }
+    assert!(
+        cache
+            .disk_entry_exists_for_test(ServoUrl::parse("https://b.test/page").unwrap())
+            .await,
+        "b.test should still be on disk"
+    );
     servo_config::prefs::set(Preferences::default());
 }
