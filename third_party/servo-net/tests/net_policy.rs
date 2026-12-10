@@ -12,7 +12,9 @@
 
 use std::sync::Arc;
 
-use net::net_policy::{NetPolicy, NetPolicyStats, Party, RequestSites, site_key_of_url};
+use net::net_policy::{
+    CookieAccess, NetPolicy, NetPolicyStats, Party, RequestSites, site_key_of_url,
+};
 use net_traits::ReferrerPolicy;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::policy_container::PolicyContainer;
@@ -326,13 +328,21 @@ fn the_destination_document_alone_does_not_make_a_top_level_navigation() {
     let web_view = web_view(1);
 
     // A frame navigation carries the parent's key: third party to the top-level page, or first party.
-    let nested = nested_navigation("https://ads.example/frame", "https://top.example/", web_view);
+    let nested = nested_navigation(
+        "https://ads.example/frame",
+        "https://top.example/",
+        web_view,
+    );
     let found = sites(&policy, nested);
     assert!(!found.top_level_navigation);
     assert_eq!(found.party, Party::Third);
     assert_eq!(found.top_level.as_deref(), Some("top.example"));
 
-    let nested = nested_navigation("https://top.example/other", "https://top.example/", web_view);
+    let nested = nested_navigation(
+        "https://top.example/other",
+        "https://top.example/",
+        web_view,
+    );
     assert_eq!(sites(&policy, nested).party, Party::First);
 
     // A frame whose parent the script thread could not see has no key: unknown, never first party, even when
@@ -383,8 +393,12 @@ fn the_destination_document_alone_does_not_make_a_top_level_navigation() {
 #[test]
 fn a_nested_frame_with_the_destination_iframe_is_judged_by_its_parents_key_too() {
     let policy = NetPolicy::new();
-    let frame = nested_navigation("https://ads.example/frame", "https://top.example/", web_view(3))
-        .destination(Destination::IFrame);
+    let frame = nested_navigation(
+        "https://ads.example/frame",
+        "https://top.example/",
+        web_view(3),
+    )
+    .destination(Destination::IFrame);
     let found = sites(&policy, frame);
     assert!(!found.top_level_navigation);
     assert_eq!(found.party, Party::Third);
@@ -405,7 +419,11 @@ fn a_worker_request_is_judged_by_the_key_of_the_document_that_created_it() {
     );
     let tracker = sites(
         &policy,
-        worker_request("https://tracker.example/api", "https://top.example/", web_view),
+        worker_request(
+            "https://tracker.example/api",
+            "https://top.example/",
+            web_view,
+        ),
     );
     assert_eq!(tracker.party, Party::Third);
     assert_eq!(tracker.top_level.as_deref(), Some("top.example"));
@@ -436,18 +454,30 @@ fn a_navigation_that_is_started_and_never_finished_changes_nothing_for_workers_a
             // The page's own workers, with the key of the page they were created by.
             sites(
                 policy,
-                worker_request("https://page.example/api", "https://page.example/", web_view),
+                worker_request(
+                    "https://page.example/api",
+                    "https://page.example/",
+                    web_view,
+                ),
             )
             .party,
             sites(
                 policy,
-                worker_request("https://tracker.example/p", "https://page.example/", web_view),
+                worker_request(
+                    "https://tracker.example/p",
+                    "https://page.example/",
+                    web_view,
+                ),
             )
             .party,
             // A frame of the page that navigates.
             sites(
                 policy,
-                nested_navigation("https://tracker.example/f", "https://page.example/", web_view),
+                nested_navigation(
+                    "https://tracker.example/f",
+                    "https://page.example/",
+                    web_view,
+                ),
             )
             .party,
             sites(
@@ -742,7 +772,7 @@ fn the_referrer_cap_loosens_nothing() {
                     ReferrerPolicy::StrictOriginWhenCrossOrigin,
                     "{policy_in:?}"
                 )
-            },
+            }
             // `strict-origin`, `same-origin`, `origin`, `no-referrer`, the empty string and the default
             // are never changed: `strict-origin` and `same-origin` send less, `origin` is already the origin
             // and the empty string means "use the default".
@@ -865,4 +895,145 @@ fn a_policy_prints_its_switches() {
         printed.contains("block_third_party_cookies: false"),
         "{printed}"
     );
+}
+
+// ---- CHIPS: the three modes of cookie access (EC7) ---------------------------------------------------------
+
+#[test]
+fn a_third_party_request_is_partitioned_only_while_chips_is_on_and_nothing_otherwise() {
+    let policy = blocking_policy();
+    let third = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://a.example/",
+            "https://a.example/",
+        ),
+    );
+    let first = sites(
+        &policy,
+        subresource(
+            "https://a.example/x",
+            "https://a.example/",
+            "https://a.example/",
+        ),
+    );
+    let unknown = sites(
+        &policy,
+        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
+            .origin(origin_of("https://a.example/")),
+    );
+
+    assert!(!policy.chips_enabled());
+    assert_eq!(policy.cookie_access(&third), CookieAccess::Nothing);
+    assert_eq!(policy.cookie_access(&first), CookieAccess::Full);
+    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
+
+    policy.set_chips_enabled(true);
+    assert_eq!(policy.cookie_access(&third), CookieAccess::PartitionedOnly);
+    assert_eq!(policy.cookie_access(&first), CookieAccess::Full);
+    // A request whose top-level site is unknown has no partition to read: nothing, even with CHIPS on.
+    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
+
+    // Blocking off: everything is Full, whatever CHIPS says.
+    policy.set_block_third_party_cookies(false);
+    assert_eq!(policy.cookie_access(&third), CookieAccess::Full);
+}
+
+#[test]
+fn cookie_access_counts_each_withheld_request_once() {
+    let policy = blocking_policy();
+    policy.set_chips_enabled(true);
+    let third = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://a.example/",
+            "https://a.example/",
+        ),
+    );
+    assert_eq!(policy.cookie_access(&third), CookieAccess::PartitionedOnly);
+    assert_eq!(policy.stats().third_party_cookies_blocked, 1);
+    assert!(!policy.cookies_allowed(&third));
+    assert_eq!(policy.stats().third_party_cookies_blocked, 2);
+}
+
+// ---- sign-in exception pairs (EC5 owner row) ---------------------------------------------------------------
+
+#[test]
+fn a_signin_pair_allows_cookies_between_its_two_sites_in_one_direction_only() {
+    let policy = blocking_policy();
+    let embedded_in_a = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://a.example/",
+        ),
+    );
+    let embedded_in_c = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://c.example/",
+        ),
+    );
+    let a_in_b = sites(
+        &policy,
+        subresource(
+            "https://a.example/x",
+            "https://a.example/",
+            "https://b.example/",
+        ),
+    );
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
+    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
+    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
+
+    // Case is folded: the data list is lower case, but the method does not rely on it.
+    policy.allow_third_party_cookies_between("B.example".to_owned(), "A.EXAMPLE".to_owned(), true);
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
+    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
+    // The pair is (embedded, top level): a.example embedded in b.example is not covered.
+    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
+
+    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), false);
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
+}
+
+#[test]
+fn an_empty_or_unknown_top_level_never_matches_a_pair() {
+    let policy = blocking_policy();
+    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), true);
+    // Empty keys are ignored when a pair is added.
+    policy.allow_third_party_cookies_between(String::new(), "a.example".to_owned(), true);
+    policy.allow_third_party_cookies_between("b.example".to_owned(), String::new(), true);
+    let embedded_in_a = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://a.example/",
+        ),
+    );
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
+
+    // A request with no top-level site is unknown: the pair does not apply.
+    let unknown = sites(
+        &policy,
+        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
+            .origin(origin_of("https://b.example/")),
+    );
+    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
+
+    // Nor does it for an opaque top-level origin (the empty site key).
+    let opaque = RequestSites {
+        top_level: Some(String::new()),
+        request: "b.example".to_owned(),
+        initiator: None,
+        top_level_navigation: false,
+        party: Party::Unknown,
+    };
+    assert_eq!(policy.cookie_access(&opaque), CookieAccess::Nothing);
 }

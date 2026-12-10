@@ -39,6 +39,7 @@ use net::cookie::ServoCookie;
 use net::fetch::methods::{self, FetchContext, WebSocketChannel};
 use net::mercury_ws::{connect_tcp, create_handshake_request, destination_for};
 use net::test::HttpState;
+use net::{CookieAccess, CookieScope};
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::policy_container::PolicyContainer;
 use net_traits::pub_domains::Site;
@@ -471,7 +472,13 @@ fn client(top_level: &str, page: &str) -> RequestClient {
 fn socket_builder(ws_url: &str, page: &str, top_level: Option<&str>) -> RequestBuilder {
     let ws_url = ServoUrl::parse(ws_url).unwrap();
     let mut http_url = ws_url.clone();
-    http_url.as_mut_url().set_scheme("http").unwrap();
+    // `resource_thread.rs`: the fetch URL is the socket URL with `ws` -> `http` and `wss` -> `https`.
+    let scheme = if ws_url.scheme() == "wss" {
+        "https"
+    } else {
+        "http"
+    };
+    http_url.as_mut_url().set_scheme(scheme).unwrap();
     let mut builder = RequestBuilder::new(
         Some(TEST_WEBVIEW_ID),
         UrlWithBlobClaim::from_url_without_having_claimed_blob(http_url),
@@ -669,6 +676,55 @@ fn samesite_cookies_are_not_sent_to_a_socket_opened_by_a_frame_of_another_site()
         cookie_names(&from_page),
         vec!["lax".to_owned(), "plain".to_owned(), "strict".to_owned()]
     );
+}
+
+#[test]
+fn a_websocket_handshake_from_a_third_party_frame_sends_the_partitioned_cookie() {
+    // A frame of other.test opens a wss socket to 127.0.0.1 inside a page whose top level is localhost: the
+    // socket is third party, so with CHIPS on it reads the partition of its top-level site (localhost) and not
+    // the unpartitioned jar. `wss` (https) so that the `Secure` cookie can be sent at all.
+    let state = Arc::new(create_http_state(None));
+    mercury_policy(&state);
+    state.net_policy.set_chips_enabled(true);
+    let secure_server = "https://127.0.0.1:4242/";
+    let url = ServoUrl::parse(secure_server).unwrap();
+    let scope = CookieScope {
+        access: CookieAccess::PartitionedOnly,
+        partition: Some("localhost".to_owned()),
+    };
+    let cookie = ServoCookie::from_cookie_string(
+        "sid=1; Secure; Partitioned; SameSite=None",
+        &url,
+        CookieSource::HTTP,
+    )
+    .expect("a partitioned cookie");
+    state
+        .cookie_jar
+        .write()
+        .push_scoped(cookie, &url, CookieSource::HTTP, &scope);
+    store_cookie(&state, SERVER, "plain=1");
+
+    let request = handshake(
+        &state,
+        socket_builder(
+            "wss://127.0.0.1:4242/",
+            "http://other.test",
+            Some("http://localhost:4242"),
+        ),
+    );
+    assert_eq!(cookie_names(&request), vec!["sid".to_owned()]);
+
+    // Another top-level site is first party here: it reads the unpartitioned jar but not the localhost
+    // partition, so the plain cookie goes and the partitioned one does not.
+    let elsewhere = handshake(
+        &state,
+        socket_builder(
+            "wss://127.0.0.1:4242/",
+            "http://other.test",
+            Some("http://127.0.0.1:4242"),
+        ),
+    );
+    assert_eq!(cookie_names(&elsewhere), vec!["plain".to_owned()]);
 }
 
 // ---- the whole path ----------------------------------------------------------------------------------------

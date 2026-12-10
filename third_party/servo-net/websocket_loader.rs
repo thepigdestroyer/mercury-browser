@@ -164,7 +164,8 @@ fn process_ws_response(
             if !cookies.accepts(http_state, &cookie) {
                 continue;
             }
-            jar.push(cookie, resource_url, CookieSource::HTTP);
+            // Mercury: a partitioned cookie goes to the partition of the top-level site (EC7).
+            jar.push_scoped(cookie, resource_url, CookieSource::HTTP, cookies.scope());
         }
     }
 

@@ -306,6 +306,11 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   `Sec-GPC` on a request, a preflight and a redirect hop and absent when off, and a guard test that fails if
   `set_request_cookies` or `set_cookies_from_headers` is called outside the policy check). The mutation run (hooks forced open)
   and its result are in `.superpowers/sdd/lane-net-1-report.md`.
+- **Sign-in exception pairs (EC5 owner row, NET-2 task 3):** `NetPolicy::allow_third_party_cookies_between(embedded, top_level, allow)`
+  keeps a set of `(embedded site, top-level site)` pairs; `cookie_access` answers `Full` for a request to the embedded site
+  under the paired top-level site. Keys are lower-cased and empty keys are ignored; the pair is one-directional and never
+  matches an unknown or opaque top-level site. The list itself is data in `crates/mercury-net-policy` (task 12), installed by
+  the shell (task 13).
 - **Drop when:** Servo has a cookie policy of its own (the Storage Access / third-party cookie work upstream); then keep only
   what its API cannot express.
 
@@ -373,13 +378,25 @@ has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one 
 - **Deviations from the plan:** `CookieScope`, `CookieAccess`, `MAX_PARTITIONS`, `push_scoped`, `cookies_for_scope` and
   `partition_count` are `pub` (not `pub(crate)`): the integration tests in `tests/` are a separate crate and cannot reach
   `pub(crate)` items. `CookieScope` lives in `net` (the crate root) so the tests import it from there, not from `net_policy`.
-  The JSON round-trip test in the plan needs `serde_json`, which servo-net does not declare; the test uses `postcard`, which
-  it already depends on. The old-jar load check (a JSON jar without the field) is not covered here.
+  The JSON round-trip test in the plan needs `serde_json`, which servo-net does not declare; the round trip is tested
+  through `servo_base`'s JSON file helpers instead (the path `cookie_jar.json` really takes), and that test also loads an
+  old-format jar without the `partitions` field.
 - **Tested by:** `tests/mercury_partitions.rs`: a partitioned cookie is read only under its own partition; the same name, domain
   and path in two partitions do not overwrite; an unpartitioned cookie is refused in partitioned-only mode and stored in full
   mode; full mode sends the unpartitioned cookies and the partition of the top-level site; a partitioned cookie needs `Secure`
   and a key; the 2049th partition is refused and the first 2048 keep working; clearing a site clears its cookies in every
-  partition; a jar with partitions round-trips through postcard.
+  partition; a jar with partitions round-trips through postcard and through `cookie_jar.json` (via `servo_base`), and an
+  old-format JSON jar without the `partitions` field still loads.
+- **Three modes (EC7, NET-2 task 2):** `NetPolicy::cookie_access(&RequestSites)` gives `CookieAccess::Full` (first party, an
+  allowed site, a pair that may use cookies (task 3)), `PartitionedOnly` (a third-party request with CHIPS on and a known
+  top-level site: only its partition is read and written) or `Nothing` (everything else). `cookies_allowed` is now
+  `cookie_access == Full`. `RequestContext::scope` makes the `CookieScope` (access and the top-level site as partition) in one call,
+  and counts a withheld request once. `accept_partitioned` refuses a `Partitioned` cookie without `Secure`. `set_chips_enabled`
+  is off in `NetPolicy::new()`, so Servo's behaviour is unchanged. `pair_allows` is a stub that returns false until task 3.
+- **Hooks that changed for this:** `http_loader.rs` takes the `CookieScope` in `set_request_cookies`, `set_cookie_for_url`
+  and `set_cookies_from_headers`, calling `cookies_for_scope` and `push_scoped`; `websocket_loader.rs` stores accepted
+  `Set-Cookie` with `push_scoped` (`ResponseCookies::scope`); `resource_thread.rs` document arms go through the scope. The
+  guard test accepts `cookie_access(` or `scope.access` above a hook call.
 - **Drop when:** Servo keeps partitioned cookies in a partitioned jar itself (Servo's `CookieStorage` and CHIPS support,
   when it lands upstream).
 

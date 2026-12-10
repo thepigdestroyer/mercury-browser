@@ -45,9 +45,9 @@ use servo_base::id::{
 };
 
 use crate::net_policy::{
-    PROCESS_POLICY_LOCK, claim, client, navigation, nested_navigation, nested_navigation_without_key,
-    origin_of, parse, script_navigation_from_opaque_origin, site_of, subresource,
-    top_level_navigation, web_view, worker_request,
+    PROCESS_POLICY_LOCK, claim, client, navigation, nested_navigation,
+    nested_navigation_without_key, origin_of, parse, script_navigation_from_opaque_origin, site_of,
+    subresource, top_level_navigation, web_view, worker_request,
 };
 use crate::{
     create_generic_embedder_proxy, fetch_with_context, make_body, make_server, make_ssl_server,
@@ -136,7 +136,7 @@ fn answer_probe(
                     response
                         .headers_mut()
                         .append(header::SET_COOKIE, HeaderValue::from_str(&value).unwrap());
-                },
+                }
                 "to" => location = Some(value.into_owned()),
                 // A navigation that does not commit: 204 No Content (the page stays), or a download.
                 "status" => status = value.parse::<u16>().ok(),
@@ -145,8 +145,8 @@ fn answer_probe(
                         header::CONTENT_DISPOSITION,
                         HeaderValue::from_static("attachment; filename=\"x.bin\""),
                     );
-                },
-                _ => {},
+                }
+                _ => {}
             }
         }
         let headers = response.headers_mut();
@@ -171,11 +171,11 @@ fn answer_probe(
                 response
                     .headers_mut()
                     .insert(header::LOCATION, HeaderValue::from_str(&location).unwrap());
-            },
+            }
             None => match status {
                 Some(status) => {
                     *response.status_mut() = StatusCode::from_u16(status).unwrap();
-                },
+                }
                 None => *response.body_mut() = make_body(b"ok".to_vec()),
             },
         }
@@ -299,6 +299,14 @@ fn context_with(setup: impl FnOnce(&NetPolicy)) -> FetchContext {
 /// Third-party cookies blocked.
 fn blocking() -> FetchContext {
     context_with(|policy| policy.set_block_third_party_cookies(true))
+}
+
+/// Third-party cookies blocked, with partitioned cookies (CHIPS) on.
+fn chips() -> FetchContext {
+    context_with(|policy| {
+        policy.set_block_third_party_cookies(true);
+        policy.set_chips_enabled(true);
+    })
 }
 
 /// SameSite enforced, third-party cookies not blocked: what is under test is the SameSite rule alone.
@@ -1180,6 +1188,7 @@ impl Drop for ProcessPolicy {
 
 fn put_back(policy: &NetPolicy, allowed: &[&str]) {
     policy.set_block_third_party_cookies(false);
+    policy.set_chips_enabled(false);
     policy.set_same_site_enforcement(false);
     policy.set_same_site_lax_default(false);
     policy.set_global_privacy_control(false);
@@ -1591,6 +1600,239 @@ fn a_policy_that_is_not_configured_changes_nothing() {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Partitioned cookies in third-party contexts (CHIPS, EC7).
+// ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_partitioned_third_party_cookie_is_stored_and_sent_back_under_the_same_top_level_site_only() {
+    let probe = Probe::tls();
+    let mut context = chips();
+    context.state =
+        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
+    context.state.net_policy.set_block_third_party_cookies(true);
+    context.state.net_policy.set_chips_enabled(true);
+
+    // A page on localhost embeds 127.0.0.1, which answers with a partitioned, secure cookie.
+    let page_a = "https://localhost:1/";
+    let set = probe.loopback(&sets(
+        "/embed",
+        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
+    ));
+    run(&mut context, in_page(&set, page_a));
+    // Not in the unpartitioned jar.
+    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
+
+    // The same top-level site sends it back.
+    run(&mut context, in_page(&probe.loopback("/a"), page_a));
+    assert_eq!(probe.only("/a").cookie.as_deref(), Some("sid=1"));
+
+    // Another top-level site (c.test, the page's site differs) sends none.
+    let page_c = "https://c.test:1/";
+    run(&mut context, in_page(&probe.loopback("/c"), page_c));
+    assert_eq!(probe.only("/c").cookie, None);
+}
+
+#[test]
+fn a_third_party_cookie_without_partitioned_is_still_dropped_with_chips_on() {
+    let probe = Probe::new();
+    let mut context = chips();
+    let page = PAGE_LOCALHOST;
+    let set = probe.loopback(&sets("/embed", &["plain=1; Path=/"]));
+    run(&mut context, in_page(&set, page));
+    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
+    run(&mut context, in_page(&probe.loopback("/a"), page));
+    assert_eq!(probe.only("/a").cookie, None);
+}
+
+#[test]
+fn with_chips_off_a_partitioned_third_party_cookie_is_dropped_like_any_other() {
+    let probe = Probe::tls();
+    let mut context = new_fetch_context(None, None);
+    context.state =
+        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
+    context.state.net_policy.set_block_third_party_cookies(true);
+    let page = "https://localhost:1/";
+    let set = probe.loopback(&sets(
+        "/embed",
+        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
+    ));
+    run(&mut context, in_page(&set, page));
+    run(&mut context, in_page(&probe.loopback("/a"), page));
+    assert_eq!(probe.only("/a").cookie, None);
+    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
+}
+
+#[test]
+fn a_partitioned_cookie_in_a_first_party_response_is_kept_under_the_pages_own_site() {
+    let probe = Probe::tls();
+    let mut context = chips();
+    context.state =
+        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
+    context.state.net_policy.set_block_third_party_cookies(true);
+    context.state.net_policy.set_chips_enabled(true);
+    // The top level is 127.0.0.1 and the cookie comes from 127.0.0.1: first party, the page's own site.
+    let page = "https://127.0.0.1:1/";
+    let url = probe.loopback(&sets(
+        "/own",
+        &["own=1; Partitioned; Secure; SameSite=None; Path=/"],
+    ));
+    run(&mut context, in_page(&url, page));
+    // Not in the unpartitioned jar: it lives in the partition of the page's site.
+    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
+    // The page's own site reads its partition back.
+    run(&mut context, in_page(&probe.loopback("/again"), page));
+    assert_eq!(probe.only("/again").cookie.as_deref(), Some("own=1"));
+    // An embed of the same site (127.0.0.1) inside localhost is under another top-level site: no.
+    run(
+        &mut context,
+        in_page(&probe.loopback("/x"), "https://localhost:1/"),
+    );
+    assert_eq!(probe.only("/x").cookie, None);
+}
+
+#[test]
+fn a_worker_without_a_key_gets_no_partitioned_cookie_and_sets_none() {
+    let probe = Probe::tls();
+    let mut context = chips();
+    context.state =
+        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
+    context.state.net_policy.set_block_third_party_cookies(true);
+    context.state.net_policy.set_chips_enabled(true);
+    let page = "https://localhost:1/";
+    // Seed a partitioned cookie through a keyed embed first.
+    let set = probe.loopback(&sets(
+        "/embed",
+        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
+    ));
+    run(&mut context, in_page(&set, page));
+
+    // A keyless worker has no top-level site: nothing is sent, and what it sets is refused.
+    run(
+        &mut context,
+        from_keyless_worker(&probe.loopback("/worker")),
+    );
+    assert_eq!(probe.only("/worker").cookie, None);
+    let set = probe.loopback(&sets(
+        "/keyless",
+        &["ghost=1; Secure; Partitioned; SameSite=None; Path=/"],
+    ));
+    run(&mut context, from_keyless_worker(&set));
+    run(&mut context, in_page(&probe.loopback("/after"), page));
+    assert_eq!(probe.only("/after").cookie.as_deref(), Some("sid=1"));
+}
+
+#[test]
+fn document_cookie_in_a_third_party_frame_reads_and_writes_only_partitioned_cookies() {
+    // `document.cookie` of a document served over TLS, so that a `Secure` (partitioned) cookie can be
+    // written: the storage model refuses `Secure` for an insecure origin.
+    const HTTPS_LOOPBACK_DOCUMENT: &str = "https://127.0.0.1:9000/frame";
+    let mut policy = ProcessPolicy::configure(|policy| {
+        policy.set_block_third_party_cookies(true);
+        policy.set_chips_enabled(true);
+    });
+    let harness = Harness::new();
+    harness.seed(HTTPS_LOOPBACK_DOCUMENT, "tracker=1");
+
+    // A document on 127.0.0.1 in a page on localhost: third party. It does not read the unpartitioned jar.
+    assert_eq!(
+        harness.document_cookie(
+            HTTPS_LOOPBACK_DOCUMENT,
+            Some(PAGE_LOCALHOST),
+            Some(TEST_WEBVIEW_ID)
+        ),
+        names(&[])
+    );
+    // Its write of an unpartitioned cookie is dropped...
+    harness.set_document_cookies(
+        HTTPS_LOOPBACK_DOCUMENT,
+        Some(PAGE_LOCALHOST),
+        Some(TEST_WEBVIEW_ID),
+        &["dropped=1"],
+    );
+    assert_eq!(harness.jar(HTTPS_LOOPBACK_DOCUMENT), names(&["tracker"]));
+    // ...and a partitioned one is written to the partition of the top-level site and reads back there only.
+    harness.set_document_cookies(
+        HTTPS_LOOPBACK_DOCUMENT,
+        Some(PAGE_LOCALHOST),
+        Some(TEST_WEBVIEW_ID),
+        &["part=1; Partitioned; Secure; SameSite=None"],
+    );
+    assert_eq!(
+        harness.document_cookie(
+            HTTPS_LOOPBACK_DOCUMENT,
+            Some(PAGE_LOCALHOST),
+            Some(TEST_WEBVIEW_ID)
+        ),
+        names(&["part"])
+    );
+    // The first-party document (top level 127.0.0.1) sees the unpartitioned tracker, not the partition of
+    // localhost.
+    assert_eq!(
+        harness.document_cookie(
+            HTTPS_LOOPBACK_DOCUMENT,
+            Some(PAGE_LOOPBACK),
+            Some(TEST_WEBVIEW_ID)
+        ),
+        names(&["tracker"])
+    );
+    policy.allow_third_party_cookies_on("localhost");
+}
+
+#[test]
+fn cookie_access_is_nothing_when_the_top_level_site_is_unknown_and_blocking_is_on() {
+    let probe = Probe::new();
+    let mut context = chips();
+    // A request whose client carries no partition key has no top-level site: it gets nothing, even with
+    // CHIPS on, and what it sets is refused.
+    let url = probe.loopback(&sets(
+        "/unknown",
+        &["u=1; Secure; Partitioned; SameSite=None"],
+    ));
+    let origin = origin_of(PAGE_LOCALHOST);
+    let builder = with_credentials(
+        RequestBuilder::new(Some(TEST_WEBVIEW_ID), claim(&url), Referrer::NoReferrer)
+            .origin(origin.clone())
+            .client(client(origin, false, None)),
+    );
+    run(&mut context, builder);
+    assert_eq!(probe.only("/unknown").cookie, None);
+    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
+}
+
+#[test]
+fn a_signin_pair_gives_the_embedded_site_its_cookies_only_under_the_paired_top_level_site() {
+    let probe = Probe::new();
+    let mut context = blocking();
+    context.state.net_policy.allow_third_party_cookies_between(
+        "127.0.0.1".to_owned(),
+        "a.test".to_owned(),
+        true,
+    );
+
+    // 127.0.0.1 is embedded in a.test: the pair makes it first party, so its cookie is stored and sent.
+    let page_a = "http://a.test:1/";
+    let set = probe.loopback(&sets("/paired", &["pair=1"]));
+    run(&mut context, in_page(&set, page_a));
+    run(&mut context, in_page(&probe.loopback("/read"), page_a));
+    assert_eq!(probe.only("/read").cookie.as_deref(), Some("pair=1"));
+
+    // The same embed under another top-level site gets nothing.
+    run(
+        &mut context,
+        in_page(&probe.loopback("/other"), "http://c.test:1/"),
+    );
+    assert_eq!(probe.only("/other").cookie, None);
+
+    // The pair is one-directional: a.test embedded in 127.0.0.1 is not covered, so localhost's cookie stays home.
+    seed(&context, &probe.localhost("/"), &["own=1"]);
+    run(
+        &mut context,
+        in_page(&probe.localhost("/reverse"), PAGE_LOOPBACK),
+    );
+    assert_eq!(probe.only("/reverse").cookie, None);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // The guard: a cookie is attached and stored only behind the policy check.
 // ---------------------------------------------------------------------------------------------------
 
@@ -1618,9 +1860,10 @@ fn http_loader_attaches_and_stores_cookies_only_behind_the_policy_check() {
             assert!(
                 before.iter().any(|earlier| {
                     let earlier = earlier.trim_start();
-                    !earlier.starts_with("//") && earlier.contains("cookies_allowed(")
+                    !earlier.starts_with("//")
+                        && (earlier.contains("cookie_access(") || earlier.contains("scope.access"))
                 }),
-                "{function} is called at http_loader.rs:{} outside the network policy's `cookies_allowed` check",
+                "{function} is called at http_loader.rs:{} outside the network policy's `cookie_access` check",
                 index + 1
             );
         }
