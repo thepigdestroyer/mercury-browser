@@ -21,6 +21,29 @@ defineCase("a filter given as the engine's JSON text is parsed", () => {
     assertDeepEqual(found.map((element) => element.id), ["ad"]);
 });
 
+defineCase("a second css-selector keeps the first match's descendants", () => {
+    page(
+        el("section", { id: "outer", classes: ["ad"] }, el("p", { id: "inner", classes: ["inner"] })),
+        el("p", { id: "other", classes: ["inner"] })
+    );
+    const found = procedural({
+        selector: [
+            { type: "css-selector", arg: ".ad" },
+            { type: "css-selector", arg: ".inner" },
+        ],
+    });
+    assertDeepEqual(found.map((element) => element.id), ["inner"]);
+
+    // A leading combinator is scoped to the element being searched.
+    const child = procedural({
+        selector: [
+            { type: "css-selector", arg: ".ad" },
+            { type: "css-selector", arg: "> .inner" },
+        ],
+    });
+    assertDeepEqual(child.map((element) => element.id), ["inner"]);
+});
+
 defineCase("has-text keeps the elements that contain the text, any case", () => {
     page(
         el("div", { id: "sponsored", classes: ["card"], text: "Sponsored by Acme" }),
@@ -90,6 +113,24 @@ defineCase("matches-attr reads attributes", () => {
     assertDeepEqual(prefixed.map((element) => element.id), ["ad"]);
 });
 
+defineCase("matches-attr reads suffixed and contained values", () => {
+    page(
+        el("a", { id: "ad", attributes: { href: "https://ads.example/x" } }),
+        el("a", { id: "plain", attributes: { href: "https://example.com/" } })
+    );
+    const filter = (arg) =>
+        procedural({
+            selector: [
+                { type: "css-selector", arg: "a" },
+                { type: "matches-attr", arg },
+            ],
+        }).map((element) => element.id);
+
+    assertDeepEqual(filter('href$="/x"'), ["ad"]);
+    assertDeepEqual(filter('href*="ads."'), ["ad"]);
+    assertDeepEqual(filter('href="https://example.com/"'), ["plain"]);
+});
+
 defineCase("matches-path tests the document path", () => {
     const document = page(el("div", { id: "one" }));
     document.location.href = "https://example.com/articles/123";
@@ -124,6 +165,14 @@ defineCase("upward replaces an element with its matching ancestor", () => {
 defineCase("xpath finds the snapshot's element nodes", () => {
     const document = page(el("div", { id: "x" }));
     document._xpath["//div"] = [document.querySelectorAll("div")[0]];
+    const found = procedural({ selector: [{ type: "xpath", arg: "//div" }] });
+    assertDeepEqual(found.map((element) => element.id), ["x"]);
+});
+
+defineCase("xpath keeps each node once", () => {
+    const document = page(el("div", { id: "x" }));
+    const node = document.querySelectorAll("div")[0];
+    document._xpath["//div"] = [node, node];
     const found = procedural({ selector: [{ type: "xpath", arg: "//div" }] });
     assertDeepEqual(found.map((element) => element.id), ["x"]);
 });
@@ -195,12 +244,26 @@ defineCase("a selector that would end its rule is skipped, the rest apply", () =
     assertTrue(text.includes(".tracker { display: none !important; }"), text);
 });
 
+defineCase("a selector with a comment or a trailing escape is skipped", () => {
+    const document = page(el("div", { classes: ["ad"] }));
+    bootstrap({ hide: [".ad/*", ".ad */", ".ad\\", ".tracker"] });
+    const text = styleText(document);
+    assertTrue(!text.includes(".ad"), text);
+    assertTrue(text.includes(".tracker { display: none !important; }"), text);
+});
+
 defineCase("zapped selectors and Boosts CSS are added", () => {
     const document = page(el("div", {}));
     bootstrap({ zapped: [".banner"], css: "body { color: red; }" });
     const text = styleText(document);
     assertTrue(text.includes(".banner { display: none !important; }"), text);
     assertTrue(text.includes("body { color: red; }"), text);
+});
+
+defineCase("style actions from the lists are added", () => {
+    const document = page(el("div", { classes: ["ad"] }));
+    bootstrap({ style: [{ selector: ".ad", style: "color: red" }] });
+    assertTrue(styleText(document).includes(".ad { color: red; }"), styleText(document));
 });
 
 defineCase("procedural filters hide their matches", () => {
@@ -262,6 +325,17 @@ defineCase("the answer lists classes and ids, sorted", () => {
     assertDeepEqual(answer.ids, ["a", "b"]);
 });
 
+defineCase("the class and id answer is bounded", () => {
+    const classes = [];
+    for (let index = 0; index < 20001; index++) {
+        classes.push(`c${index}`);
+    }
+    page(el("div", { id: "x", classes }));
+    const answer = bootstrap({ report: true });
+    assertEqual(answer.classes.length, 20000);
+    assertDeepEqual(answer.ids, ["x"]);
+});
+
 defineCase("page text is quoted, not pasted, into the answer", () => {
     page(el("div", { classes: ['a"b\\c'] }));
     const answer = bootstrap({ report: true });
@@ -321,6 +395,19 @@ defineCase("a click picks the id selector", () => {
         stopPropagation() {},
     });
     assertEqual(picker("poll"), '{"state":"picked","selector":"#banner"}');
+    picker("stop");
+});
+
+defineCase("an id that is not ascii is escaped losslessly", () => {
+    // `#caf` would name the other element: the accented id must keep its accent.
+    const document = page(el("div", { id: "café" }), el("div", { id: "caf" }));
+    picker("start");
+    document.dispatch("click", {
+        target: document.querySelectorAll("#café")[0],
+        preventDefault() {},
+        stopPropagation() {},
+    });
+    assertEqual(picker("poll"), '{"state":"picked","selector":"#café"}');
     picker("stop");
 });
 
