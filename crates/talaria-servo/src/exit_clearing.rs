@@ -100,6 +100,28 @@ impl EngineSwitches {
         self.state.net_policy.block_third_party_cookies()
     }
 
+    /// Sends (or stops sending) Global Privacy Control now: the `Sec-GPC` header through the
+    /// network policy, and `navigator.globalPrivacyControl` through the preference the script
+    /// reads. Both come from the one value, as they do at start.
+    pub fn set_global_privacy_control(&self, enabled: bool) {
+        if self.state.net_policy.global_privacy_control() != enabled {
+            log::info!(
+                "Global Privacy Control {}",
+                if enabled { "enabled" } else { "disabled" }
+            );
+        }
+        self.state.net_policy.set_global_privacy_control(enabled);
+        let mut preferences = servo::prefs::get().clone();
+        if preferences.privacy_gpc_enabled != enabled {
+            preferences.privacy_gpc_enabled = enabled;
+            servo::prefs::set(preferences);
+        }
+    }
+
+    pub fn global_privacy_control(&self) -> bool {
+        self.state.net_policy.global_privacy_control()
+    }
+
     /// What is cleared when the engine shuts down.
     pub fn set_clear_on_exit(&self, clearing: ExitClearing) {
         self.state.clear_on_exit.set(clearing);
@@ -221,6 +243,34 @@ pub(crate) mod tests {
         held_by_the_engine.set_block_third_party_cookies(false);
         assert!(!switches.block_third_party_cookies());
         assert!(!policy.block_third_party_cookies());
+    }
+
+    #[test]
+    fn the_global_privacy_control_switch_is_live_and_reaches_the_policy() {
+        // The preference is process-wide: put back what was there.
+        let before = servo::prefs::get().privacy_gpc_enabled;
+        let policy = NetPolicy::new();
+        let switches =
+            EngineSwitches::with_net_policy(true, ExitClearing::default(), policy.clone());
+        let held_by_the_engine = switches.clone();
+        assert!(!held_by_the_engine.global_privacy_control());
+
+        switches.set_global_privacy_control(true);
+        assert!(held_by_the_engine.global_privacy_control());
+        assert!(policy.global_privacy_control(), "the header's handle changed");
+        assert!(
+            servo::prefs::get().privacy_gpc_enabled,
+            "navigator.globalPrivacyControl changed without a restart"
+        );
+
+        held_by_the_engine.set_global_privacy_control(false);
+        assert!(!switches.global_privacy_control());
+        assert!(!policy.global_privacy_control());
+        assert!(!servo::prefs::get().privacy_gpc_enabled);
+
+        let mut restore = servo::prefs::get().clone();
+        restore.privacy_gpc_enabled = before;
+        servo::prefs::set(restore);
     }
 
     #[test]

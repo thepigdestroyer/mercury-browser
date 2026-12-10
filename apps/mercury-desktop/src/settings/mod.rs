@@ -612,6 +612,8 @@ fn apply_everywhere(
             current.privacy.block_third_party_cookies
                 && current.protection.cross_site_cookies_active(),
         );
+        // protections-ui: GPC applies now, not at the next start.
+        switches.set_global_privacy_control(current.protection.gpc);
         switches.set_clear_on_exit(apply::exit_clearing(&current.privacy.clear_on_exit));
     }
 
