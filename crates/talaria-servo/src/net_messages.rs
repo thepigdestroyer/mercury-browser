@@ -96,6 +96,9 @@ pub(crate) fn handle(tab: Option<TabId>, message: NetMsg) {
                 }
             }
         }
+        // Mercury: the TLS facts reach the shell in NET-2 task 13 (`SecurityInfoStore`); nothing reads
+        // them yet.
+        NetMsg::SecurityInfo { .. } => {}
     }
 }
 

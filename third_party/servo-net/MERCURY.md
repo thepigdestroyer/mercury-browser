@@ -395,6 +395,31 @@ has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one 
 - **Drop when:** Servo keeps partitioned cookies in a partitioned jar itself (Servo's `CookieStorage` and CHIPS support,
   when it lands upstream).
 
+### 9. The TLS facts of a main-frame document to the embedder (EC26) — `fetch/methods.rs`, `lib.rs`, new `mercury_security_info.rs`
+
+Made by lane net-2 (decision N2-D7 in `.superpowers/sdd/plans/net-2-spec.md`). `mercury_security_info.rs` is new, PolyForm
+Noncommercial, and copies nothing from another project; the design references Chromium's padlock model and Firefox's
+`nsISSLStatus` (ideas only). Servo 0.8 builds a `TlsSecurityInfo` for every TLS response and sends it to devtools, but the
+browser process cannot read it.
+
+- **What:** `notify_main_frame_security_info(request, context, response)` sends
+  `NetToEmbedderMsg::Mercury(webview, MercuryEmbedderMsg::Net(NetMsg::SecurityInfo { url, info }))` once per top-level
+  document response that has TLS information. It returns early when the request has no web view
+  (`target_webview_id`), when it is not a top-level document (`mercury_rewrite::is_top_level_document`: destination
+  `Document` and not a nested browsing context), when the response is a redirect hop (a 3xx status, from a manual
+  redirect of a navigation), or when it has no TLS information. `MainFrameTlsInfo` (in
+  `mercury-embedder-traits/mercury/net.rs`) carries the protocol version, cipher suite, key-exchange group, ALPN
+  protocol, the HSTS flag and the certificate chain (DER, leaf first); `servo-embedder-traits` does not depend on
+  `servo-net-traits`, so the network thread converts it here (the engine's newtypes print their names, not numbers).
+- **Privacy:** the chain reaches the browser process only. `MainFrameTlsInfo`'s `Debug` prints the certificate
+  lengths, never their bytes, and `NetMsg`'s prints the variant name only; nothing is logged.
+- **Tested by:** `tests/mercury_request_path.rs` against a real TLS loopback server (`make_ssl_server`, its certificate
+  bound to `localhost`): a main-frame HTTPS document reports one message with its web view, URL, a certificate chain and
+  a protocol; a subresource, a nested frame navigation and a manual redirect hop report none; a plain HTTP document
+  reports none. The unit tests of `mercury-embedder-traits/mercury/net.rs` (`make vendored-tests`):
+  `the_security_info_debug_shows_no_certificate_bytes` and `the_net_message_did_not_make_the_wrapper_large`.
+- **Drop when:** Servo sends TLS facts to the embedder itself (an `EmbedderMsg` with the security info).
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the

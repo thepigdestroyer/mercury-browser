@@ -44,6 +44,8 @@ mod mercury_mixed_content;
 // Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
 mod mercury_partitions;
 mod mercury_rewrite;
+// Mercury: the TLS facts of a main-frame document to the embedder (EC26).
+mod mercury_security_info;
 pub mod mercury_ws;
 pub mod net_policy;
 pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};
