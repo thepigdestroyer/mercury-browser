@@ -143,10 +143,12 @@ fn decode_if_encoded_url(capture: &str) -> String {
 
 /// The safety rules for a destination: absolute `http(s)`, a host, no credentials, not the
 /// source, and not a local or private address (a public wrapper must not aim the user at the LAN).
+/// An https wrapper never unwraps to http: that would lose the secure origin.
 fn acceptable(source: &Url, destination: &Url) -> bool {
     matches!(destination.scheme(), "http" | "https")
         && destination.username().is_empty()
         && destination.password().is_none()
+        && !(source.scheme() == "https" && destination.scheme() == "http")
         && destination != source
         && match destination.host() {
             Some(Host::Domain(domain)) => !is_local_name(domain),
@@ -351,10 +353,11 @@ mod tests {
             "http://[::1]/",
             "http://[fd00::1]/",
             "http://[::ffff:192.168.0.1]/",
-            // An address hidden behind a DNS name.
+            // An address hidden behind a DNS name, and an https source downgraded to http.
             "http://127.0.0.1.nip.io:8080/",
             "http://10.0.0.1.sslip.io/",
             "http://192.168.1.1.example.com/",
+            "http://news.example/a",
             "https://user:pass@news.example/a",
             "https://user@news.example/a",
             "javascript:alert(1)",
@@ -387,11 +390,16 @@ mod tests {
         let with = r#"[{"include": ["*://c.example/*"], "exclude": [], "prepend_scheme": "http", "action": "redirect", "param": "u"}]"#;
         let without = r#"[{"include": ["*://c.example/*"], "exclude": [], "action": "redirect", "param": "u"}]"#;
         assert_eq!(
-            unwrap(with, "https://c.example/x?u=news.example%2Fa"),
+            unwrap(with, "http://c.example/x?u=news.example%2Fa"),
             Some("http://news.example/a".to_owned())
         );
         assert_eq!(
-            unwrap(without, "https://c.example/x?u=news.example%2Fa"),
+            unwrap(with, "https://c.example/x?u=news.example%2Fa"),
+            None,
+            "an https wrapper is never downgraded"
+        );
+        assert_eq!(
+            unwrap(without, "http://c.example/x?u=news.example%2Fa"),
             None
         );
     }
