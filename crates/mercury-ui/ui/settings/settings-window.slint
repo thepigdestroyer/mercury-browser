@@ -6,6 +6,7 @@ import { PasswordsSection } from "../passwords/passwords-section.slint";
 import { FilterListsGroup } from "filter-lists.slint";
 import { AppearanceSection } from "appearance.slint"; // settings-ui
 import { TabGroupsSection } from "tab-groups.slint"; // settings-ui
+import { SiteHandlerRow, SiteSettingAxisRow, SiteSettingRuleRow, SiteSettingsSection } from "site-settings/site-settings-section.slint"; // site-settings
 
 // One search engine as the settings window lists it.
 export struct SearchEngineRow {
@@ -214,6 +215,20 @@ export component SettingsWindow inherits Window {
     callback update-filter-lists-now();
     // --- end blocklists ---
 
+    // --- site-settings ---
+    in property <[SiteSettingAxisRow]> site-settings-defaults;
+    in property <string> site-settings-site;
+    in property <bool> site-settings-site-available: false;
+    in property <[SiteSettingRuleRow]> site-settings-site-rules;
+    in property <[SiteSettingAxisRow]> site-settings-site-choices;
+    in property <[SiteHandlerRow]> site-settings-handlers;
+    callback site-settings-default-changed(string, string);
+    callback site-settings-site-changed(string, string);
+    callback site-settings-rule-reset(string, string, string);
+    callback site-settings-handler-default(string, string);
+    callback site-settings-handler-remove(string, string);
+    // --- end site-settings ---
+
     title: "Settings";
     icon: @image-url("../../../../apps/mercury-desktop/resources/mercury-browser.svg");
     preferred-width: 780px;
@@ -238,6 +253,7 @@ export component SettingsWindow inherits Window {
         "Privacy and security",
         "Downloads",
         "Passwords",
+        "Site settings",
         "Advanced",
     ];
 
@@ -812,8 +828,33 @@ export component SettingsWindow inherits Window {
                         PasswordsSection { }
                     }
 
+                    // site-settings: the per-site rules, defaults and protocol handlers
+                    if root.section == 6: SiteSettingsSection {
+                        defaults: root.site-settings-defaults;
+                        site: root.site-settings-site;
+                        site-available: root.site-settings-site-available;
+                        site-rules: root.site-settings-site-rules;
+                        site-choices: root.site-settings-site-choices;
+                        handlers: root.site-settings-handlers;
+                        default-changed(axis, value) => {
+                            root.site-settings-default-changed(axis, value);
+                        }
+                        site-changed(axis, value) => {
+                            root.site-settings-site-changed(axis, value);
+                        }
+                        site-rule-reset(pattern, axis, qualifier) => {
+                            root.site-settings-rule-reset(pattern, axis, qualifier);
+                        }
+                        handler-default(scheme, origin) => {
+                            root.site-settings-handler-default(scheme, origin);
+                        }
+                        handler-remove(scheme, origin) => {
+                            root.site-settings-handler-remove(scheme, origin);
+                        }
+                    }
+
                     // Advanced
-                    if root.section == 6: VerticalLayout {
+                    if root.section == 7: VerticalLayout {
                         spacing: 12px;
 
                         CheckBox {

@@ -28,6 +28,8 @@ import { SettingsNotice } from "settings/settings-notice.slint";
 export { SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
 export { AppearanceUi } from "settings/appearance.slint"; // settings-ui: tab groups
 export { KeyRowUi, TabGroupsUi } from "settings/tab-groups.slint"; // settings-ui: tab groups
+// site-settings
+export { SiteHandlerRow, SiteSettingAxisRow, SiteSettingRuleRow } from "settings/site-settings/site-settings-section.slint";
 // passwords-ui
 export { LoginListRow, PasswordManagerUi } from "passwords/passwords-section.slint";
 import { PasswordSaveNotice } from "passwords/password-save-notice.slint";
@@ -593,6 +595,8 @@ export component MainWindow inherits Window {
     callback site-permission-reset(int);
     callback site-data-clear();
     callback site-https-exception-remove();
+    // site-settings: "Settings for this website…" was clicked.
+    callback open-site-settings();
     callback https-only-go-back();
     callback https-only-continue();
     public function show-site-info() {
@@ -797,6 +801,10 @@ export component MainWindow inherits Window {
                             }
                             remove-https-exception => {
                                 root.site-https-exception-remove();
+                            }
+                            // site-settings
+                            open-site-settings => {
+                                root.open-site-settings();
                             }
                             // sh-pages: images per site
                             images-available: root.site-images-available;

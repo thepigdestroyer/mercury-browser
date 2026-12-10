@@ -13,6 +13,7 @@ mod exit;
 mod groups_panel; // settings-ui
 mod load;
 mod saver;
+mod site_settings_panel; // site-settings
 mod window;
 
 use std::cell::{Cell, RefCell};
@@ -571,6 +572,18 @@ pub(crate) fn connect(
         let _slint = crate::callback_scope::InSlintCallback::enter();
         if let Some(settings) = dismiss_settings.upgrade() {
             settings.dismiss_notice();
+        }
+    });
+
+    // site-settings: "Settings for this website…" opens the settings window on that section.
+    let open_settings = Rc::downgrade(settings);
+    window.on_open_site_settings(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if let Some(settings) = open_settings.upgrade() {
+            window::show(&settings);
+            if let Some(window) = settings.window.window.borrow().as_ref() {
+                window.set_section(mercury_ui::settings_sections::section::SITE_SETTINGS);
+            }
         }
     });
 }

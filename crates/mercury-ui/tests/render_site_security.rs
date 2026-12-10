@@ -89,6 +89,7 @@ fn site_info(icon: SiteSecurityIcon, host: &str, heading: &str) -> SiteInfo {
         can_clear_site_data: true,
         https_exception: false,
         certificate_exception: false,
+        can_open_settings: true,
     }
 }
 

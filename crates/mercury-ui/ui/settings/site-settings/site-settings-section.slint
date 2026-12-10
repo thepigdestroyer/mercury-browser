@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// site-settings-ui: the "Site settings" section of the settings window. It shows the default of
+// every per-site setting, the rules that apply to the active site (with a Reset for each) and the
+// protocol handlers web apps registered. The model is `mercury-site-settings`, filled by the
+// browser; this file only shows it and reports what the user did.
+import { Button, ComboBox } from "std-widgets.slint";
+import { ChromePalette } from "../../theme/chrome-palette.slint";
+
+// One setting: its name, the values it can take and the one that applies.
+export struct SiteSettingAxisRow {
+    // The stored axis id ("camera"); the value lists and the change callback use it.
+    id: string,
+    // "Camera", "Zoom", ...
+    label: string,
+    choices: [string],
+    choice-index: int,
+}
+
+// One rule of the active site, as a list row.
+export struct SiteSettingRuleRow {
+    // The pattern the rule is stored under ("*" for the user's default).
+    pattern: string,
+    // The axis id and qualifier the rule is removed by.
+    axis: string,
+    qualifier: string,
+    // "Camera: Allow", "Sound: Block", ...
+    label: string,
+    // Where the rule comes from: "This site", "Your default", ...
+    source: string,
+}
+
+// One registered protocol handler.
+export struct SiteHandlerRow {
+    scheme: string,
+    origin: string,
+    // The web app's name.
+    title: string,
+    is-default: bool,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: ChromePalette.text;
+    accessible-role: none;
+}
+
+component Explanation inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+    accessible-role: none;
+}
+
+// A setting's name and its value list.
+component AxisRow inherits HorizontalLayout {
+    in property <SiteSettingAxisRow> axis-row;
+    callback choice-changed(string);
+
+    spacing: 12px;
+    height: 32px;
+
+    Text {
+        width: 170px;
+        text: root.axis-row.label;
+        color: ChromePalette.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ComboBox {
+        horizontal-stretch: 1;
+        accessible-label: root.axis-row.label;
+        model: root.axis-row.choices;
+        current-index: root.axis-row.choice-index;
+        selected(value) => {
+            root.choice-changed(value);
+        }
+    }
+}
+
+export component SiteSettingsSection inherits VerticalLayout {
+    in property <[SiteSettingAxisRow]> defaults;
+    in property <string> site;
+    // Whether the active tab shows a site a rule can be about (an http or https page).
+    in property <bool> site-available: false;
+    // The rules that apply to the site now, the most specific first.
+    in property <[SiteSettingRuleRow]> site-rules;
+    // One row per setting for the site (its own rule, or the value that applies).
+    in property <[SiteSettingAxisRow]> site-choices;
+    in property <[SiteHandlerRow]> handlers;
+
+    callback default-changed(string, string);
+    callback site-changed(string, string);
+    callback site-rule-reset(string, string, string);
+    callback handler-default(string, string);
+    callback handler-remove(string, string);
+
+    spacing: 14px;
+    alignment: start;
+
+    SectionTitle {
+        text: "Defaults for every site";
+    }
+
+    Explanation {
+        text: "What a site gets when it has no rule of its own. A site's own rule wins.";
+    }
+
+    for entry in root.defaults: AxisRow {
+        axis-row: entry;
+        choice-changed(value) => {
+            root.default-changed(entry.id, value);
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+
+    SectionTitle {
+        text: root.site-available ? "For " + root.site : "For this site";
+    }
+
+    if !root.site-available: Explanation {
+        text: "Open a website to see and change its settings.";
+    }
+
+    if root.site-available: Explanation {
+        text: "A change here applies to this site only.";
+    }
+
+    for rule in root.site-rules: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: rule.label;
+            color: ChromePalette.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            width: 120px;
+            text: rule.source;
+            color: ChromePalette.text-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Button {
+            text: "Reset";
+            accessible-label: "Reset " + rule.label;
+            clicked => {
+                root.site-rule-reset(rule.pattern, rule.axis, rule.qualifier);
+            }
+        }
+    }
+
+    for entry in root.site-choices: AxisRow {
+        axis-row: entry;
+        choice-changed(value) => {
+            root.site-changed(entry.id, value);
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+
+    SectionTitle {
+        text: "Web apps for links";
+    }
+
+    Explanation {
+        text: "A web app can ask to open links of one kind (mailto: links, for example).";
+    }
+
+    if root.handlers.length == 0: Explanation {
+        text: "No web app is registered.";
+    }
+
+    for handler in root.handlers: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: handler.title + " (" + handler.scheme + ": links from " + handler.origin + ")";
+            color: ChromePalette.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            width: 70px;
+            text: handler.is-default ? "Default" : "";
+            color: ChromePalette.text-secondary;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Make Default";
+            enabled: !handler.is-default;
+            accessible-label: "Make " + handler.title + " the default for " + handler.scheme;
+            clicked => {
+                root.handler-default(handler.scheme, handler.origin);
+            }
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Remove " + handler.title + " for " + handler.scheme;
+            clicked => {
+                root.handler-remove(handler.scheme, handler.origin);
+            }
+        }
+    }
+}

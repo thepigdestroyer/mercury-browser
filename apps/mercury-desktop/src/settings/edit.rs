@@ -67,6 +67,14 @@ pub(crate) fn zoom_choices(current: u16) -> Vec<u16> {
     choices
 }
 
+/// The zoom levels offered, as the settings window's lists show them ("125%").
+pub(crate) fn zoom_labels(current: u16) -> Vec<String> {
+    zoom_choices(current)
+        .iter()
+        .map(|zoom| format!("{zoom}%"))
+        .collect()
+}
+
 /// Applies a check box. Returns false for a name it does not know. Search suggestions are not
 /// among them: the window shows them switched off and disabled.
 pub(crate) fn apply_toggle(settings: &mut Settings, name: &str, on: bool) -> bool {

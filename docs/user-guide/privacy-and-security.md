@@ -54,9 +54,11 @@ The same rule applies to the colour picker and the file panel: a page cannot ope
 
 ## Permissions
 
-When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. The answer applies to that one request.
+When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. With **Remember for this site** ticked, the answer also applies to later requests from the same site until you leave it.
 
 On macOS, a page that asks to use your **camera** or **microphone** gets a prompt too, with **Block** and **Allow**; see [Camera and microphone](camera-and-microphone.md). On other systems those requests are refused.
+
+Your saved answers are listed in **Settings → Site settings**, beside the defaults of every setting: a site you allowed (or blocked) can be reset there, and a default can be changed for every site. The site-information button beside the address bar opens the same page for the site you are on, with **Settings for this website…**.
 
 Every other permission a page can ask for is refused without a prompt, because Mercury doesn't support the feature behind it yet: location, notifications and push messages, speakers and media device lists, MIDI, Bluetooth, game controllers, background sync and keeping the screen on. Location stays off until a Servo patch lets Mercury refuse requests from other sites' frames: Servo 0.8 doesn't say which frame asked. Pages get at the clipboard only through your own Cut, Copy and Paste: `navigator.clipboard` is off (see [Clipboard](#clipboard)).
 

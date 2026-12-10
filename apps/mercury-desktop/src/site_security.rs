@@ -220,6 +220,8 @@ fn site_info(
             .as_deref()
             .is_some_and(|host| controller.https_policy().has_exception(host)),
         certificate_exception: indicator == SecurityIndicator::CertificateException,
+        // site-settings: a page's settings can be opened from the popover.
+        can_open_settings: display_origin(url).is_some(),
     }
 }
 

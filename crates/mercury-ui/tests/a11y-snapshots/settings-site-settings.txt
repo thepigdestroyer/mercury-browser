@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+# Reading order of the interface, one element per line: role | label | description | flags.
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
+tab-list | Settings sections | |
+tab | General | | unselected, item 0 of 8
+tab | Appearance | | unselected, item 1 of 8
+tab | Tab groups | | unselected, item 2 of 8
+tab | Privacy and security | | unselected, item 3 of 8
+tab | Downloads | | unselected, item 4 of 8
+tab | Passwords | | unselected, item 5 of 8
+tab | Site settings | | selected, item 6 of 8
+tab | Advanced | | unselected, item 7 of 8
+text | Site settings | |
+text | Camera | |
+combobox | Camera | | collapsed, value "Ask"
+text | Microphone | |
+combobox | Microphone | | collapsed, value "Ask"
+text | Zoom: 125% | |
+text | This site | |
+button | Reset Zoom: 125% | |
+text | Popups: Block | |
+text | Your default | |
+button | Reset Popups: Block | |
+text | Camera for this site | |
+combobox | Camera for this site | | collapsed, value "Allow"
+text | Web Mail (mailto: links from https://mail.example.com) | |
+text | Default | |
+button | Make Web Mail the default for mailto | | disabled
+button | Remove Web Mail for mailto | |
+text | Calendar (webcal: links from https://calendar.example.com) | |
+text | | |
+button | Make Calendar the default for webcal | |
+button | Remove Calendar for webcal | |

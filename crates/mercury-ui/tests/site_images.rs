@@ -65,6 +65,7 @@ fn window_with_popover(images_available: bool, images_blocked: bool) -> MainWind
         can_clear_site_data: true,
         https_exception: false,
         certificate_exception: false,
+        can_open_settings: true,
     });
     window.set_site_images_available(images_available);
     window.set_site_images_blocked(images_blocked);

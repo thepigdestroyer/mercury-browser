@@ -24,6 +24,14 @@ thread_local! {
     /// This run's model, for the parts of the window that read it (the settings section, the
     /// protocol-handler prompt).
     static HANDLE: RefCell<Option<Rc<SiteSettingsHandle>>> = const { RefCell::new(None) };
+    /// The origin of the active tab's page, as the last engine pump saw it: the site the
+    /// settings window and the site-information popover act on.
+    static ACTIVE_ORIGIN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The active tab's page origin ("https://example.com"), if it has one.
+pub(crate) fn active_origin() -> Option<String> {
+    ACTIVE_ORIGIN.with(|origin| origin.borrow().clone())
 }
 
 /// This run's site settings, if they have been started.
@@ -63,6 +71,11 @@ pub(crate) struct SiteSettingsHandle {
 }
 
 impl SiteSettingsHandle {
+    /// The model, for reading lists and defaults.
+    pub(crate) fn settings(&self) -> std::cell::Ref<'_, SiteSettings> {
+        self.model.borrow()
+    }
+
     fn load(&self) {
         let now = now_ms();
         let Some(data) = crate::profile_data::handle() else {
@@ -179,6 +192,12 @@ impl SiteSettingsHandle {
 /// Called on every engine pump: ends the visits of tabs that left their site, and forgets a
 /// closed tab's visit.
 pub(crate) fn upkeep(controller: &talaria_core::BrowserController) {
+    let active = controller.active_state().url().to_owned();
+    let origin = url::Url::parse(&active)
+        .ok()
+        .and_then(|url| Origin::from_url(&url))
+        .map(|origin| origin.to_string());
+    ACTIVE_ORIGIN.with(|current| *current.borrow_mut() = origin);
     let Some(handle) = handle() else {
         return;
     };

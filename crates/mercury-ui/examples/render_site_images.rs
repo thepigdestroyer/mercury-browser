@@ -153,6 +153,7 @@ fn window_for(case: &Case) -> Result<MainWindow, Box<dyn Error>> {
         can_clear_site_data: true,
         https_exception: false,
         certificate_exception: false,
+        can_open_settings: true,
     });
     window.set_site_images_available(case.images.is_some());
     window.set_site_images_blocked(case.images == Some(true));

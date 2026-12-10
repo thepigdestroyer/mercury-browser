@@ -1286,6 +1286,7 @@ fn site_info(icon: SiteSecurityIcon, host: &str, heading: &str) -> SiteInfo {
         can_clear_site_data: true,
         https_exception: false,
         certificate_exception: false,
+        can_open_settings: true,
     }
 }
 
@@ -1365,6 +1366,8 @@ fn the_site_information_popover_is_a_group_with_named_buttons() {
     window.on_site_data_clear(move || record.borrow_mut().push("clear".into()));
     let record = events.clone();
     window.on_site_https_exception_remove(move || record.borrow_mut().push("remove".into()));
+    let record = events.clone();
+    window.on_open_site_settings(move || record.borrow_mut().push("open".into()));
 
     window.set_security_icon(SiteSecurityIcon::Padlock);
     window.set_security_label("Connection is secure".into());
@@ -1397,6 +1400,7 @@ fn the_site_information_popover_is_a_group_with_named_buttons() {
         "Reset permission: Store data permanently on this device",
         "Clear cookies and site data",
         "Remove the HTTPS-only exception",
+        "Settings for this website",
     ] {
         node_in(&nodes, Role::Button, label);
     }
@@ -1408,7 +1412,8 @@ fn the_site_information_popover_is_a_group_with_named_buttons() {
     .press();
     node_in(&nodes, Role::Button, "Clear cookies and site data").press();
     node_in(&nodes, Role::Button, "Remove the HTTPS-only exception").press();
-    assert_eq!(*events.borrow(), ["reset 0", "clear", "remove"]);
+    node_in(&nodes, Role::Button, "Settings for this website").press();
+    assert_eq!(*events.borrow(), ["reset 0", "clear", "remove", "open"]);
     assert_laid_out(&nodes, &window);
     assert_snapshot("page-ui-site-info-secure", &nodes);
 }

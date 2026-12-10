@@ -58,6 +58,7 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>) {
         Ok(window) => {
             super::apply_chrome_theme(&window);
             connect(&window, Rc::downgrade(handle));
+            super::site_settings_panel::connect(&window, Rc::downgrade(handle)); // site-settings
             crate::passwords::connect_settings_window(&window); // passwords-ui
             super::groups_panel::connect(&window, Rc::downgrade(handle)); // settings-ui
             fill_text_fields(&window, &handle.settings());
@@ -157,6 +158,7 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
 
     window.set_experimental_web_features(settings.web.experimental_web_features);
     window.set_gpu_canvas(settings.web.gpu_canvas);
+    super::site_settings_panel::fill(window); // site-settings
 }
 
 pub(crate) fn fill_text_fields(window: &SettingsWindow, settings: &Settings) {
