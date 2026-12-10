@@ -542,6 +542,32 @@ fn origin_binding_a_page_at_evil_example_cannot_create_or_use_a_bank_example_pas
 }
 
 #[test]
+fn names_that_can_disguise_themselves_are_refused_before_the_prompt() {
+    let h = harness();
+    for character in ['\u{202E}', '\u{2066}', '\u{200B}', '\u{2028}'] {
+        let request = create_request(RP, b"user-1", &format!("ali{character}ce"));
+        assert!(
+            matches!(
+                h.authenticator.make_credential(&request),
+                Err(PasskeyError::InvalidInput(_))
+            ),
+            "{character:?} in a user name"
+        );
+        let mut request = create_request(RP, b"user-1", "alice");
+        request.rp.name = Some(format!("Bank{character}Example"));
+        assert!(
+            matches!(
+                h.authenticator.make_credential(&request),
+                Err(PasskeyError::InvalidInput(_))
+            ),
+            "{character:?} in the relying party name"
+        );
+    }
+    assert!(h.verifier.requests().is_empty(), "the user is not asked");
+    assert!(h.store.all().expect("list").is_empty());
+}
+
+#[test]
 fn cancel_reaches_the_verifier() {
     let h = harness();
     h.authenticator.cancel();

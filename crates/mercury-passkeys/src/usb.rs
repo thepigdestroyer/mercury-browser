@@ -19,8 +19,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     AssertRequest, AssertResponse, AuthenticatorKind, CreateRequest, CreateResponse,
-    MAX_CREDENTIAL_ID_BYTES, MAX_NAME_BYTES, MAX_USER_HANDLE_BYTES, PasskeyAuthenticator,
-    PasskeyError, UserEntity, validate_rp_id,
+    MAX_CREDENTIAL_ID_BYTES, MAX_USER_HANDLE_BYTES, PasskeyAuthenticator, PasskeyError, UserEntity,
+    validate_name, validate_rp_id, validate_rp_name,
 };
 
 /// How long a security key is given when the page names no timeout.
@@ -202,16 +202,9 @@ fn validate_create(request: &CreateRequest) -> Result<(), PasskeyError> {
             "the user id must be 1 to 64 bytes",
         ));
     }
-    if request.user.name.len() > MAX_NAME_BYTES
-        || request.user.display_name.len() > MAX_NAME_BYTES
-        || request
-            .rp
-            .name
-            .as_ref()
-            .is_some_and(|name| name.len() > MAX_NAME_BYTES)
-    {
-        return Err(PasskeyError::InvalidInput("a name is too long"));
-    }
+    validate_name(&request.user.name)?;
+    validate_name(&request.user.display_name)?;
+    validate_rp_name(request.rp.name.as_deref())?;
     if request.algorithms.is_empty() {
         return Err(PasskeyError::InvalidInput(
             "no signature algorithm requested",

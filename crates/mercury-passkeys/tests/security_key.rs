@@ -265,6 +265,12 @@ fn a_malformed_create_request_never_reaches_the_key() {
     let mut request = create_request();
     request.user.name = "n".repeat(1025);
     cases.push(("oversized user name", request));
+    let mut request = create_request();
+    request.user.name = "ali\u{202E}ce".to_owned();
+    cases.push(("bidi user name", request));
+    let mut request = create_request();
+    request.rp.name = Some("Bank\u{2066}Example".to_owned());
+    cases.push(("bidi relying party name", request));
 
     let key = FakeSecurityKey::new();
     let ui = RecordingUi::with_pins(Vec::new());

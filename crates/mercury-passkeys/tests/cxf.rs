@@ -815,6 +815,7 @@ fn ids_and_names_that_break_the_store_rules_are_refused() {
             FIXTURE_KEY,
         ),
         passkey_json("example.com", &[1; 16], b"h", "a\u{0}b", FIXTURE_KEY),
+        passkey_json("example.com", &[1; 16], b"h", "a\u{202E}b", FIXTURE_KEY),
         // A string field of 1 MiB.
         passkey_json(
             "example.com",

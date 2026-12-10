@@ -57,6 +57,7 @@ pub use store::{
     ImportOutcome, MAX_PRIVATE_KEY_BYTES, PasskeyStore, validate_origin, validate_record,
     validate_rp_id,
 };
+pub(crate) use store::{validate_name, validate_rp_name};
 pub use verifier::{
     UserVerifier, Verification, VerificationPurpose, VerificationRequest, VerifierCapabilities,
 };

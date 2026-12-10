@@ -55,7 +55,7 @@ use crate::{
     PasskeyBackend, PasskeyError, PasskeyKey, PasskeyRecord, PasskeyStore, PasskeySummary,
     PrivateKey, RelyingParty, Transport, UserEntity, UserVerification, UserVerifier, Verification,
     VerificationPurpose, VerificationRequest, VerifierCapabilities, validate_record,
-    validate_rp_id,
+    validate_rp_id, validate_rp_name,
 };
 
 /// The length of the credential ids the built-in authenticator makes, in bytes.
@@ -564,6 +564,7 @@ impl<B: PasskeyBackend + 'static> BuiltInAuthenticator<B> {
     fn check_create(&self, request: &CreateRequest) -> Result<bool, PasskeyError> {
         validate_rp_id(&request.rp.id)?;
         request.validate_origin()?;
+        validate_rp_name(request.rp.name.as_deref())?;
         if request.user.id.is_empty() || request.user.id.len() > MAX_USER_HANDLE_BYTES {
             return Err(PasskeyError::InvalidInput(
                 "the user id has an unacceptable length",

@@ -235,7 +235,8 @@ fn sort_summaries(summaries: &mut [PasskeySummary]) {
 /// - a credential id shorter than [`MIN_CREDENTIAL_ID_BYTES`] or longer than
 ///   [`MAX_CREDENTIAL_ID_BYTES`];
 /// - a user handle that is empty or longer than [`MAX_USER_HANDLE_BYTES`];
-/// - a user name or display name longer than [`MAX_NAME_BYTES`] or with a control character;
+/// - a user name or display name longer than [`MAX_NAME_BYTES`] or with a control, bidi or format
+///   character;
 /// - an empty private key, or one longer than [`MAX_PRIVATE_KEY_BYTES`].
 pub fn validate_record(record: &PasskeyRecord) -> Result<(), PasskeyError> {
     let summary = &record.summary;
@@ -254,14 +255,7 @@ pub fn validate_record(record: &PasskeyRecord) -> Result<(), PasskeyError> {
         ));
     }
     for name in [&summary.username, &summary.display_name] {
-        if name.len() > MAX_NAME_BYTES {
-            return Err(PasskeyError::InvalidInput("a user name is too long"));
-        }
-        if name.chars().any(char::is_control) {
-            return Err(PasskeyError::InvalidInput(
-                "a user name contains a control character",
-            ));
-        }
+        validate_name(name)?;
     }
     let key_length = record.private_key.expose().len();
     if key_length == 0 || key_length > MAX_PRIVATE_KEY_BYTES {
@@ -270,6 +264,80 @@ pub fn validate_record(record: &PasskeyRecord) -> Result<(), PasskeyError> {
         ));
     }
     Ok(())
+}
+
+/// The rules for a user name or display name: at most [`MAX_NAME_BYTES`] and no character that can
+/// hide or reorder what is shown.
+pub(crate) fn validate_name(name: &str) -> Result<(), PasskeyError> {
+    if name.len() > MAX_NAME_BYTES {
+        return Err(PasskeyError::InvalidInput("a user name is too long"));
+    }
+    if has_unsafe_display_character(name) {
+        return Err(PasskeyError::InvalidInput(
+            "a user name contains a character that cannot be shown",
+        ));
+    }
+    Ok(())
+}
+
+/// The rules for a relying party's display name: at most [`MAX_NAME_BYTES`] and no character that
+/// can hide or reorder what is shown. It is display text only - the identity is the origin.
+pub(crate) fn validate_rp_name(name: Option<&str>) -> Result<(), PasskeyError> {
+    let Some(name) = name else {
+        return Ok(());
+    };
+    if name.len() > MAX_NAME_BYTES {
+        return Err(PasskeyError::InvalidInput(
+            "the relying party name is too long",
+        ));
+    }
+    if has_unsafe_display_character(name) {
+        return Err(PasskeyError::InvalidInput(
+            "the relying party name contains a character that cannot be shown",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `text` holds a character that can hide or reorder what is shown: a control, a line or
+/// paragraph separator, or a format character (bidi overrides and isolates, zero-width joiners and
+/// the like).
+fn has_unsafe_display_character(text: &str) -> bool {
+    text.chars()
+        .any(|character| character.is_control() || is_format_character(character) || is_separator(character))
+}
+
+/// Unicode general category Cf (format), by range, so no Unicode table is needed.
+fn is_format_character(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR (Zl and Zp).
+fn is_separator(character: char) -> bool {
+    matches!(character, '\u{2028}' | '\u{2029}')
 }
 
 /// The rule for relying party ids, also used by the engine-facing code.
