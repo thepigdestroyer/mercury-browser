@@ -62,6 +62,8 @@ pub enum MercuryEmbedderMsg {
     Page(PageMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
     Text(TextMsg),
+    /// User scripts, content scripts, the extension bridge and frames (the `ext` lane).
+    Ext(ExtMsg),
 }
 
 impl fmt::Debug for MercuryEmbedderMsg {
@@ -74,6 +76,7 @@ impl fmt::Debug for MercuryEmbedderMsg {
             Self::Net(message) => message.into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
+            Self::Ext(message) => message.variant_name(),
         };
         write!(formatter, "{lane}::{variant}")
     }
@@ -94,6 +97,7 @@ mod tests {
         assert_send_static::<NetMsg>();
         assert_send_static::<PageMsg>();
         assert_send_static::<TextMsg>();
+        assert_send_static::<ExtMsg>();
     }
 
     #[test]

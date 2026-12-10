@@ -193,6 +193,14 @@ impl ExtMsg {
     pub fn message(&self) -> &ExtMessage {
         &self.0
     }
+
+    /// The variant's name, for the containing enum's `Debug` (which prints no payload).
+    pub fn variant_name(&self) -> &'static str {
+        match &*self.0 {
+            ExtMessage::ApiCall(_) => "ApiCall",
+            ExtMessage::Frames { .. } => "Frames",
+        }
+    }
 }
 
 impl fmt::Debug for ExtMsg {

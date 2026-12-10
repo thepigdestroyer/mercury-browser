@@ -295,6 +295,1606 @@ new file mode 100644
 +        write!(formatter, "{variant}")
 +    }
 +}
+diff --git a/mercury/ext/document.rs b/mercury/ext/document.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/document.rs
+@@ -0,0 +1,382 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane. Add types here only, never in a shared file.
++
++use url::Url;
++
++use crate::mercury::ext::{GlobSet, InjectionOptions, MatchPatternSet};
++
++/// The hosts where an extension cannot be injected into the page (the stores): the host, and the
++/// path prefix when the store lives under one.
++const BLOCKED_STORE_HOSTS: &[(&str, &str)] = &[
++    ("chromewebstore.google.com", "/"),
++    ("chrome.google.com", "/webstore"),
++    ("addons.mozilla.org", "/"),
++    ("microsoftedge.microsoft.com", "/addons"),
++];
++
++/// WHAT a document is, for injection filtering (EE20). Pure data: the script thread builds it
++/// from the load and calls [`select_injections`] once per load.
++#[derive(Clone, Copy, Debug)]
++pub struct DocumentFacts<'a> {
++    /// The document's URL.
++    pub url: &'a Url,
++    /// The document's origin as `scheme://host:port/`, for documents whose URL is not their
++    /// origin (`about:blank`, `data:`, `srcdoc`).
++    pub origin_url: Option<&'a Url>,
++    /// The parent's (or opener's) URL when it is known.
++    pub creator_url: Option<&'a Url>,
++    pub is_top_frame: bool,
++    /// Whether this is the initial `about:blank` of a new frame.
++    pub is_initial_about_blank: bool,
++}
++
++/// Whether a document is one of the surfaces where extension content is never injected
++/// (spec D10, R14e section 2.33): Mercury's internal schemes, `about:` (except the blank and
++/// srcdoc documents the caller decides about through `match_about_blank`), `view-source:`,
++/// `chrome:`, `resource:`, `servo:`, another extension's `mercury-extension:` pages, and the
++/// extension stores.
++///
++/// `own_extension` is the host of the extension that asks, if any: its own pages are not
++/// blocked.
++pub fn is_blocked_surface(url: &Url, own_extension: Option<&str>) -> bool {
++    match url.scheme() {
++        "mercury" | "view-source" | "chrome" | "resource" | "servo" => true,
++        "about" => !matches!(url.path(), "blank" | "srcdoc"),
++        "mercury-extension" => own_extension != url.host_str(),
++        _ => {
++            let host = url.host_str().unwrap_or("");
++            BLOCKED_STORE_HOSTS.iter().any(|(blocked_host, path)| {
++                host.eq_ignore_ascii_case(blocked_host) && url.path().starts_with(path)
++            })
++        }
++    }
++}
++
++/// Whether a document's URL is one whose injection is decided by its creator or origin
++/// (`about:blank`, `about:srcdoc`, `data:` and `blob:`).
++fn is_opaque_document(url: &Url) -> bool {
++    match url.scheme() {
++        "about" => matches!(url.path(), "blank" | "srcdoc"),
++        "data" | "blob" => true,
++        _ => false,
++    }
++}
++
++/// Which of `options` apply to this document, in input order (EE20, spec section 3.1).
++///
++/// `None` entries are legacy scripts or sheets: they always apply. For a `Some` entry, in order:
++/// `all_frames == false` and not the top frame: no. A blocked surface: no. An `about:blank`,
++/// `srcdoc`, `data:` or `blob:` document: matched against the creator's URL when
++/// `match_about_blank`, against the origin only when `match_origin_as_fallback`, otherwise no.
++/// Otherwise: some `matches` pattern must match, no `exclude_matches` may, `include_globs` (if
++/// any) must match the URL string, no `exclude_globs` may. `file:` needs `allow_file_access`.
++/// An empty `matches` list matches nothing.
++pub fn select_injections(
++    options: &[Option<&InjectionOptions>],
++    facts: &DocumentFacts<'_>,
++) -> Vec<usize> {
++    let mut selected = Vec::new();
++    for (index, option) in options.iter().enumerate() {
++        let Some(options) = option else {
++            selected.push(index);
++            continue;
++        };
++        if !options.all_frames && !facts.is_top_frame {
++            continue;
++        }
++        if is_blocked_surface(facts.url, options.extension_id.as_deref()) {
++            continue;
++        }
++        if options.matches.is_empty() {
++            continue;
++        }
++
++        if is_opaque_document(facts.url) {
++            if options.match_about_blank {
++                let Some(creator_url) = facts.creator_url else {
++                    continue;
++                };
++                if is_blocked_surface(creator_url, options.extension_id.as_deref()) {
++                    continue;
++                }
++                if !matches_url(options, creator_url) {
++                    continue;
++                }
++                selected.push(index);
++            } else if options.match_origin_as_fallback {
++                let Some(origin_url) = facts.origin_url else {
++                    continue;
++                };
++                if is_blocked_surface(origin_url, options.extension_id.as_deref()) {
++                    continue;
++                }
++                if !matches_origin(options, origin_url) {
++                    continue;
++                }
++                selected.push(index);
++            }
++            continue;
++        }
++
++        if matches_url(options, facts.url) {
++            selected.push(index);
++        }
++    }
++    selected
++}
++
++fn matches_url(options: &InjectionOptions, url: &Url) -> bool {
++    if url.scheme() == "file" && !options.allow_file_access {
++        return false;
++    }
++    let (matches, _) = MatchPatternSet::parse(&options.matches);
++    if !matches.matches(url) {
++        return false;
++    }
++    let (exclude_matches, _) = MatchPatternSet::parse(&options.exclude_matches);
++    if exclude_matches.matches(url) {
++        return false;
++    }
++    let include_globs = GlobSet::parse(&options.include_globs);
++    if !include_globs.is_empty() && !include_globs.matches(url.as_str()) {
++        return false;
++    }
++    let exclude_globs = GlobSet::parse(&options.exclude_globs);
++    if exclude_globs.matches(url.as_str()) {
++        return false;
++    }
++    true
++}
++
++fn matches_origin(options: &InjectionOptions, url: &Url) -> bool {
++    if url.scheme() == "file" && !options.allow_file_access {
++        return false;
++    }
++    let (matches, _) = MatchPatternSet::parse(&options.matches);
++    if !matches.matches_origin_only(url) {
++        return false;
++    }
++    let (exclude_matches, _) = MatchPatternSet::parse(&options.exclude_matches);
++    if exclude_matches.matches_origin_only(url) {
++        return false;
++    }
++    let include_globs = GlobSet::parse(&options.include_globs);
++    if !include_globs.is_empty() && !include_globs.matches(url.as_str()) {
++        return false;
++    }
++    let exclude_globs = GlobSet::parse(&options.exclude_globs);
++    if exclude_globs.matches(url.as_str()) {
++        return false;
++    }
++    true
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::mercury::ext::{RunAt, ScriptWorld};
++
++    fn url(text: &str) -> Url {
++        Url::parse(text).expect("the test URL parses")
++    }
++
++    fn options(matches: &[&str]) -> InjectionOptions {
++        InjectionOptions {
++            matches: matches.iter().map(|m| (*m).to_owned()).collect(),
++            run_at: RunAt::DocumentStart,
++            world: ScriptWorld::Isolated,
++            ..Default::default()
++        }
++    }
++
++    fn facts<'a>(url: &'a Url) -> DocumentFacts<'a> {
++        DocumentFacts {
++            url,
++            origin_url: None,
++            creator_url: None,
++            is_top_frame: true,
++            is_initial_about_blank: false,
++        }
++    }
++
++    #[test]
++    fn a_legacy_entry_always_applies() {
++        let page = url("https://example.com/");
++        assert_eq!(select_injections(&[None], &facts(&page)), vec![0],);
++    }
++
++    #[test]
++    fn a_new_style_entry_needs_a_matching_url() {
++        let page = url("https://example.com/");
++        let injected = options(&["https://example.com/*"]);
++        let elsewhere = options(&["https://other.com/*"]);
++        assert_eq!(
++            select_injections(&[Some(&injected), Some(&elsewhere)], &facts(&page)),
++            vec![0]
++        );
++    }
++
++    #[test]
++    fn an_empty_match_list_matches_nothing() {
++        let page = url("https://example.com/");
++        let empty = options(&[]);
++        assert!(select_injections(&[Some(&empty)], &facts(&page)).is_empty());
++    }
++
++    #[test]
++    fn all_frames_false_skips_iframes_and_true_keeps_them() {
++        let page = url("https://example.com/");
++        let mut frame_facts = facts(&page);
++        frame_facts.is_top_frame = false;
++
++        let top_only = options(&["https://example.com/*"]);
++        assert!(select_injections(&[Some(&top_only)], &frame_facts).is_empty());
++
++        let mut everywhere = top_only.clone();
++        everywhere.all_frames = true;
++        assert_eq!(
++            select_injections(&[Some(&everywhere)], &frame_facts),
++            vec![0]
++        );
++    }
++
++    #[test]
++    fn exclude_matches_and_globs_take_an_entry_out_again() {
++        let page = url("https://example.com/private/x");
++        let mut excluded = options(&["https://example.com/*"]);
++        excluded.exclude_matches = vec!["https://example.com/private/*".to_owned()];
++        assert!(select_injections(&[Some(&excluded)], &facts(&page)).is_empty());
++
++        let mut globbed = options(&["https://example.com/*"]);
++        globbed.include_globs = vec!["*private*".to_owned()];
++        assert_eq!(select_injections(&[Some(&globbed)], &facts(&page)), vec![0]);
++
++        let mut excluded_by_glob = options(&["https://example.com/*"]);
++        excluded_by_glob.exclude_globs = vec!["*private*".to_owned()];
++        assert!(select_injections(&[Some(&excluded_by_glob)], &facts(&page)).is_empty());
++    }
++
++    #[test]
++    fn blocked_surfaces_get_nothing() {
++        let blocked = options(&["*://*/*"]);
++        for text in [
++            "mercury://settings/",
++            "view-source:https://example.com/",
++            "chrome://settings/",
++            "resource://gre/",
++            "servo://x/",
++            "about:config",
++            "about:blank", // not a blank document: the caller's about:blank path handles it
++            "https://chromewebstore.google.com/detail/x",
++            "https://chrome.google.com/webstore/category/extensions",
++            "https://addons.mozilla.org/en-US/firefox/",
++            "https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home",
++            "mercury-extension://someone-else/page.html",
++        ] {
++            let page = url(text);
++            assert!(
++                select_injections(&[Some(&blocked)], &facts(&page)).is_empty(),
++                "{text} was injected"
++            );
++        }
++    }
++
++    #[test]
++    fn an_extensions_own_pages_are_not_a_blocked_surface() {
++        assert!(!is_blocked_surface(
++            &url("mercury-extension://mine/page.html"),
++            Some("mine")
++        ));
++        assert!(is_blocked_surface(
++            &url("mercury-extension://mine/page.html"),
++            Some("other")
++        ));
++    }
++
++    #[test]
++    fn the_initial_about_blank_uses_the_creator_url_only_with_match_about_blank() {
++        let blank = url("about:blank");
++        let creator = url("https://example.com/");
++        let mut blank_facts = facts(&blank);
++        blank_facts.creator_url = Some(&creator);
++        blank_facts.origin_url = Some(&creator);
++        blank_facts.is_initial_about_blank = true;
++
++        let injected = options(&["https://example.com/*"]);
++        assert!(select_injections(&[Some(&injected)], &blank_facts).is_empty());
++
++        let mut about_blank = injected.clone();
++        about_blank.match_about_blank = true;
++        assert_eq!(
++            select_injections(&[Some(&about_blank)], &blank_facts),
++            vec![0]
++        );
++
++        // Origin fallback: the origin matches even when the creator's exact path would not.
++        let mut origin_only = options(&["https://example.com/*"]);
++        origin_only.match_origin_as_fallback = true;
++        let mut other_page = facts(&blank);
++        let origin = url("https://example.com/");
++        let deep_path = url("https://example.com/some/deep/path");
++        other_page.origin_url = Some(&origin);
++        other_page.creator_url = Some(&deep_path);
++        assert_eq!(
++            select_injections(&[Some(&origin_only)], &other_page),
++            vec![0]
++        );
++        // Without the creator URL there is nothing to match for about_blank.
++        let mut no_creator = facts(&blank);
++        no_creator.origin_url = Some(&creator);
++        assert!(select_injections(&[Some(&about_blank)], &no_creator).is_empty());
++    }
++
++    #[test]
++    fn a_data_document_follows_the_same_creator_rule() {
++        let data = url("data:text/html,<p>x</p>");
++        let creator = url("https://example.com/");
++        let mut facts = facts(&data);
++        facts.creator_url = Some(&creator);
++        let mut injected = options(&["https://example.com/*"]);
++        injected.match_about_blank = true;
++        assert_eq!(select_injections(&[Some(&injected)], &facts), vec![0]);
++    }
++
++    #[test]
++    fn file_urls_need_allow_file_access() {
++        let file = url("file:///tmp/page.html");
++        let injected = options(&["file:///*"]);
++        assert!(select_injections(&[Some(&injected)], &facts(&file)).is_empty());
++        let mut allowed = injected.clone();
++        allowed.allow_file_access = true;
++        assert_eq!(select_injections(&[Some(&allowed)], &facts(&file)), vec![0]);
++    }
++
++    #[test]
++    fn the_blocked_surface_rule_is_the_documented_one() {
++        assert!(is_blocked_surface(&url("mercury://settings/"), None));
++        assert!(is_blocked_surface(&url("about:config"), None));
++        assert!(!is_blocked_surface(&url("about:blank"), None));
++        assert!(!is_blocked_surface(&url("about:srcdoc"), None));
++        assert!(is_blocked_surface(
++            &url("mercury-extension://a/x"),
++            Some("b")
++        ));
++        assert!(!is_blocked_surface(
++            &url("mercury-extension://a/x"),
++            Some("a")
++        ));
++        assert!(is_blocked_surface(
++            &url("https://addons.mozilla.org/"),
++            None
++        ));
++        assert!(!is_blocked_surface(&url("https://example.com/"), None));
++        // The store path prefix matters: chrome.google.com is only blocked under /webstore.
++        assert!(!is_blocked_surface(
++            &url("https://chrome.google.com/other"),
++            None
++        ));
++    }
++}
+diff --git a/mercury/ext/messages.rs b/mercury/ext/messages.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/messages.rs
+@@ -0,0 +1,338 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane. Add types here only, never in a shared file.
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++use servo_base::id::{PipelineId, WebViewId};
++
++/// A frame of a web view: `0` is the top frame, every other id is stable for the life of the
++/// browsing context and unique within the web view (spec D13).
++#[derive(
++    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
++)]
++pub struct FrameId(pub u64);
++
++/// The kind of world a message is for.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
++pub enum ContextWorld {
++    /// The page's own world.
++    Page,
++    /// A content-script world (EE21).
++    ContentScript,
++}
++
++/// One frame of a web view, as `WebView::frames` reports it.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub struct FrameInfo {
++    pub frame_id: FrameId,
++    pub parent_frame_id: Option<FrameId>,
++    pub pipeline_id: PipelineId,
++    /// The frame's current URL, serialised (never a `Url`, so a hostile page cannot make a
++    /// message fail to deserialise).
++    pub url: String,
++}
++
++/// Who made an extension API call, as the constellation fills it (spec D11): never from what
++/// script or the page claims.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub struct ExtensionSender {
++    pub webview_id: WebViewId,
++    pub pipeline_id: PipelineId,
++    pub frame_id: FrameId,
++    pub parent_frame_id: Option<FrameId>,
++    /// The calling document's URL, serialised.
++    pub url: String,
++    /// Its origin, serialised.
++    pub origin: String,
++    pub world: ContextWorld,
++    /// The extension the caller claims to be; the embedder revalidates it against its
++    /// registrations.
++    pub extension_id: Option<String>,
++}
++
++/// The maximum size of one JSON payload (arguments or result) in bytes (spec D12).
++pub const MAX_API_PAYLOAD_BYTES: usize = 1 << 20;
++
++/// The maximum number of unanswered calls per (pipeline, world) (spec D12).
++pub const MAX_PENDING_API_CALLS: usize = 256;
++
++/// The longest namespace or function name, and the most dot-separated parts.
++const MAX_API_NAME_BYTES: usize = 64;
++const MAX_API_NAME_PARTS: usize = 4;
++
++/// Why an API request was refused before it was sent.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum ExtensionApiError {
++    /// A namespace or function that is not `[A-Za-z][A-Za-z0-9_]{0,63}` joined by up to three
++    /// dots.
++    InvalidName,
++    /// An arguments or result payload over [`MAX_API_PAYLOAD_BYTES`].
++    PayloadTooLong,
++}
++
++impl fmt::Display for ExtensionApiError {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::InvalidName => write!(formatter, "the namespace or function name is invalid"),
++            Self::PayloadTooLong => write!(
++                formatter,
++                "the payload is over {MAX_API_PAYLOAD_BYTES} bytes"
++            ),
++        }
++    }
++}
++
++impl std::error::Error for ExtensionApiError {}
++
++/// Whether `name` is one `[A-Za-z][A-Za-z0-9_]{0,63}` part, or up to four such parts joined by
++/// dots (for example `storage.local`).
++pub fn is_valid_api_name(name: &str) -> bool {
++    let parts: Vec<&str> = name.split('.').collect();
++    !parts.is_empty()
++        && parts.len() <= MAX_API_NAME_PARTS
++        && parts.iter().all(|part| {
++            !part.is_empty()
++                && part.len() <= MAX_API_NAME_BYTES
++                && part.starts_with(|first: char| first.is_ascii_alphabetic())
++                && part
++                    .chars()
++                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
++        })
++}
++
++/// One API call from a content script or extension page to the embedder (EE24).
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub struct ExtensionApiRequest {
++    pub sender: ExtensionSender,
++    pub call_id: u64,
++    pub namespace: String,
++    pub function: String,
++    /// The arguments as a JSON string; the engine never parses them.
++    pub args_json: String,
++}
++
++impl ExtensionApiRequest {
++    /// Refuse a bad name or an over-long payload (both sides check, spec D12).
++    pub fn validate(&self) -> Result<(), ExtensionApiError> {
++        if !is_valid_api_name(&self.namespace) || !is_valid_api_name(&self.function) {
++            return Err(ExtensionApiError::InvalidName);
++        }
++        if self.args_json.len() > MAX_API_PAYLOAD_BYTES {
++            return Err(ExtensionApiError::PayloadTooLong);
++        }
++        Ok(())
++    }
++}
++
++/// The answer to one [`ExtensionApiRequest`].
++#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
++pub enum ExtensionApiResult {
++    /// A JSON string.
++    Ok(String),
++    /// A message for the caller, never page data.
++    Err(String),
++}
++
++impl fmt::Debug for ExtensionApiResult {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::Ok(_) => write!(formatter, "Ok"),
++            Self::Err(_) => write!(formatter, "Err"),
++        }
++    }
++}
++
++/// The frame an operation targets.
++#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub enum FrameTarget {
++    Top,
++    Frame(FrameId),
++}
++
++/// The world an evaluation runs in.
++#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
++pub enum EvalWorld {
++    Page,
++    Isolated { extension_id: String },
++}
++
++/// Messages from the engine to Mercury for the `ext` lane (EE24, EE31).
++///
++/// It is a boxed newtype of [`ExtMessage`], not the plain enum the spec sketches: K0 pins
++/// `(Option<WebViewId>, MercuryEmbedderMsg)` at 32 bytes (`mercury/mod.rs` and `mercury/net.rs`
++/// test it), and a two-variant enum with these payloads is 40. The wire format is unchanged:
++/// serde sees through the `Box` and writes the inner enum exactly as if it were `ExtMsg`.
++#[derive(Deserialize, Serialize)]
++pub struct ExtMsg(Box<ExtMessage>);
++
++/// What an [`ExtMsg`] carries.
++#[derive(Deserialize, Serialize)]
++pub enum ExtMessage {
++    /// An extension API call to answer.
++    ApiCall(ExtensionApiRequest),
++    /// The answer to an earlier `GetFrames`.
++    Frames {
++        request_id: u64,
++        frames: Vec<FrameInfo>,
++    },
++}
++
++impl ExtMsg {
++    pub fn api_call(request: ExtensionApiRequest) -> Self {
++        Self(Box::new(ExtMessage::ApiCall(request)))
++    }
++
++    pub fn frames(request_id: u64, frames: Vec<FrameInfo>) -> Self {
++        Self(Box::new(ExtMessage::Frames { request_id, frames }))
++    }
++
++    pub fn message(&self) -> &ExtMessage {
++        &self.0
++    }
++
++    /// The variant's name, for the containing enum's `Debug` (which prints no payload).
++    pub fn variant_name(&self) -> &'static str {
++        match &*self.0 {
++            ExtMessage::ApiCall(_) => "ApiCall",
++            ExtMessage::Frames { .. } => "Frames",
++        }
++    }
++}
++
++impl fmt::Debug for ExtMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        fmt::Debug::fmt(&self.0, formatter)
++    }
++}
++
++impl fmt::Debug for ExtMessage {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::ApiCall(_) => write!(formatter, "ApiCall"),
++            Self::Frames { .. } => write!(formatter, "Frames"),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::cell::Cell;
++
++    use super::*;
++    use servo_base::id::{PainterId, PipelineNamespace, PipelineNamespaceId};
++
++    thread_local! {
++        /// The pipeline namespace is per thread and installs once; every test helper reuses it.
++        static IDS: Cell<Option<(WebViewId, PipelineId)>> = const { Cell::new(None) };
++    }
++
++    fn ids() -> (WebViewId, PipelineId) {
++        IDS.with(|slot| {
++            if let Some(ids) = slot.get() {
++                return ids;
++            }
++            PipelineNamespace::install(PipelineNamespaceId(7));
++            let ids = (WebViewId::new(PainterId::next()), PipelineId::new());
++            slot.set(Some(ids));
++            ids
++        })
++    }
++
++    fn sender() -> ExtensionSender {
++        let (webview_id, pipeline_id) = ids();
++        ExtensionSender {
++            webview_id,
++            pipeline_id,
++            frame_id: FrameId(0),
++            parent_frame_id: None,
++            url: "https://example.com/".to_owned(),
++            origin: "https://example.com".to_owned(),
++            world: ContextWorld::ContentScript,
++            extension_id: Some("example".to_owned()),
++        }
++    }
++
++    fn request() -> ExtensionApiRequest {
++        ExtensionApiRequest {
++            sender: sender(),
++            call_id: 1,
++            namespace: "storage".to_owned(),
++            function: "local.get".to_owned(),
++            args_json: "[]".to_owned(),
++        }
++    }
++
++    #[test]
++    fn the_api_names_are_checked() {
++        for name in ["a", "storage", "local.get", "a.b.c.d", "A_1.b2"] {
++            assert!(is_valid_api_name(name), "{name}");
++        }
++        for name in [
++            "",
++            "1a",
++            "a.",
++            ".a",
++            "a..b",
++            "a.b.c.d.e",
++            "a-b",
++            "ä",
++            &"a".repeat(MAX_API_NAME_BYTES + 1),
++        ] {
++            assert!(!is_valid_api_name(name), "{name}");
++        }
++    }
++
++    #[test]
++    fn a_request_is_validated() {
++        assert_eq!(request().validate(), Ok(()));
++        let mut bad_name = request();
++        bad_name.namespace = "not a name".to_owned();
++        assert_eq!(bad_name.validate(), Err(ExtensionApiError::InvalidName));
++        let mut long = request();
++        long.args_json = "x".repeat(MAX_API_PAYLOAD_BYTES + 1);
++        assert_eq!(long.validate(), Err(ExtensionApiError::PayloadTooLong));
++    }
++
++    #[test]
++    fn messages_are_serialisable_and_deserialisable() {
++        // The crate crosses a process boundary, so every message must stay serde-friendly. The
++        // crate has no serde_json dependency of its own (only its build script does), so this
++        // pins the trait bounds rather than a literal encoding; talaria-servo's router tests
++        // round-trip the messages through serde_json.
++        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned>() {}
++        assert_serde::<ExtMsg>();
++        assert_serde::<ExtensionApiResult>();
++        assert_serde::<FrameTarget>();
++        assert_serde::<EvalWorld>();
++    }
++
++    #[test]
++    fn debug_prints_only_the_variant_path() {
++        let message = ExtMsg::api_call(ExtensionApiRequest {
++            args_json: "secret page data".to_owned(),
++            ..request()
++        });
++        assert_eq!(format!("{message:?}"), "ApiCall");
++        assert_eq!(format!("{:?}", ExtMsg::frames(0, vec![])), "Frames");
++        assert_eq!(
++            format!("{:?}", ExtensionApiResult::Ok("page data".to_owned())),
++            "Ok"
++        );
++        assert_eq!(
++            format!("{:?}", ExtensionApiResult::Err("x".to_owned())),
++            "Err"
++        );
++    }
++
++    #[test]
++    fn the_world_types_are_small_and_copyable() {
++        fn copy<T: Copy>() {}
++        copy::<FrameId>();
++        copy::<ContextWorld>();
++        copy::<FrameTarget>();
++    }
++}
+diff --git a/mercury/ext/mod.rs b/mercury/ext/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/mod.rs
+@@ -0,0 +1,32 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EXT-1/EXT-3, R14e EE20,
++// EE21, EE24, EE31). It holds the engine-side types of user-script/content-script injection and
++// of the extension bridge. Nothing in upstream Servo refers to it.
++
++//! The engine-side model of WebExtensions and user scripts (Mercury's `ext` lane).
++//!
++//! * [`options`]: what an injection asks for ([`InjectionOptions`], [`RunAt`], [`ScriptWorld`],
++//!   [`CssOrigin`]) and its caps.
++//! * [`patterns`]: Chrome/MDN match patterns ([`MatchPatternSet`]) and Greasemonkey globs
++//!   ([`GlobSet`]), written from the documented grammar.
++//! * [`document`]: which injections apply to one document ([`select_injections`]) and the blocked
++//!   surfaces ([`is_blocked_surface`]).
++//! * [`messages`]: the message types of the extension bridge and frame tree that cross the
++//!   process boundary.
++//!
++//! Everything here is pure: no engine type, no I/O, so the script thread, the constellation and
++//! the tests can all use it. The matcher is a second implementation of the grammar that
++//! `mercury-extensions::match_pattern` parses; `talaria-servo` has a parity test for the two.
++
++mod document;
++mod messages;
++mod options;
++mod patterns;
++
++pub use self::document::*;
++pub use self::messages::*;
++pub use self::options::*;
++pub use self::patterns::*;
+diff --git a/mercury/ext/options.rs b/mercury/ext/options.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/options.rs
+@@ -0,0 +1,265 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane. Add types here only, never in a shared file.
++
++use std::fmt;
++
++use malloc_size_of::malloc_size_of_is_0;
++use malloc_size_of_derive::MallocSizeOf;
++use serde::{Deserialize, Serialize};
++
++/// The level of isolated-world support the engine has (OD-34): 1 is EE21's content-script
++/// global; 2 will be EE22's Xray-lite. The shell refuses to enable a password-manager extension
++/// while this is below 2. Reachable as `servo::ISOLATED_WORLD_LEVEL`.
++pub const ISOLATED_WORLD_LEVEL: u8 = 1;
++
++/// When an injected script runs in a document (EE20).
++#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
++pub enum RunAt {
++    /// Before the parser starts, after the window proxy exists: before every page script.
++    DocumentStart,
++    /// At the start of the task that fires `DOMContentLoaded`, before the event.
++    DocumentEnd,
++    /// Right after the `load` event is dispatched.
++    #[default]
++    DocumentIdle,
++}
++
++malloc_size_of_is_0!(RunAt);
++
++/// The JavaScript world a script runs in (EE21).
++#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
++pub enum ScriptWorld {
++    /// The page's own world.
++    #[default]
++    Main,
++    /// A content-script global, separate from the page (EE21).
++    Isolated,
++    /// An isolated world for `userScripts` (EE36): treated as `Isolated` until it lands.
++    UserScript,
++}
++
++malloc_size_of_is_0!(ScriptWorld);
++
++/// The origin a user style sheet is applied with (EE20).
++#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
++pub enum CssOrigin {
++    /// What the injection asked for. Servo 0.8 applies user sheets with `Origin::User`; an
++    /// author-origin hook needs layout work, so this is applied as a user sheet with one
++    /// `warn!` per sheet (spec D7).
++    #[default]
++    Author,
++    /// The user origin.
++    User,
++}
++
++malloc_size_of_is_0!(CssOrigin);
++
++/// The maximum number of patterns or globs in one list, and the maximum length of one.
++pub const MAX_PATTERNS_PER_LIST: usize = 1_000;
++/// The maximum length in bytes of one match pattern or glob.
++pub const MAX_PATTERN_BYTES: usize = 2_048;
++
++/// A list of [`InjectionOptions`] fields, for [`InjectionError`].
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum PatternList {
++    Matches,
++    ExcludeMatches,
++    IncludeGlobs,
++    ExcludeGlobs,
++}
++
++impl PatternList {
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::Matches => "matches",
++            Self::ExcludeMatches => "exclude_matches",
++            Self::IncludeGlobs => "include_globs",
++            Self::ExcludeGlobs => "exclude_globs",
++        }
++    }
++}
++
++/// Why [`InjectionOptions::validate`] refused an injection.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum InjectionError {
++    /// More entries in a list than [`MAX_PATTERNS_PER_LIST`].
++    TooManyPatterns { list: PatternList, count: usize },
++    /// One pattern or glob longer than [`MAX_PATTERN_BYTES`].
++    PatternTooLong { list: PatternList, length: usize },
++}
++
++impl fmt::Display for InjectionError {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::TooManyPatterns { list, count } => write!(
++                formatter,
++                "{} has {count} entries; at most {MAX_PATTERNS_PER_LIST} are allowed",
++                list.name()
++            ),
++            Self::PatternTooLong { list, length } => write!(
++                formatter,
++                "an entry of {} is {length} bytes; at most {MAX_PATTERN_BYTES} are allowed",
++                list.name()
++            ),
++        }
++    }
++}
++
++impl std::error::Error for InjectionError {}
++
++/// What one injected script or style sheet asks for (EE20, spec section 3.1).
++///
++/// `None` of these on a [`UserScript`](crate::user_contents::UserScript) or
++/// [`UserStyleSheet`](crate::user_contents::UserStyleSheet) is the legacy behaviour: every URL,
++/// at `<head>` insertion for scripts and the user origin for styles.
++#[derive(Clone, Debug, Default, Deserialize, Eq, MallocSizeOf, PartialEq, Serialize)]
++pub struct InjectionOptions {
++    /// The extension that registered it, if any (a plain user script has none).
++    pub extension_id: Option<String>,
++    /// Match patterns (section 4.1); empty matches nothing for a new-style injection.
++    pub matches: Vec<String>,
++    /// Match patterns that take a URL out again.
++    pub exclude_matches: Vec<String>,
++    /// Globs a URL string must match, when any are given.
++    pub include_globs: Vec<String>,
++    /// Globs that take a URL string out again.
++    pub exclude_globs: Vec<String>,
++    /// When to run a script.
++    pub run_at: RunAt,
++    /// Whether every frame gets it; `false` is the top frame only.
++    pub all_frames: bool,
++    /// Whether `about:blank`/`srcdoc`/`data:`/`blob:` documents are matched against the
++    /// creator's URL.
++    pub match_about_blank: bool,
++    /// Whether those documents are matched against the origin only when the creator's URL is
++    /// not used.
++    pub match_origin_as_fallback: bool,
++    /// The world a script runs in (scripts only).
++    pub world: ScriptWorld,
++    /// The origin of a style sheet (style sheets only; spec D7).
++    pub css_origin: CssOrigin,
++    /// Whether `file:` documents get it (the shell sets it from the user's toggle).
++    pub allow_file_access: bool,
++}
++
++impl InjectionOptions {
++    /// Refuse a list over [`MAX_PATTERNS_PER_LIST`] or an entry over [`MAX_PATTERN_BYTES`].
++    pub fn validate(&self) -> Result<(), InjectionError> {
++        for (list, entries) in [
++            (PatternList::Matches, &self.matches),
++            (PatternList::ExcludeMatches, &self.exclude_matches),
++            (PatternList::IncludeGlobs, &self.include_globs),
++            (PatternList::ExcludeGlobs, &self.exclude_globs),
++        ] {
++            if entries.len() > MAX_PATTERNS_PER_LIST {
++                return Err(InjectionError::TooManyPatterns {
++                    list,
++                    count: entries.len(),
++                });
++            }
++            if let Some(entry) = entries.iter().find(|entry| entry.len() > MAX_PATTERN_BYTES) {
++                return Err(InjectionError::PatternTooLong {
++                    list,
++                    length: entry.len(),
++                });
++            }
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn options(matches: Vec<String>) -> InjectionOptions {
++        InjectionOptions {
++            matches,
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn defaults_are_the_legacy_choices() {
++        let options = InjectionOptions::default();
++        assert_eq!(options.run_at, RunAt::DocumentIdle);
++        assert_eq!(options.world, ScriptWorld::Main);
++        assert_eq!(options.css_origin, CssOrigin::Author);
++        assert!(!options.all_frames);
++        assert!(!options.match_about_blank);
++        assert!(!options.allow_file_access);
++        assert!(options.matches.is_empty());
++        assert!(options.validate().is_ok());
++    }
++
++    #[test]
++    fn a_list_at_the_cap_passes_and_one_over_it_fails() {
++        let at_cap = options(vec![
++            "https://example.com/".to_owned();
++            MAX_PATTERNS_PER_LIST
++        ]);
++        assert_eq!(at_cap.validate(), Ok(()));
++        let over = options(vec![
++            "https://example.com/".to_owned();
++            MAX_PATTERNS_PER_LIST + 1
++        ]);
++        assert_eq!(
++            over.validate(),
++            Err(InjectionError::TooManyPatterns {
++                list: PatternList::Matches,
++                count: MAX_PATTERNS_PER_LIST + 1,
++            })
++        );
++    }
++
++    #[test]
++    fn a_pattern_at_the_cap_passes_and_one_over_it_fails() {
++        let at_cap = options(vec!["a".repeat(MAX_PATTERN_BYTES)]);
++        assert_eq!(at_cap.validate(), Ok(()));
++        let over = options(vec!["a".repeat(MAX_PATTERN_BYTES + 1)]);
++        assert_eq!(
++            over.validate(),
++            Err(InjectionError::PatternTooLong {
++                list: PatternList::Matches,
++                length: MAX_PATTERN_BYTES + 1,
++            })
++        );
++    }
++
++    #[test]
++    fn every_list_is_checked() {
++        let long = "x".repeat(MAX_PATTERN_BYTES + 1);
++        let mut exclude_matches = InjectionOptions::default();
++        exclude_matches.exclude_matches = vec![long.clone()];
++        let mut include_globs = InjectionOptions::default();
++        include_globs.include_globs = vec![long.clone()];
++        let mut exclude_globs = InjectionOptions::default();
++        exclude_globs.exclude_globs = vec![long];
++
++        for (list, options) in [
++            (PatternList::ExcludeMatches, exclude_matches),
++            (PatternList::IncludeGlobs, include_globs),
++            (PatternList::ExcludeGlobs, exclude_globs),
++        ] {
++            assert!(
++                matches!(options.validate(), Err(InjectionError::PatternTooLong { list: l, .. }) if l == list),
++                "{list:?} was not checked"
++            );
++        }
++    }
++
++    #[test]
++    fn the_error_names_the_list_and_never_page_data() {
++        let error = InjectionError::PatternTooLong {
++            list: PatternList::Matches,
++            length: 9,
++        };
++        assert_eq!(
++            error.to_string(),
++            "an entry of matches is 9 bytes; at most 2048 are allowed"
++        );
++    }
++}
+diff --git a/mercury/ext/patterns.rs b/mercury/ext/patterns.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/patterns.rs
+@@ -0,0 +1,558 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane. Add types here only, never in a shared file.
++//
++// Behaviour per MDN "Match patterns" and Chrome's documentation; no code copied from Firefox's
++// MatchPattern.cpp or from any other implementation. The shell has a second implementation of
++// the same grammar in `mercury-extensions::match_pattern`; `talaria-servo` pins the two together
++// with one URL corpus.
++
++use std::fmt;
++
++use url::Url;
++
++use crate::mercury::ext::MAX_PATTERN_BYTES;
++
++/// Why one match pattern was refused. The pattern is dropped; the rest of the list still works.
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub enum MatchPatternError {
++    /// Longer than [`MAX_PATTERN_BYTES`](crate::mercury::ext::MAX_PATTERN_BYTES).
++    TooLong { length: usize },
++    /// No `://`.
++    MissingScheme,
++    /// A scheme other than `*`, `http`, `https`, `ws`, `wss`, `ftp` or `file`.
++    UnsupportedScheme,
++    /// `data:` is refused (MDN: it cannot be matched).
++    DataScheme,
++    /// A host is required for this scheme, or the host has a character it cannot have.
++    InvalidHost,
++    /// A port that is neither `*` nor a number below 65536.
++    InvalidPort,
++    /// No `/` after the host (the path is required, at least `/`).
++    MissingPath,
++}
++
++impl fmt::Display for MatchPatternError {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::TooLong { length } => write!(
++                formatter,
++                "the pattern is {length} bytes; at most {MAX_PATTERN_BYTES} are allowed"
++            ),
++            Self::MissingScheme => write!(formatter, "the pattern has no scheme://"),
++            Self::UnsupportedScheme => write!(formatter, "the pattern's scheme is not supported"),
++            Self::DataScheme => write!(formatter, "data: cannot be matched"),
++            Self::InvalidHost => write!(formatter, "the pattern's host is invalid"),
++            Self::InvalidPort => write!(formatter, "the pattern's port is invalid"),
++            Self::MissingPath => write!(formatter, "the pattern has no path"),
++        }
++    }
++}
++
++impl std::error::Error for MatchPatternError {}
++
++#[derive(Clone, Debug, Eq, PartialEq)]
++enum Scheme {
++    /// `*`: http, https, ws and wss.
++    Any,
++    Exact(String),
++}
++
++#[derive(Clone, Debug, Eq, PartialEq)]
++enum Host {
++    /// `*`.
++    Any,
++    /// `*.example.com`: the domain itself and every subdomain, on a label boundary.
++    Suffix(String),
++    Exact(String),
++}
++
++#[derive(Clone, Debug, Eq, PartialEq)]
++enum Port {
++    /// No port in the pattern: the scheme's default port only.
++    DefaultOnly,
++    /// `:*`.
++    Any,
++    Exact(u16),
++}
++
++/// One compiled match pattern: `<scheme>://<host>[:<port>]/<path>` or `<all_urls>`.
++#[derive(Clone, Debug, Eq, PartialEq)]
++struct MatchPattern {
++    all_urls: bool,
++    scheme: Scheme,
++    host: Host,
++    port: Port,
++    /// `/path` with `*` as the only wildcard, matched against path + query.
++    path: String,
++}
++
++fn default_port(scheme: &str) -> Option<u16> {
++    match scheme {
++        "http" | "ws" => Some(80),
++        "https" | "wss" => Some(443),
++        "ftp" => Some(21),
++        _ => None,
++    }
++}
++
++/// Whether `scheme` is one the wildcard scheme (`*`) covers.
++fn wildcard_scheme_covers(scheme: &str) -> bool {
++    matches!(scheme, "http" | "https" | "ws" | "wss")
++}
++
++impl MatchPattern {
++    fn all_urls() -> Self {
++        Self {
++            all_urls: true,
++            scheme: Scheme::Any,
++            host: Host::Any,
++            port: Port::Any,
++            path: "*".to_owned(),
++        }
++    }
++
++    fn parse(pattern: &str) -> Result<Self, MatchPatternError> {
++        if pattern.len() > MAX_PATTERN_BYTES {
++            return Err(MatchPatternError::TooLong {
++                length: pattern.len(),
++            });
++        }
++        if pattern == "<all_urls>" {
++            return Ok(Self::all_urls());
++        }
++        if pattern.starts_with("data:") {
++            return Err(MatchPatternError::DataScheme);
++        }
++
++        let (scheme, rest) = pattern
++            .split_once("://")
++            .ok_or(MatchPatternError::MissingScheme)?;
++        let scheme = match scheme {
++            "*" => Scheme::Any,
++            "http" | "https" | "ws" | "wss" | "ftp" | "file" => Scheme::Exact(scheme.to_owned()),
++            "data" => return Err(MatchPatternError::DataScheme),
++            _ => return Err(MatchPatternError::UnsupportedScheme),
++        };
++        let is_file = matches!(&scheme, Scheme::Exact(scheme) if scheme == "file");
++
++        let (host_port, path) = rest.split_once('/').ok_or(MatchPatternError::MissingPath)?;
++        let path = format!("/{path}");
++
++        // Split the host from an optional port. IPv6 literals are bracketed in a URL.
++        let (host, port) = if let Some(after_bracket) = host_port.strip_prefix('[') {
++            let end = after_bracket
++                .find(']')
++                .ok_or(MatchPatternError::InvalidHost)?;
++            let host = &after_bracket[..end];
++            let after = &after_bracket[end + 1..];
++            let port = match after.strip_prefix(':') {
++                Some(port) => Some(port),
++                None if after.is_empty() => None,
++                None => return Err(MatchPatternError::InvalidHost),
++            };
++            (format!("[{host}]"), port)
++        } else if let Some((host, port)) = host_port.rsplit_once(':') {
++            (host.to_owned(), Some(port))
++        } else {
++            (host_port.to_owned(), None)
++        };
++
++        if is_file {
++            // `file:` has no host and no port: file:///path.
++            if !host.is_empty() || port.is_some() {
++                return Err(MatchPatternError::InvalidHost);
++            }
++        }
++
++        let host = if host == "*" {
++            Host::Any
++        } else if let Some(domain) = host.strip_prefix("*.") {
++            if domain.is_empty() || domain.contains('*') {
++                return Err(MatchPatternError::InvalidHost);
++            }
++            Host::Suffix(domain.to_ascii_lowercase())
++        } else {
++            if host.contains('*')
++                || host.contains(['/', '?', '#', '@', ' '])
++                || (host.is_empty() && !is_file)
++            {
++                return Err(MatchPatternError::InvalidHost);
++            }
++            Host::Exact(host.to_ascii_lowercase())
++        };
++
++        let port = match port {
++            None => Port::DefaultOnly,
++            Some("*") => Port::Any,
++            Some(port) => Port::Exact(port.parse().map_err(|_| MatchPatternError::InvalidPort)?),
++        };
++
++        Ok(Self {
++            all_urls: false,
++            scheme,
++            host,
++            port,
++            path,
++        })
++    }
++
++    fn matches_scheme(&self, url: &Url) -> bool {
++        if self.all_urls {
++            return matches!(
++                url.scheme(),
++                "http" | "https" | "ws" | "wss" | "ftp" | "file"
++            );
++        }
++        match &self.scheme {
++            Scheme::Any => wildcard_scheme_covers(url.scheme()),
++            Scheme::Exact(scheme) => url.scheme() == scheme,
++        }
++    }
++
++    fn matches_host(&self, url: &Url) -> bool {
++        let host = url.host_str().unwrap_or("");
++        match &self.host {
++            Host::Any => true,
++            Host::Suffix(domain) => {
++                host.eq_ignore_ascii_case(domain)
++                    || host
++                        .to_ascii_lowercase()
++                        .ends_with(&format!(".{}", domain.to_ascii_lowercase()))
++            }
++            Host::Exact(expected) => host.eq_ignore_ascii_case(expected),
++        }
++    }
++
++    fn matches_port(&self, url: &Url) -> bool {
++        match self.port {
++            Port::Any => true,
++            Port::DefaultOnly => {
++                let Some(default) = default_port(url.scheme()) else {
++                    // file: and unknown schemes have no port to compare.
++                    return url.port().is_none();
++                };
++                url.port_or_known_default() == Some(default)
++            }
++            Port::Exact(port) => url.port_or_known_default() == Some(port),
++        }
++    }
++
++    fn matches(&self, url: &Url) -> bool {
++        if !self.matches_scheme(url) || !self.matches_host(url) || !self.matches_port(url) {
++            return false;
++        }
++        let mut target = url.path().to_owned();
++        if let Some(query) = url.query() {
++            target.push('?');
++            target.push_str(query);
++        }
++        wildcard_match(&self.path, &target, true)
++    }
++
++    fn matches_origin_only(&self, url: &Url) -> bool {
++        self.matches_scheme(url) && self.matches_host(url) && self.matches_port(url)
++    }
++}
++
++/// Match `*` (any sequence) and `?` (one character) in `pattern` against `text`. Linear in
++/// `text` with one backtrack point, the usual two-pointer algorithm.
++fn wildcard_match(pattern: &str, text: &str, case_sensitive: bool) -> bool {
++    let pattern: Vec<char> = if case_sensitive {
++        pattern.chars().collect()
++    } else {
++        pattern.to_lowercase().chars().collect()
++    };
++    let text: Vec<char> = if case_sensitive {
++        text.chars().collect()
++    } else {
++        text.to_lowercase().chars().collect()
++    };
++
++    let (mut p, mut t) = (0, 0);
++    let mut star: Option<(usize, usize)> = None;
++    while t < text.len() {
++        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
++            p += 1;
++            t += 1;
++        } else if p < pattern.len() && pattern[p] == '*' {
++            star = Some((p, t));
++            p += 1;
++        } else if let Some((star_p, star_t)) = star {
++            p = star_p + 1;
++            t = star_t + 1;
++            star = Some((star_p, star_t + 1));
++        } else {
++            return false;
++        }
++    }
++    while p < pattern.len() && pattern[p] == '*' {
++        p += 1;
++    }
++    p == pattern.len() && t == text.len()
++}
++
++/// A set of parsed match patterns. Malformed patterns are dropped and reported by
++/// [`parse`](Self::parse); the rest of the list still works.
++#[derive(Clone, Debug, Default, Eq, PartialEq)]
++pub struct MatchPatternSet {
++    patterns: Vec<MatchPattern>,
++}
++
++impl MatchPatternSet {
++    /// Parse every pattern; returns the set and, for each refused pattern, its index and why.
++    pub fn parse<S: AsRef<str>>(patterns: &[S]) -> (Self, Vec<(usize, MatchPatternError)>) {
++        let mut parsed = Vec::new();
++        let mut errors = Vec::new();
++        for (index, pattern) in patterns.iter().enumerate() {
++            match MatchPattern::parse(pattern.as_ref()) {
++                Ok(pattern) => parsed.push(pattern),
++                Err(error) => errors.push((index, error)),
++            }
++        }
++        (Self { patterns: parsed }, errors)
++    }
++
++    /// Whether any pattern matches `url` (path and query included).
++    pub fn matches(&self, url: &Url) -> bool {
++        self.patterns.iter().any(|pattern| pattern.matches(url))
++    }
++
++    /// Whether any pattern matches the scheme, host and port of `url` (the path is ignored):
++    /// the `match_origin_as_fallback` rule.
++    pub fn matches_origin_only(&self, url: &Url) -> bool {
++        self.patterns
++            .iter()
++            .any(|pattern| pattern.matches_origin_only(url))
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.patterns.is_empty()
++    }
++
++    pub fn len(&self) -> usize {
++        self.patterns.len()
++    }
++}
++
++/// A set of Greasemonkey-style globs (`*` and `?`) matched against a whole string,
++/// case-insensitively (spec D9).
++#[derive(Clone, Debug, Default, Eq, PartialEq)]
++pub struct GlobSet {
++    globs: Vec<String>,
++}
++
++impl GlobSet {
++    pub fn parse<S: AsRef<str>>(globs: &[S]) -> Self {
++        Self {
++            globs: globs
++                .iter()
++                .map(|glob| glob.as_ref().to_lowercase())
++                .collect(),
++        }
++    }
++
++    pub fn matches(&self, text: &str) -> bool {
++        let text = text.to_lowercase();
++        self.globs
++            .iter()
++            .any(|glob| wildcard_match(glob, &text, false))
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.globs.is_empty()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn url(text: &str) -> Url {
++        Url::parse(text).expect("the test URL parses")
++    }
++
++    fn matches(pattern: &str, text: &str) -> bool {
++        let (set, errors) = MatchPatternSet::parse(&[pattern]);
++        assert!(errors.is_empty(), "{pattern} was refused: {errors:?}");
++        set.matches(&url(text))
++    }
++
++    #[test]
++    fn a_wildcard_scheme_covers_http_https_ws_wss_but_not_ftp_or_file() {
++        for text in [
++            "http://example.com/",
++            "https://example.com/",
++            "ws://example.com/",
++            "wss://example.com/",
++        ] {
++            assert!(matches("*://example.com/*", text), "{text}");
++        }
++        for text in ["ftp://example.com/", "file:///tmp/x"] {
++            assert!(!matches("*://example.com/*", text), "{text}");
++        }
++    }
++
++    #[test]
++    fn an_exact_scheme_is_required() {
++        assert!(matches("https://example.com/*", "https://example.com/a"));
++        assert!(!matches("https://example.com/*", "http://example.com/a"));
++    }
++
++    #[test]
++    fn a_subdomain_pattern_is_on_a_label_boundary() {
++        assert!(matches("https://*.example.com/*", "https://example.com/"));
++        assert!(matches("https://*.example.com/*", "https://a.example.com/"));
++        assert!(matches(
++            "https://*.example.com/*",
++            "https://a.b.example.com/"
++        ));
++        assert!(!matches(
++            "https://*.example.com/*",
++            "https://badexample.com/"
++        ));
++        assert!(!matches("https://*.example.com/*", "https://example.org/"));
++    }
++
++    #[test]
++    fn the_host_is_case_insensitive_and_the_path_is_not() {
++        assert!(matches("https://EXAMPLE.com/A", "https://example.COM/A"));
++        assert!(!matches("https://example.com/A", "https://example.com/a"));
++    }
++
++    #[test]
++    fn no_port_means_the_default_port_only() {
++        assert!(matches("https://example.com/*", "https://example.com/"));
++        assert!(matches("https://example.com/*", "https://example.com:443/"));
++        assert!(!matches(
++            "https://example.com/*",
++            "https://example.com:8443/"
++        ));
++        assert!(matches(
++            "https://example.com:8443/*",
++            "https://example.com:8443/"
++        ));
++        assert!(matches(
++            "https://example.com:*/*",
++            "https://example.com:8443/"
++        ));
++        assert!(matches("http://example.com/*", "http://example.com:80/"));
++    }
++
++    #[test]
++    fn the_path_wildcard_covers_path_and_query_but_not_the_fragment() {
++        assert!(matches(
++            "https://example.com/a/*",
++            "https://example.com/a/b?c=d"
++        ));
++        assert!(!matches(
++            "https://example.com/a/*",
++            "https://example.com/b/a"
++        ));
++        assert!(matches("https://example.com/", "https://example.com/"));
++        assert!(!matches("https://example.com/", "https://example.com/x"));
++        // The fragment is not part of what is matched.
++        assert!(matches(
++            "https://example.com/page",
++            "https://example.com/page#fragment"
++        ));
++    }
++
++    #[test]
++    fn all_urls_covers_http_https_ws_wss_ftp_and_file() {
++        for text in [
++            "http://example.com/",
++            "https://example.com/",
++            "ws://example.com/",
++            "wss://example.com/",
++            "ftp://example.com/x",
++            "file:///tmp/x.html",
++        ] {
++            assert!(matches("<all_urls>", text), "{text}");
++        }
++    }
++
++    #[test]
++    fn file_patterns_have_no_host() {
++        assert!(matches("file:///tmp/*", "file:///tmp/a.html"));
++        let (set, errors) = MatchPatternSet::parse(&["file://host/tmp/*"]);
++        assert!(set.is_empty());
++        assert_eq!(errors, vec![(0, MatchPatternError::InvalidHost)]);
++    }
++
++    #[test]
++    fn an_ipv4_literal_is_an_exact_host() {
++        assert!(matches("http://127.0.0.1/*", "http://127.0.0.1:80/x"));
++        assert!(!matches("http://127.0.0.1/*", "http://127.0.0.2/"));
++    }
++
++    #[test]
++    fn an_ipv6_literal_is_bracketed() {
++        assert!(matches("http://[::1]/*", "http://[::1]/x"));
++    }
++
++    #[test]
++    fn a_malformed_pattern_is_dropped_with_its_index_and_the_rest_works() {
++        let (set, errors) = MatchPatternSet::parse(&[
++            "https://example.com/*",
++            "not a pattern",
++            "data:text/html,x",
++            "https://example.com", // no path
++            "https://example.com:notaport/",
++            "https://[::1/*",
++        ]);
++        assert_eq!(set.len(), 1);
++        assert!(set.matches(&url("https://example.com/x")));
++        assert_eq!(
++            errors,
++            vec![
++                (1, MatchPatternError::MissingScheme),
++                (2, MatchPatternError::DataScheme),
++                (3, MatchPatternError::MissingPath),
++                (4, MatchPatternError::InvalidPort),
++                (5, MatchPatternError::InvalidHost),
++            ]
++        );
++    }
++
++    #[test]
++    fn an_overlong_pattern_is_refused() {
++        let long = format!("https://example.com/{}", "a".repeat(MAX_PATTERN_BYTES));
++        let (set, errors) = MatchPatternSet::parse(&[long]);
++        assert!(set.is_empty());
++        assert!(matches!(
++            errors.as_slice(),
++            [(0, MatchPatternError::TooLong { .. })]
++        ));
++    }
++
++    #[test]
++    fn an_empty_set_matches_nothing() {
++        let (set, _) = MatchPatternSet::parse::<&str>(&[]);
++        assert!(set.is_empty());
++        assert!(!set.matches(&url("https://example.com/")));
++        assert!(!set.matches_origin_only(&url("https://example.com/")));
++    }
++
++    #[test]
++    fn origin_only_ignores_the_path_but_not_the_scheme_host_or_port() {
++        let (set, _) = MatchPatternSet::parse(&["https://example.com/some/path"]);
++        assert!(set.matches_origin_only(&url("https://example.com/other")));
++        assert!(!set.matches_origin_only(&url("http://example.com/other")));
++        assert!(!set.matches_origin_only(&url("https://other.com/other")));
++        assert!(!set.matches_origin_only(&url("https://example.com:8443/")));
++    }
++
++    #[test]
++    fn globs_are_case_insensitive_and_span_the_whole_string() {
++        let globs = GlobSet::parse(&["*://*.EXAMPLE.com/*", "file:///tmp/?.js"]);
++        assert!(globs.matches("https://a.example.COM/x"));
++        assert!(globs.matches("file:///tmp/a.js"));
++        assert!(!globs.matches("file:///tmp/ab.js"));
++        assert!(!globs.matches("https://example.org/"));
++        assert!(GlobSet::parse::<&str>(&[]).is_empty());
++        assert!(!GlobSet::parse::<&str>(&[]).matches("anything"));
++    }
++}
 diff --git a/mercury/media.rs b/mercury/media.rs
 new file mode 100644
 --- /dev/null
@@ -330,7 +1930,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,146 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -356,6 +1956,7 @@ new file mode 100644
 +
 +mod a11y;
 +mod core;
++mod ext;
 +mod media;
 +mod net;
 +mod page;
@@ -368,6 +1969,7 @@ new file mode 100644
 +
 +pub use self::a11y::*;
 +pub use self::core::*;
++pub use self::ext::*;
 +pub use self::media::*;
 +pub use self::net::*;
 +pub use self::page::*;
@@ -393,6 +1995,8 @@ new file mode 100644
 +    Page(PageMsg),
 +    /// Text input and editing: IME, composition, spelling (the `text` lane).
 +    Text(TextMsg),
++    /// User scripts, content scripts, the extension bridge and frames (the `ext` lane).
++    Ext(ExtMsg),
 +}
 +
 +impl fmt::Debug for MercuryEmbedderMsg {
@@ -405,6 +2009,7 @@ new file mode 100644
 +            Self::Net(message) => message.into(),
 +            Self::Page(message) => message.into(),
 +            Self::Text(message) => message.into(),
++            Self::Ext(message) => message.variant_name(),
 +        };
 +        write!(formatter, "{lane}::{variant}")
 +    }
@@ -425,6 +2030,7 @@ new file mode 100644
 +        assert_send_static::<NetMsg>();
 +        assert_send_static::<PageMsg>();
 +        assert_send_static::<TextMsg>();
++        assert_send_static::<ExtMsg>();
 +    }
 +
 +    #[test]
@@ -1155,3 +2761,84 @@ new file mode 100644
 +        );
 +    }
 +}
+diff --git a/user_contents.rs b/user_contents.rs
+--- a/user_contents.rs
++++ b/user_contents.rs
+@@ -50,6 +50,9 @@
+     id: UserStyleSheetId,
+     source: String,
+     url: Url,
++    // Mercury: what the injection asks for (ext lane, EE20); `None` is the legacy behaviour
++    // (every URL, user origin). See mercury/ext/.
++    injection: Option<crate::InjectionOptions>,
+ }
+
+ impl UserStyleSheet {
+@@ -60,9 +63,23 @@
+             id: UserStyleSheetId::next(),
+             source,
+             url,
++            injection: None,
+         }
+     }
+
++    // Mercury: the ext lane's options (EE20); `new` leaves them off, so its behaviour is
++    // unchanged.
++    /// Attach the injection options this sheet was registered with.
++    pub fn with_injection(mut self, options: crate::InjectionOptions) -> Self {
++        self.injection = Some(options);
++        self
++    }
++
++    /// The injection options, if this is a new-style registration.
++    pub fn injection(&self) -> Option<&crate::InjectionOptions> {
++        self.injection.as_ref()
++    }
++
+     #[doc(hidden)]
+     pub fn id(&self) -> UserStyleSheetId {
+         self.id
+@@ -95,6 +112,9 @@
+     id: UserScriptId,
+     script: String,
+     source_file: Option<PathBuf>,
++    // Mercury: what the injection asks for (ext lane, EE20); `None` is the legacy behaviour
++    // (every URL, at `<head>` insertion). See mercury/ext/.
++    injection: Option<crate::InjectionOptions>,
+ }
+
+ impl UserScript {
+@@ -105,9 +125,23 @@
+             id: UserScriptId::next(),
+             script,
+             source_file,
++            injection: None,
+         }
+     }
+
++    // Mercury: the ext lane's options (EE20); `new` leaves them off, so its behaviour is
++    // unchanged.
++    /// Attach the injection options this script was registered with.
++    pub fn with_injection(mut self, options: crate::InjectionOptions) -> Self {
++        self.injection = Some(options);
++        self
++    }
++
++    /// The injection options, if this is a new-style registration.
++    pub fn injection(&self) -> Option<&crate::InjectionOptions> {
++        self.injection.as_ref()
++    }
++
+     #[doc(hidden)]
+     pub fn id(&self) -> UserScriptId {
+         self.id
+@@ -133,6 +167,9 @@
+         if let Some(path) = &self.source_file {
+             sum += unsafe { ops.malloc_size_of(path.as_path()) };
+         }
++        if let Some(injection) = &self.injection {
++            sum += injection.size_of(ops);
++        }
+         sum
+     }
+ }
