@@ -451,6 +451,27 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes made by lane ext-engine-a (user scripts, 9 Dec 2026)
+
+### URL-filtered user scripts and styles at their injection points (EE20) — `mercury/ext/` (new), `lib.rs`, `event_loop/script_thread.rs`, `dom/window/window.rs`, `dom/document/document.rs`, `dom/userscripts.rs`, `dom/html/embedded_content/htmliframeelement.rs`
+
+- **What:** the new `mercury/ext/user_content.rs` filters a `UserContentManager`'s registrations for each
+  document with the pure model in `servo-embedder-traits` (`select_injections`) and runs the selected
+  scripts at document start (in `ScriptThread::load`, after `ActivateDocument`, before the parser), end
+  (at the start of the DOMContentLoaded task) and idle (right after the load event). The initial
+  `about:blank` frame gets start, end and idle straight away; it also inherits its web view's
+  `UserContentManagerId` (recorded per web view in the new file) instead of `None`. In `load`, the manager's
+  script and style-sheet lists are filtered per document (styles keep the options they were registered
+  with). `dom/userscripts.rs` keeps running only legacy scripts (no injection options) at `<head>`
+  insertion, as before.
+- **Why:** R14e EE20: a user script or content script must run only on the URLs, frames and worlds it was
+  registered for, and at the requested time. An isolated-world script is skipped with a `warn!` until
+  EE21 adds the world (spec D6), never run in the page world.
+- **Tested by:** `crates/mercury-engine-tests` (the `ext_engine` target) against a headless engine; the
+  pure filtering is tested in `servo-embedder-traits`' `mercury/ext/` unit tests. Nothing here has been run
+  in a window.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

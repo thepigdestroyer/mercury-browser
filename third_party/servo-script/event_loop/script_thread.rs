@@ -227,7 +227,9 @@ impl Drop for ScriptUserInteractingGuard {
 /// stylesheets are represented as parsed `DocumentStyleSheet`s instead of simple source strings.
 struct ScriptThreadUserContents {
     user_scripts: Rc<Vec<UserScript>>,
-    user_stylesheets: Rc<Vec<DocumentStyleSheet>>,
+    // Mercury: each sheet with the options it was registered with (ext lane, EE20), so that the
+    // load can filter them per document.
+    user_stylesheets: Rc<Vec<(DocumentStyleSheet, Option<embedder_traits::InjectionOptions>)>>,
 }
 
 impl ScriptThreadUserContents {
@@ -236,17 +238,21 @@ impl ScriptThreadUserContents {
             .stylesheets
             .iter()
             .map(|user_stylesheet| {
-                DocumentStyleSheet(ServoArc::new(Stylesheet::from_str(
-                    user_stylesheet.source(),
-                    user_stylesheet.url().into(),
-                    Origin::User,
-                    ServoArc::new(shared_locks.ua_or_user.wrap(MediaList::empty())),
-                    shared_locks.ua_or_user.clone(),
-                    None,
-                    Some(&RustLogReporter),
-                    QuirksMode::NoQuirks,
-                    AllowImportRules::Yes,
-                )))
+                (
+                    DocumentStyleSheet(ServoArc::new(Stylesheet::from_str(
+                        user_stylesheet.source(),
+                        user_stylesheet.url().into(),
+                        Origin::User,
+                        ServoArc::new(shared_locks.ua_or_user.wrap(MediaList::empty())),
+                        shared_locks.ua_or_user.clone(),
+                        None,
+                        Some(&RustLogReporter),
+                        QuirksMode::NoQuirks,
+                        AllowImportRules::Yes,
+                    ))),
+                    // Mercury: the ext lane's options (EE20).
+                    user_stylesheet.injection().cloned(),
+                )
             })
             .collect();
         Self {
@@ -3508,7 +3514,7 @@ impl ScriptThread {
             font_resolver,
         );
 
-        let (user_contents, user_stylesheets) = incomplete
+        let (manager_scripts, manager_stylesheets) = incomplete
             .user_content_manager_id
             .and_then(|user_content_manager_id| {
                 self.user_contents_for_manager_id
@@ -3522,6 +3528,38 @@ impl ScriptThread {
                     })
             })
             .unwrap_or_default();
+
+        // Mercury: ext lane: which of the manager's scripts and sheets apply to this document
+        // (EE20), by the pure model in servo-embedder-traits. Legacy entries always apply; the
+        // new-style ones are filtered by URL, frame, world and run-at point.
+        crate::mercury::ext::user_content::record_user_content_manager(
+            webview_id,
+            incomplete.user_content_manager_id,
+        );
+        let ext_origin_url = crate::mercury::ext::user_content::origin_url(&origin);
+        let ext_creator_url = incomplete
+            .load_data
+            .about_base_url
+            .clone()
+            .map(|url| url.into_url());
+        let ext_facts = embedder_traits::DocumentFacts {
+            url: final_url.as_url(),
+            origin_url: ext_origin_url.as_ref(),
+            creator_url: ext_creator_url.as_ref(),
+            is_top_frame: incomplete.parent_info.is_none(),
+            is_initial_about_blank: incomplete.load_data.is_initial_about_blank,
+        };
+        let (user_contents, ext_user_content) =
+            crate::mercury::ext::user_content::select_user_scripts(&manager_scripts, &ext_facts);
+        let user_contents = Rc::new(user_contents);
+        let user_stylesheets = crate::mercury::ext::user_content::select_user_stylesheets(
+            &manager_stylesheets,
+            &ext_facts,
+        );
+        let user_stylesheets = Rc::new(user_stylesheets);
+        // Mercury: ext lane: the new-style scripts, grouped for their injection points.
+        let ext_user_content =
+            crate::mercury::ext::user_content::ExtUserContent::new(ext_user_content);
 
         let layout_config = LayoutConfig {
             id: incomplete.pipeline_id,
@@ -3599,6 +3637,8 @@ impl ScriptThread {
                     self.unminify_css,
                     self.local_script_source.clone(),
                     user_contents,
+                    // Mercury: ext lane, the new-style scripts of this document (EE20).
+                    ext_user_content,
                     self.player_context.clone(),
                     #[cfg(feature = "webgpu")]
                     self.gpu_id_hub.clone(),
@@ -3829,6 +3869,28 @@ impl ScriptThread {
                 ScriptToConstellationMessage::ActivateDocument,
             ))
             .unwrap();
+
+        // Mercury: ext lane: document-start injection, after the window proxy exists and the
+        // document is activated, before the parser starts (EE20).
+        crate::mercury::ext::user_content::run(
+            cx,
+            &window,
+            embedder_traits::RunAt::DocumentStart,
+        );
+        // The initial about:blank never fires DOMContentLoaded or load, so its end and idle
+        // points run straight away, in order.
+        if incomplete.load_data.is_initial_about_blank {
+            crate::mercury::ext::user_content::run(
+                cx,
+                &window,
+                embedder_traits::RunAt::DocumentEnd,
+            );
+            crate::mercury::ext::user_content::run(
+                cx,
+                &window,
+                embedder_traits::RunAt::DocumentIdle,
+            );
+        }
 
         // Notify devtools that a new script global exists.
         let incomplete_browsing_context_id: BrowsingContextId = webview_id.into();

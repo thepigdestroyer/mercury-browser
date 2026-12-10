@@ -193,7 +193,8 @@ pub(crate) struct GlobalScope {
     /// entries cannot live in the file manager.
     ///
     /// <https://w3c.github.io/media-source/#dfn-media-source-object-url>
-    media_source_url_store: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
+    media_source_url_store:
+        DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
 
     /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
     registration_map: DomRefCell<
@@ -394,6 +395,12 @@ impl GlobalScope {
         }
         if let Some(worker) = self.downcast::<SharedWorkerGlobalScope>() {
             return Some(worker.webview_id());
+        }
+        if let Some(content_script) =
+            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
+        {
+            // Mercury: the ext lane's content-script world belongs to its page's web view (EE21).
+            return Some(content_script.webview_id());
         }
         // TODO: This should only return None for ServiceWorkerGlobalScope.
         None
@@ -615,7 +622,7 @@ impl GlobalScope {
             match message_ports.get_mut(&port_id) {
                 None => {
                     panic!("complete_port_transfer called for an unknown port.");
-                },
+                }
                 Some(managed_port) => {
                     if managed_port.pending {
                         panic!("CompleteTransfer msg received for a pending port.");
@@ -630,7 +637,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             }
         } else {
             panic!("complete_port_transfer called for an unknown port.");
@@ -750,7 +757,7 @@ impl GlobalScope {
                 match message_ports.get_mut(port_id) {
                     None => {
                         continue;
-                    },
+                    }
                     Some(managed_port) => {
                         let port_impl = managed_port
                             .port_impl
@@ -762,7 +769,7 @@ impl GlobalScope {
                         if **port_id == other_port {
                             dom_port = Some(managed_port.dom_port.as_rooted())
                         }
-                    },
+                    }
                 }
             }
             dom_port
@@ -799,7 +806,7 @@ impl GlobalScope {
                 match message_ports.get_mut(port_id) {
                     None => {
                         return warn!("entangled_ports called on a global not managing the port.");
-                    },
+                    }
                     Some(managed_port) => {
                         if let Some(port_impl) = managed_port.port_impl.as_mut() {
                             managed_port.dom_port.entangle(*entangled_id);
@@ -807,7 +814,7 @@ impl GlobalScope {
                         } else {
                             panic!("managed-port has no port-impl.");
                         }
-                    },
+                    }
                 }
             }
         } else {
@@ -856,7 +863,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             };
             (message_buffer, dom_port)
         } else {
@@ -895,7 +902,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             };
         } else {
             warn!("close_message_port called on a global not managing any ports.")
@@ -916,7 +923,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             };
             if let Some(entangled_id) = entangled_port {
                 // Step 7
@@ -985,15 +992,15 @@ impl GlobalScope {
         // Step 7, a few preliminary steps.
 
         // - Check the worker is not closing.
-        if let Some(worker) = self.downcast::<WorkerGlobalScope>() &&
-            worker.is_closing()
+        if let Some(worker) = self.downcast::<WorkerGlobalScope>()
+            && worker.is_closing()
         {
             return;
         }
 
         // - Check the associated document is fully-active.
-        if let Some(window) = self.downcast::<Window>() &&
-            !window.Document().is_fully_active()
+        if let Some(window) = self.downcast::<Window>()
+            && !window.Document().is_fully_active()
         {
             return;
         }
@@ -1149,7 +1156,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             }
         } else {
             self.re_route_port_task(port_id, task);
@@ -1197,12 +1204,12 @@ impl GlobalScope {
                                     &dom_port,
                                     message_clone.handle(),
                                 );
-                            },
+                            }
                             // Add a handler for port’s message event with the following steps:
                             // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
                             CrossRealmTransform::Writable(writable) => {
                                 writable.handle_message(cx, self, message_clone.handle());
-                            },
+                            }
                         }
                     } else {
                         // Fire an event named message at messageEventTarget,
@@ -1225,12 +1232,12 @@ impl GlobalScope {
                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformreadable>
                         CrossRealmTransform::Readable(readable) => {
                             readable.handle_error(cx, self, &dom_port);
-                        },
+                        }
                         // Add a handler for port’s messageerror event with the following steps:
                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
                         CrossRealmTransform::Writable(writable) => {
                             writable.handle_error(cx, self, &dom_port);
-                        },
+                        }
                     }
                 } else {
                     // If this throws an exception, catch it,
@@ -1632,7 +1639,7 @@ impl GlobalScope {
                     None => {
                         let bytes = self.read_file(f.get_id())?;
                         (bytes, true)
-                    },
+                    }
                 };
 
                 // Cache
@@ -1641,7 +1648,7 @@ impl GlobalScope {
                 }
 
                 Ok(buffer)
-            },
+            }
             BlobData::Memory(ref s) => Ok(s.clone()),
             BlobData::Sliced(_, _) => panic!("This blob doesn't have a parent."),
         }
@@ -1667,10 +1674,10 @@ impl GlobalScope {
                     BlobResult::Bytes(bytes) => {
                         let range = rel_pos.to_abs_range(bytes.len());
                         BlobResult::Bytes(bytes.index(range).to_vec())
-                    },
+                    }
                     res => res,
                 }
-            },
+            }
             None => self.get_blob_bytes_non_sliced_or_file_id(blob_id),
         }
     }
@@ -1716,13 +1723,13 @@ impl GlobalScope {
                     BlobData::Sliced(_, _) => panic!("Blob ancestry should be only one level."),
                 };
                 rel_pos.to_abs_range(parent_size as usize).len() as u64
-            },
+            }
             None => match *self.get_blob_data(blob_id) {
                 BlobData::File(ref f) => f.get_size(),
                 BlobData::Memory(ref v) => v.len() as u64,
                 BlobData::Sliced(_, _) => {
                     panic!("It was previously checked that this blob does not have a parent.")
-                },
+                }
             },
         }
     }
@@ -1758,13 +1765,13 @@ impl GlobalScope {
                     .get_mut(blob_id)
                     .expect("Blob whose url is requested is unknown.");
                 self.create_sliced_url_id(blob_info, &parent_file_id, &rel_pos, parent_size)
-            },
+            }
             None => {
                 let blob_info = blob_state
                     .get_mut(blob_id)
                     .expect("Blob whose url is requested is unknown.");
                 self.promote(blob_info, /* set_valid is */ true)
-            },
+            }
         }
     }
 
@@ -1792,11 +1799,11 @@ impl GlobalScope {
 
                 // Return the indirect id reference
                 new_id
-            },
+            }
             Err(_) => {
                 // Return dummy id
                 Uuid::new_v4()
-            },
+            }
         }
     }
 
@@ -1833,7 +1840,7 @@ impl GlobalScope {
         match blob_info.blob_impl.blob_data_mut() {
             BlobData::Sliced(_, _) => {
                 panic!("Sliced blobs should use create_sliced_url_id instead of promote.");
-            },
+            }
             BlobData::File(f) => {
                 if set_valid {
                     // File blobs with cached byte data (converted from Memory)
@@ -1859,7 +1866,7 @@ impl GlobalScope {
                     // no need to activate
                     return f.get_id();
                 }
-            },
+            }
             BlobData::Memory(bytes_in) => mem::swap(bytes_in, &mut bytes),
         };
 
@@ -1901,7 +1908,7 @@ impl GlobalScope {
             BlobResult::Bytes(bytes) => {
                 // If we have all the bytes in memory, queue them and close the stream.
                 return ReadableStream::new_from_bytes_with_byte_reading_support(cx, self, bytes);
-            },
+            }
             BlobResult::File(id, size) => (id, size),
         };
 
@@ -1972,13 +1979,13 @@ impl GlobalScope {
             match receiver.recv().unwrap() {
                 Ok(ReadFileProgress::Meta(mut blob_buf)) => {
                     bytes.append(&mut blob_buf.bytes);
-                },
+                }
                 Ok(ReadFileProgress::Partial(mut bytes_in)) => {
                     bytes.append(&mut bytes_in);
-                },
+                }
                 Ok(ReadFileProgress::EOF) => {
                     return Ok(bytes);
-                },
+                }
                 Err(_) => return Err(()),
             }
         }
@@ -2029,11 +2036,11 @@ impl GlobalScope {
         self.event_source_tracker
             .for_each(
                 |event_source: DomRoot<EventSource>| match event_source.ReadyState() {
-                    2 => {},
+                    2 => {}
                     _ => {
                         event_source.cancel();
                         canceled_any_fetch = true;
-                    },
+                    }
                 },
             );
         canceled_any_fetch
@@ -2136,7 +2143,7 @@ impl GlobalScope {
             Entry::Vacant(entry) => {
                 entry.insert(Instant::now());
                 Ok(())
-            },
+            }
             Entry::Occupied(_) => Err(()),
         }
     }
@@ -2208,6 +2215,11 @@ impl GlobalScope {
             worklet.pipeline_id()
         } else if let Some(dissimilar) = self.downcast::<DissimilarOriginWindow>() {
             dissimilar.pipeline_id()
+        } else if let Some(content_script) =
+            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
+        {
+            // Mercury: the ext lane's content-script world shares its page's pipeline (EE21).
+            content_script.pipeline_id()
         } else {
             #[cfg(feature = "devtools")]
             if let Some(debugger) = self.downcast::<DebuggerGlobalScope>() {
@@ -2945,19 +2957,19 @@ impl GlobalScope {
                 // Workers and worklets don't have a top-level creation URL
                 assert!(self.is::<WorkerGlobalScope>() || self.is::<WorkletGlobalScope>());
                 true
-            },
+            }
             Some(top_level_creation_url) => {
                 assert!(self.is::<Window>());
                 // Step 2. If the result of Is url potentially trustworthy?
                 // given environment's top-level creation URL is "Potentially Trustworthy", then return true.
                 // Step 3. Return false.
-                if top_level_creation_url.scheme() == "blob" &&
-                    Some(true) == self.inherited_secure_context
+                if top_level_creation_url.scheme() == "blob"
+                    && Some(true) == self.inherited_secure_context
                 {
                     return true;
                 }
                 top_level_creation_url.is_potentially_trustworthy()
-            },
+            }
         }
     }
 
@@ -3075,7 +3087,7 @@ impl GlobalScope {
             Some(value) => {
                 *value = 0;
                 Ok(())
-            },
+            }
             None => Err(()),
         }
     }

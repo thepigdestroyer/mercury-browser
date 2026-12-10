@@ -35,6 +35,8 @@ pub(crate) use dom::canvas_context;
 mod drag;
 mod engine;
 mod event_loop;
+// Mercury: the ext lane's engine code (EXT-1/EXT-3); see mercury/ext/.
+pub(crate) mod mercury;
 pub mod layout_dom;
 pub(crate) mod messaging;
 pub(crate) mod mime;

@@ -234,6 +234,7 @@ pub(crate) use self::clipboard::*;
 pub(crate) mod closewatcher;
 pub(crate) use self::closewatcher::*;
 pub(crate) mod console;
+pub(crate) mod contentscriptglobalscope;
 pub(crate) mod cookiestore;
 pub(crate) use self::cookiestore::*;
 pub(crate) mod credentialmanagement;

@@ -172,6 +172,138 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
      }
 
      /// Returns the rendered text for this [`CharacterData`].
+diff --git a/dom/contentscriptglobalscope.rs b/dom/contentscriptglobalscope.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/contentscriptglobalscope.rs
+@@ -0,0 +1,127 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE21, the content-script world). It is the one
++// global per (window, extension), in a compartment of its own. Its prototype chain reaches the
++// page window through a cross-compartment wrapper, so the page's DOM and web APIs are used in
++// the page's realm while the content script's own names, `var`s and built-ins stay separate.
++
++use std::ptr;
++
++use dom_struct::dom_struct;
++use js::context::JSContext;
++use js::rust::wrappers2::{JS_GetPrototype, JS_SetPrototype, JS_WrapObject};
++use log::warn;
++use script_bindings::inheritance::Castable;
++use script_bindings::interfaces::HasOrigin;
++use script_bindings::reflector::DomObject;
++use script_bindings::root::DomRoot;
++use servo_base::id::{PipelineId, WebViewId};
++use servo_url::MutableOrigin;
++
++use crate::dom::bindings::codegen::Bindings::ContentScriptGlobalScopeBinding;
++use crate::dom::bindings::utils::define_all_exposed_interfaces;
++use crate::dom::globalscope::GlobalScope;
++use crate::dom::window::Window;
++use crate::realms::enter_auto_realm;
++
++/// The content-script world of one extension in one window (EE21, level 1).
++#[dom_struct]
++pub(crate) struct ContentScriptGlobalScope {
++    global_scope: GlobalScope,
++    #[no_trace]
++    pipeline_id: PipelineId,
++    #[no_trace]
++    webview_id: WebViewId,
++    #[no_trace]
++    origin: MutableOrigin,
++}
++
++impl ContentScriptGlobalScope {
++    /// Create the world for `extension_id` in `window`'s page: a new global in a new
++    /// compartment, whose interface prototype's prototype is the page window seen through a
++    /// cross-compartment wrapper.
++    #[expect(unsafe_code)]
++    pub(crate) fn new(cx: &mut JSContext, window: &Window, _extension_id: &str) -> DomRoot<Self> {
++        let page = window.as_global_scope();
++        let origin = page.origin();
++        let global = Box::new(Self {
++            global_scope: GlobalScope::new_inherited(
++                #[cfg(feature = "devtools")]
++                page.devtools_chan().cloned(),
++                page.mem_profiler_chan().clone(),
++                page.time_profiler_chan().clone(),
++                page.script_to_constellation_chan().sender,
++                page.script_to_embedder_chan().clone(),
++                page.resource_threads().clone(),
++                page.storage_threads().clone(),
++                page.creation_url(),
++                page.top_level_creation_url(),
++                #[cfg(feature = "webgpu")]
++                page.wgpu_id_hub(),
++                page.inherited_secure_context(),
++                false,
++            ),
++            pipeline_id: window.pipeline_id(),
++            webview_id: window.webview_id(),
++            origin: origin.clone(),
++        });
++
++        // The compartment request (interface.rs reads it in create_global_object).
++        script_bindings::mercury::world::request_isolated_compartment();
++        let global =
++            ContentScriptGlobalScopeBinding::Wrap::<crate::DomTypeHolder>(cx, &origin, global);
++
++        let mut realm = enter_auto_realm(cx, &*global);
++        let cx = &mut realm.current_realm();
++        define_all_exposed_interfaces(cx, global.upcast());
++
++        // The page window as the prototype of the interface prototype object, through a
++        // cross-compartment wrapper: every Window-exposed name (`document`, `fetch`, ...) is
++        // then found on the page, in the page's realm. The global's own prototype is immutable
++        // (the binding generator makes it so), but the interface prototype object's is not.
++        rooted!(&in(cx) let mut page_window = page.reflector().get_jsobject().get());
++        if !unsafe { JS_WrapObject(cx, page_window.handle_mut()) } {
++            warn!("ext: the page window could not be wrapped into the content-script world");
++            return global;
++        }
++        rooted!(&in(cx) let mut prototype = ptr::null_mut::<js::jsapi::JSObject>());
++        if !unsafe {
++            JS_GetPrototype(
++                cx,
++                global.global_scope.reflector().get_jsobject(),
++                prototype.handle_mut(),
++            )
++        } {
++            warn!("ext: the content-script global has no prototype");
++            return global;
++        }
++        if !unsafe { JS_SetPrototype(cx, prototype.handle(), page_window.handle()) } {
++            warn!("ext: the page window could not become the content-script world's prototype");
++        }
++        global
++    }
++
++    pub(crate) fn as_global_scope(&self) -> &GlobalScope {
++        self.upcast::<GlobalScope>()
++    }
++
++    pub(crate) fn pipeline_id(&self) -> PipelineId {
++        self.pipeline_id
++    }
++
++    pub(crate) fn webview_id(&self) -> WebViewId {
++        self.webview_id
++    }
++
++    pub(crate) fn origin(&self) -> MutableOrigin {
++        self.origin.clone()
++    }
++}
++
++impl HasOrigin for ContentScriptGlobalScope {
++    fn origin(&self) -> MutableOrigin {
++        ContentScriptGlobalScope::origin(self)
++    }
++}
 diff --git a/dom/document/accessibility_actions.rs b/dom/document/accessibility_actions.rs
 new file mode 100644
 --- /dev/null
@@ -1153,7 +1285,34 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      fn queue_document_completion(&self, cx: &mut JSContext) {
          // The initial about:blank document passes through
          // https://html.spec.whatwg.org/multipage/#creating-a-new-browsing-context
-@@ -3429,6 +3444,8 @@
+@@ -2579,6 +2594,13 @@
+                 debug!("About to dispatch load for {:?}", document.url());
+                 window.dispatch_event_with_target_override(cx, &load_event);
+
++                // Mercury: ext lane: document-idle injection right after the load event (EE20).
++                crate::mercury::ext::user_content::run(
++                    cx,
++                    window,
++                    embedder_traits::RunAt::DocumentIdle,
++                );
++
+                 // Step 9.6. Invoke WebDriver BiDi load complete with the Document's browsing context,
+                 // and a new WebDriver BiDi navigation status whose id is the Document object's during-loading navigation ID
+                 // for WebDriver BiDi, status is "complete", and url is the Document object's URL.
+@@ -2831,6 +2853,12 @@
+                 // the current high resolution time given the Document's relevant global object.
+                 let document = document.root();
+                 update_with_current_instant(&document.navigation_timing.dom_content_loaded_event_start);
++                // Mercury: ext lane: document-end injection before DOMContentLoaded (EE20).
++                crate::mercury::ext::user_content::run(
++                    cx,
++                    document.window(),
++                    embedder_traits::RunAt::DocumentEnd,
++                );
+                 // Step 6.2. Fire an event named DOMContentLoaded at the Document object, with its bubbles attribute initialized to true.
+                 document.upcast::<EventTarget>().fire_bubbling_event(cx, atom!("DOMContentLoaded"));
+                 // Step 6.3. Set the Document's load timing info's DOM content loaded event end time to
+@@ -3429,6 +3457,8 @@
          }
 
          let (reflow_phases, statistics) = self.window().reflow(cx, ReflowGoal::UpdateTheRendering);
@@ -1162,7 +1321,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let phases = phases.union(reflow_phases);
 
          self.window().paint_api().update_epoch(
-@@ -3605,7 +3622,7 @@
+@@ -3605,7 +3635,7 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
@@ -1171,7 +1330,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3638,19 @@
+@@ -3621,6 +3651,19 @@
          // Step 4. Return false.
          // TODO: All features are currently enabled for `Document`s because we do not
          // implement the Permissions Policy specification.
@@ -1191,7 +1350,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          true
      }
 
-@@ -4333,6 +4363,8 @@
+@@ -4333,6 +4376,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1200,7 +1359,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5165,8 @@
+@@ -5133,6 +5178,8 @@
              .collect()
      }
 
@@ -1209,7 +1368,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6827,18 @@
+@@ -6793,11 +6840,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1229,7 +1388,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6863,18 @@
+@@ -6822,11 +6876,18 @@
              vec![]
          };
 
@@ -4064,7 +4223,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
  use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
  use crate::dom::performance::performance::Performance;
  use crate::dom::performance::performanceentry::EntryType;
-@@ -184,6 +186,15 @@
+@@ -184,6 +186,16 @@
      /// The blobs managed by this global, if any.
      blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
 
@@ -4075,12 +4234,26 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +    /// entries cannot live in the file manager.
 +    ///
 +    /// <https://w3c.github.io/media-source/#dfn-media-source-object-url>
-+    media_source_url_store: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
++    media_source_url_store:
++        DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
 +
      /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
      registration_map: DomRefCell<
          HashMapTracedValues<
-@@ -411,6 +422,7 @@
+@@ -384,6 +396,12 @@
+         if let Some(worker) = self.downcast::<SharedWorkerGlobalScope>() {
+             return Some(worker.webview_id());
+         }
++        if let Some(content_script) =
++            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
++        {
++            // Mercury: the ext lane's content-script world belongs to its page's web view (EE21).
++            return Some(content_script.webview_id());
++        }
+         // TODO: This should only return None for ServiceWorkerGlobalScope.
+         None
+     }
+@@ -411,6 +429,7 @@
              broadcast_channel_state: DomRefCell::new(BroadcastChannelState::UnManaged),
              constellation_interest_counts: Default::default(),
              blob_state: Default::default(),
@@ -4088,7 +4261,147 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
              eventtarget: EventTarget::new_inherited(),
              registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),
              indexeddb: Default::default(),
-@@ -1485,6 +1497,29 @@
+@@ -603,7 +622,7 @@
+             match message_ports.get_mut(&port_id) {
+                 None => {
+                     panic!("complete_port_transfer called for an unknown port.");
+-                },
++                }
+                 Some(managed_port) => {
+                     if managed_port.pending {
+                         panic!("CompleteTransfer msg received for a pending port.");
+@@ -618,7 +637,7 @@
+                     } else {
+                         panic!("managed-port has no port-impl.");
+                     }
+-                },
++                }
+             }
+         } else {
+             panic!("complete_port_transfer called for an unknown port.");
+@@ -738,7 +757,7 @@
+                 match message_ports.get_mut(port_id) {
+                     None => {
+                         continue;
+-                    },
++                    }
+                     Some(managed_port) => {
+                         let port_impl = managed_port
+                             .port_impl
+@@ -750,7 +769,7 @@
+                         if **port_id == other_port {
+                             dom_port = Some(managed_port.dom_port.as_rooted())
+                         }
+-                    },
++                    }
+                 }
+             }
+             dom_port
+@@ -787,7 +806,7 @@
+                 match message_ports.get_mut(port_id) {
+                     None => {
+                         return warn!("entangled_ports called on a global not managing the port.");
+-                    },
++                    }
+                     Some(managed_port) => {
+                         if let Some(port_impl) = managed_port.port_impl.as_mut() {
+                             managed_port.dom_port.entangle(*entangled_id);
+@@ -795,7 +814,7 @@
+                         } else {
+                             panic!("managed-port has no port-impl.");
+                         }
+-                    },
++                    }
+                 }
+             }
+         } else {
+@@ -844,7 +863,7 @@
+                     } else {
+                         panic!("managed-port has no port-impl.");
+                     }
+-                },
++                }
+             };
+             (message_buffer, dom_port)
+         } else {
+@@ -883,7 +902,7 @@
+                     } else {
+                         panic!("managed-port has no port-impl.");
+                     }
+-                },
++                }
+             };
+         } else {
+             warn!("close_message_port called on a global not managing any ports.")
+@@ -904,7 +923,7 @@
+                     } else {
+                         panic!("managed-port has no port-impl.");
+                     }
+-                },
++                }
+             };
+             if let Some(entangled_id) = entangled_port {
+                 // Step 7
+@@ -973,15 +992,15 @@
+         // Step 7, a few preliminary steps.
+
+         // - Check the worker is not closing.
+-        if let Some(worker) = self.downcast::<WorkerGlobalScope>() &&
+-            worker.is_closing()
++        if let Some(worker) = self.downcast::<WorkerGlobalScope>()
++            && worker.is_closing()
+         {
+             return;
+         }
+
+         // - Check the associated document is fully-active.
+-        if let Some(window) = self.downcast::<Window>() &&
+-            !window.Document().is_fully_active()
++        if let Some(window) = self.downcast::<Window>()
++            && !window.Document().is_fully_active()
+         {
+             return;
+         }
+@@ -1137,7 +1156,7 @@
+                     } else {
+                         panic!("managed-port has no port-impl.");
+                     }
+-                },
++                }
+             }
+         } else {
+             self.re_route_port_task(port_id, task);
+@@ -1185,12 +1204,12 @@
+                                     &dom_port,
+                                     message_clone.handle(),
+                                 );
+-                            },
++                            }
+                             // Add a handler for port’s message event with the following steps:
+                             // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
+                             CrossRealmTransform::Writable(writable) => {
+                                 writable.handle_message(cx, self, message_clone.handle());
+-                            },
++                            }
+                         }
+                     } else {
+                         // Fire an event named message at messageEventTarget,
+@@ -1213,12 +1232,12 @@
+                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformreadable>
+                         CrossRealmTransform::Readable(readable) => {
+                             readable.handle_error(cx, self, &dom_port);
+-                        },
++                        }
+                         // Add a handler for port’s messageerror event with the following steps:
+                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
+                         CrossRealmTransform::Writable(writable) => {
+                             writable.handle_error(cx, self, &dom_port);
+-                        },
++                        }
+                     }
+                 } else {
+                     // If this throws an exception, catch it,
+@@ -1485,6 +1504,29 @@
          self.blob_state.borrow_mut().insert(blob_id, blob_info);
      }
 
@@ -4118,7 +4431,163 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// Start tracking a blob
      pub(crate) fn track_blob(&self, dom_blob: &Blob, blob_impl: BlobImpl) {
          let blob_id = blob_impl.blob_id();
-@@ -2312,8 +2347,24 @@
+@@ -1597,7 +1639,7 @@
+                     None => {
+                         let bytes = self.read_file(f.get_id())?;
+                         (bytes, true)
+-                    },
++                    }
+                 };
+
+                 // Cache
+@@ -1606,7 +1648,7 @@
+                 }
+
+                 Ok(buffer)
+-            },
++            }
+             BlobData::Memory(ref s) => Ok(s.clone()),
+             BlobData::Sliced(_, _) => panic!("This blob doesn't have a parent."),
+         }
+@@ -1632,10 +1674,10 @@
+                     BlobResult::Bytes(bytes) => {
+                         let range = rel_pos.to_abs_range(bytes.len());
+                         BlobResult::Bytes(bytes.index(range).to_vec())
+-                    },
++                    }
+                     res => res,
+                 }
+-            },
++            }
+             None => self.get_blob_bytes_non_sliced_or_file_id(blob_id),
+         }
+     }
+@@ -1681,13 +1723,13 @@
+                     BlobData::Sliced(_, _) => panic!("Blob ancestry should be only one level."),
+                 };
+                 rel_pos.to_abs_range(parent_size as usize).len() as u64
+-            },
++            }
+             None => match *self.get_blob_data(blob_id) {
+                 BlobData::File(ref f) => f.get_size(),
+                 BlobData::Memory(ref v) => v.len() as u64,
+                 BlobData::Sliced(_, _) => {
+                     panic!("It was previously checked that this blob does not have a parent.")
+-                },
++                }
+             },
+         }
+     }
+@@ -1723,13 +1765,13 @@
+                     .get_mut(blob_id)
+                     .expect("Blob whose url is requested is unknown.");
+                 self.create_sliced_url_id(blob_info, &parent_file_id, &rel_pos, parent_size)
+-            },
++            }
+             None => {
+                 let blob_info = blob_state
+                     .get_mut(blob_id)
+                     .expect("Blob whose url is requested is unknown.");
+                 self.promote(blob_info, /* set_valid is */ true)
+-            },
++            }
+         }
+     }
+
+@@ -1757,11 +1799,11 @@
+
+                 // Return the indirect id reference
+                 new_id
+-            },
++            }
+             Err(_) => {
+                 // Return dummy id
+                 Uuid::new_v4()
+-            },
++            }
+         }
+     }
+
+@@ -1798,7 +1840,7 @@
+         match blob_info.blob_impl.blob_data_mut() {
+             BlobData::Sliced(_, _) => {
+                 panic!("Sliced blobs should use create_sliced_url_id instead of promote.");
+-            },
++            }
+             BlobData::File(f) => {
+                 if set_valid {
+                     // File blobs with cached byte data (converted from Memory)
+@@ -1824,7 +1866,7 @@
+                     // no need to activate
+                     return f.get_id();
+                 }
+-            },
++            }
+             BlobData::Memory(bytes_in) => mem::swap(bytes_in, &mut bytes),
+         };
+
+@@ -1866,7 +1908,7 @@
+             BlobResult::Bytes(bytes) => {
+                 // If we have all the bytes in memory, queue them and close the stream.
+                 return ReadableStream::new_from_bytes_with_byte_reading_support(cx, self, bytes);
+-            },
++            }
+             BlobResult::File(id, size) => (id, size),
+         };
+
+@@ -1937,13 +1979,13 @@
+             match receiver.recv().unwrap() {
+                 Ok(ReadFileProgress::Meta(mut blob_buf)) => {
+                     bytes.append(&mut blob_buf.bytes);
+-                },
++                }
+                 Ok(ReadFileProgress::Partial(mut bytes_in)) => {
+                     bytes.append(&mut bytes_in);
+-                },
++                }
+                 Ok(ReadFileProgress::EOF) => {
+                     return Ok(bytes);
+-                },
++                }
+                 Err(_) => return Err(()),
+             }
+         }
+@@ -1994,11 +2036,11 @@
+         self.event_source_tracker
+             .for_each(
+                 |event_source: DomRoot<EventSource>| match event_source.ReadyState() {
+-                    2 => {},
++                    2 => {}
+                     _ => {
+                         event_source.cancel();
+                         canceled_any_fetch = true;
+-                    },
++                    }
+                 },
+             );
+         canceled_any_fetch
+@@ -2101,7 +2143,7 @@
+             Entry::Vacant(entry) => {
+                 entry.insert(Instant::now());
+                 Ok(())
+-            },
++            }
+             Entry::Occupied(_) => Err(()),
+         }
+     }
+@@ -2173,6 +2215,11 @@
+             worklet.pipeline_id()
+         } else if let Some(dissimilar) = self.downcast::<DissimilarOriginWindow>() {
+             dissimilar.pipeline_id()
++        } else if let Some(content_script) =
++            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
++        {
++            // Mercury: the ext lane's content-script world shares its page's pipeline (EE21).
++            content_script.pipeline_id()
+         } else {
+             #[cfg(feature = "devtools")]
+             if let Some(debugger) = self.downcast::<DebuggerGlobalScope>() {
+@@ -2312,10 +2359,26 @@
              is_nested_browsing_context: false,
              insecure_requests_policy: self.insecure_requests_policy(),
              has_trustworthy_ancestor_origin: false,
@@ -4126,9 +4595,9 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +            // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
 +            network_partition_key: self.network_partition_key(),
 +            browser_initiated_navigation: false,
-+        }
-+    }
-+
+         }
+     }
+
 +    // Mercury: the top-level site that requests of this global carry as their network partition key: the
 +    // document's for a window, the creator's for a worker. A worklet global scope has none (its module
 +    // fetches carry the document's key themselves, see `worklet.rs`), and a request without a key is third
@@ -4139,11 +4608,46 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +        }
 +        if let Some(worker) = self.downcast::<WorkerGlobalScope>() {
 +            return worker.network_partition_key();
-         }
++        }
 +        None
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#concept-settings-object-policy-container>
+     pub(crate) fn policy_container(&self) -> Arc<PolicyContainer> {
+         if let Some(window) = self.downcast::<Window>() {
+@@ -2894,19 +2957,19 @@
+                 // Workers and worklets don't have a top-level creation URL
+                 assert!(self.is::<WorkerGlobalScope>() || self.is::<WorkletGlobalScope>());
+                 true
+-            },
++            }
+             Some(top_level_creation_url) => {
+                 assert!(self.is::<Window>());
+                 // Step 2. If the result of Is url potentially trustworthy?
+                 // given environment's top-level creation URL is "Potentially Trustworthy", then return true.
+                 // Step 3. Return false.
+-                if top_level_creation_url.scheme() == "blob" &&
+-                    Some(true) == self.inherited_secure_context
++                if top_level_creation_url.scheme() == "blob"
++                    && Some(true) == self.inherited_secure_context
+                 {
+                     return true;
+                 }
+                 top_level_creation_url.is_potentially_trustworthy()
+-            },
++            }
+         }
      }
 
-     /// <https://html.spec.whatwg.org/multipage/#concept-settings-object-policy-container>
+@@ -3024,7 +3087,7 @@
+             Some(value) => {
+                 *value = 0;
+                 Ok(())
+-            },
++            }
+             None => Err(()),
+         }
+     }
 diff --git a/dom/highlights.rs b/dom/highlights.rs
 new file mode 100644
 --- /dev/null
@@ -4483,7 +4987,19 @@ diff --git a/dom/html/embedded_content/htmlcanvaselement.rs b/dom/html/embedded_
 diff --git a/dom/html/embedded_content/htmliframeelement.rs b/dom/html/embedded_content/htmliframeelement.rs
 --- a/dom/html/embedded_content/htmliframeelement.rs
 +++ b/dom/html/embedded_content/htmliframeelement.rs
-@@ -303,6 +303,11 @@
+@@ -297,12 +297,22 @@
+                     opener: None,
+                     load_data,
+                     viewport_details,
+-                    user_content_manager_id: None,
++                    // Mercury: the initial about:blank inherits its web view's manager (ext lane,
++                    // EE20); the record is kept in mercury/ext/user_content.rs.
++                    user_content_manager_id:
++                        crate::mercury::ext::user_content::user_content_manager_for(
++                            window.webview_id(),
++                        ),
+                     target_snapshot_params,
+                     frame_name: self.frozen_name.borrow().clone(),
                  };
 
                  self.pipeline_id.set(Some(new_pipeline_id));
@@ -4495,7 +5011,7 @@ diff --git a/dom/html/embedded_content/htmliframeelement.rs b/dom/html/embedded_
                  with_script_thread(|script_thread| {
                      script_thread.spawn_pipeline(cx, new_pipeline_info);
                  });
-@@ -642,6 +647,10 @@
+@@ -642,6 +652,10 @@
          }
 
          self.pipeline_id.set(Some(new_pipeline_id));
@@ -8875,7 +9391,15 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod types {
      include!(concat!(env!("OUT_DIR"), "/InterfaceTypes.rs"));
  }
-@@ -275,6 +276,8 @@
+@@ -233,6 +234,7 @@
+ pub(crate) mod closewatcher;
+ pub(crate) use self::closewatcher::*;
+ pub(crate) mod console;
++pub(crate) mod contentscriptglobalscope;
+ pub(crate) mod cookiestore;
+ pub(crate) use self::cookiestore::*;
+ pub(crate) mod credentialmanagement;
+@@ -275,6 +277,8 @@
  pub(crate) use self::geometry::*;
  pub(crate) mod globalscope;
  pub(crate) use self::globalscope::*;
@@ -8884,7 +9408,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod html;
  pub(crate) use self::html::*;
  pub(crate) mod indexeddb;
-@@ -287,6 +290,9 @@
+@@ -287,6 +291,9 @@
  pub(crate) use self::media::*;
  pub(crate) mod mimetype;
  pub(crate) use self::mimetype::*;
@@ -8894,7 +9418,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +363,9 @@
+@@ -357,6 +364,9 @@
  pub(crate) mod gpucanvascontext;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
@@ -11091,6 +11615,26 @@ diff --git a/dom/url/url.rs b/dom/url/url.rs
          let origin = global.origin().immutable().clone();
 
          if let Ok(url) = ServoUrl::parse(&url.str()) &&
+diff --git a/dom/userscripts.rs b/dom/userscripts.rs
+--- a/dom/userscripts.rs
++++ b/dom/userscripts.rs
+@@ -11,7 +11,15 @@
+
+ pub(crate) fn load_script(head: &HTMLHeadElement) {
+     let doc = head.owner_document();
+-    let userscripts = doc.window().userscripts().to_owned();
++    // Mercury: ext lane: only legacy scripts run here; new-style ones run at their run-at point
++    // (EE20, mercury/ext/user_content.rs).
++    let userscripts: Vec<_> = doc
++        .window()
++        .userscripts()
++        .iter()
++        .filter(|user_script| user_script.injection().is_none())
++        .cloned()
++        .collect();
+     if userscripts.is_empty() {
+         return;
+     }
 diff --git a/dom/webgl/validations/tex_image_2d.rs b/dom/webgl/validations/tex_image_2d.rs
 --- a/dom/webgl/validations/tex_image_2d.rs
 +++ b/dom/webgl/validations/tex_image_2d.rs
@@ -12095,7 +12639,32 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
  use crate::dom::medialist::MediaList;
  use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
  use crate::dom::mediaquerylistevent::MediaQueryListEvent;
-@@ -569,6 +572,8 @@
+@@ -190,6 +193,8 @@
+ use crate::dom::testrunner::TestRunner;
+ use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
+ use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
++// Mercury: the ext lane's content-script world (EE21).
++use crate::dom::contentscriptglobalscope::ContentScriptGlobalScope;
+ use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
+ #[cfg(feature = "webgpu")]
+ use crate::dom::webgpu::identityhub::IdentityHub;
+@@ -453,6 +458,15 @@
+     #[conditional_malloc_size_of]
+     user_scripts: Rc<Vec<UserScript>>,
+
++    /// Mercury: the ext lane's new-style scripts for this document, by injection point (EE20);
++    /// see `mercury/ext/user_content.rs`.
++    #[no_trace]
++    ext_user_content: RefCell<crate::mercury::ext::user_content::ExtUserContent>,
++
++    /// Mercury: the ext lane's content-script worlds, one per extension id (EE21); see
++    /// `mercury/ext/world.rs`.
++    content_script_globals: DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>>,
++
+     /// Window's GL context from application
+     #[no_trace]
+     player_context: WindowGLContext,
+@@ -569,6 +583,8 @@
 
      fn clear_js_runtime_common(&self) {
          self.stop_geolocation_watches();
@@ -12104,7 +12673,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          self.as_global_scope()
              .remove_web_messaging_and_dedicated_workers_infra();
          self.current_state.set(WindowState::Zombie);
-@@ -599,6 +604,18 @@
+@@ -599,6 +615,18 @@
          self.navigator.get()?.maybe_geolocation()
      }
 
@@ -12123,7 +12692,65 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      /// A convenience method for
      /// <https://html.spec.whatwg.org/multipage/#a-browsing-context-is-discarded>
      pub(crate) fn discard_browsing_context(&self) {
-@@ -1080,10 +1097,13 @@
+@@ -797,19 +825,19 @@
+                 match ancillary_data.destination {
+                     LayoutImageDestination::BoxTreeConstruction => {
+                         ancillary_data.node.dirty(no_gc, NodeDamage::Other);
+-                    },
++                    }
+                     LayoutImageDestination::DisplayListBuilding => {
+                         self.layout().set_needs_new_display_list();
+-                    },
++                    }
+                 }
+             }
+         }
+
+         match response.response {
+-            ImageResponse::MetadataLoaded(_) => {},
++            ImageResponse::MetadataLoaded(_) => {}
+             ImageResponse::Loaded(_, _) | ImageResponse::FailedToLoadOrDecode => {
+                 nodes.remove();
+-            },
++            }
+         }
+     }
+
+@@ -850,10 +878,10 @@
+         }
+
+         match response.response {
+-            ImageResponse::MetadataLoaded(_) => {},
++            ImageResponse::MetadataLoaded(_) => {}
+             ImageResponse::Loaded(_, _) | ImageResponse::FailedToLoadOrDecode => {
+                 callbacks.remove();
+-            },
++            }
+         }
+
+         let _ = std::mem::replace(&mut *self.pending_image_callbacks.borrow_mut(), images);
+@@ -867,6 +895,20 @@
+         &self.user_scripts
+     }
+
++    // Mercury: the ext lane's new-style scripts of this document (EE20).
++    pub(crate) fn ext_user_content(
++        &self,
++    ) -> &RefCell<crate::mercury::ext::user_content::ExtUserContent> {
++        &self.ext_user_content
++    }
++
++    // Mercury: the ext lane's content-script worlds, one per extension id (EE21).
++    pub(crate) fn content_script_globals(
++        &self,
++    ) -> &DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>> {
++        &self.content_script_globals
++    }
++
+     pub(crate) fn get_player_context(&self) -> WindowGLContext {
+         self.player_context.clone()
+     }
+@@ -1080,10 +1122,13 @@
              insecure_requests_policy,
              has_trustworthy_ancestor_origin,
              network_partition_key,
@@ -12137,7 +12764,124 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn gc(&self, cx: &mut JSContext) {
          unsafe { JS_GC(cx, GCReason::API) };
      }
-@@ -2698,6 +2718,8 @@
+@@ -1356,7 +1401,7 @@
+             Err(_) => {
+                 warn!("Confirm dialog was cancelled or failed to show.");
+                 false
+-            },
++            }
+         }
+     }
+
+@@ -1411,7 +1456,7 @@
+             Err(_) => {
+                 warn!("Prompt dialog was cancelled or failed to show.");
+                 None
+-            },
++            }
+         }
+     }
+
+@@ -1478,7 +1523,7 @@
+             None => {
+                 retval.set(NullValue());
+                 return Ok(());
+-            },
++            }
+         };
+         // Still step 2, since the window's BC is the associated doc's BC,
+         // see https://html.spec.whatwg.org/multipage/#window-bc
+@@ -1542,9 +1587,9 @@
+             let is_auxiliary = window_proxy.is_auxiliary();
+
+             // https://html.spec.whatwg.org/multipage/#script-closable
+-            let is_script_closable = (self.is_top_level() && history_length == 1) ||
+-                is_auxiliary ||
+-                pref!(dom_allow_scripts_to_close_windows);
++            let is_script_closable = (self.is_top_level() && history_length == 1)
++                || is_auxiliary
++                || pref!(dom_allow_scripts_to_close_windows);
+
+             // TODO: rest of Step 3:
+             // Is the incumbent settings object's responsible browsing context familiar with current?
+@@ -1721,10 +1766,10 @@
+         let callback = match callback {
+             TrustedScriptOrStringOrFunction::String(i) => {
+                 TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
+-            },
++            }
+             TrustedScriptOrStringOrFunction::TrustedScript(i) => {
+                 TimerCallback::StringTimerCallback(TrustedScriptOrString::TrustedScript(i))
+-            },
++            }
+             TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
+         };
+         self.as_global_scope().set_timeout_or_interval(
+@@ -1752,10 +1797,10 @@
+         let callback = match callback {
+             TrustedScriptOrStringOrFunction::String(i) => {
+                 TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
+-            },
++            }
+             TrustedScriptOrStringOrFunction::TrustedScript(i) => {
+                 TimerCallback::StringTimerCallback(TrustedScriptOrString::TrustedScript(i))
+-            },
++            }
+             TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
+         };
+         self.as_global_scope().set_timeout_or_interval(
+@@ -1993,8 +2038,8 @@
+                 iframe
+                     .browsing_context_id()
+                     .as_ref()
+-                    .map(BrowsingContextId::to_string) ==
+-                    Some(browsing_context_id.to_string())
++                    .map(BrowsingContextId::to_string)
++                    == Some(browsing_context_id.to_string())
+             })
+             .and_then(|iframe| iframe.GetContentWindow())
+     }
+@@ -2040,10 +2085,10 @@
+         let pseudo = match pseudo {
+             Some(ref pseudo) if pseudo == ":before" || pseudo == "::before" => {
+                 Some(PseudoElement::Before)
+-            },
++            }
+             Some(ref pseudo) if pseudo == ":after" || pseudo == "::after" => {
+                 Some(PseudoElement::After)
+-            },
++            }
+             Some(ref pseudo) if pseudo == "::selection" => Some(PseudoElement::Selection),
+             Some(ref pseudo) if pseudo == "::marker" => Some(PseudoElement::Marker),
+             Some(ref pseudo) if pseudo == "::placeholder" => Some(PseudoElement::Placeholder),
+@@ -2052,7 +2097,7 @@
+                 // pseudo-element, let obj be null.
+                 is_null = true;
+                 None
+-            },
++            }
+             _ => None,
+         };
+
+@@ -2438,12 +2483,12 @@
+                     return true;
+                 }
+                 match type_ {
+-                    HTMLElementTypeId::HTMLEmbedElement |
+-                    HTMLElementTypeId::HTMLFormElement |
+-                    HTMLElementTypeId::HTMLImageElement |
+-                    HTMLElementTypeId::HTMLObjectElement => {
++                    HTMLElementTypeId::HTMLEmbedElement
++                    | HTMLElementTypeId::HTMLFormElement
++                    | HTMLElementTypeId::HTMLImageElement
++                    | HTMLElementTypeId::HTMLObjectElement => {
+                         elem.get_name().as_ref() == Some(&self.name)
+-                    },
++                    }
+                     _ => false,
+                 }
+             }
+@@ -2698,6 +2743,8 @@
 
      /// Prepares to tick animations and then does a reflow which also advances the
      /// layout animation clock.
@@ -12146,7 +12890,29 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn advance_animation_clock(&self, no_gc: &NoGC, delta: TimeDuration) {
          self.Document()
              .advance_animation_timeline_for_testing(delta);
-@@ -2759,6 +2781,8 @@
+@@ -2732,8 +2779,8 @@
+         match reflow_goal {
+             ReflowGoal::LayoutQuery(_) | ReflowGoal::UpdateScrollNode(..) => {
+                 self.flush_ancestor_layouts_if_necessary(cx);
+-            },
+-            ReflowGoal::UpdateTheRendering => { /* Parents will have already been processed */ },
++            }
++            ReflowGoal::UpdateTheRendering => { /* Parents will have already been processed */ }
+         }
+
+         // If layouts are blocked, we block all layouts that are for display only. Other
+@@ -2740,8 +2787,8 @@
+         // layouts (for queries and scrolling) are not blocked, as they do not display
+         // anything and script expects the layout to be up-to-date after they run.
+         let pipeline_id = self.pipeline_id();
+-        if reflow_goal == ReflowGoal::UpdateTheRendering &&
+-            self.layout_blocker.get().layout_blocked()
++        if reflow_goal == ReflowGoal::UpdateTheRendering
++            && self.layout_blocker.get().layout_blocked()
+         {
+             debug!("Suppressing pre-load-event reflow pipeline {pipeline_id}");
+             return Default::default();
+@@ -2759,6 +2806,8 @@
          if let Some(selection) = document.selection() {
              selection.update_overlaps_document_selection_flags(cx.no_gc());
          }
@@ -12155,7 +12921,95 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -3997,19 +4021,14 @@
+@@ -2772,8 +2821,8 @@
+             // If the viewport changed and viewport units were used, all nodes need
+             // to be restyled, because we currently do not track which ones rely on
+             // viewport units.
+-            if restyle_reason.contains(RestyleReason::ViewportChanged) &&
+-                self.layout().device().used_viewport_size()
++            if restyle_reason.contains(RestyleReason::ViewportChanged)
++                && self.layout().device().used_viewport_size()
+             {
+                 document.dirty_all_nodes(cx.no_gc());
+             }
+@@ -2838,10 +2887,10 @@
+             animations: document.animation_manager().sets(),
+             animating_images: document.animation_manager().animating_images(),
+             highlighted_dom_node: document.highlighted_dom_node().map(|node| node.to_opaque()),
+-            frame_focused: self.webview_state().has_system_focus.get() &&
+-                document.focus_handler().has_focus(),
+-            halt_lcp: self.has_dispatched_scroll_event.get() ||
+-                self.has_dispatched_input_event.get(),
++            frame_focused: self.webview_state().has_system_focus.get()
++                && document.focus_handler().has_focus(),
++            halt_lcp: self.has_dispatched_scroll_event.get()
++                || self.has_dispatched_input_event.get(),
+             paint_timing_eligible: document.paint_timing_eligible(),
+             paint_timing_info: document.paint_timing_info(),
+             document_context,
+@@ -2918,8 +2967,8 @@
+         // See http://testthewebforward.org/docs/reftests.html
+         // and https://web-platform-tests.org/writing-tests/crashtest.html
+         if document.GetDocumentElement().is_some_and(|elem| {
+-            elem.has_class(&atom!("reftest-wait"), CaseSensitivity::CaseSensitive) ||
+-                elem.has_class(&Atom::from("test-wait"), CaseSensitivity::CaseSensitive)
++            elem.has_class(&atom!("reftest-wait"), CaseSensitivity::CaseSensitive)
++                || elem.has_class(&Atom::from("test-wait"), CaseSensitivity::CaseSensitive)
+         }) {
+             return;
+         }
+@@ -2932,8 +2981,8 @@
+             return;
+         }
+
+-        if !self.pending_layout_images.borrow().is_empty() ||
+-            !self.pending_images_for_rasterization.borrow().is_empty()
++        if !self.pending_layout_images.borrow().is_empty()
++            || !self.pending_images_for_rasterization.borrow().is_empty()
+         {
+             return;
+         }
+@@ -3324,7 +3373,7 @@
+                 Some(match response {
+                     ScrollContainerResponse::Viewport(overflow) => {
+                         (ScrollingBoxSource::Viewport(self.Document()), overflow)
+-                    },
++                    }
+                     ScrollContainerResponse::Element(parent_node_address, overflow) => {
+                         let node = unsafe { from_untrusted_node_address(parent_node_address) };
+                         (
+@@ -3331,7 +3380,7 @@
+                             ScrollingBoxSource::Element(DomRoot::downcast(node)?),
+                             overflow,
+                         )
+-                    },
++                    }
+                 })
+             })
+             .map(|(source, overflow)| ScrollingBox::new(source, overflow))
+@@ -3534,8 +3583,8 @@
+     ) {
+         // We doesn't need to do anything if the following condition is fulfilled. Since there are no JS listener
+         // to fire and we could reconstruct visual viewport from layout viewport in case JS access it.
+-        if pinch_zoom_infos.rect == Rect::from_size(self.viewport_details().size) &&
+-            self.visual_viewport.get().is_none()
++        if pinch_zoom_infos.rect == Rect::from_size(self.viewport_details().size)
++            && self.visual_viewport.get().is_none()
+         {
+             return;
+         }
+@@ -3849,8 +3898,8 @@
+             fonts.notify_font_face_rules_removed(&changed_web_fonts.removed_font_faces);
+         }
+
+-        if !changed_web_fonts.removed_font_faces.is_empty() ||
+-            changed_web_fonts.cascade_index_of_any_rule_changed
++        if !changed_web_fonts.removed_font_faces.is_empty()
++            || changed_web_fonts.cascade_index_of_any_rule_changed
+         {
+             // TODO: This should only dirty nodes that are rendered using any of the removed
+             // web fonts!
+@@ -3997,26 +4046,21 @@
          }
      }
 
@@ -12178,6 +13032,64 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#sticky-activation>
+     pub(crate) fn has_sticky_activation(&self) -> bool {
+         // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, W is said to have sticky activation.
+-        UserActivationTimestamp::TimeStamp(CrossProcessInstant::now()) >=
+-            self.last_activation_timestamp.get()
++        UserActivationTimestamp::TimeStamp(CrossProcessInstant::now())
++            >= self.last_activation_timestamp.get()
+     }
+
+     /// <https://html.spec.whatwg.org/multipage/#history-action-activation>
+@@ -4032,10 +4076,9 @@
+         // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, and less than the last activation
+         // > timestamp in W plus the transient activation duration, then W is said to have transient activation.
+         let current_time = CrossProcessInstant::now();
+-        UserActivationTimestamp::TimeStamp(current_time) >= self.last_activation_timestamp.get() &&
+-            UserActivationTimestamp::TimeStamp(current_time) <
+-                self.last_activation_timestamp.get() +
+-                    pref!(dom_transient_activation_duration_ms)
++        UserActivationTimestamp::TimeStamp(current_time) >= self.last_activation_timestamp.get()
++            && UserActivationTimestamp::TimeStamp(current_time)
++                < self.last_activation_timestamp.get() + pref!(dom_transient_activation_duration_ms)
+     }
+
+     pub(crate) fn consume_last_activation_timestamp(&self) {
+@@ -4140,6 +4183,8 @@
+         unminify_css: bool,
+         local_script_source: Option<String>,
+         user_scripts: Rc<Vec<UserScript>>,
++        // Mercury: the ext lane's new-style scripts (EE20).
++        ext_user_content: crate::mercury::ext::user_content::ExtUserContent,
+         player_context: WindowGLContext,
+         #[cfg(feature = "webgpu")] gpu_id_hub: Arc<IdentityHub>,
+         inherited_secure_context: Option<bool>,
+@@ -4224,6 +4269,10 @@
+             exists_mut_observer: Cell::new(false),
+             paint_api,
+             user_scripts,
++            // Mercury: the ext lane's new-style scripts (EE20).
++            ext_user_content: RefCell::new(ext_user_content),
++            // Mercury: the ext lane's content-script worlds (EE21) start empty.
++            content_script_globals: DomRefCell::new(Vec::new()),
+             player_context,
+             throttled: Cell::new(false),
+             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
+@@ -4479,10 +4528,10 @@
+     };
+     matches!(
+         type_,
+-        HTMLElementTypeId::HTMLEmbedElement |
+-            HTMLElementTypeId::HTMLFormElement |
+-            HTMLElementTypeId::HTMLImageElement |
+-            HTMLElementTypeId::HTMLObjectElement
++        HTMLElementTypeId::HTMLEmbedElement
++            | HTMLElementTypeId::HTMLFormElement
++            | HTMLElementTypeId::HTMLImageElement
++            | HTMLElementTypeId::HTMLObjectElement
+     )
+ }
+
 diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedworkerglobalscope.rs
 --- a/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/dom/workers/dedicatedworkerglobalscope.rs
@@ -12407,7 +13319,51 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
  use net_traits::request::{Referrer, RequestId};
  use net_traits::response::ResponseInit;
  use net_traits::{
-@@ -3366,6 +3366,8 @@
+@@ -227,7 +227,9 @@
+ /// stylesheets are represented as parsed `DocumentStyleSheet`s instead of simple source strings.
+ struct ScriptThreadUserContents {
+     user_scripts: Rc<Vec<UserScript>>,
+-    user_stylesheets: Rc<Vec<DocumentStyleSheet>>,
++    // Mercury: each sheet with the options it was registered with (ext lane, EE20), so that the
++    // load can filter them per document.
++    user_stylesheets: Rc<Vec<(DocumentStyleSheet, Option<embedder_traits::InjectionOptions>)>>,
+ }
+
+ impl ScriptThreadUserContents {
+@@ -236,17 +238,21 @@
+             .stylesheets
+             .iter()
+             .map(|user_stylesheet| {
+-                DocumentStyleSheet(ServoArc::new(Stylesheet::from_str(
+-                    user_stylesheet.source(),
+-                    user_stylesheet.url().into(),
+-                    Origin::User,
+-                    ServoArc::new(shared_locks.ua_or_user.wrap(MediaList::empty())),
+-                    shared_locks.ua_or_user.clone(),
+-                    None,
+-                    Some(&RustLogReporter),
+-                    QuirksMode::NoQuirks,
+-                    AllowImportRules::Yes,
+-                )))
++                (
++                    DocumentStyleSheet(ServoArc::new(Stylesheet::from_str(
++                        user_stylesheet.source(),
++                        user_stylesheet.url().into(),
++                        Origin::User,
++                        ServoArc::new(shared_locks.ua_or_user.wrap(MediaList::empty())),
++                        shared_locks.ua_or_user.clone(),
++                        None,
++                        Some(&RustLogReporter),
++                        QuirksMode::NoQuirks,
++                        AllowImportRules::Yes,
++                    ))),
++                    // Mercury: the ext lane's options (EE20).
++                    user_stylesheet.injection().cloned(),
++                )
+             })
+             .collect();
+         Self {
+@@ -3366,6 +3372,8 @@
      }
 
      /// Handles animation tick requested during testing.
@@ -12416,7 +13372,93 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -4170,7 +4172,8 @@
+@@ -3506,7 +3514,7 @@
+             font_resolver,
+         );
+
+-        let (user_contents, user_stylesheets) = incomplete
++        let (manager_scripts, manager_stylesheets) = incomplete
+             .user_content_manager_id
+             .and_then(|user_content_manager_id| {
+                 self.user_contents_for_manager_id
+@@ -3521,6 +3529,38 @@
+             })
+             .unwrap_or_default();
+
++        // Mercury: ext lane: which of the manager's scripts and sheets apply to this document
++        // (EE20), by the pure model in servo-embedder-traits. Legacy entries always apply; the
++        // new-style ones are filtered by URL, frame, world and run-at point.
++        crate::mercury::ext::user_content::record_user_content_manager(
++            webview_id,
++            incomplete.user_content_manager_id,
++        );
++        let ext_origin_url = crate::mercury::ext::user_content::origin_url(&origin);
++        let ext_creator_url = incomplete
++            .load_data
++            .about_base_url
++            .clone()
++            .map(|url| url.into_url());
++        let ext_facts = embedder_traits::DocumentFacts {
++            url: final_url.as_url(),
++            origin_url: ext_origin_url.as_ref(),
++            creator_url: ext_creator_url.as_ref(),
++            is_top_frame: incomplete.parent_info.is_none(),
++            is_initial_about_blank: incomplete.load_data.is_initial_about_blank,
++        };
++        let (user_contents, ext_user_content) =
++            crate::mercury::ext::user_content::select_user_scripts(&manager_scripts, &ext_facts);
++        let user_contents = Rc::new(user_contents);
++        let user_stylesheets = crate::mercury::ext::user_content::select_user_stylesheets(
++            &manager_stylesheets,
++            &ext_facts,
++        );
++        let user_stylesheets = Rc::new(user_stylesheets);
++        // Mercury: ext lane: the new-style scripts, grouped for their injection points.
++        let ext_user_content =
++            crate::mercury::ext::user_content::ExtUserContent::new(ext_user_content);
++
+         let layout_config = LayoutConfig {
+             id: incomplete.pipeline_id,
+             webview_id,
+@@ -3597,6 +3637,8 @@
+                     self.unminify_css,
+                     self.local_script_source.clone(),
+                     user_contents,
++                    // Mercury: ext lane, the new-style scripts of this document (EE20).
++                    ext_user_content,
+                     self.player_context.clone(),
+                     #[cfg(feature = "webgpu")]
+                     self.gpu_id_hub.clone(),
+@@ -3828,6 +3870,28 @@
+             ))
+             .unwrap();
+
++        // Mercury: ext lane: document-start injection, after the window proxy exists and the
++        // document is activated, before the parser starts (EE20).
++        crate::mercury::ext::user_content::run(
++            cx,
++            &window,
++            embedder_traits::RunAt::DocumentStart,
++        );
++        // The initial about:blank never fires DOMContentLoaded or load, so its end and idle
++        // points run straight away, in order.
++        if incomplete.load_data.is_initial_about_blank {
++            crate::mercury::ext::user_content::run(
++                cx,
++                &window,
++                embedder_traits::RunAt::DocumentEnd,
++            );
++            crate::mercury::ext::user_content::run(
++                cx,
++                &window,
++                embedder_traits::RunAt::DocumentIdle,
++            );
++        }
++
+         // Notify devtools that a new script global exists.
+         let incomplete_browsing_context_id: BrowsingContextId = webview_id.into();
+         let is_top_level_global = incomplete_browsing_context_id == incomplete.browsing_context_id;
+@@ -4170,7 +4234,8 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -12426,7 +13468,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4313,17 @@
+@@ -4310,6 +4375,17 @@
          }
      }
 
@@ -12444,7 +13486,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4346,8 @@
+@@ -4332,7 +4408,8 @@
                  metadata.final_url.clone(),
              ));
 
@@ -12483,6 +13525,299 @@ diff --git a/layout_dom/servo_layout_node.rs b/layout_dom/servo_layout_node.rs
      fn text_node_paints_caret(&self) -> bool {
          self.node.text_node_paints_caret()
      }
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -35,6 +35,8 @@
+ mod drag;
+ mod engine;
+ mod event_loop;
++// Mercury: the ext lane's engine code (EXT-1/EXT-3); see mercury/ext/.
++pub(crate) mod mercury;
+ pub mod layout_dom;
+ pub(crate) mod messaging;
+ pub(crate) mod mime;
+diff --git a/mercury/ext/mod.rs b/mercury/ext/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/mod.rs
+@@ -0,0 +1,15 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EXT-1/EXT-3, R14e EE20,
++// EE21, EE24, EE31). Upstream files call into it through hook lines only, each marked
++// `Mercury:` and listed in MERCURY.md. Nothing in upstream Servo refers to it.
++
++//! The engine side of user scripts and WebExtensions in the script thread.
++//!
++//! [`user_content`]: URL-filtered user scripts and styles at their injection points (EE20).
++//! [`world`]: the content-script world, one global per (window, extension) (EE21).
++
++pub(crate) mod user_content;
++pub(crate) mod world;
+diff --git a/mercury/ext/user_content.rs b/mercury/ext/user_content.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/user_content.rs
+@@ -0,0 +1,174 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE20, user scripts and styles). It is the engine
++// half of R14e section 2.20: the manager's registrations are filtered per document by the pure
++// `servo-embedder-traits` model, and the selected scripts run at document start, end and idle.
++
++use std::cell::RefCell;
++use std::collections::HashMap;
++
++use embedder_traits::user_contents::{UserContentManagerId, UserScript};
++use embedder_traits::{DocumentFacts, InjectionOptions, RunAt, ScriptWorld, select_injections};
++use js::context::JSContext;
++use log::warn;
++use malloc_size_of_derive::MallocSizeOf;
++use servo_base::id::WebViewId;
++use servo_url::MutableOrigin;
++use style::stylesheets::DocumentStyleSheet;
++use url::Url;
++
++use crate::dom::window::Window;
++use crate::realms::enter_auto_realm;
++
++/// The new-style scripts that apply to one document, kept on its [`Window`] and run at their
++/// injection points. Legacy scripts (`injection()` is `None`) are not here: they keep running at
++/// `<head>` insertion, from `Window::userscripts()`.
++#[derive(Debug, Default, MallocSizeOf)]
++pub(crate) struct ExtUserContent {
++    scripts: Vec<UserScript>,
++}
++
++impl ExtUserContent {
++    pub(crate) fn new(scripts: Vec<UserScript>) -> Self {
++        Self { scripts }
++    }
++
++    /// The scripts for one injection point, in registration order.
++    fn at(&self, run_at: RunAt) -> Vec<UserScript> {
++        self.scripts
++            .iter()
++            .filter(|script| {
++                script
++                    .injection()
++                    .is_some_and(|options| options.run_at == run_at)
++            })
++            .cloned()
++            .collect()
++    }
++}
++
++/// Split a manager's scripts into the legacy ones (the `<head>` path) and the new-style ones
++/// (the three injection points), keeping registration order in both.
++pub(crate) fn select_user_scripts(
++    scripts: &[UserScript],
++    facts: &DocumentFacts<'_>,
++) -> (Vec<UserScript>, Vec<UserScript>) {
++    let options: Vec<Option<&InjectionOptions>> =
++        scripts.iter().map(|script| script.injection()).collect();
++    let mut legacy = Vec::new();
++    let mut ext = Vec::new();
++    for index in select_injections(&options, facts) {
++        let script = scripts[index].clone();
++        if script.injection().is_none() {
++            legacy.push(script);
++        } else {
++            ext.push(script);
++        }
++    }
++    (legacy, ext)
++}
++
++/// The style sheets that apply to one document, in registration order.
++pub(crate) fn select_user_stylesheets(
++    stylesheets: &[(DocumentStyleSheet, Option<InjectionOptions>)],
++    facts: &DocumentFacts<'_>,
++) -> Vec<DocumentStyleSheet> {
++    let options: Vec<Option<&InjectionOptions>> = stylesheets
++        .iter()
++        .map(|(_, options)| options.as_ref())
++        .collect();
++    select_injections(&options, facts)
++        .into_iter()
++        .map(|index| stylesheets[index].0.clone())
++        .collect()
++}
++
++/// The document's origin as a URL (`scheme://host:port/`), for the documents whose URL is not
++/// their origin (`about:blank`, `data:`, `srcdoc`); `None` for an opaque origin.
++pub(crate) fn origin_url(origin: &MutableOrigin) -> Option<Url> {
++    let scheme = origin.scheme()?;
++    let host = origin.host()?;
++    let mut text = format!("{scheme}://{host}");
++    if let Some(port) = origin.port() {
++        text.push_str(&format!(":{port}"));
++    }
++    text.push('/');
++    Url::parse(&text).ok()
++}
++
++thread_local! {
++    /// The [`UserContentManagerId`] of each web view, so that a child frame's initial
++    /// `about:blank` (which is created without one) inherits it.
++    static MANAGER_FOR_WEBVIEW: RefCell<HashMap<WebViewId, UserContentManagerId>> =
++        RefCell::new(HashMap::new());
++}
++
++/// Remember which manager a web view's documents come from.
++pub(crate) fn record_user_content_manager(
++    webview_id: WebViewId,
++    manager_id: Option<UserContentManagerId>,
++) {
++    let Some(manager_id) = manager_id else {
++        return;
++    };
++    MANAGER_FOR_WEBVIEW.with(|managers| {
++        managers.borrow_mut().insert(webview_id, manager_id);
++    });
++}
++
++/// The manager of a web view's documents, for the initial `about:blank` of a child frame.
++pub(crate) fn user_content_manager_for(webview_id: WebViewId) -> Option<UserContentManagerId> {
++    MANAGER_FOR_WEBVIEW.with(|managers| managers.borrow().get(&webview_id).copied())
++}
++
++/// Run the new-style scripts of one injection point, in registration order, each in its world.
++/// A script that throws is reported and does not stop the others.
++pub(crate) fn run(cx: &mut JSContext, window: &Window, run_at: RunAt) {
++    let scripts = window.ext_user_content().borrow().at(run_at);
++    for script in scripts {
++        let Some(options) = script.injection() else {
++            continue;
++        };
++        let filename = script
++            .source_file()
++            .map(|path| path.to_string_lossy().to_string())
++            .unwrap_or_default();
++        match options.world {
++            ScriptWorld::Main => run_in_page(cx, window, &script, &filename),
++            ScriptWorld::Isolated => {
++                // One world per extension; plain user scripts share one of their own.
++                let extension_id = options
++                    .extension_id
++                    .clone()
++                    .unwrap_or_else(|| "mercury-user-scripts".to_owned());
++                crate::mercury::ext::world::run_in_world(
++                    cx,
++                    window,
++                    &extension_id,
++                    script.script(),
++                    &filename,
++                );
++            }
++            ScriptWorld::UserScript => {
++                // EE36's world; never a fallback to the page (spec D6).
++                warn!("ext: a USER_SCRIPT-world user script was skipped; that world is EE36");
++            }
++        }
++    }
++}
++
++/// Run one script in the page's own world.
++fn run_in_page(cx: &mut JSContext, window: &Window, script: &UserScript, filename: &str) {
++    let global_scope = window.as_global_scope();
++    let mut realm = enter_auto_realm(cx, global_scope);
++    let cx = &mut realm.current_realm();
++    if global_scope
++        .evaluate_js_on_global(cx, script.script().as_str().into(), filename, None, None)
++        .is_err()
++    {
++        // Never the error's text: it can quote the page.
++        warn!("ext: a user script from {filename} threw");
++    }
++}
+diff --git a/mercury/ext/world.rs b/mercury/ext/world.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/world.rs
+@@ -0,0 +1,61 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE21, isolated worlds, level 1). One content-script
++// global per (window, extension id), created lazily, held by the window, dropped with the
++// document.
++
++use js::context::JSContext;
++use script_bindings::root::{Dom, DomRoot};
++
++use crate::dom::contentscriptglobalscope::ContentScriptGlobalScope;
++use crate::dom::window::Window;
++use crate::realms::enter_auto_realm;
++
++/// The world of `extension_id` in `window`, created on first use. `None` when it cannot be
++/// created: the caller then skips the script (it must never fall back to the page world, spec D6).
++pub(crate) fn world_for(
++    cx: &mut JSContext,
++    window: &Window,
++    extension_id: &str,
++) -> Option<DomRoot<ContentScriptGlobalScope>> {
++    if let Some(existing) = window
++        .content_script_globals()
++        .borrow()
++        .iter()
++        .find(|(id, _)| id == extension_id)
++    {
++        return Some(DomRoot::from_ref(&existing.1));
++    }
++    let world = ContentScriptGlobalScope::new(cx, window, extension_id);
++    window
++        .content_script_globals()
++        .borrow_mut()
++        .push((extension_id.to_owned(), Dom::from_ref(&*world)));
++    Some(world)
++}
++
++/// Run `source` in `extension_id`'s world of `window`, in order with the other scripts.
++pub(crate) fn run_in_world(
++    cx: &mut JSContext,
++    window: &Window,
++    extension_id: &str,
++    source: &str,
++    filename: &str,
++) {
++    let Some(world) = world_for(cx, window, extension_id) else {
++        log::warn!("ext: the content-script world could not be created; the script was skipped");
++        return;
++    };
++    let global_scope = world.as_global_scope();
++    let mut realm = enter_auto_realm(cx, global_scope);
++    let cx = &mut realm.current_realm();
++    if global_scope
++        .evaluate_js_on_global(cx, source.into(), filename, None, None)
++        .is_err()
++    {
++        // Never the error's text: it can quote the page.
++        log::warn!("ext: a content script from {filename} threw");
++    }
++}
+diff --git a/mercury/mod.rs b/mercury/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/mod.rs
+@@ -0,0 +1,11 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EXT-1/EXT-3). Upstream files
++// call into it through hook lines only, each marked `Mercury:` and listed in MERCURY.md.
++// Nothing in upstream Servo refers to it.
++
++//! The script thread's Mercury code, one submodule per lane feature.
++
++pub(crate) mod ext;
 diff --git a/navigation.rs b/navigation.rs
 --- a/navigation.rs
 +++ b/navigation.rs

@@ -193,6 +193,8 @@ use crate::dom::storage::Storage;
 use crate::dom::testrunner::TestRunner;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
+// Mercury: the ext lane's content-script world (EE21).
+use crate::dom::contentscriptglobalscope::ContentScriptGlobalScope;
 use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
@@ -455,6 +457,15 @@ pub(crate) struct Window {
     #[no_trace]
     #[conditional_malloc_size_of]
     user_scripts: Rc<Vec<UserScript>>,
+
+    /// Mercury: the ext lane's new-style scripts for this document, by injection point (EE20);
+    /// see `mercury/ext/user_content.rs`.
+    #[no_trace]
+    ext_user_content: RefCell<crate::mercury::ext::user_content::ExtUserContent>,
+
+    /// Mercury: the ext lane's content-script worlds, one per extension id (EE21); see
+    /// `mercury/ext/world.rs`.
+    content_script_globals: DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>>,
 
     /// Window's GL context from application
     #[no_trace]
@@ -814,19 +825,19 @@ impl Window {
                 match ancillary_data.destination {
                     LayoutImageDestination::BoxTreeConstruction => {
                         ancillary_data.node.dirty(no_gc, NodeDamage::Other);
-                    },
+                    }
                     LayoutImageDestination::DisplayListBuilding => {
                         self.layout().set_needs_new_display_list();
-                    },
+                    }
                 }
             }
         }
 
         match response.response {
-            ImageResponse::MetadataLoaded(_) => {},
+            ImageResponse::MetadataLoaded(_) => {}
             ImageResponse::Loaded(_, _) | ImageResponse::FailedToLoadOrDecode => {
                 nodes.remove();
-            },
+            }
         }
     }
 
@@ -867,10 +878,10 @@ impl Window {
         }
 
         match response.response {
-            ImageResponse::MetadataLoaded(_) => {},
+            ImageResponse::MetadataLoaded(_) => {}
             ImageResponse::Loaded(_, _) | ImageResponse::FailedToLoadOrDecode => {
                 callbacks.remove();
-            },
+            }
         }
 
         let _ = std::mem::replace(&mut *self.pending_image_callbacks.borrow_mut(), images);
@@ -882,6 +893,20 @@ impl Window {
 
     pub(crate) fn userscripts(&self) -> &[UserScript] {
         &self.user_scripts
+    }
+
+    // Mercury: the ext lane's new-style scripts of this document (EE20).
+    pub(crate) fn ext_user_content(
+        &self,
+    ) -> &RefCell<crate::mercury::ext::user_content::ExtUserContent> {
+        &self.ext_user_content
+    }
+
+    // Mercury: the ext lane's content-script worlds, one per extension id (EE21).
+    pub(crate) fn content_script_globals(
+        &self,
+    ) -> &DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>> {
+        &self.content_script_globals
     }
 
     pub(crate) fn get_player_context(&self) -> WindowGLContext {
@@ -1376,7 +1401,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             Err(_) => {
                 warn!("Confirm dialog was cancelled or failed to show.");
                 false
-            },
+            }
         }
     }
 
@@ -1431,7 +1456,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             Err(_) => {
                 warn!("Prompt dialog was cancelled or failed to show.");
                 None
-            },
+            }
         }
     }
 
@@ -1498,7 +1523,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             None => {
                 retval.set(NullValue());
                 return Ok(());
-            },
+            }
         };
         // Still step 2, since the window's BC is the associated doc's BC,
         // see https://html.spec.whatwg.org/multipage/#window-bc
@@ -1562,9 +1587,9 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
             let is_auxiliary = window_proxy.is_auxiliary();
 
             // https://html.spec.whatwg.org/multipage/#script-closable
-            let is_script_closable = (self.is_top_level() && history_length == 1) ||
-                is_auxiliary ||
-                pref!(dom_allow_scripts_to_close_windows);
+            let is_script_closable = (self.is_top_level() && history_length == 1)
+                || is_auxiliary
+                || pref!(dom_allow_scripts_to_close_windows);
 
             // TODO: rest of Step 3:
             // Is the incumbent settings object's responsible browsing context familiar with current?
@@ -1741,10 +1766,10 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         let callback = match callback {
             TrustedScriptOrStringOrFunction::String(i) => {
                 TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
-            },
+            }
             TrustedScriptOrStringOrFunction::TrustedScript(i) => {
                 TimerCallback::StringTimerCallback(TrustedScriptOrString::TrustedScript(i))
-            },
+            }
             TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
         };
         self.as_global_scope().set_timeout_or_interval(
@@ -1772,10 +1797,10 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         let callback = match callback {
             TrustedScriptOrStringOrFunction::String(i) => {
                 TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
-            },
+            }
             TrustedScriptOrStringOrFunction::TrustedScript(i) => {
                 TimerCallback::StringTimerCallback(TrustedScriptOrString::TrustedScript(i))
-            },
+            }
             TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
         };
         self.as_global_scope().set_timeout_or_interval(
@@ -2013,8 +2038,8 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                 iframe
                     .browsing_context_id()
                     .as_ref()
-                    .map(BrowsingContextId::to_string) ==
-                    Some(browsing_context_id.to_string())
+                    .map(BrowsingContextId::to_string)
+                    == Some(browsing_context_id.to_string())
             })
             .and_then(|iframe| iframe.GetContentWindow())
     }
@@ -2060,10 +2085,10 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         let pseudo = match pseudo {
             Some(ref pseudo) if pseudo == ":before" || pseudo == "::before" => {
                 Some(PseudoElement::Before)
-            },
+            }
             Some(ref pseudo) if pseudo == ":after" || pseudo == "::after" => {
                 Some(PseudoElement::After)
-            },
+            }
             Some(ref pseudo) if pseudo == "::selection" => Some(PseudoElement::Selection),
             Some(ref pseudo) if pseudo == "::marker" => Some(PseudoElement::Marker),
             Some(ref pseudo) if pseudo == "::placeholder" => Some(PseudoElement::Placeholder),
@@ -2072,7 +2097,7 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                 // pseudo-element, let obj be null.
                 is_null = true;
                 None
-            },
+            }
             _ => None,
         };
 
@@ -2458,12 +2483,12 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
                     return true;
                 }
                 match type_ {
-                    HTMLElementTypeId::HTMLEmbedElement |
-                    HTMLElementTypeId::HTMLFormElement |
-                    HTMLElementTypeId::HTMLImageElement |
-                    HTMLElementTypeId::HTMLObjectElement => {
+                    HTMLElementTypeId::HTMLEmbedElement
+                    | HTMLElementTypeId::HTMLFormElement
+                    | HTMLElementTypeId::HTMLImageElement
+                    | HTMLElementTypeId::HTMLObjectElement => {
                         elem.get_name().as_ref() == Some(&self.name)
-                    },
+                    }
                     _ => false,
                 }
             }
@@ -2754,16 +2779,16 @@ impl Window {
         match reflow_goal {
             ReflowGoal::LayoutQuery(_) | ReflowGoal::UpdateScrollNode(..) => {
                 self.flush_ancestor_layouts_if_necessary(cx);
-            },
-            ReflowGoal::UpdateTheRendering => { /* Parents will have already been processed */ },
+            }
+            ReflowGoal::UpdateTheRendering => { /* Parents will have already been processed */ }
         }
 
         // If layouts are blocked, we block all layouts that are for display only. Other
         // layouts (for queries and scrolling) are not blocked, as they do not display
         // anything and script expects the layout to be up-to-date after they run.
         let pipeline_id = self.pipeline_id();
-        if reflow_goal == ReflowGoal::UpdateTheRendering &&
-            self.layout_blocker.get().layout_blocked()
+        if reflow_goal == ReflowGoal::UpdateTheRendering
+            && self.layout_blocker.get().layout_blocked()
         {
             debug!("Suppressing pre-load-event reflow pipeline {pipeline_id}");
             return Default::default();
@@ -2796,8 +2821,8 @@ impl Window {
             // If the viewport changed and viewport units were used, all nodes need
             // to be restyled, because we currently do not track which ones rely on
             // viewport units.
-            if restyle_reason.contains(RestyleReason::ViewportChanged) &&
-                self.layout().device().used_viewport_size()
+            if restyle_reason.contains(RestyleReason::ViewportChanged)
+                && self.layout().device().used_viewport_size()
             {
                 document.dirty_all_nodes(cx.no_gc());
             }
@@ -2862,10 +2887,10 @@ impl Window {
             animations: document.animation_manager().sets(),
             animating_images: document.animation_manager().animating_images(),
             highlighted_dom_node: document.highlighted_dom_node().map(|node| node.to_opaque()),
-            frame_focused: self.webview_state().has_system_focus.get() &&
-                document.focus_handler().has_focus(),
-            halt_lcp: self.has_dispatched_scroll_event.get() ||
-                self.has_dispatched_input_event.get(),
+            frame_focused: self.webview_state().has_system_focus.get()
+                && document.focus_handler().has_focus(),
+            halt_lcp: self.has_dispatched_scroll_event.get()
+                || self.has_dispatched_input_event.get(),
             paint_timing_eligible: document.paint_timing_eligible(),
             paint_timing_info: document.paint_timing_info(),
             document_context,
@@ -2942,8 +2967,8 @@ impl Window {
         // See http://testthewebforward.org/docs/reftests.html
         // and https://web-platform-tests.org/writing-tests/crashtest.html
         if document.GetDocumentElement().is_some_and(|elem| {
-            elem.has_class(&atom!("reftest-wait"), CaseSensitivity::CaseSensitive) ||
-                elem.has_class(&Atom::from("test-wait"), CaseSensitivity::CaseSensitive)
+            elem.has_class(&atom!("reftest-wait"), CaseSensitivity::CaseSensitive)
+                || elem.has_class(&Atom::from("test-wait"), CaseSensitivity::CaseSensitive)
         }) {
             return;
         }
@@ -2956,8 +2981,8 @@ impl Window {
             return;
         }
 
-        if !self.pending_layout_images.borrow().is_empty() ||
-            !self.pending_images_for_rasterization.borrow().is_empty()
+        if !self.pending_layout_images.borrow().is_empty()
+            || !self.pending_images_for_rasterization.borrow().is_empty()
         {
             return;
         }
@@ -3348,14 +3373,14 @@ impl Window {
                 Some(match response {
                     ScrollContainerResponse::Viewport(overflow) => {
                         (ScrollingBoxSource::Viewport(self.Document()), overflow)
-                    },
+                    }
                     ScrollContainerResponse::Element(parent_node_address, overflow) => {
                         let node = unsafe { from_untrusted_node_address(parent_node_address) };
                         (
                             ScrollingBoxSource::Element(DomRoot::downcast(node)?),
                             overflow,
                         )
-                    },
+                    }
                 })
             })
             .map(|(source, overflow)| ScrollingBox::new(source, overflow))
@@ -3558,8 +3583,8 @@ impl Window {
     ) {
         // We doesn't need to do anything if the following condition is fulfilled. Since there are no JS listener
         // to fire and we could reconstruct visual viewport from layout viewport in case JS access it.
-        if pinch_zoom_infos.rect == Rect::from_size(self.viewport_details().size) &&
-            self.visual_viewport.get().is_none()
+        if pinch_zoom_infos.rect == Rect::from_size(self.viewport_details().size)
+            && self.visual_viewport.get().is_none()
         {
             return;
         }
@@ -3873,8 +3898,8 @@ impl Window {
             fonts.notify_font_face_rules_removed(&changed_web_fonts.removed_font_faces);
         }
 
-        if !changed_web_fonts.removed_font_faces.is_empty() ||
-            changed_web_fonts.cascade_index_of_any_rule_changed
+        if !changed_web_fonts.removed_font_faces.is_empty()
+            || changed_web_fonts.cascade_index_of_any_rule_changed
         {
             // TODO: This should only dirty nodes that are rendered using any of the removed
             // web fonts!
@@ -4034,8 +4059,8 @@ impl Window {
     /// <https://html.spec.whatwg.org/multipage/#sticky-activation>
     pub(crate) fn has_sticky_activation(&self) -> bool {
         // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, W is said to have sticky activation.
-        UserActivationTimestamp::TimeStamp(CrossProcessInstant::now()) >=
-            self.last_activation_timestamp.get()
+        UserActivationTimestamp::TimeStamp(CrossProcessInstant::now())
+            >= self.last_activation_timestamp.get()
     }
 
     /// <https://html.spec.whatwg.org/multipage/#history-action-activation>
@@ -4051,10 +4076,9 @@ impl Window {
         // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, and less than the last activation
         // > timestamp in W plus the transient activation duration, then W is said to have transient activation.
         let current_time = CrossProcessInstant::now();
-        UserActivationTimestamp::TimeStamp(current_time) >= self.last_activation_timestamp.get() &&
-            UserActivationTimestamp::TimeStamp(current_time) <
-                self.last_activation_timestamp.get() +
-                    pref!(dom_transient_activation_duration_ms)
+        UserActivationTimestamp::TimeStamp(current_time) >= self.last_activation_timestamp.get()
+            && UserActivationTimestamp::TimeStamp(current_time)
+                < self.last_activation_timestamp.get() + pref!(dom_transient_activation_duration_ms)
     }
 
     pub(crate) fn consume_last_activation_timestamp(&self) {
@@ -4159,6 +4183,8 @@ impl Window {
         unminify_css: bool,
         local_script_source: Option<String>,
         user_scripts: Rc<Vec<UserScript>>,
+        // Mercury: the ext lane's new-style scripts (EE20).
+        ext_user_content: crate::mercury::ext::user_content::ExtUserContent,
         player_context: WindowGLContext,
         #[cfg(feature = "webgpu")] gpu_id_hub: Arc<IdentityHub>,
         inherited_secure_context: Option<bool>,
@@ -4243,6 +4269,10 @@ impl Window {
             exists_mut_observer: Cell::new(false),
             paint_api,
             user_scripts,
+            // Mercury: the ext lane's new-style scripts (EE20).
+            ext_user_content: RefCell::new(ext_user_content),
+            // Mercury: the ext lane's content-script worlds (EE21) start empty.
+            content_script_globals: DomRefCell::new(Vec::new()),
             player_context,
             throttled: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
@@ -4498,10 +4528,10 @@ fn is_named_element_with_name_attribute(elem: &Element) -> bool {
     };
     matches!(
         type_,
-        HTMLElementTypeId::HTMLEmbedElement |
-            HTMLElementTypeId::HTMLFormElement |
-            HTMLElementTypeId::HTMLImageElement |
-            HTMLElementTypeId::HTMLObjectElement
+        HTMLElementTypeId::HTMLEmbedElement
+            | HTMLElementTypeId::HTMLFormElement
+            | HTMLElementTypeId::HTMLImageElement
+            | HTMLElementTypeId::HTMLObjectElement
     )
 }
 
