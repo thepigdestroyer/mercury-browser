@@ -1592,7 +1592,8 @@ impl GlobalScope {
 
     /// Get a slice to the inner data of a Blob,
     /// In the case of a File-backed blob, this might incur synchronous read and caching.
-    /// Whether a blob's bytes are in the file manager, directly or through a slice's parent.
+    // Mercury: whether a blob's bytes are in the file manager, directly or through a slice's
+    // parent, so that reading them here would block the script thread.
     pub(crate) fn blob_is_file_backed(&self, blob_id: &BlobId) -> bool {
         match *self.get_blob_data(blob_id) {
             BlobData::File(_) => true,

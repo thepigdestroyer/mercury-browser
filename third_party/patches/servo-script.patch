@@ -4995,17 +4995,18 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
 diff --git a/dom/file/blob.rs b/dom/file/blob.rs
 --- a/dom/file/blob.rs
 +++ b/dom/file/blob.rs
-@@ -82,6 +82,17 @@
+@@ -82,6 +82,18 @@
          self.global().get_blob_bytes(&self.blob_id)
      }
 
-+    /// The size of the blob in bytes, without reading a file-backed one.
++    // Mercury: the size of the blob in bytes, without reading a file-backed one.
 +    pub(crate) fn size(&self) -> u64 {
 +        self.global().get_blob_size(&self.blob_id)
 +    }
 +
-+    /// Whether the bytes live in the file manager (directly or through a slice of a file-backed
-+    /// blob), so that [`Blob::get_bytes`] would block this thread on a file-manager round trip.
++    // Mercury: whether the bytes live in the file manager (directly or through a slice of a
++    // file-backed blob), so that [`Blob::get_bytes`] would block this thread on a
++    // file-manager round trip.
 +    pub(crate) fn is_file_backed(&self) -> bool {
 +        self.global().blob_is_file_backed(&self.blob_id)
 +    }
@@ -5099,11 +5100,12 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// Start tracking a blob
      pub(crate) fn track_blob(&self, dom_blob: &Blob, blob_impl: BlobImpl) {
          let blob_id = blob_impl.blob_id();
-@@ -1557,6 +1592,15 @@
+@@ -1557,6 +1592,16 @@
 
      /// Get a slice to the inner data of a Blob,
      /// In the case of a File-backed blob, this might incur synchronous read and caching.
-+    /// Whether a blob's bytes are in the file manager, directly or through a slice's parent.
++    // Mercury: whether a blob's bytes are in the file manager, directly or through a slice's
++    // parent, so that reading them here would block the script thread.
 +    pub(crate) fn blob_is_file_backed(&self, blob_id: &BlobId) -> bool {
 +        match *self.get_blob_data(blob_id) {
 +            BlobData::File(_) => true,
@@ -5115,7 +5117,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      pub(crate) fn get_blob_bytes(&self, blob_id: &BlobId) -> Result<Vec<u8>, ()> {
          let parent = {
              match *self.get_blob_data(blob_id) {
-@@ -2312,10 +2356,26 @@
+@@ -2312,10 +2357,26 @@
              is_nested_browsing_context: false,
              insecure_requests_policy: self.insecure_requests_policy(),
              has_trustworthy_ancestor_origin: false,
