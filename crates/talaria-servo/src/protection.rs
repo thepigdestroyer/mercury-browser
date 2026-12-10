@@ -196,9 +196,20 @@ impl ProtectionsHandle {
         self.state.tally.borrow().week(now_ms)
     }
 
-    /// Replaces the tally with what the profile held.
-    pub fn set_tally(&self, tally: WeeklyTally) {
-        *self.state.tally.borrow_mut() = tally;
+    /// Adds what the profile held to the tally: the blocks counted before the profile's copy
+    /// arrived are kept, not replaced.
+    pub fn merge_tally(&self, tally: WeeklyTally) {
+        self.state.tally.borrow_mut().merge(&tally);
+    }
+
+    /// Empties the tally, including changes not yet written (the "reset protections" action).
+    pub fn clear_tally(&self) {
+        self.state.tally.borrow_mut().clear();
+    }
+
+    /// Puts tally changes a failed write must not lose back for the next flush.
+    pub fn requeue_tally_deltas(&self, deltas: Vec<TallyDelta>) {
+        self.state.tally.borrow_mut().requeue(deltas);
     }
 
     /// The tally changes since the last call, for the store.
@@ -744,6 +755,27 @@ mod tests {
         assert_eq!(deltas[0].day, 3);
         assert_eq!(deltas[0].category, Category::AdsAndTrackers);
         assert_eq!(deltas[0].delta, 1);
+    }
+
+    #[test]
+    fn a_stored_tally_arriving_late_keeps_the_blocks_already_counted() {
+        let handle = ProtectionsHandle::new();
+        handle.set_clock(|| 0);
+        handle.count(None, BlockReason::Ads, "ads.example", ResourceKind::Other);
+        handle.merge_tally(WeeklyTally::from_rows([(0, Category::AdsAndTrackers, 4)]));
+        assert_eq!(handle.week(0).total, 5);
+
+        // A failed write is kept for the next flush.
+        let deltas = handle.take_tally_deltas();
+        assert_eq!(deltas.len(), 1);
+        assert_eq!(deltas[0].delta, 1);
+        handle.requeue_tally_deltas(deltas);
+        assert_eq!(handle.take_tally_deltas().len(), 1);
+
+        // A reset drops the week and the unflushed changes.
+        handle.clear_tally();
+        assert_eq!(handle.week(0).total, 0);
+        assert!(handle.take_tally_deltas().is_empty());
     }
 
     fn metrics() -> ScreenMetrics {

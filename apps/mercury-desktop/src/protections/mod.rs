@@ -118,7 +118,8 @@ pub(crate) fn start(
                 state.exceptions = stored.exceptions;
             });
             if let Some(handle) = protections() {
-                handle.set_tally(stored.tally);
+                // Merge, not replace: blocks counted while the profile read was queued stay.
+                handle.merge_tally(stored.tally);
             }
             push_exceptions();
             apply_cookie_exceptions();
@@ -482,7 +483,7 @@ fn reset_data() {
     push_exceptions();
     apply_cookie_exceptions();
     if let Some(handle) = protections() {
-        handle.set_tally(WeeklyTally::default());
+        handle.clear_tally();
     }
     crate::settings::protections_changed();
     // The panel is rebuilt the next time it is opened (its request forces a sync).
