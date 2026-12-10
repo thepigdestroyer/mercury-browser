@@ -36,6 +36,8 @@ mod page_feedback;
 mod page_requests;
 mod page_tabs;
 mod panics;
+// protections-ui: the protections model in the engine's hands (per-site table, counters, tally, LNA, geometry).
+mod protection;
 mod runtime;
 mod screen;
 mod session_data;
@@ -82,6 +84,8 @@ pub use page_tabs::{
     AdoptedWebView, DocumentRequestListener, DocumentStartedListener, NewTabAllocator,
 };
 pub use panics::{hard_fail_in_single_process, should_panic_hook_suppress_termination};
+// protections-ui
+pub use protection::ProtectionsHandle;
 pub use runtime::{EventLoopWaker, NEW_TAB_URL, RuntimeOptions, ServoRuntime};
 pub use screen::ScreenMetrics;
 pub use site_data::SiteDataKinds;

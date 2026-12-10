@@ -21,6 +21,7 @@ use url::Url;
 use crate::accessibility::AccessibilitySink; // a11y-1
 use crate::adblocker::ContentBlocker;
 use crate::clipboard::{ClipboardRead, TabClipboard, UserActivationCheck};
+// protections-ui
 use crate::document_starts::DocumentStarts;
 use crate::embedder_controls::{ControlIds, EmbedderControls};
 use crate::exit_clearing::{EngineSwitches, ExitClearing, clear_at_exit};
@@ -31,6 +32,7 @@ use crate::geolocation::{
 };
 use crate::http_disk_cache::{CacheCheck, http_disk_cache_database, repair_http_disk_cache};
 use crate::load_metrics::{LoadMilestone, PageLoadMetrics};
+use crate::protection::{ProtectionsHandle, rounded_screen_metrics};
 // media session
 use crate::media_session::{EngineMediaSession, browser_event_from_servo, describe_for_log};
 use crate::page_defaults::page_defaults_user_content;
@@ -171,6 +173,9 @@ pub struct ServoRuntime {
     after_engine_cleanup: Option<Rc<AfterEngineCleanup>>,
     /// Content blocking and what to clear at quit, shared with the browser.
     switches: EngineSwitches,
+    // protections-ui
+    /// The protections table, counters and tally, shared with the blocker and the browser.
+    protection: ProtectionsHandle,
     // site security
     /// Hosts whose invalid certificate the user accepted, until the browser takes them.
     accepted_certificates: AcceptedHosts,
@@ -261,7 +266,9 @@ impl ServoRuntime {
         } else {
             info!("Servo single-process mode enabled; operating-system sandbox disabled");
         }
-        let content_blocker = Rc::new(ContentBlocker::new(switches.clone()));
+        // protections-ui: one handle for the blocker, the screen geometry and the desktop.
+        let protection = ProtectionsHandle::new();
+        let content_blocker = Rc::new(ContentBlocker::new(switches.clone(), protection.clone()));
         inner.set_delegate(Rc::new(BrowserServoDelegate {
             content_blocker: Rc::clone(&content_blocker),
         }));
@@ -294,6 +301,7 @@ impl ServoRuntime {
             page_tabs,
             after_engine_cleanup,
             switches,
+            protection: protection.clone(),
             accepted_certificates,
             site_images: SiteImagesHandle::default(), // sh-pages
             view_source_https,                        // sh-pages
@@ -355,6 +363,12 @@ impl ServoRuntime {
     /// next main-frame load starts (EC17). No interface shows it yet.
     pub fn mixed_content_blocked(&self, tab: TabId) -> u32 {
         crate::net_messages::mixed_content_blocked(tab)
+    }
+
+    // protections-ui
+    /// The protections state the blocker fills and the shield panel reads.
+    pub fn protections(&self) -> ProtectionsHandle {
+        self.protection.clone()
     }
 
     // blocklists
@@ -539,7 +553,8 @@ impl servo::ServoDelegate for BrowserServoDelegate {
         let Some(load) = crate::openurl::refuse_local_file_load(None, None, load) else {
             return;
         };
-        self.content_blocker.handle_web_resource_load(None, load);
+        self.content_blocker
+            .handle_web_resource_load(None, None, load);
     }
 
     // engine messages: Mercury's lane messages that name no web view, or whose web view has gone.
@@ -912,10 +927,19 @@ impl BrowserDelegate {
 }
 
 impl servo::WebViewDelegate for BrowserDelegate {
-    fn screen_geometry(&self, _web_view: servo::WebView) -> Option<servo::ScreenGeometry> {
-        self.screen_metrics
-            .get()
-            .map(ScreenMetrics::to_servo_geometry)
+    fn screen_geometry(&self, web_view: servo::WebView) -> Option<servo::ScreenGeometry> {
+        let metrics = self.screen_metrics.get()?;
+        // protections-ui: the Fingerprinting setting of the page's site rounds what it reads.
+        let setting = web_view
+            .url()
+            .and_then(|url| mercury_protection::Site::of_url(&url))
+            .map(|site| {
+                self.content_blocker
+                    .protections()
+                    .fingerprinting_for(Some(&site))
+            })
+            .unwrap_or_else(|| self.content_blocker.protections().fingerprinting_for(None));
+        Some(rounded_screen_metrics(metrics, setting).to_servo_geometry())
     }
 
     fn load_web_resource(&self, web_view: servo::WebView, load: servo::WebResourceLoad) {
@@ -950,7 +974,7 @@ impl servo::WebViewDelegate for BrowserDelegate {
         };
         self.note_document_request(&web_view, &load.request); // downloads
         self.content_blocker
-            .handle_web_resource_load(Some(&web_view), load);
+            .handle_web_resource_load(Some(self.tab_id), Some(&web_view), load);
     }
 
     fn notify_url_changed(&self, web_view: servo::WebView, url: Url) {
@@ -1016,6 +1040,10 @@ impl servo::WebViewDelegate for BrowserDelegate {
             LoadStatus::Started => {
                 // net: the mixed content counted for the page being left ends with it.
                 crate::net_messages::main_frame_load_started(self.tab_id);
+                // protections-ui: the blocked counts are per page.
+                self.content_blocker
+                    .protections()
+                    .document_changed(self.tab_id);
                 // controls: requests of the page being left are dropped.
                 self.drop_controls();
                 self.load_metrics.borrow_mut().start(Instant::now());

@@ -14,6 +14,10 @@ use servo::{
 use url::Url;
 
 use crate::exit_clearing::EngineSwitches;
+// protections-ui
+use crate::protection::{BlockReason, Decision, ProtectionsHandle};
+use mercury_protection::ResourceKind;
+use talaria_core::TabId;
 
 /// Where a compiled engine is handed to the content blocker from any thread. The blocker takes
 /// it at its next decision, so loads that started earlier finish with the engine they had.
@@ -49,10 +53,13 @@ pub(crate) struct ContentBlocker {
     unchecked_requests: Cell<u64>,
     /// Whether the user wants blocking; read at every load.
     switches: EngineSwitches,
+    // protections-ui
+    /// The per-site table, compatibility list and counters.
+    protection: ProtectionsHandle,
 }
 
 impl ContentBlocker {
-    pub(crate) fn new(switches: EngineSwitches) -> Self {
+    pub(crate) fn new(switches: EngineSwitches, protection: ProtectionsHandle) -> Self {
         info!("ad and tracker blocking is inactive until the filter lists are loaded");
         Self {
             engine: RefCell::new(None),
@@ -60,7 +67,14 @@ impl ContentBlocker {
             blocked_requests: Cell::new(0),
             unchecked_requests: Cell::new(0),
             switches,
+            protection,
         }
+    }
+
+    // protections-ui
+    /// The protections state this blocker decides with and counts into.
+    pub(crate) fn protections(&self) -> &ProtectionsHandle {
+        &self.protection
     }
 
     /// Where the filter-list service hands its engines.
@@ -105,6 +119,7 @@ impl ContentBlocker {
 
     pub(crate) fn handle_web_resource_load(
         &self,
+        tab: Option<TabId>,
         web_view: Option<&WebView>,
         load: WebResourceLoad,
     ) {
@@ -115,7 +130,7 @@ impl ContentBlocker {
             .map(|url| url.as_url().clone())
             .or_else(|| web_view.and_then(WebView::url));
 
-        match self.verdict(load.request(), source_url.as_ref()) {
+        match self.verdict(tab, load.request(), source_url.as_ref()) {
             Verdict::Allow => return,
             // net: a `$removeparam` filter matched. The network thread applies the new URL (it keeps the
             // scheme and the origin, and refuses anything else) and goes on; nobody is asked again.
@@ -154,16 +169,27 @@ impl ContentBlocker {
 
     /// What to do with one request. `source_url` is the page the request is for, as the `$domain` option
     /// sees it (the referrer, else the web view's URL).
-    fn verdict(&self, request: &WebResourceRequest, source_url: Option<&Url>) -> Verdict {
+    fn verdict(
+        &self,
+        tab: Option<TabId>,
+        request: &WebResourceRequest,
+        source_url: Option<&Url>,
+    ) -> Verdict {
         self.verdict_for(
-            request.url.as_str(),
-            source_url.map_or(request.url.as_str(), Url::as_str),
-            resource_type(request.destination),
-            request.method.as_str(),
-            request.is_for_main_frame,
-            // net: the network thread's own answer to "is this request third party"; it knows the
-            // top-level site of every request, which a referrer does not tell (EC38).
-            request.is_third_party,
+            tab,
+            RequestFacts {
+                url: request.url.as_str(),
+                source_url: source_url.map_or(request.url.as_str(), Url::as_str),
+                resource_type: resource_type(request.destination),
+                kind: resource_kind(request.destination),
+                method: request.method.as_str(),
+                is_for_main_frame: request.is_for_main_frame,
+                // net: the network thread's own answer to "is this request third party"; it knows the
+                // top-level site of every request, which a referrer does not tell (EC38).
+                third_party: request.is_third_party,
+                // protections-ui: the engine's site key of the page the request belongs to.
+                top_level_site: request.top_level_site.as_deref(),
+            },
         )
     }
 
@@ -177,27 +203,61 @@ impl ContentBlocker {
         is_for_main_frame: bool,
     ) -> bool {
         self.verdict_for(
-            url,
-            source_url,
-            resource_type,
-            method,
-            is_for_main_frame,
             None,
+            RequestFacts {
+                url,
+                source_url,
+                resource_type,
+                kind: ResourceKind::Other,
+                method,
+                is_for_main_frame,
+                third_party: None,
+                top_level_site: None,
+            },
+        ) == Verdict::Block
+    }
+
+    /// The same question with the page's site and the network thread's third-party verdict, and
+    /// with the tab the block is counted on.
+    #[cfg(test)]
+    fn should_block_request(
+        &self,
+        tab: TabId,
+        url: &str,
+        source_url: &str,
+        resource_type: &str,
+        third_party: bool,
+        top_level_site: &str,
+    ) -> bool {
+        self.verdict_for(
+            Some(tab),
+            RequestFacts {
+                url,
+                source_url,
+                resource_type,
+                kind: ResourceKind::Other,
+                method: "GET",
+                is_for_main_frame: false,
+                third_party: Some(third_party),
+                top_level_site: Some(top_level_site),
+            },
         ) == Verdict::Block
     }
 
     /// `third_party` is the network thread's verdict when it has one (`Some`), and then decides what the
     /// filters' `third-party` option means; with `None` the engine works it out from `url` and
     /// `source_url`, as it did before the network thread said.
-    fn verdict_for(
-        &self,
-        url: &str,
-        source_url: &str,
-        resource_type: &str,
-        method: &str,
-        is_for_main_frame: bool,
-        third_party: Option<bool>,
-    ) -> Verdict {
+    fn verdict_for(&self, tab: Option<TabId>, facts: RequestFacts<'_>) -> Verdict {
+        let RequestFacts {
+            url,
+            source_url,
+            resource_type,
+            kind,
+            method,
+            is_for_main_frame,
+            third_party,
+            top_level_site,
+        } = facts;
         // Brave can show a dedicated interstitial for blocked top-level navigations. Mercury does
         // not have that UI yet, so allowing the main document avoids turning a matched navigation
         // into an unexplained blank tab while still blocking its ads and trackers. A main frame is not
@@ -205,6 +265,21 @@ impl ContentBlocker {
         if is_for_main_frame || !self.switches.content_blocking() {
             return Verdict::Allow;
         }
+
+        // protections-ui: the site's own table first (shields down, LNA, the ads setting, the
+        // compatibility list). A block here is counted and done.
+        let may_block =
+            match self
+                .protection
+                .decide(url, top_level_site, third_party, is_for_main_frame)
+            {
+                Decision::Allow => return Verdict::Allow,
+                Decision::Block(reason) => {
+                    self.count_block(tab, reason, url, kind);
+                    return Verdict::Block;
+                }
+                Decision::Check { may_block } => may_block,
+            };
 
         let Some(engine) = self.current_engine() else {
             self.unchecked_requests
@@ -219,7 +294,13 @@ impl ContentBlocker {
 
         let result = engine.check_network_request(&request);
         if result.should_block() {
-            return Verdict::Block;
+            // protections-ui: the site's table may let the match on (the ads category is off for
+            // it); a refused match is an ads and trackers block.
+            if may_block {
+                self.count_block(tab, BlockReason::Ads, url, kind);
+                return Verdict::Block;
+            }
+            return Verdict::Allow;
         }
         // net: `$removeparam` (only for a request that is not blocked, the engine says so): the same
         // request without the parameters the lists name. Only a URL that parses and really differs counts.
@@ -232,6 +313,29 @@ impl ContentBlocker {
             _ => Verdict::Allow,
         }
     }
+}
+
+impl ContentBlocker {
+    /// Counts one block on its tab and in the week's tally (protections-ui).
+    fn count_block(&self, tab: Option<TabId>, reason: BlockReason, url: &str, kind: ResourceKind) {
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        self.protection.count(tab, reason, &host, kind);
+    }
+}
+
+/// The parts of one request the blocker's decision reads (protections-ui).
+struct RequestFacts<'a> {
+    url: &'a str,
+    source_url: &'a str,
+    resource_type: &'a str,
+    kind: ResourceKind,
+    method: &'a str,
+    is_for_main_frame: bool,
+    third_party: Option<bool>,
+    top_level_site: Option<&'a str>,
 }
 
 /// What the content blocker decides about one request.
@@ -313,6 +417,26 @@ fn resource_type(destination: Destination) -> &'static str {
     }
 }
 
+/// What kind of resource a request for `destination` is, for the panel's counters.
+fn resource_kind(destination: Destination) -> ResourceKind {
+    match destination {
+        Destination::Document | Destination::IFrame | Destination::Frame => ResourceKind::Document,
+        Destination::Font => ResourceKind::Font,
+        Destination::Image => ResourceKind::Image,
+        Destination::Audio | Destination::Track | Destination::Video => ResourceKind::Media,
+        Destination::Script
+        | Destination::AudioWorklet
+        | Destination::PaintWorklet
+        | Destination::ServiceWorker
+        | Destination::SharedWorker
+        | Destination::Text
+        | Destination::Worker => ResourceKind::Script,
+        Destination::Style => ResourceKind::Stylesheet,
+        Destination::Json | Destination::None | Destination::Report => ResourceKind::Xhr,
+        _ => ResourceKind::Other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
@@ -356,7 +480,7 @@ mod tests {
     }
 
     fn blocker_with(engine: Vec<u8>, switches: EngineSwitches) -> ContentBlocker {
-        let blocker = ContentBlocker::new(switches);
+        let blocker = ContentBlocker::new(switches, ProtectionsHandle::new());
         blocker.engine_slot().offer(engine);
         blocker
     }
@@ -367,7 +491,7 @@ mod tests {
 
     #[test]
     fn nothing_is_blocked_until_an_engine_arrives() {
-        let blocker = ContentBlocker::new(EngineSwitches::default());
+        let blocker = ContentBlocker::new(EngineSwitches::default(), ProtectionsHandle::new());
         assert!(!blocks(&blocker, "https://ads.example/a.js"));
         assert_eq!(blocker.unchecked_requests.get(), 1);
 
@@ -411,7 +535,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_offered_engine_is_taken() {
-        let blocker = ContentBlocker::new(EngineSwitches::default());
+        let blocker = ContentBlocker::new(EngineSwitches::default(), ProtectionsHandle::new());
         blocker.engine_slot().offer(compiled(&["||ads.example^"]));
         blocker
             .engine_slot()
@@ -419,6 +543,111 @@ mod tests {
 
         assert!(!blocks(&blocker, "https://ads.example/a.js"));
         assert!(blocks(&blocker, "https://trackers.example/t.js"));
+    }
+
+    // protections-ui: the per-site table, the counters and LNA in the blocker.
+
+    fn exception(site: &str) -> mercury_protection::SiteException {
+        mercury_protection::SiteException {
+            site: mercury_protection::Site::from_key(site).expect("a site"),
+            shields_down: false,
+            level: None,
+            overrides: mercury_protection::Overrides::default(),
+            updated_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn the_sites_table_narrows_the_list_engine_and_counts_its_blocks() {
+        let blocker = blocker_with(compiled(&["||ads.example^"]), EngineSwitches::default());
+        let tab = TabId::new(3);
+        let ad = |third_party: bool, site: &str| {
+            blocker.should_block_request(
+                tab,
+                "https://ads.example/a.js",
+                "https://example.com/",
+                "script",
+                third_party,
+                site,
+            )
+        };
+
+        // Standard: a third-party ad is blocked and counted on the tab.
+        assert!(ad(true, "example.com"));
+        let counters = blocker.protections().tab_counters(tab).expect("counted");
+        assert_eq!(counters.total, 1);
+        assert_eq!(
+            counters.by_category[mercury_protection::Category::AdsAndTrackers.index()],
+            1
+        );
+
+        // First party: the engine matches, Standard lets it on.
+        assert!(!ad(false, "example.com"));
+        assert_eq!(
+            blocker
+                .protections()
+                .tab_counters(tab)
+                .expect("counted")
+                .total,
+            1
+        );
+
+        // Shields down for the site: nothing is blocked.
+        let mut list = mercury_protection::ExceptionList::default();
+        let mut down = exception("example.com");
+        down.shields_down = true;
+        list.set(down).expect("room");
+        blocker.protections().set_exceptions(list);
+        assert!(!ad(true, "example.com"));
+
+        // The ads category off for the site: nothing is blocked either.
+        let mut list = mercury_protection::ExceptionList::default();
+        let mut off = exception("example.com");
+        off.overrides.set(
+            mercury_protection::Category::AdsAndTrackers,
+            Some(mercury_protection::Setting::Off),
+        );
+        list.set(off).expect("room");
+        blocker.protections().set_exceptions(list);
+        assert!(!ad(true, "example.com"));
+    }
+
+    #[test]
+    fn a_public_page_cannot_reach_the_local_network_and_it_is_counted() {
+        let blocker = blocker_with(compiled(&["||ads.example^"]), EngineSwitches::default());
+        let tab = TabId::new(4);
+
+        assert!(blocker.should_block_request(
+            tab,
+            "http://127.0.0.1:8080/x.js",
+            "https://example.com/",
+            "script",
+            true,
+            "example.com",
+        ));
+        let counters = blocker.protections().tab_counters(tab).expect("counted");
+        assert_eq!(
+            counters.by_category[mercury_protection::Category::LocalNetwork.index()],
+            1
+        );
+
+        // The site's local-network grant lets it through (the list engine has no rule for it).
+        let mut list = mercury_protection::ExceptionList::default();
+        let mut granted = exception("example.com");
+        granted.overrides.set(
+            mercury_protection::Category::LocalNetwork,
+            Some(mercury_protection::Setting::Off),
+        );
+        list.set(granted).expect("room");
+        blocker.protections().set_exceptions(list);
+        assert!(!blocker.should_block_request(
+            tab,
+            "http://127.0.0.1:8080/x.js",
+            "https://example.com/",
+            "script",
+            true,
+            "example.com",
+        ));
     }
 
     #[test]
@@ -513,7 +742,19 @@ mod tests {
         // `fetch` and XHR. adblock 0.13.5 applies a `$removeparam` rule that names no resource type to documents,
         // sub-documents and `xmlhttprequest` requests (`filters/network.rs`), so this is one type that gets
         // rewritten; `a_typeless_removeparam_rewrites_..._and_not_...` pins the others.
-        blocker.verdict_for(url, source_url, "xmlhttprequest", "GET", false, third_party)
+        blocker.verdict_for(
+            None,
+            RequestFacts {
+                url,
+                source_url,
+                resource_type: "xmlhttprequest",
+                kind: ResourceKind::Xhr,
+                method: "GET",
+                is_for_main_frame: false,
+                third_party,
+                top_level_site: None,
+            },
+        )
     }
 
     fn removeparam_blocker() -> ContentBlocker {
@@ -534,12 +775,17 @@ mod tests {
         let url = "https://example.com/page?utm_source=news&id=7";
         let verdict_of = |resource_type: &str, is_for_main_frame: bool| {
             blocker.verdict_for(
-                url,
-                "https://news.example/",
-                resource_type,
-                "GET",
-                is_for_main_frame,
                 None,
+                RequestFacts {
+                    url,
+                    source_url: "https://news.example/",
+                    resource_type,
+                    kind: ResourceKind::Other,
+                    method: "GET",
+                    is_for_main_frame,
+                    third_party: None,
+                    top_level_site: None,
+                },
             )
         };
         let stripped = || Verdict::Rewrite(Url::parse("https://example.com/page?id=7").unwrap());
@@ -645,12 +891,17 @@ mod tests {
 
         assert_eq!(
             blocker.verdict_for(
-                url,
-                "https://news.example/",
-                "document",
-                "GET",
-                true,
-                Some(true)
+                None,
+                RequestFacts {
+                    url,
+                    source_url: "https://news.example/",
+                    resource_type: "document",
+                    kind: ResourceKind::Document,
+                    method: "GET",
+                    is_for_main_frame: true,
+                    third_party: Some(true),
+                    top_level_site: None,
+                },
             ),
             Verdict::Allow,
             "a main frame goes as it is"
@@ -666,7 +917,7 @@ mod tests {
 
     #[test]
     fn nothing_is_rewritten_until_an_engine_arrives() {
-        let blocker = ContentBlocker::new(EngineSwitches::default());
+        let blocker = ContentBlocker::new(EngineSwitches::default(), ProtectionsHandle::new());
         assert_eq!(
             verdict(
                 &blocker,
