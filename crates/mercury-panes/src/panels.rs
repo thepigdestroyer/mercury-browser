@@ -155,11 +155,14 @@ impl PanelSidebar {
         self.visible = !self.visible;
     }
 
+    /// The host width of this window, shared by every panel (one sidebar is visible
+    /// at a time; the session stores the width per window, spec §7 and D5).
     pub fn width(&self) -> u16 {
         self.width
     }
 
-    /// Clamped to [`MIN_PANEL_WIDTH`]..=[`MAX_PANEL_WIDTH`].
+    /// Clamped to [`MIN_PANEL_WIDTH`]..=[`MAX_PANEL_WIDTH`]; one width for the host,
+    /// not per panel.
     pub fn set_width(&mut self, width: u16) {
         self.width = width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
     }
@@ -301,6 +304,18 @@ mod tests {
             .expect("the same panel");
         assert_eq!(again, first);
         assert_eq!(sidebar.panels().count(), 1);
+    }
+
+    #[test]
+    fn the_width_is_one_per_window_not_per_panel() {
+        let mut sidebar = PanelSidebar::new();
+        let first = sidebar.add("https://a.example", "A").expect("a panel");
+        let second = sidebar.add("https://b.example", "B").expect("a panel");
+        sidebar.set_width(400);
+        sidebar.activate(first);
+        assert_eq!(sidebar.width(), 400);
+        sidebar.activate(second);
+        assert_eq!(sidebar.width(), 400);
     }
 
     #[test]
