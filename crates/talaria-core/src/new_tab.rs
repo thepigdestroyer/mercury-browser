@@ -39,13 +39,24 @@ pub struct NewTabTile {
 }
 
 impl NewTabTile {
-    /// A tile of `url`, titled `title`, from `source`.
+    /// A tile of `url`, titled `title`, from `source`. Both are trimmed and lose control and
+    /// bidi characters: the page draws them, and a bidi override could otherwise reverse or
+    /// hide what it draws.
     pub fn new(url: impl Into<String>, title: impl Into<String>, source: TileSource) -> Self {
         Self {
             url: url.into(),
             title: title.into(),
             source,
         }
+        .cleaned()
+    }
+
+    /// The same tile with its URL and title trimmed and stripped of control and bidi
+    /// characters.
+    fn cleaned(mut self) -> Self {
+        self.url = display_text(&self.url);
+        self.title = display_text(&self.title);
+        self
     }
 
     /// The site the tile belongs to (the host, lower-cased, without a trailing dot), or `None`
@@ -94,12 +105,12 @@ impl NewTabModel {
 
     /// Replaces the pinned source (the Bookmarks Bar, in its order).
     pub fn set_pinned(&mut self, tiles: impl IntoIterator<Item = NewTabTile>) {
-        self.pinned = tiles.into_iter().collect();
+        self.pinned = tiles.into_iter().map(NewTabTile::cleaned).collect();
     }
 
     /// Replaces the most-visited source (best first).
     pub fn set_frequent(&mut self, tiles: impl IntoIterator<Item = NewTabTile>) {
-        self.frequent = tiles.into_iter().collect();
+        self.frequent = tiles.into_iter().map(NewTabTile::cleaned).collect();
     }
 
     /// The tiles the page draws: pinned first in their order, then most visited, one per
@@ -161,6 +172,23 @@ impl NewTabModel {
         self.pinned.insert(to, tile);
         true
     }
+}
+
+/// `text` trimmed and without control or bidi characters.
+fn display_text(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|character| !character.is_control() && !is_bidi_control(*character))
+        .collect()
+}
+
+/// Whether `character` is a bidi control: a mark, embedding, override or isolate that can
+/// reverse or hide the order of what is drawn after it.
+fn is_bidi_control(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// The greeting over the search field, by the local hour (0..=23; anything else is night).
@@ -309,5 +337,19 @@ mod tests {
                 .all(|tile| tile.url != "https://a.example/")
         );
         assert!(!model.dismiss("https://a.example/"));
+    }
+
+    #[test]
+    fn titles_and_urls_are_trimmed_and_stripped_of_control_and_bidi_characters() {
+        let tile = NewTabTile::new(
+            "  https://a.example/\u{202E}\n ",
+            "\u{202E}Evil\u{0007} Title\t",
+            TileSource::Frequent,
+        );
+        assert_eq!(tile.url, "https://a.example/");
+        assert_eq!(tile.title, "Evil Title");
+        // The bidi override cannot hide the real host either.
+        assert_eq!(tile.host().as_deref(), Some("a.example"));
+        assert_eq!(tile.initial(), "E");
     }
 }
