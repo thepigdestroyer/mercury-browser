@@ -61,6 +61,20 @@ Work happens on the `mercury` branch. Each feature is developed on its own branc
 | `scripts/dev`, `.opencode` | The build slots (`build-slot.sh`) and the disk guard plugin and skill that the AI coding agents work under ([setup](setup.md#build-slots)) |
 | `tests/pages` | Local test pages for rendering, media, dialogs, controls and canvas |
 | `docs` | This MkDocs site and its screenshots |
+| `crates/mercury-toolbar` | The toolbar's items and their order, as data: the item kinds and their stored ids, the leading and trailing regions around the address field with the rules that keep them valid and repair a damaged or newer file, and customise-mode undo. No engine and no Slint |
+| `crates/mercury-containers` | The container model: isolated cookie and storage jars per tab, container identity (name, colour, icon presets) and the tab-to-container map. No engine, window or disk |
+| `crates/mercury-autofill` | The pure model behind autofill: what a form field is for, and which saved login, address, card or remembered value to offer first |
+| `crates/mercury-backup` | One-file profile backup and restore: a consistent database copy, the settings and session files, optional password encryption (Argon2id and AES-256-GCM), and the daily scheduling and pruning rules |
+| `crates/mercury-page-extras` | The pure models of the page-extras group: bookmark all tabs, sorting, bulk edit, tags and keywords, bookmarklets and buttons, notes, hide-UI and share modes, page watches and the library hub |
+| `crates/mercury-profiles` | The profile registry: named, coloured identities, each with its own data directory, stored in `profiles.json` with path confinement and the normal, guest and private mode rules |
+| `crates/mercury-app-launcher` | The model of a Mercury web app and of the Dock apps generated for profiles and web apps: manifest parsing, installability, bundle identity, the generated `Info.plist` and `launch.json`, and the tiny launcher executable |
+| `crates/mercury-spotlight-model` | The CoreSpotlight model for history and bookmarks, platform-free: index eligibility, stable identifiers, title cleaning and caps, the snapshot and its diff, and the per-profile index and domain names |
+| `crates/mercury-capture` | Everything about a screenshot, a full-page picture, a QR code or recognised text that needs no window, engine or AppKit: the checked RGBA frame, stitching and the scroll plan, QR matrices, OCR reading order, and the export and pasteboard seams |
+| `crates/mercury-boosts` | What you change on a site as data: Boosts (per-site CSS, zapped elements, a site font) and user style sheets and scripts, with matching, limits, validation and the JSON form |
+| `crates/mercury-notifications` | Web notifications: the `Notifier` seam with a fake, and the in-window toast policy (at most three, six seconds, same-origin tag replacement, bounded text) |
+| `crates/mercury-panes` | The pure layout model of split view, glance and web panels: a pane tree with split ratios, focus order and rectangle layout, and the panel and glance descriptions. No engine, window or disk |
+| `crates/mercury-workspaces` | Workspaces ("spaces") inside one window: named tab sets, the Essentials pins every workspace shares, and the mapping between the model and the saved session |
+| `crates/mercury-webrtc` | WebRTC backends behind the backend-neutral `PeerBackend` trait: a fake backend now, with the libwebrtc and GStreamer `webrtcbin` backends planned |
 
 `mercury-store`, `mercury-passwords`, `mercury-password-manager`, `mercury-downloads` and `mercury-import` are libraries with their own tests, and the app's history, bookmarks, downloads, saved-logins and import windows use them.
 
