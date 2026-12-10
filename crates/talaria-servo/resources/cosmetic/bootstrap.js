@@ -30,6 +30,7 @@
 
     var MAX_SELECTORS = 20000;
     var MAX_ELEMENTS = 20000;
+    var MAX_NAMES = 20000;
     var MAX_TEXT_CHARS = 256;
     var MAX_ROUNDS = 20;
 
@@ -97,11 +98,13 @@
         rules.push(selector + " { " + declarations + "; }");
     }
 
-    // A selector is put in a stylesheet only if it cannot end its own rule.
+    // A selector or declaration is put in the stylesheet only if it cannot end its own rule,
+    // open a comment that would swallow the rules after it, or escape the newline joining them.
     function usable(text) {
         if (typeof text !== "string" || text === "") {
             return false;
         }
+        var previous = "";
         for (var index = 0; index < text.length; index++) {
             var code = apply(charCodeAt, text, [index]);
             if (code < 32 || code === 127) {
@@ -111,8 +114,12 @@
             if (character === "{" || character === "}" || character === "@") {
                 return false;
             }
+            if ((previous === "/" && character === "*") || (previous === "*" && character === "/")) {
+                return false;
+            }
+            previous = character;
         }
-        return true;
+        return previous !== "\\";
     }
 
     function usableStyle(declarations) {
@@ -225,16 +232,24 @@
         }
         var length = elements ? elements.length >>> 0 : 0;
         for (var index = 0; index < length && index < MAX_ELEMENTS; index++) {
+            if (classesList.length >= MAX_NAMES && idsList.length >= MAX_NAMES) {
+                break;
+            }
             var element = elements[index];
             try {
                 var id = element.id;
-                if (typeof id === "string" && id !== "" && ids[id] === undefined) {
+                if (
+                    idsList.length < MAX_NAMES &&
+                    typeof id === "string" &&
+                    id !== "" &&
+                    ids[id] === undefined
+                ) {
                     ids[id] = true;
                     idsList.push(id);
                 }
                 var list = element.classList;
                 var count = list ? list.length >>> 0 : 0;
-                for (var inner = 0; inner < count; inner++) {
+                for (var inner = 0; inner < count && classesList.length < MAX_NAMES; inner++) {
                     var name = list[inner];
                     if (typeof name === "string" && name !== "" && classes[name] === undefined) {
                         classes[name] = true;
