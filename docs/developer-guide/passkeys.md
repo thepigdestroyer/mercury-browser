@@ -204,7 +204,9 @@ built-in authenticator (a cross-check of both libraries' CBOR).
 (MPL-2.0, linked unmodified) are pinned in the workspace `Cargo.toml` and listed in `THIRD-PARTY-NOTICES.md`; the credits
 page carries their texts (`crates/mercury-credits/credits.toml` names the holders of the crates that ship no licence
 file). `deny.toml` carries one exception, RUSTSEC-2026-0387 for `crypto-bigint` 0.5.5, which `authenticator` 0.5.0 pulls in
-through `p256` 0.13 for one ephemeral key exchange per PIN; it goes when `authenticator` moves to `p256` 0.14.
+through `p256` 0.13 for one ephemeral key exchange per PIN: the shared secret encrypts the PIN hash (`pinHashEnc`) sent
+to the key, so the exposure is the PIN, not a long-term key. It is reviewed by 2027-06-10 and goes when `authenticator`
+moves to `p256` 0.14.
 
 ## Testing
 
