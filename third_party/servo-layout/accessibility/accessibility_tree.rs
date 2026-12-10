@@ -101,6 +101,12 @@ pub struct AccessibilityTree {
     /// (`aria-labelledby`, ...) or been a `<label for>`. Once set it stays set; until it is, the
     /// reverse maps of "whose name depends on this node" are not built (see `semantics.rs`).
     uses_idrefs: bool,
+    // Mercury: A11Y-2 EE8. The transient announcement nodes of the last update (removed in the
+    // next one), the announcer (per-region text and the per-second budget) and the clock its
+    // budget reads.
+    announcement_nodes: Vec<NodeId>,
+    announcer: mercury_a11y::live::Announcer,
+    live_clock_start: std::time::Instant,
 }
 
 /// Changes which have occurred during the current update, and data required to process the update.
@@ -179,6 +185,9 @@ impl AccessibilityTree {
             pending_actions: vec![],
             debug: opts::get().debug.clone(),
             uses_idrefs: false, // Mercury: a11y-1 item 4
+            announcement_nodes: vec![], // Mercury: A11Y-2 EE8
+            announcer: mercury_a11y::live::Announcer::new(super::live::MAX_PER_SECOND), // Mercury: A11Y-2 EE8
+            live_clock_start: std::time::Instant::now(), // Mercury: A11Y-2 EE8
         }
     }
 
@@ -190,6 +199,29 @@ impl AccessibilityTree {
     /// Mercury: a11y-1 item 4: whether the document uses IDREF attributes at all.
     pub(super) fn uses_idrefs(&self) -> bool {
         self.uses_idrefs
+    }
+
+    // Mercury: A11Y-2 EE8. The root node, for the transient announcement children.
+    pub(super) fn root_node(&self) -> Option<ArcRefCell<AccessibilityNode>> {
+        self.root_node.clone()
+    }
+
+    // Mercury: A11Y-2 EE8. The transient announcement node ids of the last update.
+    pub(super) fn take_announcement_nodes(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.announcement_nodes)
+    }
+
+    pub(super) fn set_announcement_nodes(&mut self, nodes: Vec<NodeId>) {
+        self.announcement_nodes = nodes;
+    }
+
+    // Mercury: A11Y-2 EE8. The announcer, and the time its rate budget reads.
+    pub(super) fn announcer(&mut self) -> &mut mercury_a11y::live::Announcer {
+        &mut self.announcer
+    }
+
+    pub(super) fn live_now_ms(&self) -> u64 {
+        self.live_clock_start.elapsed().as_millis() as u64
     }
 
     /// Update this tree based on the current state of the given DOM tree, and if anything changed,
@@ -216,7 +248,7 @@ impl AccessibilityTree {
         // Mercury: A11Y-2 EE11: stub until A11Y-2 task 8 (no-op now).
         super::damage::gate(self, &mut update);
         // Mercury: A11Y-2 EE8: stub until A11Y-2 task 12 (no-op now).
-        super::live::finish(self, &mut update);
+        super::live::finish(self, &mut update, context.announcements.clone());
         // Mercury: A11Y-2 EE9: stub until A11Y-2 task 13 (no-op now).
         super::tables::finish(self, &mut update);
 
@@ -751,6 +783,11 @@ impl<'update> AccessibilityUpdate<'update> {
     pub(super) fn add(&mut self, node: &mut AccessibilityNode) {
         self.changed_nodes.insert(node.id());
         node.remove_dirty_state(DirtyState::Updated);
+    }
+
+    // Mercury: A11Y-2 EE8. The nodes this update changed, for the live-region pass.
+    pub(super) fn changed_nodes(&self) -> &FxHashSet<NodeId> {
+        &self.changed_nodes
     }
 
     pub(super) fn set_tree_state_change(&mut self, node_id: NodeId, change: TreeChange) {

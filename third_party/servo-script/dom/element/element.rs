@@ -37,6 +37,9 @@ use net_traits::request::{CorsSettings, CredentialsMode};
 use rustc_hash::FxBuildHasher;
 use script_bindings::callback::RootedCallback;
 use script_bindings::cell::{DomRefCell, Ref, RefMut};
+use script_bindings::codegen::GenericBindings::ARIANotifyBinding::{
+    AriaNotifyOptions, AriaNotifyPriority,
+};
 use script_bindings::codegen::GenericBindings::AnimationBinding::AnimationMethods;
 use script_bindings::codegen::GenericBindings::KeyframeEffectBinding::KeyframeEffectMethods;
 use script_bindings::dom::UnrootedDom;
@@ -4725,6 +4728,15 @@ impl ElementMethods<crate::DomTypeHolder> for Element {
 
     fn SetAriaValueText(&self, cx: &mut JSContext, value: Option<DOMString>) {
         self.set_nullable_string_attribute(cx, &local_name!("aria-valuetext"), value);
+    }
+
+    // Mercury: A11Y-2 EE8. `ariaNotify()`: queue the announcement for the next reflow.
+    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
+        crate::dom::document::accessibility_notify::queue(
+            &self.owner_document(),
+            &announcement.str(),
+            options.priority == AriaNotifyPriority::High,
+        );
     }
 
     /// <https://dom.spec.whatwg.org/#dom-slotable-assignedslot>

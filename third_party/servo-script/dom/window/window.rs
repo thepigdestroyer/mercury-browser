@@ -2848,6 +2848,9 @@ impl Window {
                     rooted_nodes_for_integrity_check,
                     // Mercury: A11Y-2 EE6-C. The document and control selection for the text runs.
                     selection: accessibility_attributes::selection_state(&document),
+                    // Mercury: A11Y-2 EE8. The queued `ariaNotify()` announcements.
+                    announcements:
+                        crate::dom::document::accessibility_notify::drain(&document),
                 })
             } else {
                 None

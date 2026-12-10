@@ -28,7 +28,8 @@ use std::time::Duration;
 
 pub use accessibility::{
     ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage,
-    AccessibilitySelection, ControlSelection, DomSelectionEnds, SUPPORTED_ARIA_ROLES,
+    AccessibilitySelection, Announcement, ControlSelection, DomSelectionEnds,
+    SUPPORTED_ARIA_ROLES,
 };
 use accesskit::{Action, ActionData, ActionRequest};
 use app_units::Au;
@@ -787,6 +788,9 @@ pub struct ReflowRequestAccessibility {
     /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
     /// this reflow (`accessibility_attributes::selection_state`).
     pub selection: AccessibilitySelection,
+    /// Mercury: A11Y-2 EE8. The `ariaNotify()` announcements queued since the last reflow
+    /// (`accessibility_notify::drain`); layout adds one transient live node per announcement.
+    pub announcements: Vec<Announcement>,
 }
 
 /// Information needed for a script-initiated reflow.

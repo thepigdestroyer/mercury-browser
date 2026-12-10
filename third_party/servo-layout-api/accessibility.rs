@@ -169,3 +169,11 @@ pub struct ControlSelection {
     pub end: usize,
     pub backward: bool,
 }
+
+/// Mercury: A11Y-2 EE8. One `ariaNotify()` announcement, for layout to turn into a transient live
+/// node of the root: `high` is assertive (Role::Alert), otherwise polite (Role::Status).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Announcement {
+    pub text: String,
+    pub high: bool,
+}

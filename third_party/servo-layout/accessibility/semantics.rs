@@ -269,6 +269,13 @@ pub(super) fn update_semantics<'update>(
     if !dom_node.is_element() {
         return node.set_role(Role::GenericContainer);
     }
+    // Mercury: A11Y-2 EE8. The live-region state, if this element is one; `live.rs` reads it to
+    // decide what to announce.
+    {
+        let acc_node = AccNode::new(*dom_node);
+        let document = AccDocument::new(document_root(acc_node));
+        node.set_live_state(mercury_a11y::live::live_state(&document, acc_node));
+    }
     if !update.is_full_rebuild() {
         update.semantics.note_changed(*dom_node);
     }

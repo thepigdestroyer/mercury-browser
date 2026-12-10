@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ariaNotify</title>
+</head>
+<body>
+<p id="text">Notify</p>
+<script>
+  function notify(text, high) {
+    document.getElementById('text').ariaNotify(text, { priority: high ? 'high' : 'normal' });
+  }
+  function notifyDocument(text) {
+    document.ariaNotify(text);
+  }
+</script>
+</body>
+</html>

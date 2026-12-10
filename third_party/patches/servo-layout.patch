@@ -96,7 +96,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  use crate::ArcRefCell;
  use crate::accessibility::AccessibilityContext;
  use crate::cell::WeakRefCell;
-@@ -100,6 +103,26 @@
+@@ -100,6 +103,29 @@
      scroll_offset: Option<LayoutVector2D>,
      /// Any dirty state for the current update.
      dirty_state: DirtyState,
@@ -112,6 +112,9 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +    // past the end. Empty for every other node. It is how a `SetTextSelection` action's run
 +    // positions become DOM offsets.
 +    text_run_dom_offsets: Vec<usize>,
++    // Mercury: A11Y-2 EE8. The live-region state of this node, if it is one (`mercury_a11y::live`);
++    // `live::finish` reads it to decide what, if anything, to announce.
++    live_state: Option<mercury_a11y::live::LiveState>,
 +    // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
 +    // do (`aria-hidden`, `inert`, `visibility: hidden`); two flags, so that one does not clear the other.
 +    layout_hidden: bool,
@@ -123,20 +126,21 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  }
 
  impl AccessibilityNode {
-@@ -116,6 +139,12 @@
+@@ -116,6 +142,13 @@
              opaque_node: None,
              scroll_offset: None,
              dirty_state: DirtyState::empty(),
 +            text_run_children: vec![], // Mercury: A11Y-2 EE6-B
 +            text_run_specs: vec![],    // Mercury: A11Y-2 EE6-C
 +            text_run_dom_offsets: vec![], // Mercury: A11Y-2 EE6-C
++            live_state: None,         // Mercury: A11Y-2 EE8
 +            layout_hidden: false,   // Mercury: a11y-1 item 4
 +            semantic_hidden: false, // Mercury: a11y-1 item 4
 +            id_signature: None,     // Mercury: a11y-1 item 4
          }
      }
 
-@@ -142,13 +171,26 @@
+@@ -142,13 +175,26 @@
          let mut local_damage = LocalAccessibilityDamage::empty();
 
          let dom_node = update.take_dom_node(&self.id);
@@ -165,7 +169,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
              local_damage
                  .insert(self.update_node_from_layout(&dom_node, damage, hidden, context, update));
 
-@@ -232,7 +274,9 @@
+@@ -232,7 +278,9 @@
          &mut self,
          ref_self: &ArcRefCell<Self>,
          dom_node: &ServoLayoutNode<'update>,
@@ -176,7 +180,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
-@@ -254,14 +298,22 @@
+@@ -254,14 +302,22 @@
          update.counters.nodes_updated_from_dom += 1;
 
          if dom_damage.intersects(AccessibilityDamage::Node) {
@@ -202,7 +206,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
 
          local_damage
-@@ -273,10 +325,18 @@
+@@ -273,10 +329,18 @@
          &mut self,
          ref_self: &ArcRefCell<AccessibilityNode>,
          dom_node: &ServoLayoutNode<'update>,
@@ -222,7 +226,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          let mut old_child_ids = self.child_ids().iter().peekable();
 
          // Iterate over existing children and DOM children while they match. No action is necessary
-@@ -295,67 +355,83 @@
+@@ -295,67 +359,83 @@
              }
          }
 
@@ -350,7 +354,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
 
          local_damage
-@@ -371,6 +447,8 @@
+@@ -371,6 +451,8 @@
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
          let mut local_damage = LocalAccessibilityDamage::empty();
@@ -359,7 +363,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 
          // Don't update bounds on nodes in hidden subtrees.
          if hidden || !layout_damage.intersects(AccessibilityDamage::Layout) {
-@@ -439,52 +517,22 @@
+@@ -439,52 +521,22 @@
          local_damage: LocalAccessibilityDamage,
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
@@ -419,7 +423,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -558,6 +606,92 @@
+@@ -558,6 +610,158 @@
          self.accesskit_node.children()
      }
 
@@ -469,6 +473,72 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +            .unwrap_or(index)
 +    }
 +
++    // Mercury: A11Y-2 EE8. The AccessKit `live` property of a live region.
++    pub(super) fn set_live(&mut self, live: accesskit::Live) -> LocalAccessibilityDamage {
++        if self.accesskit_node.live() == Some(live) {
++            return LocalAccessibilityDamage::empty();
++        }
++        self.accesskit_node.set_live(live);
++        self.dirty_state |= DirtyState::Updated;
++        LocalAccessibilityDamage::TextChanged
++    }
++
++    // Mercury: A11Y-2 EE8. The spoken text of a live region: the value, and the label (the name
++    // AT-SPI announces, F3).
++    pub(super) fn announce(&mut self, text: &str) -> LocalAccessibilityDamage {
++        let mut damage = self.set_value(text);
++        if self.accesskit_node.label() != Some(text) {
++            self.accesskit_node.set_label(text);
++            self.dirty_state |= DirtyState::Updated;
++            damage.insert(LocalAccessibilityDamage::TextChanged);
++        }
++        damage
++    }
++
++    // Mercury: A11Y-2 EE8. The live-region state computed by the semantics, if the node is one.
++    pub(super) fn live_state(&self) -> Option<mercury_a11y::live::LiveState> {
++        self.live_state
++    }
++
++    pub(super) fn set_live_state(&mut self, live_state: Option<mercury_a11y::live::LiveState>) {
++        self.live_state = live_state;
++    }
++
++    // Mercury: A11Y-2 EE8. Append synthetic children (transient announcement nodes) after the
++    // existing ones, with the parent pointer the tree's integrity check expects.
++    pub(super) fn append_synthetic_children(
++        &mut self,
++        children: Vec<ArcRefCell<AccessibilityNode>>,
++        parent: WeakRefCell<AccessibilityNode>,
++    ) {
++        if children.is_empty() {
++            return;
++        }
++        let mut ids: Vec<NodeId> = self.child_ids().to_vec();
++        for child in &children {
++            child.borrow_mut().parent_node = Some(parent.clone());
++            ids.push(child.borrow().id());
++        }
++        self.child_nodes.extend(children);
++        self.accesskit_node.set_children(ids);
++        self.dirty_state |= DirtyState::Updated;
++    }
++
++    // Mercury: A11Y-2 EE8. Remove children by id (the previous update's transient nodes).
++    pub(super) fn remove_children_by_id(&mut self, ids: &rustc_hash::FxHashSet<NodeId>) {
++        if ids.is_empty() {
++            return;
++        }
++        let before = self.child_nodes.len();
++        self.child_nodes.retain(|child| !ids.contains(&child.borrow().id()));
++        if self.child_nodes.len() == before {
++            return;
++        }
++        let child_ids: Vec<NodeId> = self.child_nodes.iter().map(|child| child.borrow().id()).collect();
++        self.accesskit_node.set_children(child_ids);
++        self.dirty_state |= DirtyState::Updated;
++    }
++
 +    // Mercury: A11Y-2 EE6-C. Set or clear the node's text selection; damage only when it changed.
 +    pub(super) fn set_text_selection(
 +        &mut self,
@@ -512,7 +582,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn set_scroll_offset(
          &mut self,
          offset: LayoutVector2D,
-@@ -594,22 +728,31 @@
+@@ -594,22 +798,31 @@
          self.accesskit_node.label()
      }
 
@@ -536,11 +606,6 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +            .is_some_and(|old| Some(old) != signature.as_deref());
 +        self.id_signature = signature.map(String::into_boxed_str);
 +        changed
-+    }
-+
-+    /// The accesskit node as it is now.
-+    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
-+        &self.accesskit_node
      }
 
 -    fn clear_label(&mut self) -> LocalAccessibilityDamage {
@@ -548,6 +613,11 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -            return LocalAccessibilityDamage::empty();
 -        }
 -        self.accesskit_node.clear_label();
++    /// The accesskit node as it is now.
++    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
++        &self.accesskit_node
++    }
++
 +    /// Replace the accesskit node with a computed one (see `semantics::merge_computed`, which keeps
 +    /// the children, bounds, transform and hidden flag this node owns).
 +    pub(super) fn replace_accesskit_node(&mut self, accesskit_node: accesskit::Node) {
@@ -557,7 +627,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -624,10 +767,6 @@
+@@ -624,10 +837,6 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -568,7 +638,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
          if Some(value) == self.accesskit_node.value() {
              return LocalAccessibilityDamage::empty();
-@@ -637,25 +776,40 @@
+@@ -637,25 +846,40 @@
          LocalAccessibilityDamage::TextChanged
      }
 
@@ -619,7 +689,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          self.dirty_state |= DirtyState::Updated;
          LocalAccessibilityDamage::VisibilityChanged
      }
-@@ -756,6 +910,9 @@
+@@ -756,6 +980,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -629,7 +699,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -767,6 +924,7 @@
+@@ -767,6 +994,7 @@
          .cloned()
  }
 
@@ -637,7 +707,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
      if let Some(dom_element) = dom_node.as_element() {
          role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-@@ -837,6 +995,7 @@
+@@ -837,6 +1065,7 @@
      }
  }
 
@@ -645,7 +715,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
          // FIXME: only a with href!
-@@ -861,6 +1020,5 @@
+@@ -861,6 +1090,5 @@
      .collect()
  });
 
@@ -692,7 +762,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  }
 
  /// A retained, internal representation of the accessibility tree for a document.
-@@ -79,6 +97,10 @@
+@@ -79,6 +97,16 @@
      /// Debug options, copied from configuration to this `AccessibilityTree` in order
      /// to avoid having to constantly access the thread-safe global options.
      debug: DiagnosticsLogging,
@@ -700,10 +770,16 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +    /// (`aria-labelledby`, ...) or been a `<label for>`. Once set it stays set; until it is, the
 +    /// reverse maps of "whose name depends on this node" are not built (see `semantics.rs`).
 +    uses_idrefs: bool,
++    // Mercury: A11Y-2 EE8. The transient announcement nodes of the last update (removed in the
++    // next one), the announcer (per-region text and the per-second budget) and the clock its
++    // budget reads.
++    announcement_nodes: Vec<NodeId>,
++    announcer: mercury_a11y::live::Announcer,
++    live_clock_start: std::time::Instant,
  }
 
  /// Changes which have occurred during the current update, and data required to process the update.
-@@ -101,6 +123,12 @@
+@@ -101,6 +129,12 @@
      /// Map of [`NodeId`] to the corresponding [`ServoLayoutNode`]. This is populated for nodes
      /// which have damage, including nodes which are newly added to the accessibility tree.
      dom_node_map: RefCell<FxHashMap<NodeId, ServoLayoutNode<'update>>>,
@@ -716,11 +792,14 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  }
 
  /// Tracks changes to a node's relation to the tree within an update.
-@@ -150,9 +178,20 @@
+@@ -150,9 +184,46 @@
              embedder_epoch,
              pending_actions: vec![],
              debug: opts::get().debug.clone(),
 +            uses_idrefs: false, // Mercury: a11y-1 item 4
++            announcement_nodes: vec![], // Mercury: A11Y-2 EE8
++            announcer: mercury_a11y::live::Announcer::new(super::live::MAX_PER_SECOND), // Mercury: A11Y-2 EE8
++            live_clock_start: std::time::Instant::now(), // Mercury: A11Y-2 EE8
          }
      }
 
@@ -734,10 +813,33 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +        self.uses_idrefs
 +    }
 +
++    // Mercury: A11Y-2 EE8. The root node, for the transient announcement children.
++    pub(super) fn root_node(&self) -> Option<ArcRefCell<AccessibilityNode>> {
++        self.root_node.clone()
++    }
++
++    // Mercury: A11Y-2 EE8. The transient announcement node ids of the last update.
++    pub(super) fn take_announcement_nodes(&mut self) -> Vec<NodeId> {
++        std::mem::take(&mut self.announcement_nodes)
++    }
++
++    pub(super) fn set_announcement_nodes(&mut self, nodes: Vec<NodeId>) {
++        self.announcement_nodes = nodes;
++    }
++
++    // Mercury: A11Y-2 EE8. The announcer, and the time its rate budget reads.
++    pub(super) fn announcer(&mut self) -> &mut mercury_a11y::live::Announcer {
++        &mut self.announcer
++    }
++
++    pub(super) fn live_now_ms(&self) -> u64 {
++        self.live_clock_start.elapsed().as_millis() as u64
++    }
++
      /// Update this tree based on the current state of the given DOM tree, and if anything changed,
      /// return an [`accesskit::TreeUpdate`] representing what changed.
      pub(crate) fn update_tree<'update>(
-@@ -168,9 +207,18 @@
+@@ -168,9 +239,18 @@
 
          self.apply_changes_from_dom_tree(&context, &mut update);
 
@@ -750,13 +852,13 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +        // Mercury: A11Y-2 EE11: stub until A11Y-2 task 8 (no-op now).
 +        super::damage::gate(self, &mut update);
 +        // Mercury: A11Y-2 EE8: stub until A11Y-2 task 12 (no-op now).
-+        super::live::finish(self, &mut update);
++        super::live::finish(self, &mut update, context.announcements.clone());
 +        // Mercury: A11Y-2 EE9: stub until A11Y-2 task 13 (no-op now).
 +        super::tables::finish(self, &mut update);
 
          update.finalize(
              self,
-@@ -448,7 +496,9 @@
+@@ -448,7 +528,9 @@
          node
      }
 
@@ -767,7 +869,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes.get(&id).cloned()
      }
 
-@@ -459,7 +509,11 @@
+@@ -459,7 +541,11 @@
          node.clone()
      }
 
@@ -780,7 +882,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes
              .get(&self.existing_id_for_opaque(opaque)?)
              .cloned()
-@@ -570,8 +624,7 @@
+@@ -570,8 +656,7 @@
 
      fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
          let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
@@ -790,7 +892,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
              self.id_to_opaque_node.insert(id, opaque);
              id
          });
-@@ -578,6 +631,27 @@
+@@ -578,6 +663,27 @@
          *id
      }
 
@@ -818,7 +920,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
          self.opaque_node_to_id.get(&opaque).cloned()
      }
-@@ -639,6 +713,8 @@
+@@ -639,6 +745,8 @@
 
  impl<'update> AccessibilityUpdate<'update> {
      fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
@@ -827,7 +929,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          let damage_map = dom_damage
              .iter()
              .filter_map(|(&opaque, &(_dom_node, damage))| {
-@@ -661,9 +737,17 @@
+@@ -661,14 +769,27 @@
              counters: UpdateCounters::default(),
              damage_map,
              dom_node_map: RefCell::new(dom_node_map),
@@ -845,7 +947,17 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn add(&mut self, node: &mut AccessibilityNode) {
          self.changed_nodes.insert(node.id());
          node.remove_dirty_state(DirtyState::Updated);
-@@ -749,10 +833,14 @@
+     }
+
++    // Mercury: A11Y-2 EE8. The nodes this update changed, for the live-region pass.
++    pub(super) fn changed_nodes(&self) -> &FxHashSet<NodeId> {
++        &self.changed_nodes
++    }
++
+     pub(super) fn set_tree_state_change(&mut self, node_id: NodeId, change: TreeChange) {
+         let old_change = self.tree_changes.get(&node_id);
+
+@@ -749,10 +870,14 @@
                  // If the action is on a node which has been dropped, silently drop the action.
                  continue;
              };
@@ -1896,17 +2008,169 @@ diff --git a/accessibility/live.rs b/accessibility/live.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/live.rs
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,162 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
-+//! Mercury: A11Y-2 live regions. The engine side of `mercury_a11y::live`. Stubs until A11Y-2 task 12.
++//! Mercury: A11Y-2 EE8. Live regions and `ariaNotify()` announcements. The engine side of
++//! `mercury_a11y::live`.
++//!
++//! * A live region (a node whose `LiveState` the semantics computed) always gets the AccessKit
++//!   `live` property. Its `value` (and, for Linux, `label`) is the spoken text, and only when the
++//!   text changed after the node was first seen: a page that loads with `role=alert` says nothing,
++//!   a change later does (F3). The `Announcer` holds each region's last text and the per-second
++//!   budget.
++//! * An `ariaNotify()` announcement becomes one transient child of the root with a fresh id
++//!   (`Role::Alert` for high priority, `Role::Status` otherwise), removed in the next update: each
++//!   is a node-added event, so the same text twice is spoken twice (D-EE8-2).
 +
++use std::collections::VecDeque;
++
++use accesskit::{Live, NodeId, Role};
++use layout_api::Announcement;
++
++use super::accessibility_node::{AccessibilityNode, DirtyState, LocalAccessibilityDamage};
 +use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
 +
-+// stub
-+pub(super) fn finish(_tree: &mut AccessibilityTree, _update: &mut AccessibilityUpdate<'_>) {}
++/// The most announcements spoken in one second per document (the `Announcer`'s budget): a log that
++/// scrolls cannot flood the screen reader.
++pub(super) const MAX_PER_SECOND: u32 = 20;
++
++/// The live regions and the `ariaNotify` announcements of this update.
++pub(super) fn finish(
++    tree: &mut AccessibilityTree,
++    update: &mut AccessibilityUpdate<'_>,
++    announcements: Vec<Announcement>,
++) {
++    if mercury_a11y::features::FEATURES.live_regions {
++        announce_live_regions(tree, update);
++    }
++    if mercury_a11y::features::FEATURES.aria_notify {
++        announce_notifications(tree, update, announcements);
++    }
++}
++
++/// Set `live` on every changed live region, and speak its text when it changed.
++fn announce_live_regions(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) {
++    let changed: Vec<NodeId> = update.changed_nodes().iter().copied().collect();
++    let now_ms = tree.live_now_ms();
++    for id in changed {
++        let Some(node) = tree.node_for_id(id) else {
++            continue;
++        };
++        // Read what the pass needs, then drop the borrow before changing anything.
++        let (state, text) = {
++            let node = node.borrow();
++            let Some(state) = node.live_state() else {
++                continue;
++            };
++            (state, region_text(&node))
++        };
++        // First sight is silent (D-EE8-1): a page that loads with an alert says nothing.
++        let initial = update.is_full_rebuild();
++        let spoken = tree.announcer().observe(now_ms, id.0, &state, &text, initial);
++        let mut node = node.borrow_mut();
++        let mut damage = LocalAccessibilityDamage::empty();
++        // The `live` property is always there, so both adapters know the node is live.
++        damage.insert(node.set_live(match state.politeness {
++            mercury_a11y::live::Politeness::Off => Live::Off,
++            mercury_a11y::live::Politeness::Polite => Live::Polite,
++            mercury_a11y::live::Politeness::Assertive => Live::Assertive,
++        }));
++        // A generic container with `aria-live` needs a role the platform adapter keeps.
++        if node.role() == Role::GenericContainer {
++            let role = match state.politeness {
++                mercury_a11y::live::Politeness::Assertive => Some(Role::Alert),
++                mercury_a11y::live::Politeness::Polite => Some(Role::Status),
++                mercury_a11y::live::Politeness::Off => None,
++            };
++            if let Some(role) = role {
++                damage.insert(node.set_role(role));
++            }
++        }
++        if let Some(spoken) = spoken {
++            damage.insert(node.announce(&spoken.text));
++        }
++        if !damage.is_empty() {
++            update.add(&mut node);
++        }
++    }
++}
++
++/// The text of a live region: every visible text run under it, in order.
++fn region_text(node: &AccessibilityNode) -> String {
++    let mut text = String::new();
++    let mut queue: VecDeque<_> = node.children().cloned().collect();
++    while let Some(child) = queue.pop_front() {
++        let child = child.borrow();
++        if child.is_hidden() {
++            continue;
++        }
++        if child.role() == Role::TextRun
++            && let Some(value) = child.accesskit_node().value()
++        {
++            text.push_str(value);
++        }
++        queue.extend(child.children().cloned());
++    }
++    text
++}
++
++/// Add one transient live node per announcement at the end of the root's children, after removing
++/// the ones of the previous update.
++fn announce_notifications(
++    tree: &mut AccessibilityTree,
++    update: &mut AccessibilityUpdate<'_>,
++    announcements: Vec<Announcement>,
++) {
++    let old = tree.take_announcement_nodes();
++    if !old.is_empty() {
++        let old_ids: rustc_hash::FxHashSet<NodeId> = old.iter().copied().collect();
++        if let Some(root) = tree.root_node() {
++            let mut root = root.borrow_mut();
++            root.remove_children_by_id(&old_ids);
++            update.add(&mut root);
++        }
++        for id in old {
++            tree.remove_synthetic_node(id);
++        }
++    }
++    if announcements.is_empty() {
++        return;
++    }
++    let Some(root) = tree.root_node() else {
++        return;
++    };
++    let parent = root.downgrade();
++    let mut ids = Vec::with_capacity(announcements.len());
++    let mut nodes = Vec::with_capacity(announcements.len());
++    for announcement in announcements {
++        let (id, node) = tree.create_synthetic_node(update);
++        {
++            let mut node = node.borrow_mut();
++            node.replace_accesskit_node(announcement_node(announcement.high, &announcement.text));
++            node.add_dirty_state(DirtyState::Updated);
++            update.add(&mut node);
++        }
++        ids.push(id);
++        nodes.push(node);
++    }
++    let mut root = root.borrow_mut();
++    root.append_synthetic_children(nodes, parent);
++    update.add(&mut root);
++    tree.set_announcement_nodes(ids);
++}
++
++/// The node of one announcement: live, with the text as value and (for Linux, F3) as label.
++fn announcement_node(high: bool, text: &str) -> accesskit::Node {
++    let role = if high { Role::Alert } else { Role::Status };
++    let mut node = accesskit::Node::new(role);
++    node.set_live(if high { Live::Assertive } else { Live::Polite });
++    node.set_value(text);
++    node.set_label(text);
++    node
++}
 diff --git a/accessibility/mod.rs b/accessibility/mod.rs
 --- a/accessibility/mod.rs
 +++ b/accessibility/mod.rs
@@ -1915,7 +2179,7 @@ diff --git a/accessibility/mod.rs b/accessibility/mod.rs
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 -use layout_api::AccessibilityDamage;
-+use layout_api::{AccessibilityDamage, AccessibilitySelection};
++use layout_api::{AccessibilityDamage, AccessibilitySelection, Announcement};
  use rustc_hash::{FxHashMap, FxHashSet};
  use script::layout_dom::ServoLayoutNode;
  use style::dom::OpaqueNode;
@@ -1939,12 +2203,14 @@ diff --git a/accessibility/mod.rs b/accessibility/mod.rs
 
  pub use accessibility_tree::AccessibilityTree;
 
-@@ -22,6 +35,8 @@
+@@ -22,6 +35,10 @@
      pub(crate) stacking_context_tree: &'update StackingContextTree,
      pub(crate) focused_element: Option<OpaqueNode>,
      pub(crate) rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
 +    // Mercury: A11Y-2 EE6-C. The document and control selection of this reflow.
 +    pub(crate) selection: AccessibilitySelection,
++    // Mercury: A11Y-2 EE8. The `ariaNotify()` announcements of this reflow.
++    pub(crate) announcements: Vec<Announcement>,
  }
 
  /// All the [`AccessibilityDamage`] which comes from outside the accessibility tree itself.
@@ -1952,7 +2218,7 @@ diff --git a/accessibility/semantics.rs b/accessibility/semantics.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/semantics.rs
-@@ -0,0 +1,784 @@
+@@ -0,0 +1,791 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2223,6 +2489,13 @@ new file mode 100644
 +    }
 +    if !dom_node.is_element() {
 +        return node.set_role(Role::GenericContainer);
++    }
++    // Mercury: A11Y-2 EE8. The live-region state, if this element is one; `live.rs` reads it to
++    // decide what to announce.
++    {
++        let acc_node = AccNode::new(*dom_node);
++        let document = AccDocument::new(document_root(acc_node));
++        node.set_live_state(mercury_a11y::live::live_state(&document, acc_node));
 +    }
 +    if !update.is_full_rebuild() {
 +        update.semantics.note_changed(*dom_node);
@@ -7593,15 +7866,16 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              fragment_tree: Default::default(),
              stacking_context_tree: Default::default(),
              paint_api: config.paint_api,
-@@ -1053,6 +1058,7 @@
+@@ -1053,6 +1058,8 @@
              stacking_context_tree,
              focused_element: reflow_accessibility.focused_element,
              rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
 +            selection: reflow_accessibility.selection, // Mercury: A11Y-2 EE6-C
++            announcements: reflow_accessibility.announcements, // Mercury: A11Y-2 EE8
          };
 
          let action_requests = self.pending_accessibility_actions.take();
-@@ -1351,6 +1357,8 @@
+@@ -1351,6 +1358,8 @@
              parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
              parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
              device_size: reflow_request.viewport_details.device_size.cast_unit(),
@@ -7610,7 +7884,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let restyle = reflow_request
-@@ -1387,7 +1395,19 @@
+@@ -1387,7 +1396,19 @@
          }
 
          let root_node = root_element.as_node();
@@ -7631,7 +7905,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1394,6 +1414,9 @@
+@@ -1394,6 +1415,9 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
@@ -7641,7 +7915,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let mut layout_roots = Vec::new();
          let damage = {
              let box_tree = &mut *box_tree;
-@@ -1801,6 +1824,12 @@
+@@ -1801,6 +1825,12 @@
          );
          self.need_containing_block_calculation.set(false)
      }

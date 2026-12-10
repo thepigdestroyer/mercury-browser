@@ -1260,6 +1260,139 @@ new file mode 100644
 +            .add_pending_accessibility_damage_for_node(node, AccessibilityDamage::Node);
 +    }
 +}
+diff --git a/dom/document/accessibility_data.rs b/dom/document/accessibility_data.rs
+--- a/dom/document/accessibility_data.rs
++++ b/dom/document/accessibility_data.rs
+@@ -23,6 +23,11 @@
+     /// Damage to the accessibility tree as a result of DOM mutations. This is drained and sent to
+     /// the accessibility tree during reflow.
+     pending_damage: DomRefCell<FxHashMap<Dom<Node>, NoTrace<AccessibilityDamage>>>,
++
++    /// Mercury: A11Y-2 EE8. The `ariaNotify` announcements queued since the last reflow, bounded
++    /// (`accessibility_notify.rs`); drained into the reflow request.
++    #[no_trace]
++    announcements: DomRefCell<crate::dom::document::accessibility_notify::AnnouncementQueue>,
+ }
+
+ impl AccessibilityData {
+@@ -100,6 +105,17 @@
+         pending_damage.0 |= damage;
+     }
+
++    /// Mercury: A11Y-2 EE8. Queue one `ariaNotify` announcement (bounded, see
++    /// `accessibility_notify.rs`).
++    pub(crate) fn queue_announcement(&self, text: &str, high: bool) {
++        self.announcements.borrow_mut().push(text, high);
++    }
++
++    /// Mercury: A11Y-2 EE8. Drain the queued announcements for the reflow request.
++    pub(crate) fn drain_announcements(&self) -> Vec<layout_api::Announcement> {
++        self.announcements.borrow_mut().drain()
++    }
++
+     /// Drain all pending accessibility damage so that it can be passed to the accessibility tree.
+     pub(crate) fn drain_pending_accessibility_damage(
+         &mut self,
+diff --git a/dom/document/accessibility_notify.rs b/dom/document/accessibility_notify.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/document/accessibility_notify.rs
+@@ -0,0 +1,95 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: A11Y-2 EE8 (`live-notify`). This whole file is Mercury's own: upstream Servo 0.8 has no
++// `ariaNotify` (no `ARIANotifyMixin`). See `.superpowers/sdd/lane-a11y-2-brief.md` section 6.
++
++//! `ariaNotify()`: the announcements a page asks for, queued for the next reflow.
++//!
++//! A call is a no-op unless accessibility is active for the document (so a page cannot use it to
++//! learn that assistive technology is attached), and it never costs more than a bounded queue:
++//! [`MAX_QUEUED`] announcements, each cut to [`MAX_CHARACTERS`]. Layout turns each queued
++//! announcement into a transient live node of the root and removes it in the next update
++//! (`servo-layout`'s `accessibility/live.rs`).
++//!
++//! No content is ever logged (D9).
++
++use layout_api::Announcement;
++use malloc_size_of_derive::MallocSizeOf;
++
++use crate::dom::document::Document;
++
++/// The most announcements kept between two reflows; later ones are dropped silently.
++pub(crate) const MAX_QUEUED: usize = 64;
++/// The longest announcement kept, in characters.
++pub(crate) const MAX_CHARACTERS: usize = 1_000;
++
++/// The queue of `ariaNotify` announcements of one document.
++#[derive(Clone, Debug, Default, MallocSizeOf)]
++pub(crate) struct AnnouncementQueue {
++    entries: Vec<(String, bool)>,
++}
++
++impl AnnouncementQueue {
++    /// Add one announcement (trimmed to [`MAX_CHARACTERS`]) unless the queue is full.
++    pub(crate) fn push(&mut self, text: &str, high: bool) {
++        if self.entries.len() >= MAX_QUEUED {
++            return;
++        }
++        let text: String = text.chars().take(MAX_CHARACTERS).collect();
++        self.entries.push((text, high));
++    }
++
++    /// Take everything queued, oldest first.
++    pub(crate) fn drain(&mut self) -> Vec<Announcement> {
++        std::mem::take(&mut self.entries)
++            .into_iter()
++            .map(|(text, high)| Announcement { text, high })
++            .collect()
++    }
++}
++
++/// `Element.prototype.ariaNotify` and `Document.prototype.ariaNotify`: queue an announcement.
++pub(crate) fn queue(document: &Document, announcement: &str, high: bool) {
++    if !document.accessibility_active() {
++        return;
++    }
++    document
++        .accessibility_data_mut()
++        .queue_announcement(announcement, high);
++}
++
++/// Take the queued announcements for the reflow request.
++pub(crate) fn drain(document: &Document) -> Vec<Announcement> {
++    document.accessibility_data_mut().drain_announcements()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{AnnouncementQueue, MAX_CHARACTERS, MAX_QUEUED};
++
++    #[test]
++    fn the_queue_is_bounded_and_trims() {
++        let mut queue = AnnouncementQueue::default();
++        for i in 0..MAX_QUEUED + 1 {
++            queue.push(&format!("announcement {i}"), i % 2 == 0);
++        }
++        let kept = queue.drain();
++        assert_eq!(kept.len(), MAX_QUEUED, "the 65th announcement is dropped");
++        assert_eq!(kept[0].text, "announcement 0");
++        assert_eq!(kept[MAX_QUEUED - 1].text, format!("announcement {}", MAX_QUEUED - 1));
++        assert!(kept[0].high);
++
++        let mut queue = AnnouncementQueue::default();
++        let long = "é".repeat(2_000);
++        queue.push(&long, false);
++        let kept = queue.drain();
++        assert_eq!(kept.len(), 1);
++        assert_eq!(kept[0].text.chars().count(), MAX_CHARACTERS);
++        assert!(!kept[0].high);
++
++        // Draining empties it.
++        assert!(queue.drain().is_empty());
++    }
++}
 diff --git a/dom/document/document.rs b/dom/document/document.rs
 --- a/dom/document/document.rs
 +++ b/dom/document/document.rs
@@ -1273,7 +1406,17 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
  use net_traits::image_cache::ImageCache;
  use net_traits::policy_container::PolicyContainer;
  use net_traits::pub_domains::{Site, is_pub_domain};
-@@ -625,6 +626,8 @@
+@@ -60,6 +61,9 @@
+ use regex::bytes::Regex;
+ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+ use script_bindings::callback::{RootedCallback, ThisReflector};
++use script_bindings::codegen::GenericBindings::ARIANotifyBinding::{
++    AriaNotifyOptions, AriaNotifyPriority,
++};
+ use script_bindings::cell::{DomRefCell, Ref, RefMut};
+ use script_bindings::domstring::TracedDOMString;
+ use script_bindings::interfaces::DocumentHelpers;
+@@ -625,6 +629,8 @@
      has_pending_animated_image_update: Cell<bool>,
      /// <https://w3c.github.io/slection-api/#dfn-selection>
      selection: MutNullableDom<Selection>,
@@ -1282,7 +1425,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      /// A timeline for animations which is used for synchronizing animations.
      /// <https://drafts.csswg.org/web-animations/#timeline>
      timeline: Dom<DocumentTimeline>,
-@@ -882,6 +885,10 @@
+@@ -882,6 +888,10 @@
 
          self.clean_up_media_elements(cx.no_gc());
 
@@ -1293,7 +1436,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 3. For each WebTransport object transport whose relevant global object is window, run the context cleanup steps given transport.
          // TODO
 
-@@ -1158,6 +1165,12 @@
+@@ -1158,6 +1168,12 @@
          self.selection.get()
      }
 
@@ -1306,7 +1449,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn set_activity(&self, cx: &mut JSContext, activity: DocumentActivity) {
          // This function should only be called on documents with a browsing context
          assert!(self.has_browsing_context);
-@@ -2531,6 +2544,8 @@
+@@ -2531,6 +2547,8 @@
      }
 
      /// Step 9 of <https://html.spec.whatwg.org/multipage/#the-end>
@@ -1315,7 +1458,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      fn queue_document_completion(&self, cx: &mut JSContext) {
          // The initial about:blank document passes through
          // https://html.spec.whatwg.org/multipage/#creating-a-new-browsing-context
-@@ -3429,6 +3444,8 @@
+@@ -3429,6 +3447,8 @@
          }
 
          let (reflow_phases, statistics) = self.window().reflow(cx, ReflowGoal::UpdateTheRendering);
@@ -1324,7 +1467,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let phases = phases.union(reflow_phases);
 
          self.window().paint_api().update_epoch(
-@@ -3605,7 +3622,7 @@
+@@ -3605,7 +3625,7 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
@@ -1333,7 +1476,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3638,19 @@
+@@ -3621,6 +3641,19 @@
          // Step 4. Return false.
          // TODO: All features are currently enabled for `Document`s because we do not
          // implement the Permissions Policy specification.
@@ -1353,7 +1496,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          true
      }
 
-@@ -4333,6 +4363,8 @@
+@@ -4333,6 +4366,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1362,7 +1505,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5165,8 @@
+@@ -5133,6 +5168,8 @@
              .collect()
      }
 
@@ -1371,7 +1514,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6827,18 @@
+@@ -6793,11 +6830,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1391,7 +1534,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6863,18 @@
+@@ -6822,11 +6866,18 @@
              vec![]
          };
 
@@ -1411,6 +1554,22 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          Ok(())
      }
 
+@@ -7361,6 +7412,15 @@
+     }
+
+     /// <https://w3c.github.io/selection-api/#dom-document-getselection>
++    // Mercury: A11Y-2 EE8. `ariaNotify()`: queue the announcement for the next reflow.
++    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
++        crate::dom::document::accessibility_notify::queue(
++            self,
++            &announcement.str(),
++            options.priority == AriaNotifyPriority::High,
++        );
++    }
++
+     fn GetSelection(&self, cx: &mut JSContext) -> Option<DomRoot<Selection>> {
+         if self.has_browsing_context {
+             Some(self.selection.or_init(|| Selection::new(cx, self)))
 diff --git a/dom/document/document_event_handler.rs b/dom/document/document_event_handler.rs
 --- a/dom/document/document_event_handler.rs
 +++ b/dom/document/document_event_handler.rs
@@ -1668,7 +1827,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 diff --git a/dom/document/mod.rs b/dom/document/mod.rs
 --- a/dom/document/mod.rs
 +++ b/dom/document/mod.rs
-@@ -2,6 +2,10 @@
+@@ -2,7 +2,13 @@
   * License, v. 2.0. If a copy of the MPL was not distributed with this
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
@@ -1677,9 +1836,12 @@ diff --git a/dom/document/mod.rs b/dom/document/mod.rs
 +pub(crate) mod accessibility_actions;
 +pub(crate) mod accessibility_attributes;
  pub(crate) mod accessibility_data;
++// Mercury: A11Y-2 EE8. `ariaNotify()`'s bounded queue.
++pub(crate) mod accessibility_notify;
  mod animation_manager;
  #[expect(clippy::module_inception, reason = "The interface name is Document")]
-@@ -17,6 +21,8 @@
+ pub(crate) mod document;
+@@ -17,6 +23,8 @@
  pub(crate) mod focus;
  mod iframe_collection;
  mod interactive_element_command;
@@ -2846,7 +3008,33 @@ new file mode 100644
 diff --git a/dom/element/element.rs b/dom/element/element.rs
 --- a/dom/element/element.rs
 +++ b/dom/element/element.rs
-@@ -4970,6 +4970,14 @@
+@@ -37,6 +37,9 @@
+ use rustc_hash::FxBuildHasher;
+ use script_bindings::callback::RootedCallback;
+ use script_bindings::cell::{DomRefCell, Ref, RefMut};
++use script_bindings::codegen::GenericBindings::ARIANotifyBinding::{
++    AriaNotifyOptions, AriaNotifyPriority,
++};
+ use script_bindings::codegen::GenericBindings::AnimationBinding::AnimationMethods;
+ use script_bindings::codegen::GenericBindings::KeyframeEffectBinding::KeyframeEffectMethods;
+ use script_bindings::dom::UnrootedDom;
+@@ -4727,6 +4730,15 @@
+         self.set_nullable_string_attribute(cx, &local_name!("aria-valuetext"), value);
+     }
+
++    // Mercury: A11Y-2 EE8. `ariaNotify()`: queue the announcement for the next reflow.
++    fn AriaNotify(&self, announcement: DOMString, options: &AriaNotifyOptions) {
++        crate::dom::document::accessibility_notify::queue(
++            &self.owner_document(),
++            &announcement.str(),
++            options.priority == AriaNotifyPriority::High,
++        );
++    }
++
+     /// <https://dom.spec.whatwg.org/#dom-slotable-assignedslot>
+     fn GetAssignedSlot(&self, cx: &JSContext) -> Option<DomRoot<HTMLSlotElement>> {
+         // > The assignedSlot getter steps are to return the result of
+@@ -4970,6 +4982,14 @@
              },
          };
 
@@ -2861,7 +3049,7 @@ diff --git a/dom/element/element.rs b/dom/element/element.rs
          // TODO: This should really only take into account the actual attributes that are used
          // for the content attribute property.
          if self
-@@ -5335,6 +5343,13 @@
+@@ -5335,6 +5355,13 @@
          }
 
          self.state.set(state);
@@ -12376,16 +12564,19 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -2821,6 +2846,8 @@
+@@ -2821,6 +2846,11 @@
                      damage,
                      focused_element,
                      rooted_nodes_for_integrity_check,
 +                    // Mercury: A11Y-2 EE6-C. The document and control selection for the text runs.
 +                    selection: accessibility_attributes::selection_state(&document),
++                    // Mercury: A11Y-2 EE8. The queued `ariaNotify()` announcements.
++                    announcements:
++                        crate::dom::document::accessibility_notify::drain(&document),
                  })
              } else {
                  None
-@@ -3997,19 +4024,14 @@
+@@ -3997,19 +4027,14 @@
          }
      }
 

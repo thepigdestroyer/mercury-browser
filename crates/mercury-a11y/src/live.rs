@@ -92,6 +92,7 @@ pub struct Spoken {
 }
 
 /// Remembers the last text of each live region and how much is spoken per second.
+#[derive(Debug)]
 pub struct Announcer {
     max_per_second: u32,
     texts: HashMap<u64, String>,

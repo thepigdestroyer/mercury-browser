@@ -115,6 +115,9 @@ pub(super) struct AccessibilityNode {
     // past the end. Empty for every other node. It is how a `SetTextSelection` action's run
     // positions become DOM offsets.
     text_run_dom_offsets: Vec<usize>,
+    // Mercury: A11Y-2 EE8. The live-region state of this node, if it is one (`mercury_a11y::live`);
+    // `live::finish` reads it to decide what, if anything, to announce.
+    live_state: Option<mercury_a11y::live::LiveState>,
     // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
     // do (`aria-hidden`, `inert`, `visibility: hidden`); two flags, so that one does not clear the other.
     layout_hidden: bool,
@@ -142,6 +145,7 @@ impl AccessibilityNode {
             text_run_children: vec![], // Mercury: A11Y-2 EE6-B
             text_run_specs: vec![],    // Mercury: A11Y-2 EE6-C
             text_run_dom_offsets: vec![], // Mercury: A11Y-2 EE6-C
+            live_state: None,         // Mercury: A11Y-2 EE8
             layout_hidden: false,   // Mercury: a11y-1 item 4
             semantic_hidden: false, // Mercury: a11y-1 item 4
             id_signature: None,     // Mercury: a11y-1 item 4
@@ -650,6 +654,72 @@ impl AccessibilityNode {
             .copied()
             .or_else(|| self.text_run_dom_offsets.last().copied())
             .unwrap_or(index)
+    }
+
+    // Mercury: A11Y-2 EE8. The AccessKit `live` property of a live region.
+    pub(super) fn set_live(&mut self, live: accesskit::Live) -> LocalAccessibilityDamage {
+        if self.accesskit_node.live() == Some(live) {
+            return LocalAccessibilityDamage::empty();
+        }
+        self.accesskit_node.set_live(live);
+        self.dirty_state |= DirtyState::Updated;
+        LocalAccessibilityDamage::TextChanged
+    }
+
+    // Mercury: A11Y-2 EE8. The spoken text of a live region: the value, and the label (the name
+    // AT-SPI announces, F3).
+    pub(super) fn announce(&mut self, text: &str) -> LocalAccessibilityDamage {
+        let mut damage = self.set_value(text);
+        if self.accesskit_node.label() != Some(text) {
+            self.accesskit_node.set_label(text);
+            self.dirty_state |= DirtyState::Updated;
+            damage.insert(LocalAccessibilityDamage::TextChanged);
+        }
+        damage
+    }
+
+    // Mercury: A11Y-2 EE8. The live-region state computed by the semantics, if the node is one.
+    pub(super) fn live_state(&self) -> Option<mercury_a11y::live::LiveState> {
+        self.live_state
+    }
+
+    pub(super) fn set_live_state(&mut self, live_state: Option<mercury_a11y::live::LiveState>) {
+        self.live_state = live_state;
+    }
+
+    // Mercury: A11Y-2 EE8. Append synthetic children (transient announcement nodes) after the
+    // existing ones, with the parent pointer the tree's integrity check expects.
+    pub(super) fn append_synthetic_children(
+        &mut self,
+        children: Vec<ArcRefCell<AccessibilityNode>>,
+        parent: WeakRefCell<AccessibilityNode>,
+    ) {
+        if children.is_empty() {
+            return;
+        }
+        let mut ids: Vec<NodeId> = self.child_ids().to_vec();
+        for child in &children {
+            child.borrow_mut().parent_node = Some(parent.clone());
+            ids.push(child.borrow().id());
+        }
+        self.child_nodes.extend(children);
+        self.accesskit_node.set_children(ids);
+        self.dirty_state |= DirtyState::Updated;
+    }
+
+    // Mercury: A11Y-2 EE8. Remove children by id (the previous update's transient nodes).
+    pub(super) fn remove_children_by_id(&mut self, ids: &rustc_hash::FxHashSet<NodeId>) {
+        if ids.is_empty() {
+            return;
+        }
+        let before = self.child_nodes.len();
+        self.child_nodes.retain(|child| !ids.contains(&child.borrow().id()));
+        if self.child_nodes.len() == before {
+            return;
+        }
+        let child_ids: Vec<NodeId> = self.child_nodes.iter().map(|child| child.borrow().id()).collect();
+        self.accesskit_node.set_children(child_ids);
+        self.dirty_state |= DirtyState::Updated;
     }
 
     // Mercury: A11Y-2 EE6-C. Set or clear the node's text selection; damage only when it changed.

@@ -67,3 +67,15 @@ or Servo gives capture its own preference.
    `weakReferenceable` for `MediaSource` (the backend's event callback holds a weak reference). The Rust side is
    `third_party/servo-script/dom/mse/`; see `third_party/servo-script/MERCURY.md`. Drop when a Servo release has
    its own MSE (servo/servo#44403).
+
+## Changes: ariaNotify WebIDL (lane a11y-2, 10 Dec 2026)
+
+### `ARIANotify.webidl` (EE8) — new `webidls/ARIANotify.webidl`
+
+- **What:** `ARIANotifyMixin` (`ariaNotify(DOMString, optional AriaNotifyOptions)`), the
+  `AriaNotifyPriority` enum (`normal`, `high`), and `Element includes ARIANotifyMixin; Document includes ARIANotifyMixin;`,
+  from the W3C ARIA draft.
+- **Why:** `ariaNotify()` on elements and documents.
+- **Upstream:** none in 0.8.
+- **Tested by:** the generated bindings compile; `crates/talaria-servo/tests/a11y_live.rs` checks the methods exist.
+- **Drop when:** upstream adds the interface.

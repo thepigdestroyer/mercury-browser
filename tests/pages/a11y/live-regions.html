@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Live regions</title>
+</head>
+<body>
+<div id="alert" role="alert"></div>
+<div id="status" role="status">Ready</div>
+<div id="log" role="log">Line one</div>
+<div id="busy" role="status" aria-busy="true">Loading</div>
+<div id="plain" aria-live="polite"></div>
+<script>
+  function setText(id, text) { document.getElementById(id).textContent = text; }
+  function setBusy(id, busy) { document.getElementById(id).setAttribute('aria-busy', busy ? 'true' : 'false'); }
+</script>
+</body>
+</html>

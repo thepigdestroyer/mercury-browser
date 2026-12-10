@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use layout_api::{AccessibilityDamage, AccessibilitySelection};
+use layout_api::{AccessibilityDamage, AccessibilitySelection, Announcement};
 use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::ServoLayoutNode;
 use style::dom::OpaqueNode;
@@ -37,6 +37,8 @@ pub(crate) struct AccessibilityContext<'update> {
     pub(crate) rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
     // Mercury: A11Y-2 EE6-C. The document and control selection of this reflow.
     pub(crate) selection: AccessibilitySelection,
+    // Mercury: A11Y-2 EE8. The `ariaNotify()` announcements of this reflow.
+    pub(crate) announcements: Vec<Announcement>,
 }
 
 /// All the [`AccessibilityDamage`] which comes from outside the accessibility tree itself.

@@ -235,6 +235,19 @@ tasks that fill them in are named in each entry.
 - **Tested by:** the engine selection tests in `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
 - **Drop when:** upstream resolves servo#47164 and handles accessibility selection itself.
 
+### Live regions and `ariaNotify` (EE8) — `accessibility/live.rs`, `accessibility/{accessibility_node,accessibility_tree,semantics}.rs`
+
+- **What:** `live::finish` sets AccessKit's `live` property on every changed live region, speaks its
+  text (value, and label for Linux) only after the first sight, and adds one transient
+  `Role::Alert`/`Role::Status` child of the root per `ariaNotify()` announcement, removed in the
+  next update. `Announcer` (budget 20 per second), the last announcement ids and the region state
+  live on `AccessibilityTree`; `semantics.rs` stores each element's `LiveState` on its node.
+- **Why:** a changed page must be announced, and a page that loads must stay silent (F3, D-EE8-1).
+- **Upstream:** none in 0.8.
+- **Tested by:** `crates/mercury-a11y/tests/{live,announce}.rs` (light) and the `headless_servo_*`
+  tests of `crates/talaria-servo/tests/a11y_live.rs` (they need a GL context).
+- **Drop when:** upstream builds live announcements into the accessibility tree.
+
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 
 - **What:** `update_tree` calls `tables::finish(self, &mut update)`. The stub changes nothing. Filled in by A11Y-2 task 13

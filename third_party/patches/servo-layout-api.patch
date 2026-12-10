@@ -24,7 +24,7 @@ diff --git a/accessibility.rs b/accessibility.rs
  /// A safe-list of ARIA role attribute values which we map to AccessKit roles.
  ///
  /// This is currently just the roles that don't have any [supported] or [required] properties
-@@ -136,3 +142,30 @@
+@@ -136,3 +142,38 @@
      accesskit_to_aria.insert(Role::GenericContainer, Atom::from("none"));
      accesskit_to_aria
  });
@@ -54,6 +54,14 @@ diff --git a/accessibility.rs b/accessibility.rs
 +    pub start: usize,
 +    pub end: usize,
 +    pub backward: bool,
++}
++
++/// Mercury: A11Y-2 EE8. One `ariaNotify()` announcement, for layout to turn into a transient live
++/// node of the root: `high` is assertive (Role::Alert), otherwise polite (Role::Status).
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Announcement {
++    pub text: String,
++    pub high: bool,
 +}
 diff --git a/highlights.rs b/highlights.rs
 new file mode 100644
@@ -659,16 +667,15 @@ diff --git a/lib.rs b/lib.rs
  mod largest_contentful_paint_candidate;
  mod layout_damage;
  mod layout_dom;
-@@ -26,7 +28,7 @@
+@@ -26,6 +28,7 @@
 
  pub use accessibility::{
      ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage,
--    SUPPORTED_ARIA_ROLES,
-+    AccessibilitySelection, ControlSelection, DomSelectionEnds, SUPPORTED_ARIA_ROLES,
++    AccessibilitySelection, Announcement, ControlSelection, DomSelectionEnds,
+     SUPPORTED_ARIA_ROLES,
  };
  use accesskit::{Action, ActionData, ActionRequest};
- use app_units::Au;
-@@ -36,6 +38,11 @@
+@@ -36,6 +39,11 @@
  use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
  use euclid::{Point2D, Rect};
  use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -680,7 +687,7 @@ diff --git a/lib.rs b/lib.rs
  pub use largest_contentful_paint_candidate::LCPCandidate;
  pub use layout_damage::LayoutDamage;
  pub use layout_dom::{
-@@ -91,8 +98,19 @@
+@@ -91,8 +99,19 @@
      fn as_any(&self) -> &dyn Any;
 
      /// Returns whether `new_range` was successfully set on an existing text run
@@ -701,7 +708,7 @@ diff --git a/lib.rs b/lib.rs
      /// Set whether or not this node is selected when it is an element. Returns `true`
      /// if anything changed that requires a new display list.
      fn set_element_selection(&self, selected: bool) -> bool;
-@@ -655,6 +673,8 @@
+@@ -655,6 +674,8 @@
  }
 
  malloc_size_of_is_0!(RestyleReason);
@@ -710,13 +717,16 @@ diff --git a/lib.rs b/lib.rs
 
  impl RestyleReason {
      pub fn needs_restyle(&self) -> bool {
-@@ -764,6 +784,9 @@
+@@ -764,6 +785,12 @@
      /// [`AccessibilityData`]. Only set if [`pref::expensive_accessibility_test_assertions_enabled`]
      /// is set.
      pub rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
 +    /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
 +    /// this reflow (`accessibility_attributes::selection_state`).
 +    pub selection: AccessibilitySelection,
++    /// Mercury: A11Y-2 EE8. The `ariaNotify()` announcements queued since the last reflow
++    /// (`accessibility_notify::drain`); layout adds one transient live node per announcement.
++    pub announcements: Vec<Announcement>,
  }
 
  /// Information needed for a script-initiated reflow.

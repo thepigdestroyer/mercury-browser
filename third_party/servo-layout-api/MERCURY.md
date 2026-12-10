@@ -64,6 +64,15 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
   pure mapping tests in `servo-layout`'s `text_runs.rs`.
 - **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
 
+### `ariaNotify` announcements (EE8) — `accessibility.rs`, `lib.rs`
+
+- **What:** `Announcement { text, high }`, and `ReflowRequestAccessibility::announcements`, drained from
+  the document's queue by script and turned into transient live nodes by layout.
+- **Why:** the announcement text must reach layout in the reflow request.
+- **Upstream:** none in 0.8.
+- **Tested by:** the `headless_servo_*` tests of `crates/talaria-servo/tests/a11y_live.rs`.
+- **Drop when:** upstream models announcements in the reflow request.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

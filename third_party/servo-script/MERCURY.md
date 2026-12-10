@@ -492,6 +492,21 @@ The other three vendored crates compile without warnings.
 - **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
 - **Drop when:** upstream implements `SetTextSelection` and reports selection to layout.
 
+## Changes: ariaNotify (lane a11y-2, 9-10 Dec 2026)
+
+### `ariaNotify()` (EE8) — new `dom/document/accessibility_notify.rs`, `dom/document/{mod,accessibility_data}.rs`, hook lines in `dom/element/element.rs` and `dom/document/document.rs`
+
+- **What:** `Element.prototype.ariaNotify` and `Document.prototype.ariaNotify` (the WebIDL is
+  `servo-script-bindings/webidls/ARIANotify.webidl`) queue an announcement in a bounded queue on
+  `AccessibilityData` (64 entries, 1,000 characters each, dropped when full), only while
+  accessibility is active; the reflow request drains it into `ReflowRequestAccessibility::announcements`.
+- **Why:** ARIA's `ariaNotify()` is the way a page asks for an announcement without a live region.
+- **Upstream:** none in 0.8.
+- **Tested by:** the unit test `accessibility_notify::tests::the_queue_is_bounded_and_trims`
+  (`cargo test -p servo-script --lib`), and the `headless_servo_*` tests of
+  `crates/talaria-servo/tests/a11y_live.rs` (they need a GL context).
+- **Drop when:** upstream implements `ariaNotify()`.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release
