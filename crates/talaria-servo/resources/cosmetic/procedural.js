@@ -30,6 +30,11 @@
     var parse = JSON.parse;
     var now = Date.now;
     var started = now();
+    // Dedupe matches in constant time; the page can replace the global but not the two
+    // functions read here.
+    var SetType = typeof Set === "function" ? Set : null;
+    var setHas = SetType ? Set.prototype.has : null;
+    var setAdd = SetType ? Set.prototype.add : null;
     var queryDocument = doc.querySelectorAll;
     var root = doc.documentElement;
     var queryElement = root && root.querySelectorAll;
@@ -349,6 +354,9 @@
             var seen = newSeen();
             var length = result.snapshotLength >>> 0;
             for (var index = 0; index < length && index < MAX_INPUTS; index++) {
+                if (overTime()) {
+                    break;
+                }
                 var node = result.snapshotItem(index);
                 if (node && node.nodeType === 1) {
                     push(found, seen, node);
@@ -361,10 +369,18 @@
     }
 
     function newSeen() {
-        return { values: [] };
+        return SetType ? new SetType() : { values: [] };
     }
 
     function push(array, seen, value) {
+        if (SetType) {
+            if (apply(setHas, seen, [value])) {
+                return;
+            }
+            apply(setAdd, seen, [value]);
+            array.push(value);
+            return;
+        }
         for (var index = 0; index < seen.values.length; index++) {
             if (seen.values[index] === value) {
                 return;
