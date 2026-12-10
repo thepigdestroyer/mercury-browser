@@ -115,6 +115,26 @@ fn the_running_browsers_recovery_file_wins_over_the_clean_shutdown_one() {
 }
 
 #[test]
+fn a_damaged_recovery_file_falls_back_to_the_clean_shutdown_one() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = profile(root.path());
+    std::fs::create_dir_all(profile.join("sessionstore-backups")).unwrap();
+    std::fs::write(
+        profile.join("sessionstore-backups/recovery.jsonlz4"),
+        b"not mozlz4",
+    )
+    .unwrap();
+    write_mozlz4(
+        &profile.join("sessionstore.jsonlz4"),
+        r#"{"windows":[{"tabs":[{"entries":[{"url":"https://clean.example/"}],"index":1}]}]}"#,
+    );
+
+    let tabs = read_firefox_open_tabs(&profile, 100).unwrap();
+
+    assert_eq!(tabs[0].url, "https://clean.example/");
+}
+
+#[test]
 fn open_tabs_are_capped_and_a_missing_or_damaged_file_is_reported() {
     let root = tempfile::tempdir().unwrap();
     let profile = profile(root.path());
@@ -143,11 +163,13 @@ fn firefox_search_engines_take_the_search_template_and_the_alias() {
           "version": 1,
           "metaData": { "aliasMap": { "@ddg": "duckduckgo" } },
           "engines": [
-            { "id": "duckduckgo", "name": "DuckDuckGo", "hidden": false,
+            { "id": "duckduckgo", "name": "DuckDuckGo", "hidden": false, "alias": "",
               "urls": [
                 { "template": "https://duckduckgo.com/", "rels": ["searchform"] },
                 { "template": "https://duckduckgo.com/?q={searchTerms}", "rels": [] }
               ] },
+            { "id": "bad", "name": "Bad Engine",
+              "urls": [ { "template": "javascript:alert({searchTerms})" } ] },
             { "id": "hidden", "name": "Hidden Engine", "hidden": true,
               "urls": [ { "template": "https://hidden.example/?q={searchTerms}" } ] },
             { "id": "wiki", "name": "Wikipedia", "alias": "@wiki",
@@ -216,6 +238,7 @@ fn chromium_search_engines_come_from_the_keywords_table() {
         "INSERT INTO keywords (short_name, keyword, url) VALUES
            ('DuckDuckGo', 'ddg', 'https://duckduckgo.com/?q={searchTerms}'),
            ('No Template', '', 'https://plain.example/'),
+           ('Script', '', 'javascript:alert({searchTerms})'),
            ('', '', 'https://nameless.example/?q={searchTerms}');",
     );
     let copies = root.path().join("copies");

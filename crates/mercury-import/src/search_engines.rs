@@ -30,6 +30,41 @@ const MAX_KEYWORD_CHARS: usize = 32;
 const MAX_TEMPLATE_CHARS: usize = 2048;
 const PLACEHOLDER: &str = "{searchTerms}";
 
+/// Whether `template` is one Mercury's engine list can take: http or https, exactly one
+/// `{searchTerms}` after the host, no other placeholder, and a valid URL once filled. The same
+/// rule `mercury-settings` enforces on its own engines, applied here so an imported value is
+/// already safe for a caller that trusts this crate's output.
+fn template_is_importable(template: &str) -> bool {
+    let mut places = template.match_indices(PLACEHOLDER);
+    let Some((position, _)) = places.next() else {
+        return false;
+    };
+    if places.next().is_some() {
+        return false;
+    }
+    let rest = template.replacen(PLACEHOLDER, "", 1);
+    if rest.contains(['{', '}']) {
+        return false;
+    }
+    let Some((scheme, after_scheme)) = template[..position].split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    // The placeholder must be in the path, query or fragment, never in the host.
+    if !after_scheme.contains(['/', '?', '#']) {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(&template.replacen(PLACEHOLDER, "test", 1)) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|host| !host.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
 /// The search engines of the Firefox profile at `profile`, in the browser's order.
 pub fn read_firefox_search_engines(profile: &Path) -> Result<Vec<ImportedEngine>, ImportError> {
     let path = profile.join("search.json.mozlz4");
@@ -72,7 +107,7 @@ pub fn read_firefox_search_engines(profile: &Path) -> Result<Vec<ImportedEngine>
             .and_then(|urls| {
                 urls.iter()
                     .filter_map(|url| url.get("template").and_then(Value::as_str))
-                    .find(|template| template.contains(PLACEHOLDER))
+                    .find(|template| template_is_importable(template))
             })
         else {
             continue;
@@ -84,8 +119,9 @@ pub fn read_firefox_search_engines(profile: &Path) -> Result<Vec<ImportedEngine>
         let keyword = engine
             .get("alias")
             .and_then(Value::as_str)
-            .or_else(|| alias_for(aliases, id))
             .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+            .or_else(|| alias_for(aliases, id).map(str::trim))
             .filter(|keyword| !keyword.is_empty())
             .map(|keyword| keyword.chars().take(MAX_KEYWORD_CHARS).collect());
         imported.push(ImportedEngine {
@@ -130,7 +166,7 @@ pub fn read_chromium_search_engines(
             let keyword: String = row.get(1)?;
             let template: String = row.get(2)?;
             let name = name.trim();
-            if !name.is_empty() && template.contains(PLACEHOLDER) {
+            if !name.is_empty() && template_is_importable(&template) {
                 imported.push(ImportedEngine {
                     name: name.to_owned(),
                     keyword: Some(keyword)

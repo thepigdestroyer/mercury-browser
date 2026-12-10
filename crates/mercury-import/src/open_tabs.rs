@@ -42,33 +42,49 @@ pub fn read_firefox_open_tabs(
     limit: usize,
 ) -> Result<Vec<ImportedTab>, ImportError> {
     let cap = limit.min(MAX_IMPORTED_TABS);
-    let mut found = None;
+    // A damaged recovery file must not hide a good clean-shutdown one: take the first file
+    // that reads and parses, and report the first error only if none does.
+    let mut first_error = None;
     for name in SESSION_FILES {
         let path = profile.join(name);
         match read_file_bounded(&path, MAX_SESSION_BYTES) {
-            Ok(bytes) => {
-                found = Some((path, bytes));
-                break;
-            }
+            Ok(bytes) => match read_session(&path, &bytes, cap) {
+                Ok(tabs) => return Ok(tabs),
+                Err(error) => {
+                    log::debug!(
+                        "{}: {error}; trying the next session file",
+                        file_name(&path)
+                    );
+                    first_error.get_or_insert(error);
+                }
+            },
             Err(ImportError::NotFound(_)) => {}
-            Err(error) => return Err(error),
+            Err(error) => {
+                log::debug!(
+                    "{}: {error}; trying the next session file",
+                    file_name(&path)
+                );
+                first_error.get_or_insert(error);
+            }
         }
     }
-    let Some((path, bytes)) = found else {
-        return Err(ImportError::NotFound(profile.join(SESSION_FILES[0])));
-    };
-    let json = mozlz4::decode(&bytes).ok_or_else(|| {
-        ImportError::Malformed(format!("{}: not a complete mozLz4 file", file_name(&path)))
+    Err(first_error.unwrap_or_else(|| ImportError::NotFound(profile.join(SESSION_FILES[0]))))
+}
+
+/// The open tabs in one session file's bytes, at most `cap`.
+fn read_session(path: &Path, bytes: &[u8], cap: usize) -> Result<Vec<ImportedTab>, ImportError> {
+    let json = mozlz4::decode(bytes).ok_or_else(|| {
+        ImportError::Malformed(format!("{}: not a complete mozLz4 file", file_name(path)))
     })?;
     let value: Value = serde_json::from_slice(&json)
-        .map_err(|error| ImportError::Malformed(format!("{}: {error}", file_name(&path))))?;
+        .map_err(|error| ImportError::Malformed(format!("{}: {error}", file_name(path))))?;
     let windows = value
         .get("windows")
         .and_then(Value::as_array)
         .ok_or_else(|| {
             ImportError::Malformed(format!(
                 "{}: no \"windows\" array (not a session file)",
-                file_name(&path)
+                file_name(path)
             ))
         })?;
 
@@ -124,7 +140,7 @@ pub fn read_firefox_open_tabs(
     if skipped > 0 {
         log::debug!(
             "{}: left out {skipped} tabs that cannot be imported",
-            file_name(&path)
+            file_name(path)
         );
     }
     Ok(tabs)
