@@ -517,7 +517,7 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 // layout-switch: the tab ring, the dock ("Show Dock" while it is shrunk, see
                 // `dynamic_title`) and the corner dial
                 action("Show Tab Ring", None, Shortcut(A::ShowTabRing)),
-                action("Orbit", key('e', CMD), Shortcut(A::ToggleOrbit)),
+                action("Orbit", key('e', OPTION_CMD), Shortcut(A::ToggleOrbit)),
                 action(
                     SHRINK_DOCK_TITLE,
                     key('b', CONTROL_CMD),
@@ -693,7 +693,7 @@ pub(crate) struct MenuSnapshot {
     // layout-switch (`layout_switch::menu_state`)
     /// The hub button is on screen: View ▸ "Show Tab Ring" has a ring to open.
     pub(crate) ring_available: bool,
-    /// Orbit is on in this window: View ▸ "Orbit" (⌘E) can open it.
+    /// Orbit is on in this window: View ▸ "Orbit" (⌥⌘E) can open it.
     pub(crate) orbit_enabled: bool,
     /// The dock is on screen: View ▸ "Shrink Dock" has a band to change.
     pub(crate) dock_available: bool,
@@ -906,6 +906,9 @@ pub(crate) fn shortcut_label(command: MenuCommand, platform: Platform) -> String
                 return String::new();
             }
             let mut label = String::from("Ctrl+");
+            if modifiers.option {
+                label.push_str("Alt+");
+            }
             if modifiers.shift {
                 label.push_str("Shift+");
             }
@@ -1738,7 +1741,7 @@ mod tests {
             };
             let orbit = MenuItem::Action {
                 title: "Orbit",
-                key: Some(KeyEquivalent::new('e', CMD)),
+                key: Some(KeyEquivalent::new('e', OPTION_CMD)),
                 command: ORBIT,
             };
             let dock = MenuItem::Action {
@@ -1767,7 +1770,7 @@ mod tests {
         #[test]
         fn the_new_keys_show_as_apple_writes_them_and_belong_to_the_window() {
             for (title, shown, key) in [
-                ("Orbit", "⌘E", Key::Character("e".into())),
+                ("Orbit", "⌥⌘E", Key::Character("e".into())),
                 ("Shrink Dock", "⌃⌘B", Key::Character("b".into())),
                 ("Show Tab Dial", "⇧⌘E", Key::Character("e".into())),
             ] {
@@ -1790,7 +1793,8 @@ mod tests {
             // The ring has no key.
             assert_eq!(shortcut_label(RING, Platform::MacOs), "");
             assert_eq!(shortcut_label(RING, Platform::Other), "");
-            assert_eq!(shortcut_label(ORBIT, Platform::MacOs), "⌘E");
+            assert_eq!(shortcut_label(ORBIT, Platform::MacOs), "⌥⌘E");
+            assert_eq!(shortcut_label(ORBIT, Platform::Other), "Ctrl+Alt+E");
             assert_eq!(shortcut_label(DOCK, Platform::MacOs), "⌃⌘B");
             assert_eq!(shortcut_label(DIAL, Platform::MacOs), "⇧⌘E");
         }

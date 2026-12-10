@@ -13,7 +13,7 @@ use std::cell::Cell;
 pub(crate) struct LayoutMenuState {
     /// The hub button is on screen, so "Show Tab Ring" has a ring to open.
     pub(crate) ring_available: bool,
-    /// Orbit is on in this window, so "Orbit" (⌘E) can open it.
+    /// Orbit is on in this window, so "Orbit" (⌥⌘E) can open it.
     pub(crate) orbit_enabled: bool,
     /// The dock is on screen, so "Shrink Dock" / "Show Dock" has a band to change.
     pub(crate) dock_available: bool,

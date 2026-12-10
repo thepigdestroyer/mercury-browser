@@ -338,7 +338,7 @@ pub(crate) fn toggle_dial(window: &MainWindow, _controller: &RefCell<BrowserCont
     }
 }
 
-/// View > Orbit (⌘E).
+/// View > Orbit (⌥⌘E).
 pub(crate) fn toggle_orbit(window: &MainWindow, _controller: &RefCell<BrowserController>) {
     orbit_glue::toggle(window);
 }

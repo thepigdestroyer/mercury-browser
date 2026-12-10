@@ -489,7 +489,7 @@ pub(crate) fn orbit() -> Option<Rc<OrbitController>> {
     ORBIT.with(|slot| slot.borrow().clone())
 }
 
-/// Opens Orbit at level 1, or leaves it. View ▸ Orbit (⌘E).
+/// Opens Orbit at level 1, or leaves it. View ▸ Orbit (⌥⌘E).
 pub(crate) fn toggle(window: &MainWindow) {
     let Some(orbit) = orbit() else {
         return;

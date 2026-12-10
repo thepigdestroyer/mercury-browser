@@ -95,7 +95,8 @@ pub(crate) enum ShortcutAction {
     // layout-switch
     /// View ▸ "Show Tab Ring": opens the hub's ring popover. No key.
     ShowTabRing,
-    /// Cmd+E on macOS, Ctrl+E elsewhere: opens or closes the Orbit overview (slice B).
+    /// Option+Command+E on macOS, Ctrl+Alt+E elsewhere: opens or closes the Orbit overview
+    /// (slice B). Command+E is find-plus's Use Selection for Find.
     ToggleOrbit,
     /// Ctrl+Cmd+B on macOS, Ctrl+Alt+B elsewhere: shrinks the dock to its small band, or opens it
     /// again.
@@ -236,6 +237,12 @@ pub(crate) fn shortcut_action(
         return Some(action);
     }
 
+    // layout-switch: Orbit's chord holds Alt (Option+Command+E on macOS, Ctrl+Alt+E elsewhere);
+    // Command+E is find-plus's Use Selection for Find.
+    if primary && alt && !shift && character == Some("e") {
+        return Some(ToggleOrbit);
+    }
+
     if primary && !alt {
         let common = match (character, shift) {
             (Some("t"), false) => Some(NewTab),
@@ -263,7 +270,6 @@ pub(crate) fn shortcut_action(
             (Some("g"), true) => Some(FindPrevious),
             // layout-switch
             (Some("e"), true) => Some(ToggleDial),
-            (Some("e"), false) => Some(ToggleOrbit),
             (Some(digit), false) => match digit.parse::<usize>() {
                 Ok(number @ 1..=8) => Some(SelectTab(number - 1)),
                 _ => None,
@@ -1102,15 +1108,18 @@ mod tests {
         assert_eq!(mac(character("B"), CTRL | CMD), Some(ToggleDock));
         assert_eq!(mac(character("e"), CMD | SHIFT), Some(ToggleDial));
         assert_eq!(mac(character("E"), CMD | SHIFT), Some(ToggleDial));
-        assert_eq!(mac(character("e"), CMD), Some(ToggleOrbit));
-        assert_eq!(mac(character("E"), CMD), Some(ToggleOrbit));
-        // Elsewhere: Ctrl+Alt+B and Ctrl+Shift+E.
+        assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
+        assert_eq!(mac(character("E"), CMD | ALT), Some(ToggleOrbit));
+        // Cmd+E is find-plus's Use Selection for Find.
+        assert_eq!(mac(character("e"), CMD), None);
+        // Elsewhere: Ctrl+Alt+B, Ctrl+Shift+E and Ctrl+Alt+E.
         assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleDock));
         assert_eq!(other(character("B"), CTRL | ALT), Some(ToggleDock));
         assert_eq!(other(character("e"), CTRL | SHIFT), Some(ToggleDial));
         assert_eq!(other(character("E"), CTRL | SHIFT), Some(ToggleDial));
-        assert_eq!(other(character("e"), CTRL), Some(ToggleOrbit));
-        assert_eq!(other(character("E"), CTRL), Some(ToggleOrbit));
+        assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
+        assert_eq!(other(character("E"), CTRL | ALT), Some(ToggleOrbit));
+        assert_eq!(other(character("e"), CTRL), None);
 
         // Another platform's chord, or an extra or missing modifier, is not one of these.
         assert_eq!(mac(character("b"), CTRL | ALT), None);
@@ -1170,10 +1179,12 @@ mod tests {
         );
         assert_eq!(other(character("a"), CTRL | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("m"), CTRL), Some(ToggleMute));
-        // Cmd+E is Orbit's now (slice B); Ctrl+E stays the page's on the Mac.
-        assert_eq!(mac(character("e"), CMD), Some(ToggleOrbit));
+        // Orbit is Option+Command+E (slice B); Cmd+E is find-plus's Find Selection now, and
+        // Ctrl+E stays the page's on the Mac.
+        assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
+        assert_eq!(mac(character("e"), CMD), None);
         assert_eq!(mac(character("e"), CTRL), None);
-        assert_eq!(other(character("e"), CTRL), Some(ToggleOrbit));
+        assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
     }
 
     #[test]
@@ -1459,9 +1470,11 @@ mod tests {
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
             // layout-switch: the tab ring has no key; Ctrl+Cmd+B is a Control chord on macOS (the
-            // table's one), Ctrl+Alt+B elsewhere; Cmd+Shift+E and Ctrl+Shift+E open the dial
+            // table's one), Ctrl+Alt+B elsewhere; Cmd+Shift+E and Ctrl+Shift+E open the dial;
+            // Option+Command+E and Ctrl+Alt+E open Orbit (Cmd+E is find-plus's Find Selection)
             row("ToggleDock", &["ctrl+cmd+b"], &["ctrl+alt+b"]),
             row("ToggleDial", &["cmd+shift+e"], &["ctrl+shift+e"]),
+            row("ToggleOrbit", &["cmd+alt+e"], &["ctrl+alt+e"]),
         ];
         for number in 1..=8_usize {
             table.push(row(

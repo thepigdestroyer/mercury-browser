@@ -14,7 +14,7 @@
 //!   instance): its setters and one `connect` that routes every callback of the view to the
 //!   [`OrbitEvents`] it is given. `OrbitPreview` has the same surface (the tests below implement it
 //!   on that window).
-//! - [`OrbitController::open`] (⌘E, "See everything"), [`OrbitController::close`],
+//! - [`OrbitController::open`] (⌥⌘E, "See everything"), [`OrbitController::close`],
 //!   [`OrbitController::handle_key`] (`input-hooks`: Esc, ⌘↑ and the rest while Orbit is up),
 //!   [`OrbitController::rows_changed`] (the sync tick: tabs or groups changed) and
 //!   [`OrbitController::refresh`] (the window was resized).
