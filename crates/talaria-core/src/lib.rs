@@ -102,8 +102,9 @@ pub use tab::{RestoredTab, Tab, TabActivation, TabCommand, TabEvent, TabId};
 // energy-2
 pub use sleep::{
     BALANCED_SLEEP_TIMEOUT, FORM_INPUT_GRACE, MAXIMUM_SLEEP_TIMEOUT, MODERATE_SLEEP_TIMEOUT,
-    MemoryPressure, MemorySaverLevel, PRESSURE_SLEEP_AGE, SleepCandidate, SleepConfig,
-    SleepExemption, SleepInputs, SleepReason, next_sleep_due, sleep_candidates,
+    MemoryPressure, MemorySaverLevel, PRESSURE_SLEEP_AGE, RestoredClock, SleepCandidate,
+    SleepConfig, SleepExemption, SleepInputs, SleepReason, may_sleep_now, next_sleep_due,
+    restored_clock, sleep_candidates,
 };
 // energy-1
 pub use visibility_policy::{

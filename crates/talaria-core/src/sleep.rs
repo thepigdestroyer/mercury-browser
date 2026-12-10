@@ -64,12 +64,16 @@ pub enum SleepExemption {
     Pinned,
     /// The tab plays audible sound (a tab the user muted is not exempt: it makes none).
     PlayingAudio,
+    /// The tab plays media, audible or not: a muted video still loses its position if unloaded.
+    PlayingMedia,
     /// The tab's page may use the camera or the microphone.
     Capture,
     /// A download is running for the tab.
     Download,
     /// The tab's site is on the "always keep these active" list.
     KeptActive,
+    /// The page holds unsaved form text (a dirty-form signal from the caller): never sleeps.
+    UnsavedForm,
     /// Key input into the page in the last [`FORM_INPUT_GRACE`]: its form may hold unsent text.
     FormInput,
 }
@@ -84,10 +88,16 @@ pub struct SleepInputs {
     pub sleeping: bool,
     pub pinned: bool,
     pub playing_audio: bool,
+    /// Media is playing in the tab, audible or not.
+    pub media_playing: bool,
     pub capturing: bool,
     pub downloading: bool,
-    /// The last key or pointer input into the page since it loaded.
+    /// The last key input into the page since it loaded (pointer input too, where it can
+    /// change text). Only a heuristic: see `form_dirty`.
     pub last_input: Option<Instant>,
+    /// The page holds unsaved form text, from a form-state signal when one exists. A tab with
+    /// this set never sleeps, so the [`FORM_INPUT_GRACE`] heuristic is never the only guard.
+    pub form_dirty: bool,
     /// The "always keep these active" list says keep it.
     pub kept_active: bool,
 }
@@ -101,12 +111,16 @@ impl SleepInputs {
             Some(SleepExemption::Pinned)
         } else if self.playing_audio {
             Some(SleepExemption::PlayingAudio)
+        } else if self.media_playing {
+            Some(SleepExemption::PlayingMedia)
         } else if self.capturing {
             Some(SleepExemption::Capture)
         } else if self.downloading {
             Some(SleepExemption::Download)
         } else if self.kept_active {
             Some(SleepExemption::KeptActive)
+        } else if self.form_dirty {
+            Some(SleepExemption::UnsavedForm)
         } else if self
             .last_input
             .is_some_and(|at| now.saturating_duration_since(at) < FORM_INPUT_GRACE)
@@ -173,6 +187,28 @@ pub struct SleepCandidate {
     pub reason: SleepReason,
 }
 
+/// The reason to sleep `tab` at `now`; `None` if it may not (or already did).
+fn reason_to_sleep(
+    tab: &SleepInputs,
+    config: SleepConfig,
+    pressure: MemoryPressure,
+    now: Instant,
+) -> Option<SleepReason> {
+    if !config.memory_saver || tab.sleeping || tab.exemption(now).is_some() {
+        return None;
+    }
+    let since = tab.background_since?;
+    let age = now.saturating_duration_since(since);
+    if age >= config.sleep_timeout() {
+        return Some(SleepReason::Inactive);
+    }
+    match pressure {
+        MemoryPressure::Critical => Some(SleepReason::MemoryCritical),
+        MemoryPressure::Warning if age >= PRESSURE_SLEEP_AGE => Some(SleepReason::MemoryWarning),
+        MemoryPressure::Normal | MemoryPressure::Warning => None,
+    }
+}
+
 /// The tabs to sleep now, oldest background tab first (equal ages by [`TabId`]).
 ///
 /// Exempt tabs ([`SleepInputs::exemption`]) and tabs already sleeping are left out. Time
@@ -186,24 +222,12 @@ pub fn sleep_candidates(
     if !config.memory_saver {
         return Vec::new();
     }
-    let timeout = config.sleep_timeout();
     let mut candidates = tabs
         .iter()
-        .filter(|tab| !tab.sleeping && tab.exemption(now).is_none())
+        .filter(|tab| !tab.sleeping)
         .filter_map(|tab| {
             let since = tab.background_since?;
-            let age = now.saturating_duration_since(since);
-            let reason = if age >= timeout {
-                SleepReason::Inactive
-            } else {
-                match pressure {
-                    MemoryPressure::Critical => SleepReason::MemoryCritical,
-                    MemoryPressure::Warning if age >= PRESSURE_SLEEP_AGE => {
-                        SleepReason::MemoryWarning
-                    }
-                    MemoryPressure::Normal | MemoryPressure::Warning => return None,
-                }
-            };
+            let reason = reason_to_sleep(tab, config, pressure, now)?;
             Some((
                 since,
                 SleepCandidate {
@@ -221,9 +245,26 @@ pub fn sleep_candidates(
         .collect()
 }
 
+/// The reason to unload `tab` right now, or `None` to leave it: the same answer
+/// [`sleep_candidates`] would give, re-checked immediately before the unload.
+///
+/// A candidate list is a snapshot: media, a download or form input may have started since it
+/// was computed, so the governor calls this for each tab just before unloading it.
+pub fn may_sleep_now(
+    tab: &SleepInputs,
+    config: SleepConfig,
+    pressure: MemoryPressure,
+    now: Instant,
+) -> Option<SleepReason> {
+    reason_to_sleep(tab, config, pressure, now)
+}
+
 /// When [`sleep_candidates`] would next return something if nothing changes, for the pump's
 /// timer. `None` when Memory Saver is off or no tab may ever sleep. The deadline may be `now`
 /// or in the past when a tab is already due (sleep it first).
+///
+/// An exemption that expires with time is not skipped: a tab kept awake by recent form input
+/// gets the later of its grace end and its pressure or timeout deadline.
 pub fn next_sleep_due(
     tabs: &[SleepInputs],
     config: SleepConfig,
@@ -235,16 +276,46 @@ pub fn next_sleep_due(
     }
     let timeout = config.sleep_timeout();
     tabs.iter()
-        .filter(|tab| !tab.sleeping && tab.exemption(now).is_none())
+        .filter(|tab| !tab.sleeping)
         .filter_map(|tab| {
             let since = tab.background_since?;
-            match pressure {
-                MemoryPressure::Critical => Some(now),
+            let due = match pressure {
+                MemoryPressure::Critical => now,
                 MemoryPressure::Warning => {
-                    Some(std::cmp::min(since + PRESSURE_SLEEP_AGE, since + timeout))
+                    std::cmp::min(since + PRESSURE_SLEEP_AGE, since + timeout)
                 }
-                MemoryPressure::Normal => Some(since + timeout),
+                MemoryPressure::Normal => since + timeout,
+            };
+            match tab.exemption(now) {
+                None => Some(due),
+                // The grace ends on its own: it is the one exemption with a deadline.
+                Some(SleepExemption::FormInput) => {
+                    Some(std::cmp::max(due, tab.last_input? + FORM_INPUT_GRACE))
+                }
+                Some(_) => None,
             }
         })
         .min()
+}
+
+/// The clock a tab restored from a saved session starts with, at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoredClock {
+    pub background_since: Option<Instant>,
+    pub last_input: Option<Instant>,
+}
+
+/// The sleep clock of a tab restored from a saved session at `now`.
+///
+/// `background_since` and `last_input` are `Instant`s: they cannot be saved across a restart
+/// (and on macOS they do not advance while the system sleeps). A restored background tab
+/// therefore starts both at `now`: it may sleep after the normal timeout instead of never,
+/// and the form grace applies because the restored page may hold unsaved form text. A
+/// dirty-form signal, when one exists, keeps it awake past the grace. The selected tab is
+/// active and gets no background clock.
+pub fn restored_clock(selected: bool, now: Instant) -> RestoredClock {
+    RestoredClock {
+        background_since: (!selected).then_some(now),
+        last_input: Some(now),
+    }
 }
