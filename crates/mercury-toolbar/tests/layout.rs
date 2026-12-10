@@ -211,6 +211,26 @@ fn from_v1_follows_the_old_home_button() {
 }
 
 #[test]
+fn a_saved_toolbar_is_not_migrated_twice() {
+    // The first load of a v1 file: no toolbar key, so the old home-button flag migrates it.
+    let migrated = ToolbarLayout::from_saved_or_v1(None, true);
+    assert!(migrated.contains(ToolbarItem::Home));
+    // The migrated toolbar is saved; the next load sees it and must ignore the old flag.
+    assert_eq!(
+        ToolbarLayout::from_saved_or_v1(Some(migrated.clone()), true),
+        migrated
+    );
+    // A v2 edit (home removed) survives even though the old flag is still true.
+    let mut edited = migrated;
+    edited.remove(ToolbarItem::Home).unwrap();
+    assert_eq!(
+        ToolbarLayout::from_saved_or_v1(Some(edited.clone()), true),
+        edited
+    );
+    assert!(!ToolbarLayout::from_saved_or_v1(Some(edited), true).contains(ToolbarItem::Home));
+}
+
+#[test]
 fn random_operations_keep_the_invariants() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = move || {

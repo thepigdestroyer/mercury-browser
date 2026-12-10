@@ -195,6 +195,9 @@ impl ToolbarLayout {
     ///
     /// Version 1 stored only `show_home_button`. When it was on, the home item goes after
     /// reload in the leading region; when it was off, the result is [`Default`].
+    ///
+    /// This is a one-shot constructor, not a merge: call it only when the file has no
+    /// `appearance.toolbar` key. [`from_saved_or_v1`](Self::from_saved_or_v1) is that guard.
     pub fn from_v1(show_home_button: bool) -> Self {
         let mut layout = Self::default();
         if show_home_button {
@@ -206,6 +209,15 @@ impl ToolbarLayout {
             layout.leading.insert(index, ToolbarItem::Home);
         }
         layout
+    }
+
+    /// The layout a settings file implies: `saved` when the file already has an
+    /// `appearance.toolbar`, else the version 1 migration of `show_home_button`.
+    ///
+    /// The migration runs once. Once a file stores a toolbar, the old home-button flag is
+    /// never read again, so a later edit (home removed or moved) is not clobbered on load.
+    pub fn from_saved_or_v1(saved: Option<Self>, show_home_button: bool) -> Self {
+        saved.unwrap_or_else(|| Self::from_v1(show_home_button))
     }
 
     /// Builds a layout from lists that have already been repaired.
