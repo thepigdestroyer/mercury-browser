@@ -157,11 +157,8 @@ fn user_paste_into_textarea_reads_with_source_user_action() {
     assert_eq!(read.source, ClipboardSource::UserAction);
 }
 
-// Ignored in this worktree: the page's rejection on a dropped reply comes from the `Drop` of
-// T2's `ClipboardWriteRequest`, which lives on the `txt-2-t2` branch only; here the delegate gets
-// the raw message, so a dropped reply leaves the promise pending. T12 re-enables this against the
-// merged tree.
-#[ignore = "needs T2's ClipboardWriteRequest Drop (merged in lane/txt-2)"]
+// A dropped reply (the embedder forgets the request, or the tab is gone) rejects the page's
+// promise through the request's `Drop` instead of leaving it pending.
 #[test]
 fn a_dropped_reply_rejects() {
     let test = ClipboardTest::with_recorder(
