@@ -487,7 +487,7 @@ pub(crate) fn follow_hyperlink(
         //          with referrerPolicy set to referrerPolicy, userInvolvement set to
         //          userInvolvement, and sourceElement set to subject.
         let secure = target_window.as_global_scope().is_secure_context();
-        let load_data = LoadData::new(
+        let mut load_data = LoadData::new(
             LoadOrigin::Script(document.origin().snapshot()),
             url,
             document.about_base_url(),
@@ -499,6 +499,14 @@ pub(crate) fn follow_hyperlink(
             document.has_trustworthy_ancestor_origin(),
             document.creation_sandboxing_flag_set_considering_parent_iframe(),
         );
+        // Mercury (PERM-1, EC18): a hyperlink navigates an existing browsing
+        // context, which keeps its inherited Permissions Policy; without this
+        // a frame denied camera, microphone or geolocation could regain them
+        // by following a link.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &target_document.policy_container(),
+            );
         let target = Trusted::new(target_window);
         let task = task!(navigate_follow_hyperlink: move |cx| {
             debug!("following hyperlink to {}", load_data.url);
