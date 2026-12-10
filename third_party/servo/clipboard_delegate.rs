@@ -4,7 +4,10 @@
 
 use servo_base::generic_channel::GenericCallback;
 
-use crate::WebView;
+use crate::{
+    ClipboardItem, ClipboardRead, ClipboardReadMsg, ClipboardReadReply, ClipboardRefusal,
+    ClipboardWrite, ClipboardWriteMsg, ClipboardWriteReply, WebView,
+};
 
 pub struct StringRequest {
     pub(crate) result_sender: GenericCallback<Result<String, String>>,
@@ -42,6 +45,101 @@ impl Drop for StringRequest {
     }
 }
 
+// Mercury: text lane, TXT-2 T2. A rich clipboard request. Its `Drop` refuses, so a request the
+// embedder forgets never leaves the caller waiting on the reply channel.
+
+/// A request to write rich clipboard items.
+pub struct ClipboardWriteRequest {
+    write: ClipboardWriteMsg,
+    response_sent: bool,
+}
+
+impl ClipboardWriteRequest {
+    /// The write itself: its source, origin, items and image.
+    pub fn write(&self) -> &ClipboardWrite {
+        &self.write.write
+    }
+
+    /// Accept the write.
+    pub fn accept(mut self) {
+        self.respond(ClipboardWriteReply::Written);
+    }
+
+    /// Refuse the write with `why`.
+    pub fn refuse(mut self, why: ClipboardRefusal) {
+        self.respond(ClipboardWriteReply::Refused(why));
+    }
+
+    fn respond(&mut self, reply: ClipboardWriteReply) {
+        self.response_sent = true;
+        if let Some(callback) = self.write.reply.take() {
+            let _ = callback.send(reply);
+        }
+    }
+}
+
+impl From<ClipboardWriteMsg> for ClipboardWriteRequest {
+    fn from(write: ClipboardWriteMsg) -> Self {
+        Self {
+            write,
+            response_sent: false,
+        }
+    }
+}
+
+impl Drop for ClipboardWriteRequest {
+    fn drop(&mut self) {
+        if !self.response_sent {
+            self.respond(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed));
+        }
+    }
+}
+
+/// A request to read clipboard items.
+pub struct ClipboardReadRequest {
+    read: ClipboardReadMsg,
+    response_sent: bool,
+}
+
+impl ClipboardReadRequest {
+    /// The read itself: its source, origin and the MIME types wanted.
+    pub fn read(&self) -> &ClipboardRead {
+        &self.read.read
+    }
+
+    /// Answer with these items.
+    pub fn items(mut self, items: Vec<ClipboardItem>) {
+        self.respond(ClipboardReadReply::Items(items));
+    }
+
+    /// Refuse the read with `why`.
+    pub fn refuse(mut self, why: ClipboardRefusal) {
+        self.respond(ClipboardReadReply::Refused(why));
+    }
+
+    fn respond(&mut self, reply: ClipboardReadReply) {
+        self.response_sent = true;
+        let _ = self.read.reply.send(reply);
+    }
+}
+
+impl From<ClipboardReadMsg> for ClipboardReadRequest {
+    fn from(read: ClipboardReadMsg) -> Self {
+        Self {
+            read,
+            response_sent: false,
+        }
+    }
+}
+
+impl Drop for ClipboardReadRequest {
+    fn drop(&mut self) {
+        if !self.response_sent {
+            self.respond(ClipboardReadReply::Refused(ClipboardRefusal::NotAllowed));
+        }
+    }
+}
+
 /// A delegate that is responsible for accessing the system clipboard. On Mac, Windows, and
 /// Linux if the `clipboard` feature is enabled, a default delegate is automatically used
 /// that implements clipboard support. An embedding application can override this delegate
@@ -57,6 +155,20 @@ pub trait ClipboardDelegate {
 
     /// A request to set the text contents of the system clipboard to `new_contents`.
     fn set_text(&self, _webview: WebView, _new_contents: String) {}
+
+    // Mercury: text lane, TXT-2 T2. Rich clipboard writes and reads. The defaults refuse, so an
+    // embedder that does not implement them keeps the string-only behaviour above.
+
+    /// A request to write rich clipboard items (text, HTML, PNG, …) and an optional image. The
+    /// embedder answers the reply channel, if any, with [`ClipboardWriteReply`].
+    fn set_items(&self, _webview: WebView, request: ClipboardWriteRequest) {
+        request.refuse(ClipboardRefusal::Unavailable);
+    }
+
+    /// A request to read clipboard items. The embedder answers with [`ClipboardReadRequest::items`].
+    fn get_items(&self, _webview: WebView, request: ClipboardReadRequest) {
+        request.refuse(ClipboardRefusal::Unavailable);
+    }
 }
 
 pub(crate) struct DefaultClipboardDelegate;

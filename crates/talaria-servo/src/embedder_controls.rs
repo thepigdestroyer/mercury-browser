@@ -5,8 +5,9 @@
 //! gives the engine's default answer (`servo-0.8.0/webview_delegate.rs`: the unchanged
 //! selection or colour, no files, no menu action). Only an id and plain data go to the UI.
 //!
-//! The kinds handled here are `SelectElement`, `ColorPicker`, `FilePicker`, `ContextMenu` and
-//! `InputMethod`; the delegate sends `SimpleDialog` to the page requests instead.
+//! The kinds handled here are `SelectElement`, `ColorPicker`, `FilePicker`, `ContextMenu`,
+//! `DateTimePicker`, `ValidationBubble` and `InputMethod`; the delegate sends `SimpleDialog`
+//! to the page requests instead.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -14,9 +15,8 @@ use std::rc::Rc;
 
 use servo::{
     ContextMenuAction as ServoContextMenuAction, ContextMenuElementInformation, ContextMenuItem,
-    DeviceIntRect, EmbedderControl, EmbedderControlId, EmbedderControlResponse, FilterPattern,
-    InputMethodResponse, MediaContextAction, RgbColor, SelectElementOption,
-    SelectElementOptionOrOptgroup,
+    DeviceIntRect, EmbedderControl, EmbedderControlId, FilterPattern, InputMethodControl,
+    MediaContextAction, RgbColor, SelectElementOption, SelectElementOptionOrOptgroup,
 };
 use talaria_core::{
     BrowserEvent, ContextMenuAction, ContextMenuEntry, ControlAnswer, ControlId, ControlRect,
@@ -137,21 +137,46 @@ impl EmbedderControls {
         }
     }
 
-    /// Fills the pending text input `id` with `text` and closes it. An id that is not a pending
-    /// input method is ignored, as `answer` ignores one that is not pending.
-    pub(crate) fn fill_input(&self, id: ControlId, text: String) {
+    /// The browser event for a focused field: its `InputMethod` control resolved to the
+    /// browser's id. `None` when that control is no longer pending (the field went away).
+    pub(crate) fn field_focus_event(&self, focus: servo::FieldFocus) -> Option<BrowserEvent> {
+        let control = self.pending_input_method_for(focus.control)?;
+        Some(BrowserEvent::FieldFocused(
+            crate::forms_messages::field_focus_info(focus, control),
+        ))
+    }
+
+    /// The browser's id of the pending `InputMethod` control the engine raised for `key`, if it
+    /// is still pending.
+    pub(crate) fn pending_input_method_for(&self, key: EmbedderControlId) -> Option<ControlId> {
+        self.store
+            .borrow()
+            .entries
+            .iter()
+            .find(|(_, entry_key, control)| {
+                *entry_key == key && matches!(control, EmbedderControl::InputMethod(_))
+            })
+            .map(|(id, _, _)| *id)
+    }
+
+    /// Takes the pending text input `id`, for a fill. An id that is not a pending input method is
+    /// ignored, as `answer` ignores one that is not pending; the caller sends the fill.
+    pub(crate) fn take_input_method(&self, id: ControlId) -> Option<InputMethodControl> {
         let control = self.store.borrow_mut().take(id);
         match control {
-            Some(EmbedderControl::InputMethod(input_method)) => {
-                input_method.send(EmbedderControlResponse::InputMethod(InputMethodResponse::Fill {
-                    text,
-                }));
-            }
+            Some(EmbedderControl::InputMethod(input_method)) => Some(input_method),
             Some(other) => {
-                log::debug!("ignoring a fill for control {}: not an input method", id.value());
+                log::debug!(
+                    "ignoring a fill for control {}: not an input method",
+                    id.value()
+                );
                 drop(other);
+                None
             }
-            None => log::debug!("ignoring a fill for control {}: not pending", id.value()),
+            None => {
+                log::debug!("ignoring a fill for control {}: not pending", id.value());
+                None
+            }
         }
     }
 
@@ -244,11 +269,10 @@ fn apply_answer(control: EmbedderControl, answer: ControlAnswer) {
             menu.select(servo_context_menu_action(action));
         }
         (EmbedderControl::ContextMenu(menu), _) => menu.dismiss(),
-        (EmbedderControl::DateTimePicker(mut picker), ControlAnswer::DateTime(value)) => {
-            picker.select(value);
-            picker.submit();
+        (EmbedderControl::DateTimePicker(picker), ControlAnswer::DateTime(value)) => {
+            picker.submit(value);
         }
-        (EmbedderControl::DateTimePicker(picker), _) => picker.dismiss(),
+        (EmbedderControl::DateTimePicker(picker), _) => drop(picker),
         (control, ControlAnswer::Dismiss) => drop(control),
         (control, answer) => {
             log::warn!(
@@ -287,13 +311,18 @@ fn control_request(control: &EmbedderControl) -> Option<ControlRequest> {
                 entries: context_menu_entries(menu.items()),
                 link_url,
                 image_url,
-                details: menu.element_info().details.map(context_menu_info),
+                details: menu
+                    .element_info()
+                    .details
+                    .as_deref()
+                    .map(|details| context_menu_info(details.clone())),
             }
         }
-        EmbedderControl::DateTimePicker(picker) => {
-            forms_messages::date_time_request(control_rect(picker.position()), picker.request())
-        }
-        EmbedderControl::ValidationMessage(message) => {
+        EmbedderControl::DateTimePicker(picker) => forms_messages::date_time_request(
+            control_rect(picker.position()),
+            picker.request().clone(),
+        ),
+        EmbedderControl::ValidationBubble(message) => {
             forms_messages::validation_request(control_rect(message.position()), message.message())
         }
         EmbedderControl::InputMethod(_) | EmbedderControl::SimpleDialog(_) => return None,
@@ -439,7 +468,9 @@ fn servo_context_menu_action(action: ContextMenuAction) -> ServoContextMenuActio
         ContextMenuAction::Paste => ServoContextMenuAction::Paste,
         ContextMenuAction::SelectAll => ServoContextMenuAction::SelectAll,
         ContextMenuAction::CopyImage => ServoContextMenuAction::CopyImage,
-        ContextMenuAction::Media(action) => ServoContextMenuAction::Media(servo_media_action(action)),
+        ContextMenuAction::Media(action) => {
+            ServoContextMenuAction::Media(servo_media_action(action))
+        }
     }
 }
 
@@ -690,8 +721,18 @@ mod tests {
     #[test]
     fn fill_input_for_an_unknown_control_is_ignored() {
         let controls = EmbedderControls::new(ControlIds::default());
-        controls.fill_input(ControlId::new(404), "text".to_owned());
+        assert!(controls.take_input_method(ControlId::new(404)).is_none());
         assert!(controls.store.borrow().entries.is_empty());
+    }
+
+    #[test]
+    fn a_fill_takes_its_control_at_most_once() {
+        // Only the store part is testable here: an `InputMethodControl` can only be built by the
+        // engine, which owns its fields (`WebView::fill_input` sends the fill).
+        let mut store = ControlStore::<u8, &str>::default();
+        store.insert(ControlId::new(1), 10, "input method");
+        assert_eq!(store.take(ControlId::new(1)), Some("input method"));
+        assert_eq!(store.take(ControlId::new(1)), None);
     }
 
     #[test]
@@ -745,6 +786,7 @@ mod tests {
                 | ContextMenuElementInformationFlags::Image,
             link_url: Some(url::Url::parse("https://a.test/page").expect("valid URL")),
             image_url: Some(url::Url::parse("https://a.test/i.png").expect("valid URL")),
+            details: None,
         };
 
         assert_eq!(

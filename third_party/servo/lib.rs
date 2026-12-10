@@ -114,7 +114,10 @@ pub use webrender_api::units::{
     DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePixel, DevicePoint, DeviceVector2D,
 };
 
-pub use crate::clipboard_delegate::{ClipboardDelegate, StringRequest};
+// Mercury: text lane, TXT-2 T2. The rich clipboard requests are part of the delegate's API.
+pub use crate::clipboard_delegate::{
+    ClipboardDelegate, ClipboardReadRequest, ClipboardWriteRequest, StringRequest,
+};
 #[cfg(feature = "gamepad")]
 pub use crate::gamepad_delegate::{
     GamepadDelegate, GamepadHapticEffectRequest, GamepadHapticEffectRequestType,
@@ -133,9 +136,9 @@ pub use crate::user_content_manager::UserContentManager;
 pub use crate::webview::{WebView, WebViewBuilder};
 pub use crate::webview_delegate::{
     AlertDialog, AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest,
-    ColorPicker, ConfirmDialog, ContextMenu, CreateNewWebViewRequest, EmbedderControl, FilePicker,
-    InputMethodControl, NavigationRequest, PermissionRequest, PromptDialog, SelectElement,
-    SimpleDialog, WebResourceLoad, WebViewDelegate,
+    ColorPicker, ConfirmDialog, ContextMenu, CreateNewWebViewRequest, DateTimePicker,
+    EmbedderControl, FilePicker, InputMethodControl, NavigationRequest, PermissionRequest,
+    PromptDialog, SelectElement, SimpleDialog, ValidationBubble, WebResourceLoad, WebViewDelegate,
 };
 
 #[cfg(feature = "webxr")]

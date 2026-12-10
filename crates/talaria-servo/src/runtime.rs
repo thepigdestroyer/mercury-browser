@@ -1250,6 +1250,14 @@ impl servo::WebViewDelegate for BrowserDelegate {
         _web_view: servo::WebView,
         message: servo::MercuryEmbedderMsg,
     ) {
+        // The text lane's field focus is resolved here: the control store is shared with the
+        // web view, and the event must name the browser's id for the input.
+        if let servo::MercuryEmbedderMsg::Text(servo::TextMsg::FieldFocus(focus)) = message {
+            if let Some(event) = self.controls.field_focus_event(*focus) {
+                self.send_browser_event(event);
+            }
+            return;
+        }
         crate::mercury_messages::handle(Some(self.tab_id), message, &|event| {
             self.send_browser_event(event);
         });
@@ -1351,37 +1359,53 @@ impl servo::ClipboardDelegate for BrowserDelegate {
 
     fn set_items(&self, _web_view: servo::WebView, write: servo::ClipboardWriteRequest) {
         let items = write
-            .items()
+            .write()
+            .items
             .iter()
             .map(|item| talaria_core::PasteboardItem {
                 mime: item.mime.clone(),
                 bytes: item.bytes.clone(),
             })
             .collect::<Vec<_>>();
-        let image = write.image().map(|image| talaria_core::PasteboardImage {
-            width: image.width,
-            height: image.height,
-            rgba: image.rgba.clone(),
-        });
-        if !self.clipboard.write_items(&items, image.as_ref()) {
+        let image = write
+            .write()
+            .image
+            .as_ref()
+            .map(|image| talaria_core::PasteboardImage {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba.clone(),
+            });
+        if self.clipboard.write_items(&items, image.as_ref()) {
+            write.accept();
+        } else {
             log::debug!(
                 "tab {}: refused a page's clipboard write without a user gesture",
                 self.tab_id.value()
             );
+            write.refuse(servo::ClipboardRefusal::NotAllowed);
         }
     }
 
     fn get_items(&self, _web_view: servo::WebView, read: servo::ClipboardReadRequest) {
-        match self.clipboard.read_items(read.mimes()) {
-            Some(items) => log::debug!(
-                "tab {}: pasted {} clipboard types",
-                self.tab_id.value(),
-                items.len()
-            ),
-            None => log::debug!(
-                "tab {}: refused a page's clipboard read (no user gesture, or script reads are off)",
-                self.tab_id.value()
-            ),
+        match self.clipboard.read_items(&read.read().mimes) {
+            Some(items) => {
+                let items = items
+                    .into_iter()
+                    .map(|item| servo::ClipboardItem {
+                        mime: item.mime,
+                        bytes: item.bytes,
+                    })
+                    .collect();
+                read.items(items);
+            }
+            None => {
+                log::debug!(
+                    "tab {}: refused a page's clipboard read (no user gesture, or script reads are off)",
+                    self.tab_id.value()
+                );
+                read.refuse(servo::ClipboardRefusal::NotAllowed);
+            }
         }
     }
 }

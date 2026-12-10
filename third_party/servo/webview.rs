@@ -12,10 +12,11 @@ use accesskit::{
 };
 use dpi::PhysicalSize;
 use embedder_traits::{
-    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest, Image,
-    InputEvent, InputEventAndId, InputEventId, JSValue, JavaScriptEvaluationError, LoadStatus,
-    MediaSessionActionType, NewWebViewDetails, ScreenGeometry, ScreenshotCaptureError, Scroll,
-    Theme, TraversalId, UrlRequest, ViewportDetails, WebViewPoint, WebViewRect,
+    ContextMenuAction, ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlRequest,
+    EmbedderControlResponse, Image, InputEvent, InputEventAndId, InputEventId, InputMethodResponse,
+    JSValue, JavaScriptEvaluationError, LoadStatus, MediaSessionActionType, NewWebViewDetails,
+    ScreenGeometry, ScreenshotCaptureError, Scroll, Theme, TraversalId, UrlRequest, ViewportDetails,
+    WebViewPoint, WebViewRect,
 };
 use euclid::{Scale, Size2D};
 use image::RgbaImage;
@@ -44,8 +45,8 @@ use crate::responders::AutomaticResponder;
 use crate::servo::PendingHandledInputEvent;
 use crate::webview_delegate::{CreateNewWebViewRequest, DefaultWebViewDelegate, WebViewDelegate};
 use crate::{
-    ColorPicker, ContextMenu, EmbedderControl, InputMethodControl, SelectElement, Servo,
-    UserContentManager, WebRenderDebugOption,
+    ColorPicker, ContextMenu, DateTimePicker, EmbedderControl, InputMethodControl, SelectElement,
+    Servo, UserContentManager, ValidationBubble, WebRenderDebugOption,
 };
 
 pub(crate) const MINIMUM_WEBVIEW_SIZE: Size2D<i32, DevicePixel> = Size2D::new(1, 1);
@@ -555,6 +556,17 @@ impl WebView {
             .send(EmbedderToConstellationMessage::Reload(self.id()))
     }
 
+    // Mercury: text lane, TXT-2 T2. The engine checks the element before it sets anything.
+    /// Put `text` into the field that the `InputMethod` control `control` was raised for.
+    pub fn fill_input(&self, control: EmbedderControlId, text: String) {
+        self.servo()
+            .constellation_proxy()
+            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
+                control,
+                EmbedderControlResponse::InputMethod(InputMethodResponse::Fill { text }),
+            ))
+    }
+
     /// Whether or not this [`WebView`] can go backward in its navigation history.
     ///
     /// This is `false` if the currently active page is the oldest entry in the
@@ -865,10 +877,23 @@ impl WebView {
             EmbedderControlRequest::FilePicker { .. } => {
                 unreachable!("This message should be routed through the FileManagerThread")
             },
-            // Mercury: no control yet for these two kinds; the picker and the validation bubble
-            // are shown in TXT-2 T7. Never `todo!()`: that would crash the engine.
-            EmbedderControlRequest::DateTimePicker(_) |
-            EmbedderControlRequest::ValidationMessage(_) => return,
+            // Mercury: text lane, TXT-2 T2.
+            EmbedderControlRequest::DateTimePicker(request) => {
+                EmbedderControl::DateTimePicker(DateTimePicker {
+                    id: control_id,
+                    request,
+                    position,
+                    constellation_proxy,
+                    response_sent: false,
+                })
+            },
+            EmbedderControlRequest::ValidationMessage(message) => {
+                EmbedderControl::ValidationBubble(ValidationBubble {
+                    id: control_id,
+                    message,
+                    position,
+                })
+            },
         };
 
         self.delegate()

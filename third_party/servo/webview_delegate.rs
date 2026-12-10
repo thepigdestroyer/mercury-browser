@@ -8,11 +8,11 @@ use std::rc::Rc;
 use embedder_traits::{
     AlertResponse, AllowOrDeny, AuthenticationResponse, BluetoothDeviceDescription,
     ConfirmResponse, ConsoleLogLevel, ContextMenuAction, ContextMenuElementInformation,
-    ContextMenuItem, Cursor, EmbedderControlId, EmbedderControlResponse, FilePickerRequest,
-    FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus, MediaSessionEvent,
-    MercuryEmbedderMsg, NewWebViewDetails, Notification, PermissionFeature, PromptResponse,
-    RgbColor, ScreenGeometry, SelectElementOptionOrOptgroup, SelectElementRequest,
-    SimpleDialogRequest, TraversalId, WebResourceRequest, WebResourceResponse,
+    ContextMenuItem, Cursor, DateTimePickerRequest, EmbedderControlId, EmbedderControlResponse,
+    FilePickerRequest, FilterPattern, InputEventId, InputEventResult, InputMethodType, LoadStatus,
+    MediaSessionEvent, MercuryEmbedderMsg, NewWebViewDetails, Notification, PermissionFeature,
+    PromptResponse, RgbColor, ScreenGeometry, SelectElementOptionOrOptgroup, SelectElementRequest,
+    SimpleDialogRequest, TraversalId, ValidationMessage, WebResourceRequest, WebResourceResponse,
     WebResourceResponseMsg,
 };
 use paint_api::rendering_context::RenderingContext;
@@ -372,6 +372,10 @@ pub enum EmbedderControl {
     /// The menu that is actually shown the user may be customized, but custom menu entries
     /// must be handled by the embedder.
     ContextMenu(ContextMenu),
+    // Mercury: the picker of a date, time, month, week or datetime-local input.
+    DateTimePicker(DateTimePicker),
+    // Mercury: a validation message for an invalid form control.
+    ValidationBubble(ValidationBubble),
 }
 
 impl EmbedderControl {
@@ -384,6 +388,8 @@ impl EmbedderControl {
             EmbedderControl::InputMethod(input_method) => input_method.id,
             EmbedderControl::SimpleDialog(simple_dialog) => simple_dialog.id(),
             EmbedderControl::ContextMenu(context_menu) => context_menu.id,
+            EmbedderControl::DateTimePicker(date_time_picker) => date_time_picker.id,
+            EmbedderControl::ValidationBubble(validation_bubble) => validation_bubble.id,
         }
     }
 }
@@ -581,6 +587,80 @@ impl Drop for ColorPicker {
                     EmbedderControlResponse::ColorPicker(self.current_color),
                 ));
         }
+    }
+}
+
+/// Represents a date or time picker opened by activating a date-type `<input>`.
+// Mercury: text lane, TXT-2 T2.
+pub struct DateTimePicker {
+    pub(crate) id: EmbedderControlId,
+    pub(crate) request: DateTimePickerRequest,
+    pub(crate) position: DeviceIntRect,
+    pub(crate) constellation_proxy: ConstellationProxy,
+    pub(crate) response_sent: bool,
+}
+
+impl DateTimePicker {
+    /// Return the [`EmbedderControlId`] associated with this element.
+    pub fn id(&self) -> EmbedderControlId {
+        self.id
+    }
+
+    /// The request: the picker kind, the current value and the bounds, in the HTML format.
+    pub fn request(&self) -> &DateTimePickerRequest {
+        &self.request
+    }
+
+    /// Get the area occupied by the `<input>` element that triggered the picker.
+    pub fn position(&self) -> DeviceIntRect {
+        self.position
+    }
+
+    /// Resolve the picker with the chosen value in the HTML format, or `None` to cancel.
+    pub fn submit(mut self, value: Option<String>) {
+        self.response_sent = true;
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::EmbedderControlResponse(
+                self.id,
+                EmbedderControlResponse::DateTimePicker(value),
+            ));
+    }
+}
+
+impl Drop for DateTimePicker {
+    fn drop(&mut self) {
+        if !self.response_sent {
+            self.constellation_proxy
+                .send(EmbedderToConstellationMessage::EmbedderControlResponse(
+                    self.id,
+                    EmbedderControlResponse::DateTimePicker(None),
+                ));
+        }
+    }
+}
+
+/// Represents a validation message bubble for an invalid form control. It needs no reply.
+// Mercury: text lane, TXT-2 T2.
+pub struct ValidationBubble {
+    pub(crate) id: EmbedderControlId,
+    pub(crate) message: ValidationMessage,
+    pub(crate) position: DeviceIntRect,
+}
+
+impl ValidationBubble {
+    /// Return the [`EmbedderControlId`] associated with this element.
+    pub fn id(&self) -> EmbedderControlId {
+        self.id
+    }
+
+    /// The message to show, already cut to the length cap.
+    pub fn message(&self) -> &str {
+        &self.message.message
+    }
+
+    /// Get the area occupied by the invalid control.
+    pub fn position(&self) -> DeviceIntRect {
+        self.position
     }
 }
 

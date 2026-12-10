@@ -21,7 +21,7 @@ run() {
         -p mercury-engine-tests "$@"
 }
 
-for target in input_methods mercury_ime; do
+for target in input_methods mercury_ime mercury_clipboard_deliver; do
     tests="$(run --test "$target" -- --list --format terse 2>/dev/null | sed -n 's/: test$//p')"
     if [ -z "$tests" ]; then
         echo "FAILED: no tests listed for $target" >&2
