@@ -90,6 +90,7 @@ path = [
   "tests/pages/compat-lists.html",
   "tests/pages/compat-indexeddb.html",
   "tests/pages/compat-locks.html",
+  "tests/pages/compat-scrolling.html",
   "tests/pages/controls.html",
   "tests/pages/dark-mode.html",
   "tests/pages/dialog-alert.html",

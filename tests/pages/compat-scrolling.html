@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercury scrolling compatibility</title>
+<style>
+  /* Explicit colours: in dark mode Servo 0.8 gives unstyled text a light colour on a white canvas. */
+  html, body { margin: 0; background: #ffffff; color: #000000; }
+  body { padding: 10px 16px 600px; font: 14px/1.35 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  h2 { margin: 20px 0 6px; font-size: 16px; border-top: 1px solid #cccccc; padding-top: 10px; }
+  p.note { margin: 0 0 6px; font-size: 12px; color: #444444; }
+  #summary { font: bold 16px/1.4 Menlo, monospace; margin: 2px 0 8px; }
+  .row { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 8px; }
+  .expect { width: 420px; flex: none; font: 12px/1.35 Menlo, monospace; color: #1a4f8b; }
+  .expect b { color: #000000; }
+  .stage { flex: none; width: 320px; }
+  .result { flex: 1; min-width: 0; font: 12px/1.35 Menlo, monospace; }
+  .pass { color: #006400; }
+  .fail { color: #b00000; font-weight: bold; }
+  .info { color: #1a4f8b; }
+  button { font: 12px Menlo, monospace; margin: 2px 4px 2px 0; }
+
+  /* A scrolling box with room to move, used by most rows. */
+  .scroller { height: 120px; overflow: auto; border: 1px solid #1a4f8b; background: #f4f8fc; color: #000000; }
+  .scroller .content { height: 600px;
+    background: repeating-linear-gradient(#f4f8fc 0 39px, #dbe7f4 39px 40px); }
+  .tall { height: 200px; }
+  .smoothbox { scroll-behavior: smooth; }
+  .anchor { background: #ffe9a8; border: 1px solid #b8860b; padding: 2px 4px; color: #000000; }
+  .inserted { background: #e8f5e9; border: 1px dashed #2e7d32; color: #000000; }
+</style>
+</head>
+<body>
+<!--
+  Mercury test page for scrolling (lane scr-1, SCR-1: ED20 smooth scrolling, ED21 scroll anchoring).
+
+  Open it in a window (or --screenshot it) and press the Run buttons. Each row prints, in blue on the
+  left, what must happen, and on the right what the script measured. The smooth rows need the SCR-1
+  driver; the CSS scroll-behavior row also needs layout.css.scroll-behavior.enabled=true in
+  talaria-servo's STYLO_PREFS; the overflow-anchor row needs the vendored Stylo property (OD-10).
+  Before those land the page still renders and every row reports what it saw, so a missing feature is
+  visible as a FAIL (or an INFO when the property is not parsed at all) and never as a silent pass.
+  prefers-reduced-motion is not available in Servo 0.8, so the pref is the only switch (a known gap).
+-->
+<h1>Scrolling compatibility</h1>
+<p class="note">Each row has a Run button. The blue text on the left is the expected behaviour; the right column is what the page measured.</p>
+<div id="summary">press Run on a row</div>
+
+<h2>ED20: smooth scrolling</h2>
+
+<div class="row" id="r-smooth-viewport">
+  <div class="expect"><b>1 window.scrollTo({top: 400, behavior: 'smooth'}).</b> A sample after two frames is
+    between 0 and 400, and the end is exactly 400.</div>
+  <div class="stage"><button>Run</button></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-css-behavior">
+  <div class="expect"><b>2 scroll-behavior: smooth.</b> scrollTo({top: 200}) (behavior auto) animates;
+    then behavior: 'instant' jumps straight to 0.</div>
+  <div class="stage">
+    <div class="scroller smoothbox" id="t-css"><div class="content"></div></div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-element">
+  <div class="expect"><b>3 element scroller.</b> scrollTo({top: 200, behavior: 'smooth'}) animates, and so
+    does scrollBy({top: 100, behavior: 'smooth'}) from there (ends at 300).</div>
+  <div class="stage">
+    <div class="scroller" id="t-element"><div class="content"></div></div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-events">
+  <div class="expect"><b>4 scroll and scrollend.</b> During one smooth scroll the box fires scroll more
+    than once and scrollend exactly once, after the last scroll.</div>
+  <div class="stage">
+    <div class="scroller" id="t-events"><div class="content"></div></div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-interrupt">
+  <div class="expect"><b>5 interruption.</b> scrollTo(400, smooth), then after two frames
+    scrollTo(100, smooth): the end is 100 and scrollend fired exactly once.</div>
+  <div class="stage">
+    <div class="scroller" id="t-interrupt"><div class="content"></div></div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-user-interrupt">
+  <div class="expect"><b>6 user scroll interrupts.</b> Press Start, then roll the wheel or trackpad over
+    the box while it animates: the box must stop where the gesture left it, not jump back to the target.</div>
+  <div class="stage">
+    <div class="scroller" id="t-user"><div class="content"></div></div>
+    <button id="start-user">Start</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-reduced-motion">
+  <div class="expect"><b>7 pref off / reduced motion.</b> With dom_smooth_scrolling_enabled = false every
+    scroll is instant. prefers-reduced-motion is not consulted yet (EB17).</div>
+  <div class="stage"><span class="info">manual</span></div>
+  <div class="result"></div>
+</div>
+
+<h2>ED21: scroll anchoring</h2>
+
+<div class="row" id="r-anchor-viewport">
+  <div class="expect"><b>8 viewport anchoring.</b> Scroll the window so the marked anchor is 100 px from
+    the top, insert 500 px above it: window.scrollY grows by 500 and the anchor stays put.</div>
+  <div class="stage"><button>Run</button></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-anchor-inner">
+  <div class="expect"><b>9 inner scroller.</b> In an overflow: auto box at scrollTop 10, insert 200 px above
+    the anchor: scrollTop grows by 200.</div>
+  <div class="stage">
+    <div class="scroller tall" id="t-anchor-inner">
+      <div id="inner-insert"></div>
+      <div class="anchor" id="inner-anchor">anchor</div>
+      <div class="content"></div>
+    </div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-overflow-anchor-none">
+  <div class="expect"><b>10 overflow-anchor: none.</b> The anchor sits in a container with
+    overflow-anchor: none that fills the box; inserting 500 px inside it leaves scrollTop unchanged.</div>
+  <div class="stage">
+    <div class="scroller tall" id="t-excluded">
+      <div id="excluded-box" style="overflow-anchor: none; height: 200px; background: #f4f8fc">
+        <div id="excluded-insert"></div>
+        <div class="anchor" id="excluded-anchor">excluded anchor</div>
+      </div>
+      <div class="content"></div>
+    </div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-script-suppress">
+  <div class="expect"><b>11 a script scroll suppresses anchoring.</b> Set scrollTop = 100, insert 500 px in
+    the same frame: the offset stays 100 (no double adjustment).</div>
+  <div class="stage">
+    <div class="scroller tall" id="t-suppress">
+      <div id="suppress-insert"></div>
+      <div class="anchor" id="suppress-anchor">anchor</div>
+      <div class="content"></div>
+    </div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-removed-anchor">
+  <div class="expect"><b>12 a removed anchor does not jump.</b> Remove the anchor, insert 500 px where it
+    was: the offset is unchanged.</div>
+  <div class="stage">
+    <div class="scroller tall" id="t-removed">
+      <div id="removed-insert"></div>
+      <div class="anchor" id="removed-anchor">anchor</div>
+      <div class="content"></div>
+    </div>
+    <button>Run</button>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-anchor-pref">
+  <div class="expect"><b>13 pref off.</b> With layout_css_scroll_anchoring_enabled = false rows 8-12 do
+    nothing (the offset does not change).</div>
+  <div class="stage"><span class="info">manual</span></div>
+  <div class="result"></div>
+</div>
+
+<!-- The viewport-anchoring row's anchor, far down the page so the window can scroll to it. -->
+<div id="viewport-zone" style="margin-top: 40px">
+  <div id="viewport-insert"></div>
+  <div class="anchor" id="viewport-anchor">viewport anchor</div>
+</div>
+
+<script>
+  "use strict";
+
+  const summary = document.getElementById("summary");
+  let passes = 0;
+  let failures = 0;
+
+  function say(row, kind, text) {
+    if (kind === "pass") {
+      passes++;
+    } else if (kind === "fail") {
+      failures++;
+    }
+    const result = row.querySelector(".result");
+    const item = document.createElement("div");
+    item.className = kind;
+    item.textContent = (kind === "pass" ? "PASS " : kind === "fail" ? "FAIL " : "INFO ") + text;
+    result.appendChild(item);
+    summary.textContent = failures === 0
+      ? "PASS " + passes + (passes === 0 ? " (nothing run yet)" : " checks")
+      : "FAIL " + failures + " of " + (passes + failures) + " checks";
+    summary.className = failures === 0 ? "pass" : "fail";
+  }
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const frames = (count) => new Promise((resolve) => {
+    let seen = 0;
+    const tick = () => {
+      if (++seen >= count) {
+        resolve();
+      } else {
+        requestAnimationFrame(tick);
+      }
+    };
+    requestAnimationFrame(tick);
+  });
+
+  // 'instant' is not a valid ScrollBehavior in every engine; fall back to the two-argument form.
+  function scrollTo(target, top, behavior) {
+    try {
+      target.scrollTo({ top, left: 0, behavior });
+    } catch (error) {
+      target.scrollTo(0, top);
+    }
+  }
+
+  const position = (target) => target === window ? window.scrollY : target.scrollTop;
+
+  // Samples a smooth scroll: the position after two frames and the position after it should be over.
+  async function samples(target, top) {
+    scrollTo(target, 0, "instant");
+    await wait(60);
+    scrollTo(target, top, "smooth");
+    await frames(2);
+    const early = position(target);
+    await wait(500);
+    return { early, end: position(target) };
+  }
+
+  function checkAnimated(row, target, top, label) {
+    return samples(target, top).then(({ early, end }) => {
+      if (early > 0 && early < top) {
+        say(row, "pass", label + ": early sample " + early + " is between 0 and " + top);
+      } else {
+        say(row, "fail", label + ": early sample " + early + ", expected 0 < sample < " + top +
+          " (no animation: the smooth-scroll driver or pref is off?)");
+      }
+      if (end === top) {
+        say(row, "pass", label + ": ended exactly at " + end);
+      } else {
+        say(row, "fail", label + ": ended at " + end + ", expected " + top);
+      }
+    });
+  }
+
+  function insertAbove(container, height, style) {
+    const block = document.createElement("div");
+    block.className = "inserted";
+    block.style.height = height + "px";
+    if (style) {
+      Object.assign(block.style, style);
+    }
+    container.appendChild(block);
+    return block;
+  }
+
+  document.querySelector("#r-smooth-viewport button").addEventListener("click", (event) => {
+    checkAnimated(event.target.closest(".row"), window, 400, "window");
+  });
+
+  document.querySelector("#r-css-behavior button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-css");
+    box.scrollTo(0, 0);
+    await wait(60);
+    box.scrollTo({ top: 200 }); // behavior auto: the computed scroll-behavior decides.
+    await frames(2);
+    const early = box.scrollTop;
+    await wait(500);
+    const end = box.scrollTop;
+    if (early > 0 && early < 200) {
+      say(row, "pass", "scroll-behavior: smooth animated: early sample " + early + " < 200");
+    } else {
+      say(row, "fail", "no animation from the CSS property (early sample " + early +
+        "; layout.css.scroll-behavior.enabled off?)");
+    }
+    if (end === 200) {
+      say(row, "pass", "ended at 200");
+    } else {
+      say(row, "fail", "ended at " + end + ", expected 200");
+    }
+    scrollTo(box, 0, "instant");
+    const instant = box.scrollTop;
+    if (instant === 0) {
+      say(row, "pass", "behavior: 'instant' jumped back to 0");
+    } else {
+      say(row, "fail", "behavior: 'instant' left the box at " + instant);
+    }
+  });
+
+  document.querySelector("#r-element button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-element");
+    await checkAnimated(row, box, 200, "scrollTo");
+    box.scrollBy({ top: 100, behavior: "smooth" });
+    await frames(2);
+    const early = box.scrollTop;
+    await wait(500);
+    if (early > 200 && early < 300 && box.scrollTop === 300) {
+      say(row, "pass", "scrollBy animated from 200 to 300 (early sample " + early + ")");
+    } else {
+      say(row, "fail", "scrollBy: early sample " + early + ", end " + box.scrollTop +
+        ", expected 200 < early < 300 and end 300");
+    }
+  });
+
+  document.querySelector("#r-events button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-events");
+    box.scrollTop = 0;
+    await wait(60);
+    let scrolls = 0;
+    let ends = 0;
+    const onScroll = () => scrolls++;
+    const onEnd = () => ends++;
+    box.addEventListener("scroll", onScroll);
+    box.addEventListener("scrollend", onEnd);
+    scrollTo(box, 300, "smooth");
+    await wait(600);
+    box.removeEventListener("scroll", onScroll);
+    box.removeEventListener("scrollend", onEnd);
+    if (scrolls > 1) {
+      say(row, "pass", scrolls + " scroll events during the animation");
+    } else {
+      say(row, "fail", scrolls + " scroll events, expected more than 1");
+    }
+    if (ends === 1) {
+      say(row, "pass", "scrollend fired exactly once");
+    } else {
+      say(row, "fail", "scrollend fired " + ends + " times, expected 1");
+    }
+  });
+
+  document.querySelector("#r-interrupt button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-interrupt");
+    box.scrollTop = 0;
+    await wait(60);
+    let ends = 0;
+    const onEnd = () => ends++;
+    box.addEventListener("scrollend", onEnd);
+    scrollTo(box, 400, "smooth");
+    await frames(2);
+    scrollTo(box, 100, "smooth");
+    await wait(600);
+    box.removeEventListener("scrollend", onEnd);
+    if (box.scrollTop === 100) {
+      say(row, "pass", "the second scroll retargeted the animation: end 100");
+    } else {
+      say(row, "fail", "end " + box.scrollTop + ", expected 100");
+    }
+    if (ends === 1) {
+      say(row, "pass", "one scrollend for the interrupted animation");
+    } else {
+      say(row, "fail", ends + " scrollend events, expected 1");
+    }
+  });
+
+  document.getElementById("start-user").addEventListener("click", (event) => {
+    const row = event.target.closest(".row");
+    scrollTo(document.getElementById("t-user"), 400, "smooth");
+    say(row, "info", "animating to 400: roll the wheel over the box now; it must stop at the gesture");
+  });
+
+  document.querySelector("#r-anchor-viewport button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const anchor = document.getElementById("viewport-anchor");
+    document.getElementById("viewport-insert").replaceChildren();
+    window.scrollTo(0, anchor.getBoundingClientRect().top + window.scrollY - 100);
+    await frames(2);
+    const before = window.scrollY;
+    insertAbove(document.getElementById("viewport-insert"), 500);
+    await frames(2);
+    const after = window.scrollY;
+    if (after - before === 500) {
+      say(row, "pass", "scrollY " + before + " -> " + after + " (+500), the anchor did not move");
+    } else {
+      say(row, "fail", "scrollY " + before + " -> " + after + ", expected +500");
+    }
+  });
+
+  document.querySelector("#r-anchor-inner button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-anchor-inner");
+    document.getElementById("inner-insert").replaceChildren();
+    box.scrollTop = 10;
+    await frames(2);
+    const before = box.scrollTop;
+    insertAbove(document.getElementById("inner-insert"), 200);
+    await frames(2);
+    const after = box.scrollTop;
+    if (after - before === 200) {
+      say(row, "pass", "scrollTop " + before + " -> " + after + " (+200)");
+    } else {
+      say(row, "fail", "scrollTop " + before + " -> " + after + ", expected +200");
+    }
+  });
+
+  document.querySelector("#r-overflow-anchor-none button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-excluded");
+    const insert = document.getElementById("excluded-insert");
+    insert.replaceChildren();
+    box.scrollTop = 0;
+    await frames(2);
+    const before = box.scrollTop;
+    const block = insertAbove(insert, 500);
+    const computed = getComputedStyle(block).overflowAnchor;
+    await frames(2);
+    const after = box.scrollTop;
+    if (computed !== "none") {
+      say(row, "info", "overflow-anchor computes to " + JSON.stringify(computed) +
+        ": the property is not parsed yet (needs the vendored Stylo property, OD-10)");
+      return;
+    }
+    if (after === before) {
+      say(row, "pass", "the excluded subtree did not anchor: scrollTop stayed " + after);
+    } else {
+      say(row, "fail", "scrollTop " + before + " -> " + after + ", expected no change");
+    }
+  });
+
+  document.querySelector("#r-script-suppress button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-suppress");
+    document.getElementById("suppress-insert").replaceChildren();
+    await frames(2);
+    // The script scroll and the insertion are in the same frame: anchoring must be suppressed.
+    box.scrollTop = 100;
+    insertAbove(document.getElementById("suppress-insert"), 500);
+    await frames(2);
+    if (box.scrollTop === 100) {
+      say(row, "pass", "the script scroll was not re-anchored: scrollTop stayed 100");
+    } else {
+      say(row, "fail", "scrollTop " + box.scrollTop + " after a script scroll of 100, expected 100");
+    }
+  });
+
+  document.querySelector("#r-removed-anchor button").addEventListener("click", async (event) => {
+    const row = event.target.closest(".row");
+    const box = document.getElementById("t-removed");
+    document.getElementById("removed-insert").replaceChildren();
+    box.scrollTop = 10;
+    await frames(2);
+    const before = box.scrollTop;
+    document.getElementById("removed-anchor").remove();
+    insertAbove(document.getElementById("removed-insert"), 500);
+    await frames(2);
+    const after = box.scrollTop;
+    if (after === before) {
+      say(row, "pass", "no anchor was found: scrollTop stayed " + after);
+    } else {
+      say(row, "fail", "scrollTop " + before + " -> " + after + ", expected no change");
+    }
+  });
+</script>
+</body>
+</html>
