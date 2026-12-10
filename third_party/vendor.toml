@@ -228,10 +228,10 @@ license = "MPL-2.0"
 
 [[crate]]
 name = "stylo_static_prefs"
-version = "0.23.0"
-checksum = "8e06c605a1d428d159798ebfed3f81f3a145f1838872360ebb24ec6d85993fe1"
+version = "0.25.0"
+checksum = "1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd"
 repository = "https://github.com/servo/stylo"
-commit = "2dca34592ced37c6aa01733e94206a767194cf9d"
+commit = "aa6c7fb3609149a26d6f9064efbb0355e9d33f92"
 path = "stylo_static_prefs"
 license = "MPL-2.0"
 

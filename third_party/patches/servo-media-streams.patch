@@ -1,10 +1,10 @@
-# Mercury's changes to servo-media-streams 0.8.0, against the crate as published on crates.io
-# (SHA-256 6a36e094d79e768473b699e84513547521476529f5b2253dad9edf3a337dd116). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-media-streams 0.9.0, against the crate as published on crates.io
+# (SHA-256 85259b88f8e384491cfb7f29aba55ab122d8959b947492abb1517e8d55c37443). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-media-streams.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -16,6 +16,10 @@
+@@ -17,6 +17,10 @@
      fn as_mut_any(&mut self) -> &mut dyn Any;
      fn set_id(&mut self, id: registry::MediaStreamId);
      fn ty(&self) -> MediaStreamType;

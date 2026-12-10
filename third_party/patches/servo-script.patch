@@ -1,20 +1,10 @@
-# Mercury's changes to servo-script 0.8.0, against the crate as published on crates.io
-# (SHA-256 b6c3e52be4165b3f98b992f384156b049d30b769004a96cf52903ea27cd32f9b). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-script 0.9.0, against the crate as published on crates.io
+# (SHA-256 3fc8f877264cb7ff9371003223bbca36fee826d06a0c5937c930af57f3c95208). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-script.
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -209,7 +209,8 @@
- version = "0.15"
-
- [dependencies.js]
--version = "=0.26.13"
-+# Mercury: mozjs 0.27.0 (SpiderMonkey 153.7.0, mozjs_sys 153.7.0-0) for its security fixes, servo/servo#49907.
-+version = "=0.27.0"
- features = [
-     "intl",
-     "libz-sys",
-@@ -499,3 +500,9 @@
+@@ -497,3 +497,9 @@
      "cfg(llvm_pgo)",
      "cfg(ohos_mock)",
  ]
@@ -57,7 +47,7 @@ diff --git a/dom/abort/abortsignal.rs b/dom/abort/abortsignal.rs
  }
 
  #[derive(Clone, JSTraceable, MallocSizeOf)]
-@@ -211,6 +220,12 @@
+@@ -209,6 +218,12 @@
              AbortAlgorithm::CloseWatcher(close_watcher) => {
                  close_watcher.destroy(cx.no_gc());
              },
@@ -143,23 +133,10 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
  use script_bindings::codegen::InheritTypes::{CharacterDataTypeId, NodeTypeId, TextTypeId};
  use servo_base::text::{AssumeUnder4GB, RangeAny, Utf16CodeUnits, Utf32CodeUnits};
 
-@@ -109,12 +111,27 @@
-     pub(crate) fn set_text_run_selection(
-         &self,
-         new_range: Option<RangeAny<Utf32CodeUnits>>,
-+        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+        new_paints_caret: bool,
-     ) -> bool {
-         self.upcast::<Node>()
-             .layout_data()
-             .borrow()
-             .as_ref()
--            .is_some_and(|layout_data| layout_data.set_text_run_selection(new_range))
-+            .is_some_and(|layout_data| {
-+                layout_data.set_text_run_selection(new_range, new_paints_caret)
-+            })
-+    }
-+
+@@ -120,6 +122,17 @@
+             })
+     }
+
 +    // Mercury: lane txt-1 (EB7). Typed highlights, beside the selection above and independent of it.
 +    /// Returns whether `highlights` was successfully set on an existing text run. They replace the
 +    /// highlights the text run had; an empty set clears them.
@@ -169,9 +146,11 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
 +            .borrow()
 +            .as_ref()
 +            .is_some_and(|layout_data| layout_data.set_text_run_highlights(highlights))
-     }
-
++    }
++
      /// Returns the rendered text for this [`CharacterData`].
+     pub(crate) fn rendered_text(&self, range: RangeAny<Utf32CodeUnits>) -> Option<String> {
+         self.upcast::<Node>()
 diff --git a/dom/document/accessibility_actions.rs b/dom/document/accessibility_actions.rs
 new file mode 100644
 --- /dev/null
@@ -1101,7 +1080,7 @@ new file mode 100644
 diff --git a/dom/document/document.rs b/dom/document/document.rs
 --- a/dom/document/document.rs
 +++ b/dom/document/document.rs
-@@ -44,7 +44,8 @@
+@@ -45,7 +45,8 @@
  use malloc_size_of::MallocSizeOfOps;
  use metrics::{InteractiveFlag, InteractiveWindow, ProgressiveWebMetrics};
  use net_traits::CookieSource::NonHTTP;
@@ -1111,7 +1090,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
  use net_traits::image_cache::ImageCache;
  use net_traits::policy_container::PolicyContainer;
  use net_traits::pub_domains::{Site, is_pub_domain};
-@@ -625,6 +626,8 @@
+@@ -633,6 +634,8 @@
      has_pending_animated_image_update: Cell<bool>,
      /// <https://w3c.github.io/slection-api/#dfn-selection>
      selection: MutNullableDom<Selection>,
@@ -1120,7 +1099,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      /// A timeline for animations which is used for synchronizing animations.
      /// <https://drafts.csswg.org/web-animations/#timeline>
      timeline: Dom<DocumentTimeline>,
-@@ -882,6 +885,10 @@
+@@ -879,6 +882,10 @@
 
          self.clean_up_media_elements(cx.no_gc());
 
@@ -1131,7 +1110,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 3. For each WebTransport object transport whose relevant global object is window, run the context cleanup steps given transport.
          // TODO
 
-@@ -1158,6 +1165,12 @@
+@@ -1161,6 +1168,12 @@
          self.selection.get()
      }
 
@@ -1144,7 +1123,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn set_activity(&self, cx: &mut JSContext, activity: DocumentActivity) {
          // This function should only be called on documents with a browsing context
          assert!(self.has_browsing_context);
-@@ -2531,6 +2544,8 @@
+@@ -2577,6 +2590,8 @@
      }
 
      /// Step 9 of <https://html.spec.whatwg.org/multipage/#the-end>
@@ -1153,7 +1132,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      fn queue_document_completion(&self, cx: &mut JSContext) {
          // The initial about:blank document passes through
          // https://html.spec.whatwg.org/multipage/#creating-a-new-browsing-context
-@@ -3429,6 +3444,8 @@
+@@ -3494,6 +3509,8 @@
          }
 
          let (reflow_phases, statistics) = self.window().reflow(cx, ReflowGoal::UpdateTheRendering);
@@ -1162,7 +1141,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let phases = phases.union(reflow_phases);
 
          self.window().paint_api().update_epoch(
-@@ -3605,7 +3622,7 @@
+@@ -3727,7 +3744,7 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
@@ -1171,7 +1150,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3638,19 @@
+@@ -3743,6 +3760,19 @@
          // Step 4. Return false.
          // TODO: All features are currently enabled for `Document`s because we do not
          // implement the Permissions Policy specification.
@@ -1191,7 +1170,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          true
      }
 
-@@ -4333,6 +4363,8 @@
+@@ -4485,6 +4515,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1200,7 +1179,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5165,8 @@
+@@ -5282,6 +5314,8 @@
              .collect()
      }
 
@@ -1209,7 +1188,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6827,18 @@
+@@ -6960,11 +6994,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1229,7 +1208,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6863,18 @@
+@@ -6989,11 +7030,18 @@
              vec![]
          };
 
@@ -1252,25 +1231,15 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
 diff --git a/dom/document/document_event_handler.rs b/dom/document/document_event_handler.rs
 --- a/dom/document/document_event_handler.rs
 +++ b/dom/document/document_event_handler.rs
-@@ -8,11 +8,13 @@
+@@ -8,6 +8,7 @@
  use std::mem;
  use std::time::{Duration, Instant};
 
 +// Mercury: backport of servo/servo#49400 (13fbe153e): `EditingAction` is used by `handle_ime_commit`.
  use embedder_traits::{
--    Cursor, EmbedderMsg, ImeEvent, InputEvent, InputEventId, InputEventOutcome, InputEventResult,
--    KeyboardEvent as EmbedderKeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
--    MouseLeftViewportEvent, MouseMoveEvent, TouchEvent as EmbedderTouchEvent, TouchEventType,
--    TouchId, TouchPointerType, UntrustedNodeAddress, WheelEvent as EmbedderWheelEvent,
-+    Cursor, EditingAction, EmbedderMsg, ImeEvent, InputEvent, InputEventId, InputEventOutcome,
-+    InputEventResult, KeyboardEvent as EmbedderKeyboardEvent, MouseButton, MouseButtonAction,
-+    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, TouchEvent as EmbedderTouchEvent,
-+    TouchEventType, TouchId, TouchPointerType, UntrustedNodeAddress,
-+    WheelEvent as EmbedderWheelEvent,
- };
- #[cfg(feature = "gamepad")]
- use embedder_traits::{
-@@ -61,6 +63,8 @@
+     Cursor, EditingAction, EmbedderMsg, ImeEvent, InputEvent, InputEventId, InputEventOutcome,
+     InputEventResult, KeyboardEvent as EmbedderKeyboardEvent, MouseButton, MouseButtonAction,
+@@ -63,6 +64,8 @@
      editing_action_from_composition_event, editing_action_from_keyboard_event,
  };
  use crate::dom::document::focus::FocusableArea;
@@ -1279,7 +1248,7 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
  use crate::dom::document::interactive_element_command::InteractiveElementCommand;
  use crate::dom::event::{EventBubbles, EventCancelable, EventComposed, EventFlags};
  #[cfg(feature = "gamepad")]
-@@ -75,6 +79,8 @@
+@@ -78,6 +81,8 @@
  use crate::dom::node::focus::FocusTrigger;
  use crate::dom::node::{self, Node, NodeTraits};
  use crate::dom::pointerevent::{PointerEvent, PointerId};
@@ -1287,21 +1256,22 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
 +#[allow(unused_imports)]
  use crate::dom::types::{
      CompositionEvent, Element, Event, EventTarget, GlobalScope, HTMLAnchorElement, HTMLAreaElement,
-     HTMLElement, HTMLLabelElement, MouseEvent, Touch, TouchEvent, TouchList, WheelEvent, Window,
-@@ -256,6 +262,8 @@
+     HTMLElement, HTMLImageElement, HTMLLabelElement, MouseEvent, Touch, TouchEvent, TouchList,
+@@ -268,6 +273,8 @@
      /// The current drag gesture, if one exists. Events that affect this drag
      /// gesture will be forwarded to it.
      drag_gesture: DomRefCell<Option<DragGesture>>,
 +    // Mercury: the IME composition and the text state message of this document (EB11).
 +    ime: ImeState,
- }
 
- impl DocumentEventHandler {
-@@ -283,9 +291,30 @@
+     last_tooltip: DomRefCell<Option<String>>,
+ }
+@@ -293,10 +300,31 @@
              pending_pointer_capture: Default::default(),
              pointer_capture_target: Default::default(),
              drag_gesture: Default::default(),
 +            ime: Default::default(),
+             last_tooltip: Default::default(),
          }
      }
 
@@ -1327,8 +1297,8 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
 +
      /// Note a pending input event, to be processed at the next `update_the_rendering` task.
      pub(crate) fn note_pending_input_event(&self, event: ConstellationInputEvent) {
-         let mut pending_input_events = self.pending_input_events.borrow_mut();
-@@ -388,6 +417,16 @@
+         let pending = &mut *self.pending_input_state.borrow_mut();
+@@ -428,6 +456,16 @@
          for event in pending_input_events {
              self.active_keyboard_modifiers
                  .set(event.active_keyboard_modifiers);
@@ -1345,7 +1315,7 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
              let result = match event.event.event {
                  InputEvent::MouseButton(mouse_button_event) => {
                      self.handle_native_mouse_button_event(cx, mouse_button_event, &event);
-@@ -439,6 +478,11 @@
+@@ -479,6 +517,11 @@
                  },
              };
 
@@ -1357,44 +1327,19 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
              input_event_outcomes.push(InputEventOutcome {
                  id: event.event.id,
                  result,
-@@ -1642,9 +1686,10 @@
-             TouchEventType::Cancel => "touchcancel",
-         };
-
--        let touches = TouchList::new(cx, window, self.active_touch_points.borrow().r());
-+        // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+        let touches = TouchList::new(cx, window, self.active_touch_points.borrow().as_ref_slice());
-         let changed_touches = TouchList::new(cx, window, from_ref(&&*changed_touch));
--        let target_touches = TouchList::new(cx, window, target_touches.r());
-+        let target_touches = TouchList::new(cx, window, target_touches.as_ref_slice());
-
-         let touch_event = TouchEvent::new(
-             cx,
-@@ -1823,18 +1868,52 @@
-         self.run_default_keydown_handler(cx, target, &keyboard_event, flags.into())
-     }
-
-+    // Mercury: backport of servo/servo#49400 (13fbe153e): `ImeEvent::Commit`, and the composition
-+    // handling moves into `handle_ime_composition`. Drop at the bump that has it.
+@@ -2007,6 +2050,8 @@
      fn handle_ime_event(&self, cx: &mut JSContext, event: ImeEvent) -> InputEventResult {
--        let document = self.window.Document();
--        let composition_event = match event {
-+        match event {
+         match event {
              ImeEvent::Dismissed => {
--                document
--                    .focus_handler()
--                    .focus(cx, &FocusableArea::Viewport, FocusTrigger::Script);
--                return Default::default();
 +                // Mercury: an open composition ends first, its text stays (EB11).
 +                self.ime.dismiss(cx, &self.window.Document());
-+                self.window.Document().focus_handler().focus(
-+                    cx,
-+                    &FocusableArea::Viewport,
-+                    FocusTrigger::Script,
-+                );
-+                Default::default()
-+            },
-+            ImeEvent::Commit(text) => self.handle_ime_commit(cx, text),
+                 self.window.Document().focus_handler().focus(
+                     cx,
+                     &FocusableArea::Viewport,
+@@ -2014,6 +2059,24 @@
+                 );
+                 Default::default()
+             },
 +            // Mercury: marked text and insertions from the system (EB11).
 +            ImeEvent::SetMarkedText {
 +                text,
@@ -1412,16 +1357,14 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
 +            ImeEvent::InsertText { text, replacement } => {
 +                self.ime
 +                    .insert_text(cx, &self.window.Document(), text, replacement)
-             },
--            ImeEvent::Composition(composition_event) => composition_event,
--        };
-+            ImeEvent::Composition(composition_event) => {
-+                self.handle_ime_composition(cx, composition_event)
 +            },
-+        }
-+    }
-
-+    // Mercury: backport of servo/servo#49400 (13fbe153e): the former body of `handle_ime_event`.
+             ImeEvent::Commit(text) => self.handle_ime_commit(cx, text),
+             ImeEvent::Composition(composition_event) => {
+                 self.handle_ime_composition(cx, composition_event)
+@@ -2027,6 +2090,12 @@
+         composition_event: keyboard_types::CompositionEvent,
+     ) -> InputEventResult {
+         let document = self.window.Document();
 +    fn handle_ime_composition(
 +        &self,
 +        cx: &mut JSContext,
@@ -1431,33 +1374,17 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
          // spec: https://w3c.github.io/uievents/#compositionstart
          // spec: https://w3c.github.io/uievents/#compositionupdate
          // spec: https://w3c.github.io/uievents/#compositionend
-@@ -1877,6 +1956,26 @@
-         composition_event_result
-     }
+@@ -2071,6 +2140,10 @@
 
-+    // Mercury: backport of servo/servo#49400 (13fbe153e): text committed by an input method, with or
-+    // without a composition.
-+    fn handle_ime_commit(&self, cx: &mut JSContext, text: String) -> InputEventResult {
-+        let document = self.window.Document();
+     fn handle_ime_commit(&self, cx: &mut JSContext, text: String) -> InputEventResult {
+         let document = self.window.Document();
 +        // Mercury: with a composition open the text replaces the marked text and ends it (EB11).
 +        if self.ime.has_open_composition(cx, &document) {
 +            return self.ime.commit(cx, &document, text);
 +        }
-+        let focused_area = document.focus_handler().focused_area();
-+        let Some(focused_element) = focused_area.element() else {
-+            // Event is only dispatched if there is a focused element.
-+            return Default::default();
-+        };
-+        let editing_host = document.editing_context(cx.no_gc(), focused_element.upcast());
-+        if editing_host.perform_editing_action(cx, EditingAction::InsertText(text)) {
-+            return InputEventResult::Consumed;
-+        }
-+        Default::default()
-+    }
-+
-     fn handle_wheel_event(
-         &self,
-         cx: &mut JSContext,
+         let focused_area = document.focus_handler().focused_area();
+         let Some(focused_element) = focused_area.element() else {
+             // Event is only dispatched if there is a focused element.
 diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 --- a/dom/document/editing.rs
 +++ b/dom/document/editing.rs
@@ -1517,7 +1444,7 @@ diff --git a/dom/document/mod.rs b/dom/document/mod.rs
  pub(crate) mod accessibility_data;
  mod animation_manager;
  #[expect(clippy::module_inception, reason = "The interface name is Document")]
-@@ -17,6 +21,8 @@
+@@ -19,6 +23,8 @@
  pub(crate) mod focus;
  mod iframe_collection;
  mod interactive_element_command;
@@ -2684,7 +2611,7 @@ new file mode 100644
 diff --git a/dom/element/element.rs b/dom/element/element.rs
 --- a/dom/element/element.rs
 +++ b/dom/element/element.rs
-@@ -4970,6 +4970,14 @@
+@@ -5434,6 +5434,14 @@
              },
          };
 
@@ -2699,7 +2626,7 @@ diff --git a/dom/element/element.rs b/dom/element/element.rs
          // TODO: This should really only take into account the actual attributes that are used
          // for the content attribute property.
          if self
-@@ -5335,6 +5343,13 @@
+@@ -5849,6 +5857,13 @@
          }
 
          self.state.set(state);
@@ -2713,723 +2640,6 @@ diff --git a/dom/element/element.rs b/dom/element/element.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#concept-selector-active>
-diff --git a/dom/execcommand/basecommand.rs b/dom/execcommand/basecommand.rs
---- a/dom/execcommand/basecommand.rs
-+++ b/dom/execcommand/basecommand.rs
-@@ -37,6 +37,8 @@
- use crate::dom::execcommand::commands::insertparagraph::execute_insert_paragraph_command;
- use crate::dom::execcommand::commands::inserttext::execute_insert_text_command;
- use crate::dom::execcommand::commands::italic::execute_italic_command;
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+use crate::dom::execcommand::commands::outdent::execute_outdent_command;
- use crate::dom::execcommand::commands::removeformat::execute_removeformat_command;
- use crate::dom::execcommand::commands::strikethrough::execute_strikethrough_command;
- use crate::dom::execcommand::commands::stylewithcss::execute_style_with_css_command;
-@@ -763,6 +765,7 @@
-             },
-             CommandName::InsertText => execute_insert_text_command(cx, document, selection, value),
-             CommandName::Italic => execute_italic_command(cx, document, selection),
-+            CommandName::Outdent => execute_outdent_command(cx, document, selection),
-             CommandName::RemoveFormat => execute_removeformat_command(cx, document, selection),
-             CommandName::Strikethrough => execute_strikethrough_command(cx, document, selection),
-             CommandName::StyleWithCss => execute_style_with_css_command(document, value),
-diff --git a/dom/execcommand/commands/delete.rs b/dom/execcommand/commands/delete.rs
---- a/dom/execcommand/commands/delete.rs
-+++ b/dom/execcommand/commands/delete.rs
-@@ -17,6 +17,8 @@
- use crate::dom::html::htmlbrelement::HTMLBRElement;
- use crate::dom::html::htmlhrelement::HTMLHRElement;
- use crate::dom::html::htmlimageelement::HTMLImageElement;
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+use crate::dom::html::htmllielement::HTMLLIElement;
- use crate::dom::html::htmltableelement::HTMLTableElement;
- use crate::dom::selection::Selection;
- use crate::dom::text::Text;
-@@ -159,9 +161,13 @@
-         offset == 0
-     {
-         // Step 7.1. Let items be a list of all lis that are ancestors of node.
--        // TODO
-+        let items = node
-+            .ancestors()
-+            .filter(|ancestor| ancestor.is::<HTMLLIElement>());
-         // Step 7.2. Normalize sublists of each item in items.
--        // TODO
-+        for item in items {
-+            item.normalize_sublists(cx);
-+        }
-         // Step 7.3. Record the values of the one-node list consisting of node, and let values be the result.
-         let values = record_the_values(vec![node.clone()]);
-         // Step 7.4. Split the parent of the one-node list consisting of node.
-diff --git a/dom/execcommand/commands/indent.rs b/dom/execcommand/commands/indent.rs
---- a/dom/execcommand/commands/indent.rs
-+++ b/dom/execcommand/commands/indent.rs
-@@ -8,12 +8,11 @@
- use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
- use script_bindings::inheritance::Castable;
-
--use crate::dom::NodeTraits;
- use crate::dom::bindings::root::DomRoot;
- use crate::dom::document::Document;
--use crate::dom::element::{AdjacentPosition, Element};
-+use crate::dom::element::Element;
- use crate::dom::execcommand::contenteditable::node::{
--    NodeOrString, is_allowed_child, move_preserving_ranges, wrap_node_list,
-+    NodeOrString, is_allowed_child, wrap_node_list,
- };
- use crate::dom::html::htmllielement::HTMLLIElement;
- use crate::dom::html::htmlolistelement::HTMLOListElement;
-@@ -20,10 +19,10 @@
- use crate::dom::html::htmlulistelement::HTMLUListElement;
- use crate::dom::node::Node;
- use crate::dom::selection::Selection;
--use crate::dom::text::Text;
-
- /// <https://w3c.github.io/editing/docs/execCommand/#indent>
--pub(crate) fn indent(cx: &mut JSContext, document: &Document, node_list: Vec<DomRoot<Node>>) {
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: Vec<DomRoot<Node>>) {
-     // Step 1. If node list is empty, do nothing and abort these steps.
-     if node_list.is_empty() {
-         return;
-@@ -85,78 +84,7 @@
-
-     // Step 5. Fix disallowed ancestors of new parent.
-     if let Some(new_parent) = new_parent {
--        new_parent.fix_disallowed_ancestors(cx, document);
--    }
--}
--
--/// <https://w3c.github.io/editing/docs/execCommand/#normalize-sublists>
--pub(crate) fn normalize_sublists(cx: &mut JSContext, item: DomRoot<Node>) {
--    let item_element = item
--        .downcast::<Element>()
--        .expect("item should be an element");
--
--    // Step 1. If item is not an li or it is not editable or its parent is not editable, abort these steps.
--    if !item.is::<HTMLLIElement>() ||
--        !item.is_editable() ||
--        !item
--            .GetParentElement()
--            .is_some_and(|parent| parent.upcast::<Node>().is_editable())
--    {
--        return;
--    }
--
--    // Step 2. Let new item be null.
--    let mut new_item: Option<DomRoot<Element>> = None;
--
--    // Step 3. While item has an ol or ul child:
--    while item
--        .child_elements()
--        .any(|child| child.is::<HTMLOListElement>() || child.is::<HTMLUListElement>())
--    {
--        // Step 3.1. Let child be the last child of item.
--        let child = item.GetLastChild().expect("Must have a last child here.");
--
--        // Step 3.2. If child is an ol or ul, or new item is null and child is a Text node whose data consists of zero of more space characters:
--        if child.is::<HTMLOListElement>() ||
--            child.is::<HTMLUListElement>() ||
--            (new_item.is_none() &&
--                child
--                    .downcast::<Text>()
--                    .is_some_and(|text| text.data().bytes().all(|byte| byte == b' ')))
--        {
--            // Step 3.2.1. Set new item to null.
--            new_item = None;
--
--            // Step 3.2.2. Insert child into the parent of item immediately following item, preserving ranges.
--            move_preserving_ranges(cx, &child, |cx| {
--                item_element
--                    .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
--                    .map(|elem| elem.expect("Should have inserted"))
--            });
--
--            continue;
--        }
--        // Step 3.3. Otherwise:
--        // Step 3.3.1. If new item is null,
--        //             let new item be the result of calling createElement("li") on the ownerDocument of item,
--        //             then insert new item into the parent of item immediately after item.
--        if new_item.is_none() {
--            new_item = Some(item.owner_document().create_element(cx, "li"));
--            item_element
--                .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
--                .expect("Insertion should always work here.");
--        }
--
--        // Step 3.3.2. Insert child into new item as its first child, preserving ranges.
--        move_preserving_ranges(cx, &child, |cx| {
--            new_item
--                .as_ref()
--                .expect("Must have new item here")
--                .downcast::<Element>()
--                .expect("New item must be able to support children")
--                .insert_adjacent(cx, AdjacentPosition::AfterBegin, &child)
--                .map(|elem| elem.expect("Should have inserted"))
--        });
-+        new_parent.fix_disallowed_ancestors(cx, context_object);
-     }
- }
-
-@@ -179,7 +107,7 @@
-
-     // Step 2. For each item in items, normalize sublists of item.
-     for item in items {
--        normalize_sublists(cx, item);
-+        item.normalize_sublists(cx);
-     }
-
-     // Normalizing sublists probably messes up the range
-@@ -234,7 +162,7 @@
-         if let Some(sibling) = sibling &&
-             sibling.is::<HTMLLIElement>()
-         {
--            normalize_sublists(cx, sibling);
-+            sibling.normalize_sublists(cx);
-         }
-     }
-
-diff --git a/dom/execcommand/commands/insertlinebreak.rs b/dom/execcommand/commands/insertlinebreak.rs
---- a/dom/execcommand/commands/insertlinebreak.rs
-+++ b/dom/execcommand/commands/insertlinebreak.rs
-@@ -7,12 +7,20 @@
- use script_bindings::codegen::GenericBindings::RangeBinding::RangeMethods;
- use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
- use script_bindings::inheritance::Castable;
-+use script_bindings::str::DOMString;
-+// Mercury: hand-port of servo/servo#49884 (ba4852dce), 0.8 forms (white_space_collapse path,
-+// Element::style() and is_collapsed_line_break take no cx). Drop at the bump that has it.
-+use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
-
-+use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
- use crate::dom::bindings::root::DomRoot;
- use crate::dom::document::Document;
- use crate::dom::element::Element;
--use crate::dom::execcommand::contenteditable::node::{NodeOrString, is_allowed_child};
-+use crate::dom::execcommand::contenteditable::node::{
-+    NodeOrString, is_allowed_child, move_preserving_ranges,
-+};
- use crate::dom::execcommand::contenteditable::selection::SelectionDeletionStripWrappers;
-+use crate::dom::html::htmlpreelement::HTMLPreElement;
- use crate::dom::selection::Selection;
- use crate::dom::text::Text;
-
-@@ -48,7 +56,8 @@
-             NodeOrString::from_node(&active_range.start_container(), cx.no_gc()),
-         )
-     {
--        return false;
-+        // Mercury: hand-port of servo/servo#49917 (824dae490). Drop at the bump that has it.
-+        return true;
-     }
-
-     // Step 4. If the active range's start node is not an Element, and "br" is not an allowed child
-@@ -65,7 +74,7 @@
-             ),
-         )
-     {
--        return false;
-+        return true;
-     }
-
-     // Step 5. If the active range's start node is a Text node and its start offset is zero, call
-@@ -111,11 +120,31 @@
-     }
-
-     // Step 7. Let br be the result of calling createElement("br") on the context object.
--    let br = document.create_element(cx, "br");
-+    //
-+    // Browsers use a newline character for insertion when the CSS style for "white-space"
-+    // preserves whitespace (that's the case for "pre", "pre-line" and "pre-wrap"). However,
-+    // confusingly they don't do that when the node is exactly a `<pre>`.
-+    let start_container = active_range.start_container();
-+    let has_preformatted_styling = start_container
-+        .downcast::<Element>()
-+        // In case the start_container is a text node where we need to insert a "\n"
-+        .or(start_container.GetParentElement().as_deref())
-+        .filter(|element| !element.is::<HTMLPreElement>())
-+        .and_then(|element| element.style())
-+        .is_some_and(|style| {
-+            let white_space_collapse = style.get_inherited_text().white_space_collapse;
-+            white_space_collapse == WhiteSpaceCollapse::Preserve ||
-+                white_space_collapse == WhiteSpaceCollapse::PreserveBreaks
-+        });
-
-+    let newline_node = if has_preformatted_styling {
-+        DomRoot::upcast(document.CreateTextNode(cx, DOMString::from_static("\n")))
-+    } else {
-+        DomRoot::upcast(document.create_element(cx, "br"))
-+    };
-+
-     // Step 8. Call insertNode(br) on the active range.
--    let br_node = DomRoot::upcast(br);
--    if active_range.InsertNode(cx, &br_node).is_err() {
-+    if active_range.InsertNode(cx, &newline_node).is_err() {
-         unreachable!("The node should always be insertable.");
-     }
-
-@@ -122,15 +151,35 @@
-     // Step 9. Call collapse() on the context object's selection, with br's parent as the first
-     //         argument and one plus br's index as the second argument.
-     if selection
--        .Collapse(cx, br_node.GetParentNode().as_deref(), 1 + br_node.index())
-+        .Collapse(
-+            cx,
-+            newline_node.GetParentNode().as_deref(),
-+            1 + newline_node.index(),
-+        )
-         .is_err()
-     {
-         unreachable!("Should always be able to collapse the selection.");
-     }
-
-+    // Mercury: hand-port of servo/servo#49920 (d9656e7a2). Drop at the bump that has it.
-+    active_range = selection
-+        .active_range(cx)
-+        .expect("Must always have an active range");
-+
-     // Step 10. If br is a collapsed line break, call createElement("br") on the context object and
-     //          let extra br be the result, then call insertNode(extra br) on the active range.
--    // TODO: Implement this.
-+    if newline_node.is_collapsed_line_break(cx.no_gc()) {
-+        // Same as above at step 7, we insert a newline character when appropriate
-+        let extra_newline_node = if has_preformatted_styling {
-+            DomRoot::upcast(document.CreateTextNode(cx, DOMString::from_static("\n")))
-+        } else {
-+            DomRoot::upcast(document.create_element(cx, "br"))
-+        };
-+
-+        move_preserving_ranges(cx, &extra_newline_node, |cx| {
-+            active_range.InsertNode(cx, &extra_newline_node)
-+        });
-+    }
-
-     // Step 11. Return true.
-     true
-diff --git a/dom/execcommand/commands/insertparagraph.rs b/dom/execcommand/commands/insertparagraph.rs
---- a/dom/execcommand/commands/insertparagraph.rs
-+++ b/dom/execcommand/commands/insertparagraph.rs
-@@ -16,6 +16,8 @@
- use crate::dom::comment::Comment;
- use crate::dom::document::Document;
- use crate::dom::element::Element;
-+// Mercury: backport of servo/servo#49818 (d1eff56d7). Drop at the bump that has it.
-+use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_break_command;
- use crate::dom::execcommand::contenteditable::node::{
-     NodeOrString, is_allowed_child, node_matches_local_name, split_the_parent, wrap_node_list,
- };
-@@ -143,7 +145,9 @@
-                     cx.no_gc(),
-                 ),
-             ) {
--                return true;
-+                // Instead of true, browsers actually insert a line break instead:
-+                // https://github.com/w3c/editing/issues/552
-+                return execute_insert_line_break_command(cx, document, selection);
-             }
-             // Step 11.5.2. Set container to the result of calling createElement(tag) on the context object.
-             let container = document.create_element(cx, tag.str());
-diff --git a/dom/execcommand/commands/inserttext.rs b/dom/execcommand/commands/inserttext.rs
---- a/dom/execcommand/commands/inserttext.rs
-+++ b/dom/execcommand/commands/inserttext.rs
-@@ -141,7 +141,13 @@
-     // Step 14. Otherwise:
-     else {
-         // Step 14.1. If node has only one child, which is a collapsed line break, remove its child from it.
--        // TODO: Implement this.
-+        // Mercury: backport of servo/servo#49797 (8d0f0d77f). Drop at the bump that has it.
-+        if node.children_count() == 1 &&
-+            let Some(child) = node.children().next() &&
-+            child.is_collapsed_line_break(cx.no_gc())
-+        {
-+            child.remove_self(cx);
-+        }
-
-         // Step 14.2. Let text be the result of calling createTextNode(value) on the context object.
-         let text = document.CreateTextNode(cx, value.clone());
-diff --git a/dom/execcommand/commands/mod.rs b/dom/execcommand/commands/mod.rs
---- a/dom/execcommand/commands/mod.rs
-+++ b/dom/execcommand/commands/mod.rs
-@@ -19,6 +19,8 @@
- pub(crate) mod insertparagraph;
- pub(crate) mod inserttext;
- pub(crate) mod italic;
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+pub(crate) mod outdent;
- pub(crate) mod removeformat;
- pub(crate) mod strikethrough;
- pub(crate) mod stylewithcss;
-diff --git a/dom/execcommand/commands/outdent.rs b/dom/execcommand/commands/outdent.rs
-new file mode 100644
---- /dev/null
-+++ b/dom/execcommand/commands/outdent.rs
-@@ -0,0 +1,365 @@
-+/* This Source Code Form is subject to the terms of the Mozilla Public
-+ * License, v. 2.0. If a copy of the MPL was not distributed with this
-+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-+
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+// New file from upstream (MPL-2.0 header kept).
-+
-+use std::collections::HashSet;
-+
-+use html5ever::local_name;
-+use js::context::JSContext;
-+use script_bindings::codegen::GenericBindings::CSSStyleDeclarationBinding::CSSStyleDeclarationMethods;
-+use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
-+use script_bindings::inheritance::Castable;
-+use script_bindings::str::DOMString;
-+
-+use crate::dom::bindings::codegen::Bindings::HTMLElementBinding::HTMLElementMethods;
-+use crate::dom::bindings::root::{DomRoot, DomSlice};
-+use crate::dom::document::Document;
-+use crate::dom::element::Element;
-+use crate::dom::execcommand::commands::indent::indent;
-+use crate::dom::execcommand::contenteditable::node::{
-+    record_the_values, restore_the_values, split_the_parent,
-+};
-+use crate::dom::html::htmlbrelement::HTMLBRElement;
-+use crate::dom::html::htmlelement::HTMLElement;
-+use crate::dom::html::htmllielement::HTMLLIElement;
-+use crate::dom::html::htmlolistelement::HTMLOListElement;
-+use crate::dom::html::htmlulistelement::HTMLUListElement;
-+use crate::dom::iterators::ShadowIncluding;
-+use crate::dom::node::Node;
-+use crate::dom::selection::Selection;
-+
-+/// <https://w3c.github.io/editing/docs/execCommand/#outdent>
-+pub(crate) fn outdent(cx: &mut JSContext, context_object: &Document, node: &Node) {
-+    // Step 1. If node is not editable, abort these steps.
-+    if !node.is_editable() {
-+        return;
-+    }
-+
-+    // Step 2. If node is a simple indentation element, remove node, preserving its descendants.
-+    //         Then abort these steps.
-+    if node
-+        .downcast::<Element>()
-+        .is_some_and(|element| element.is_simple_indentation_element())
-+    {
-+        node.remove_preserving_its_descendants(cx);
-+        return;
-+    }
-+
-+    // Step 3. If node is an indentation element:
-+    if let Some(node_as_element) = node.downcast::<Element>() &&
-+        node_as_element.is_indentation_element()
-+    {
-+        // Step 3.1. Unset the dir attribute of node, if any.
-+        node_as_element.remove_attribute_by_name(cx, &local_name!("dir"));
-+
-+        // Step 3.2. Unset the margin, padding, and border CSS properties of node.
-+        if let Some(node_as_html_element) = node_as_element.downcast::<HTMLElement>() {
-+            let _ = node_as_html_element
-+                .Style(cx)
-+                .RemoveProperty(cx, DOMString::from_static("margin"));
-+            let _ = node_as_html_element
-+                .Style(cx)
-+                .RemoveProperty(cx, DOMString::from_static("padding"));
-+            let _ = node_as_html_element
-+                .Style(cx)
-+                .RemoveProperty(cx, DOMString::from_static("border"));
-+        }
-+
-+        // Step 3.3. Set the tag name of node to "div".
-+        node_as_element.set_the_tag_name(cx, "div");
-+
-+        // Step 3.4. Abort these steps.
-+        return;
-+    }
-+
-+    // Step 4. Let current ancestor be node's parent.
-+    let mut current_ancestor = node.GetParentNode();
-+
-+    // Step 5. Let ancestor list be a list of nodes, initially empty.
-+    let mut ancestor_list: Vec<DomRoot<Node>> = vec![];
-+
-+    // Step 6. While current ancestor is an editable Element that is neither a simple indentation
-+    //         element nor an ol nor a ul, append current ancestor to ancestor list and then set
-+    //         current ancestor to its parent.
-+    while let Some(ancestor) = current_ancestor.clone() &&
-+        ancestor.is_editable() &&
-+        ancestor
-+            .downcast::<Element>()
-+            .is_some_and(|element| !element.is_simple_indentation_element()) &&
-+        !ancestor.is::<HTMLOListElement>() &&
-+        !ancestor.is::<HTMLUListElement>()
-+    {
-+        current_ancestor = ancestor.GetParentNode();
-+        ancestor_list.push(ancestor);
-+    }
-+
-+    // Step 7. If current ancestor is not an editable simple indentation element:
-+    if !current_ancestor.as_ref().is_some_and(|ancestor| {
-+        ancestor.is_editable() &&
-+            ancestor
-+                .downcast::<Element>()
-+                .is_some_and(|element| element.is_simple_indentation_element())
-+    }) {
-+        // Step 7.1. Let current ancestor be node's parent.
-+        current_ancestor = node.GetParentNode();
-+
-+        // Step 7.2. Let ancestor list be the empty list.
-+        ancestor_list.clear();
-+
-+        // Step 7.3. While current ancestor is an editable Element that is neither an indentation
-+        //           element nor an ol nor a ul, append current ancestor to ancestor list and then
-+        //           set current ancestor to its parent.
-+        while let Some(ancestor) = current_ancestor.clone() &&
-+            ancestor.is_editable() &&
-+            ancestor
-+                .downcast::<Element>()
-+                .is_some_and(|element| !element.is_indentation_element()) &&
-+            !ancestor.is::<HTMLOListElement>() &&
-+            !ancestor.is::<HTMLUListElement>()
-+        {
-+            current_ancestor = ancestor.GetParentNode();
-+            ancestor_list.push(ancestor);
-+        }
-+    }
-+
-+    // Step 8. If node is an ol or ul and current ancestor is not an editable indentation element:
-+    if let Some(node_as_element) = node.downcast::<Element>() &&
-+        (node.is::<HTMLOListElement>() || node.is::<HTMLUListElement>()) &&
-+        !current_ancestor.as_ref().is_some_and(|ancestor| {
-+            ancestor.is_editable() &&
-+                ancestor
-+                    .downcast::<Element>()
-+                    .is_some_and(|element| element.is_indentation_element())
-+        })
-+    {
-+        // Step 8.1. Unset the reversed, start, and type attributes of node, if any are set.
-+        node_as_element.remove_attribute_by_name(cx, &local_name!("reversed"));
-+        node_as_element.remove_attribute_by_name(cx, &local_name!("start"));
-+        node_as_element.remove_attribute_by_name(cx, &local_name!("type"));
-+
-+        // Step 8.2. Let children be the children of node.
-+        let children = node.children();
-+
-+        // Step 8.3. If node has attributes, and its parent is not an ol or ul, set the tag name of node to "div".
-+        if !node_as_element.attrs().borrow().is_empty() &&
-+            !node.GetParentElement().is_some_and(|parent| {
-+                parent.is::<HTMLOListElement>() || parent.is::<HTMLUListElement>()
-+            })
-+        {
-+            node_as_element.set_the_tag_name(cx, "div");
-+        }
-+        // Step 8.4. Otherwise:
-+        else {
-+            // Step 8.4.1. Record the values of node's children, and let values be the result.
-+            let values = record_the_values(node.children().collect());
-+
-+            // Step 8.4.2. Remove node, preserving its descendants.
-+            node.remove_preserving_its_descendants(cx);
-+
-+            // Step 8.4.3. Restore the values from values.
-+            restore_the_values(cx, values);
-+        }
-+
-+        // Step 8.5. Fix disallowed ancestors of each member of children.
-+        for child in children {
-+            child.fix_disallowed_ancestors(cx, context_object);
-+        }
-+
-+        // Step 8.6. Abort these steps.
-+        return;
-+    }
-+
-+    // Step 9. If current ancestor is not an editable indentation element, abort these steps.
-+    if !current_ancestor.as_ref().is_some_and(|ancestor| {
-+        ancestor.is_editable() &&
-+            ancestor
-+                .downcast::<Element>()
-+                .is_some_and(|element| element.is_indentation_element())
-+    }) {
-+        return;
-+    }
-+
-+    // Step 10. Append current ancestor to ancestor list.
-+    ancestor_list.push(
-+        current_ancestor
-+            .clone()
-+            .expect("Should have an ancestor here."),
-+    );
-+
-+    // Step 11. Let original ancestor be current ancestor.
-+    let original_ancestor = current_ancestor;
-+
-+    // Step 12. While ancestor list is not empty:
-+    while !ancestor_list.is_empty() {
-+        // Step 12.1. Let current ancestor be the last member of ancestor list.
-+        // Step 12.2. Remove the last member from ancestor list.
-+        let current_ancestor_ref = ancestor_list.pop();
-+
-+        // Step 12.3. Let target be the child of current ancestor that is equal to either node or
-+        //            the last member of ancestor list.
-+        let target = current_ancestor_ref
-+            .expect("Must always have an ancestor here.")
-+            .children()
-+            .find(|child| **child == *node || Some(child) == ancestor_list.last())
-+            .expect("Must be able to find a target here.");
-+
-+        // Step 12.4. If target is an inline node that is not a br, and its nextSibling is a br,
-+        //            remove target's nextSibling from its parent.
-+        if target.is_inline_node() &&
-+            !target.is::<HTMLBRElement>() &&
-+            let Some(next_br_sibling) = target.GetNextSibling() &&
-+            next_br_sibling.is::<HTMLBRElement>()
-+        {
-+            next_br_sibling.remove_self(cx);
-+        }
-+
-+        // Step 12.5. Let preceding siblings be the precedings siblings of target, and let
-+        //            following siblings be the followings siblings of target.
-+        let preceding_siblings = target.preceding_siblings().collect();
-+        let following_siblings = target.following_siblings().collect();
-+
-+        // Step 12.6. Indent preceding siblings.
-+        indent(cx, context_object, preceding_siblings);
-+
-+        // Step 12.7. Indent following siblings.
-+        indent(cx, context_object, following_siblings);
-+    }
-+
-+    // Step 13. Outdent original ancestor.
-+    outdent(
-+        cx,
-+        context_object,
-+        &original_ancestor.expect("Should have an ancestor here."),
-+    );
-+}
-+
-+/// <https://w3c.github.io/editing/docs/execCommand/#the-outdent-command>
-+pub(crate) fn execute_outdent_command(
-+    cx: &mut JSContext,
-+    document: &Document,
-+    selection: &Selection,
-+) -> bool {
-+    let mut active_range = selection
-+        .active_range(cx)
-+        .expect("Must always have an active range.");
-+    // Step 1. Let items be a list of all lis that are inclusive ancestors of the active range's start and/or end node.
-+    let items: HashSet<DomRoot<Node>> = active_range
-+        .start_container()
-+        .ancestors()
-+        .chain(active_range.end_container().ancestors())
-+        .filter(|ancestor| ancestor.is::<HTMLLIElement>())
-+        .collect();
-+
-+    // Step 2. For each item in items, normalize sublists of item.
-+    for item in items {
-+        item.normalize_sublists(cx);
-+    }
-+
-+    // Normalizing sublists probably messes up the range
-+    active_range = selection
-+        .active_range(cx)
-+        .expect("Must always have an active range.");
-+
-+    // Step 3. Block-extend the active range, and let new range be the result.
-+    let new_range = active_range.block_extend(cx, document);
-+
-+    // Step 4. Let node list be a list of nodes, initially empty.
-+    rooted_vec!(let mut node_list);
-+
-+    // Step 5. For each node node contained in new range,
-+    //         append node to node list if the last member of node list (if any)
-+    //         is not an ancestor of node; node is editable;
-+    //         and either node has no editable descendants, or is an ol or ul,
-+    //         or is an li whose parent is an ol or ul.
-+    for node in new_range.contained_nodes(cx.no_gc()) {
-+        // This type is only used to tell the compiler how to handle the type of `node_list.last()`.
-+        // It is not allowed to add a `& DomRoot<Node>` annotation, as test-tidy disallows that.
-+        // However, if we omit the type, the compiler doesn't know what it is, since we also
-+        // aren't allowed to add a type annotation to `node_list` itself, as that is handled
-+        // by the `rooted_vec` macro. Lastly, we also can't make it `&Node`, since then the compiler
-+        // thinks that the contents of the `RootedVec` is `Node`, whereas it is should be
-+        // `RootedVec<DomRoot<Node>>`. The type alias here doesn't upset test-tidy,
-+        // while also providing the necessary information to the compiler to work.
-+        type DomRootNode = DomRoot<Node>;
-+        if !node_list
-+            .last()
-+            .is_some_and(|last: &DomRootNode| last.is_ancestor_of(&node)) &&
-+            node.is_editable() &&
-+            (!node
-+                .traverse_preorder(ShadowIncluding::No)
-+                .any(|node| node.is_editable()) ||
-+                node.is::<HTMLOListElement>() ||
-+                node.is::<HTMLUListElement>() ||
-+                (node.is::<HTMLLIElement>() &&
-+                    node.GetParentElement().is_some_and(|parent| {
-+                        parent.is::<HTMLOListElement>() || parent.is::<HTMLUListElement>()
-+                    })))
-+        {
-+            node_list.push(node.as_rooted());
-+        }
-+    }
-+
-+    // Step 6. While node list is not empty:
-+    let mut node_list_iter = node_list.iter().peekable();
-+    while let Some(first_node) = node_list_iter.next() {
-+        // Step 6.1. While the first member of node list is an ol or ul or is not the child of an
-+        //           ol or ul, outdent it and remove it from node list.
-+        // Note: This loop is combined with the outer one here so as to not require modifying the
-+        //       node list.
-+        if (first_node.is::<HTMLOListElement>() || first_node.is::<HTMLUListElement>()) ||
-+            !first_node.GetParentElement().is_some_and(|parent| {
-+                parent.is::<HTMLOListElement>() || parent.is::<HTMLUListElement>()
-+            })
-+        {
-+            outdent(cx, document, first_node);
-+            // We just walk the iterator instead of continuously removing things from node list.
-+            continue;
-+        }
-+
-+        // Step 6.2. If node list is empty, break from these substeps.
-+        // The fact that we are here means that node list is not empty, as we still have a
-+        // first_node.
-+
-+        // Step 6.3. Let sublist be a list of nodes, initially empty.
-+        rooted_vec!(let mut sublist);
-+
-+        // Step 6.4. Remove the first member of node list and append it to sublist.
-+        sublist.push(first_node.as_traced());
-+
-+        // Step 6.5. While the first member of node list is the nextSibling of the last member of
-+        //           sublist, and the first member of node list is not an ol or ul, remove the
-+        //           first member of node list and append it to sublist.
-+        while let Some(node) = node_list_iter.next_if(|node| {
-+            sublist
-+                .last()
-+                .expect("Must always have last element here.")
-+                .GetNextSibling()
-+                .is_some_and(|next_sibling| next_sibling == **node) &&
-+                !node.is::<HTMLOListElement>() &&
-+                !node.is::<HTMLUListElement>()
-+        }) {
-+            sublist.push(node.as_traced());
-+        }
-+
-+        // Step 6.6. Record the values of sublist, and let values be the result.
-+        let values = record_the_values(sublist.iter().map(|node| node.as_rooted()).collect());
-+
-+        // Step 6.7. Split the parent of sublist.
-+        // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+        split_the_parent(cx, sublist.as_ref_slice());
-+
-+        // Step 6.8. Fix disallowed ancestors of each member of sublist.
-+        for node in sublist.iter() {
-+            node.fix_disallowed_ancestors(cx, document);
-+        }
-+
-+        // Step 6.9. Restore the values from values.
-+        restore_the_values(cx, values);
-+    }
-+
-+    // Step 7. Return true.
-+    true
-+}
 diff --git a/dom/execcommand/composition.rs b/dom/execcommand/composition.rs
 new file mode 100644
 --- /dev/null
@@ -3717,141 +2927,9 @@ new file mode 100644
 diff --git a/dom/execcommand/contenteditable/node.rs b/dom/execcommand/contenteditable/node.rs
 --- a/dom/execcommand/contenteditable/node.rs
 +++ b/dom/execcommand/contenteditable/node.rs
-@@ -24,7 +24,8 @@
- use crate::dom::bindings::root::{DomRoot, DomSlice, UnrootedDom};
- use crate::dom::bindings::str::DOMString;
- use crate::dom::characterdata::CharacterData;
--use crate::dom::element::Element;
-+// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+use crate::dom::element::{AdjacentPosition, Element};
- use crate::dom::execcommand::basecommand::{CommandName, CssPropertyName};
- use crate::dom::execcommand::commands::forecolor::serialize_to_simple_color;
- use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
-@@ -32,6 +33,8 @@
- use crate::dom::html::htmlelement::HTMLElement;
- use crate::dom::html::htmlimageelement::HTMLImageElement;
- use crate::dom::html::htmllielement::HTMLLIElement;
-+use crate::dom::html::htmlolistelement::HTMLOListElement;
-+use crate::dom::html::htmlulistelement::HTMLUListElement;
- use crate::dom::iterators::ShadowIncluding;
- use crate::dom::node::{Node, NodeTraits};
- use crate::dom::text::Text;
-@@ -150,9 +153,10 @@
- }
+@@ -2509,4 +2509,69 @@
 
- /// <https://w3c.github.io/editing/docs/execCommand/#preserving-ranges>
--pub(crate) fn move_preserving_ranges<Move>(cx: &mut JSContext, node: &Node, mut move_: Move)
-+// Mercury: hand-port of servo/servo#49920 (d9656e7a2). Drop at the bump that has it.
-+pub(crate) fn move_preserving_ranges<Move, Return>(cx: &mut JSContext, node: &Node, mut move_: Move)
- where
--    Move: FnMut(&mut JSContext) -> Fallible<DomRoot<Node>>,
-+    Move: FnMut(&mut JSContext) -> Fallible<Return>,
- {
-     // Step 1. Let node be the moved node, old parent and old index be the old parent
-     // (which may be null) and index, and new parent and new index be the new parent and index.
-@@ -1741,14 +1745,84 @@
-         restore_the_values(cx, values);
-     }
-
-+    /// <https://w3c.github.io/editing/docs/execCommand/#normalize-sublists>
-+    pub(crate) fn normalize_sublists(&self, cx: &mut JSContext) {
-+        let item_element = self
-+            .downcast::<Element>()
-+            .expect("item should be an element.");
-+
-+        // Step 1. If item is not an li or it is not editable or its parent is not editable, abort these steps.
-+        if !self.is::<HTMLLIElement>() ||
-+            !self.is_editable() ||
-+            !self
-+                .GetParentElement()
-+                .is_some_and(|parent| parent.upcast::<Node>().is_editable())
-+        {
-+            return;
-+        }
-+
-+        // Step 2. Let new item be null.
-+        let mut new_item: Option<DomRoot<Element>> = None;
-+
-+        // Step 3. While item has an ol or ul child:
-+        while self
-+            .child_elements()
-+            .any(|child| child.is::<HTMLOListElement>() || child.is::<HTMLUListElement>())
-+        {
-+            // Step 3.1. Let child be the last child of item.
-+            let child = self.GetLastChild().expect("Must have a last child here.");
-+
-+            // Step 3.2. If child is an ol or ul, or new item is null and child is a Text node whose data consists of zero of more space characters:
-+            if child.is::<HTMLOListElement>() ||
-+                child.is::<HTMLUListElement>() ||
-+                (new_item.is_none() &&
-+                    child
-+                        .downcast::<Text>()
-+                        .is_some_and(|text| text.data().bytes().all(|byte| byte == b' ')))
-+            {
-+                // Step 3.2.1. Set new item to null.
-+                new_item = None;
-+
-+                // Step 3.2.2. Insert child into the parent of item immediately following item, preserving ranges.
-+                move_preserving_ranges(cx, &child, |cx| {
-+                    item_element
-+                        .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
-+                        .map(|elem| elem.expect("Should have inserted"))
-+                });
-+
-+                continue;
-+            }
-+            // Step 3.3. Otherwise:
-+            // Step 3.3.1. If new item is null,
-+            //             let new item be the result of calling createElement("li") on the ownerDocument of item,
-+            //             then insert new item into the parent of item immediately after item.
-+            if new_item.is_none() {
-+                new_item = Some(self.owner_document().create_element(cx, "li"));
-+                item_element
-+                    .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
-+                    .expect("Insertion should always work here.");
-+            }
-+
-+            // Step 3.3.2. Insert child into new item as its first child, preserving ranges.
-+            move_preserving_ranges(cx, &child, |cx| {
-+                new_item
-+                    .as_ref()
-+                    .expect("Must have new item here")
-+                    .downcast::<Element>()
-+                    .expect("New item must be able to support children")
-+                    .insert_adjacent(cx, AdjacentPosition::AfterBegin, &child)
-+                    .map(|elem| elem.expect("Should have inserted"))
-+            });
-+        }
-+    }
-+
-     /// <https://w3c.github.io/editing/docs/execCommand/#collapsed-block-prop>
-     pub(crate) fn is_collapsed_block_prop(&self, no_gc: &NoGC) -> bool {
-         // > A collapsed block prop is either a collapsed line break that is not an extraneous line break,
--
--        // TODO: Check for collapsed line break
--        if self
--            .downcast::<HTMLBRElement>()
--            .is_some_and(|br| !br.is_extraneous_line_break())
-+        // Mercury: backport of servo/servo#49797 (8d0f0d77f). Drop at the bump that has it.
-+        if self.is_collapsed_line_break(no_gc) &&
-+            self.downcast::<HTMLBRElement>()
-+                .is_some_and(|br| !br.is_extraneous_line_break())
-         {
-             return true;
-         }
-@@ -2234,7 +2308,8 @@
-             self.remove_self(cx);
-         } else {
-             rooted_vec!(let children <- self.children().map(|child| DomRoot::as_traced(&child)));
--            split_the_parent(cx, children.r());
-+            // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+            split_the_parent(cx, children.as_ref_slice());
-         }
-     }
-
-@@ -2350,4 +2425,69 @@
-             _ => command.resolved_value_for_node(element),
-         }
+         true
      }
 +
 +    /// <https://w3c.github.io/editing/docs/execCommand/#collapsed-line-break>
@@ -3919,19 +2997,6 @@ diff --git a/dom/execcommand/contenteditable/node.rs b/dom/execcommand/contented
 +        true
 +    }
  }
-diff --git a/dom/execcommand/contenteditable/selection.rs b/dom/execcommand/contenteditable/selection.rs
---- a/dom/execcommand/contenteditable/selection.rs
-+++ b/dom/execcommand/contenteditable/selection.rs
-@@ -607,7 +607,8 @@
-                     .and_then(|child| child.GetParentNode())
-                     .is_some_and(|parent_of_child| parent_of_child != start_block)
-                 {
--                    split_the_parent(cx, children.r());
-+                    // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+                    split_the_parent(cx, children.as_ref_slice());
-                     continue;
-                 }
-                 break;
 diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
 --- a/dom/execcommand/execcommands.rs
 +++ b/dom/execcommand/execcommands.rs
@@ -3958,16 +3023,7 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
  /// <https://w3c.github.io/editing/docs/execCommand/#miscellaneous-commands>
  fn is_command_listed_in_miscellaneous_section(command_name: CommandName) -> bool {
      matches!(
-@@ -169,6 +176,8 @@
-             "insertparagraph" => CommandName::InsertParagraph,
-             "inserttext" => CommandName::InsertText,
-             "italic" => CommandName::Italic,
-+            // Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-+            "outdent" => CommandName::Outdent,
-             "removeformat" => CommandName::RemoveFormat,
-             "strikethrough" => CommandName::Strikethrough,
-             "stylewithcss" => CommandName::StyleWithCss,
-@@ -197,6 +206,14 @@
+@@ -198,6 +205,14 @@
          command_id: DOMString,
          value: DOMString,
      ) -> bool;
@@ -3982,7 +3038,7 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
  }
 
  impl DocumentExecCommandSupport for Document {
-@@ -270,6 +287,19 @@
+@@ -271,6 +286,19 @@
          command_id: DOMString,
          value: DOMString,
      ) -> bool {
@@ -4002,7 +3058,7 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
          let window = self.window();
          // Step 3. If command is not supported or not enabled, return false.
          let Some((command, mut selection)) = self.check_support_and_enabled(cx, &command_id) else {
-@@ -296,11 +326,11 @@
+@@ -297,11 +325,11 @@
                  window,
                  None,
                  atom!("beforeinput"),
@@ -4017,7 +3073,7 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
              );
              let event = event.upcast::<Event>();
              // Step 4.3. If the value returned by the previous step is false, return false.
-@@ -347,11 +377,11 @@
+@@ -348,11 +376,11 @@
                  window,
                  None,
                  atom!("input"),
@@ -4032,19 +3088,6 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
              );
              let event = event.upcast::<Event>();
              event.set_trusted(true);
-diff --git a/dom/gamepad/gamepad.rs b/dom/gamepad/gamepad.rs
---- a/dom/gamepad/gamepad.rs
-+++ b/dom/gamepad/gamepad.rs
-@@ -133,7 +133,8 @@
-                 true,
-                 0.,
-                 mapping_type,
--                buttons.r(),
-+                // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+                buttons.as_ref_slice(),
-                 None,
-                 GamepadHand::_empty,
-                 axis_bounds,
 diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 --- a/dom/globalscope/globalscope.rs
 +++ b/dom/globalscope/globalscope.rs
@@ -4055,8 +3098,8 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +use net_traits::pub_domains::Site;
  use net_traits::request::{
      InsecureRequestsPolicy, Origin as RequestOrigin, Referrer, RequestBuilder, RequestClient,
- };
-@@ -122,6 +123,7 @@
+     UpgradeInsecureNavigations,
+@@ -123,6 +124,7 @@
  };
  use crate::dom::idbfactory::IDBFactory;
  use crate::dom::messageport::MessagePort;
@@ -4064,7 +3107,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
  use crate::dom::paintworkletglobalscope::PaintWorkletGlobalScope;
  use crate::dom::performance::performance::Performance;
  use crate::dom::performance::performanceentry::EntryType;
-@@ -184,6 +186,15 @@
+@@ -185,6 +187,15 @@
      /// The blobs managed by this global, if any.
      blob_state: DomRefCell<HashMapTracedValues<BlobId, BlobInfo, FxBuildHasher>>,
 
@@ -4080,7 +3123,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
      registration_map: DomRefCell<
          HashMapTracedValues<
-@@ -411,6 +422,7 @@
+@@ -430,6 +441,7 @@
              broadcast_channel_state: DomRefCell::new(BroadcastChannelState::UnManaged),
              constellation_interest_counts: Default::default(),
              blob_state: Default::default(),
@@ -4088,7 +3131,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
              eventtarget: EventTarget::new_inherited(),
              registration_map: DomRefCell::new(HashMapTracedValues::new_fx()),
              indexeddb: Default::default(),
-@@ -1485,6 +1497,29 @@
+@@ -1535,6 +1547,29 @@
          self.blob_state.borrow_mut().insert(blob_id, blob_info);
      }
 
@@ -4118,9 +3161,9 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// Start tracking a blob
      pub(crate) fn track_blob(&self, dom_blob: &Blob, blob_impl: BlobImpl) {
          let blob_id = blob_impl.blob_id();
-@@ -2312,8 +2347,24 @@
-             is_nested_browsing_context: false,
+@@ -2375,8 +2410,24 @@
              insecure_requests_policy: self.insecure_requests_policy(),
+             upgrade_insecure_navigations_set: self.upgrade_insecure_navigations_set().clone(),
              has_trustworthy_ancestor_origin: false,
 -            network_partition_key: None,
 +            // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
@@ -4462,16 +3505,7 @@ new file mode 100644
 diff --git a/dom/html/embedded_content/htmlcanvaselement.rs b/dom/html/embedded_content/htmlcanvaselement.rs
 --- a/dom/html/embedded_content/htmlcanvaselement.rs
 +++ b/dom/html/embedded_content/htmlcanvaselement.rs
-@@ -342,6 +342,8 @@
-         Some(context)
-     }
-
-+    // Mercury: unused in Mercury's feature set (see MERCURY.md, "Warnings").
-+    #[allow(dead_code)]
-     #[cfg(not(feature = "webgpu"))]
-     fn get_or_init_webgpu_context(&self) -> Option<DomRoot<GPUCanvasContext>> {
-         None
-@@ -395,6 +397,8 @@
+@@ -388,6 +388,8 @@
          }
      }
 
@@ -4483,7 +3517,7 @@ diff --git a/dom/html/embedded_content/htmlcanvaselement.rs b/dom/html/embedded_
 diff --git a/dom/html/embedded_content/htmliframeelement.rs b/dom/html/embedded_content/htmliframeelement.rs
 --- a/dom/html/embedded_content/htmliframeelement.rs
 +++ b/dom/html/embedded_content/htmliframeelement.rs
-@@ -303,6 +303,11 @@
+@@ -361,6 +361,11 @@
                  };
 
                  self.pipeline_id.set(Some(new_pipeline_id));
@@ -4495,7 +3529,7 @@ diff --git a/dom/html/embedded_content/htmliframeelement.rs b/dom/html/embedded_
                  with_script_thread(|script_thread| {
                      script_thread.spawn_pipeline(cx, new_pipeline_info);
                  });
-@@ -642,6 +647,10 @@
+@@ -716,6 +721,10 @@
          }
 
          self.pipeline_id.set(Some(new_pipeline_id));
@@ -4584,7 +3618,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          }
      }
 
-@@ -1332,7 +1352,15 @@
+@@ -1314,7 +1334,15 @@
          // then the load failed.
          // Note that the resource fetch algorithm itself takes care
          // of the cleanup in case of failure itself.
@@ -4601,7 +3635,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
      }
 
      /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
-@@ -1641,8 +1669,23 @@
+@@ -1623,8 +1651,23 @@
 
      /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
      fn resource_fetch_algorithm(&self, cx: &JSContext, resource: Resource) {
@@ -4625,7 +3659,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              self.resource_selection_algorithm_failure_steps(cx);
              return;
          }
-@@ -1703,9 +1746,13 @@
+@@ -1685,9 +1728,13 @@
                  // Steps 5.remote.2-5.remote.8
                  self.fetch_request(cx, None, None);
              },
@@ -4639,7 +3673,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                          SrcObject::Blob(blob) => {
                              let blob_url = URL::CreateObjectURL(&self.global(), blob);
                              *self.blob_url.borrow_mut() =
-@@ -1793,10 +1840,14 @@
+@@ -1775,10 +1822,14 @@
              }));
      }
 
@@ -4655,7 +3689,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
      /// <https://html.spec.whatwg.org/multipage/#potentially-playing>
      fn is_potentially_playing(&self) -> bool {
          // > A media element is said to be potentially playing when
-@@ -2199,6 +2250,10 @@
+@@ -2181,6 +2232,10 @@
          // Step 11. Set the current playback position to the new playback position.
          self.current_playback_position.set(time);
 
@@ -4666,7 +3700,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          if let Some(ref player) = *self.player.borrow() &&
              let Err(error) = player.lock().unwrap().seek(time)
          {
-@@ -2262,6 +2317,8 @@
+@@ -2244,6 +2299,8 @@
                  if let Some(ref src_object) = *self.src_object.borrow() {
                      match src_object {
                          SrcObject::MediaStream(_) => StreamType::Stream,
@@ -4675,7 +3709,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                          _ => StreamType::Seekable,
                      }
                  } else {
-@@ -2268,6 +2325,8 @@
+@@ -2250,6 +2307,8 @@
                      return Err(());
                  }
              },
@@ -4684,7 +3718,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              _ => StreamType::Seekable,
          };
 
-@@ -2329,19 +2388,39 @@
+@@ -2311,22 +2370,42 @@
              Box::new(window.get_player_context()),
          );
 
@@ -4715,20 +3749,26 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                  self.media_type_id(),
                  HTMLMediaElementTypeId::HTMLVideoElement
              );
--            let should_enable_download_buffering =
--                (is_video || self.Loop()) && self.Preload() == "auto";
+-            let should_enable_download_buffering = if is_video {
+-                self.Preload() == "auto"
+-            } else {
+-                self.Loop()
+-            };
 -            if let Err(error) =
 -                player_guard.set_download_buffering_enabled(should_enable_download_buffering)
 +            let should_enable_download_buffering = stream_type != StreamType::MediaSource &&
-+                (is_video || self.Loop()) &&
-+                self.Preload() == "auto";
++                if is_video {
++                    self.Preload() == "auto"
++                } else {
++                    self.Loop()
++                };
 +            if stream_type != StreamType::MediaSource &&
 +                let Err(error) =
 +                    player_guard.set_download_buffering_enabled(should_enable_download_buffering)
              {
                  warn!("Could not set download buffering: {error:?}");
              }
-@@ -2386,6 +2465,9 @@
+@@ -2371,6 +2450,9 @@
          }
 
          *self.player.borrow_mut() = None;
@@ -4738,7 +3778,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          self.video_renderer.lock().unwrap().reset();
          *self.event_handler.borrow_mut() = None;
 
-@@ -2557,6 +2639,12 @@
+@@ -2542,6 +2624,12 @@
          cx: &mut JSContext,
          metadata: &servo_media::player::metadata::Metadata,
      ) {
@@ -4751,7 +3791,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          // The following steps should be run once on the initial `metadata` signal from the media
          // engine.
          if self.ready_state.get() != ReadyState::HaveNothing {
-@@ -2797,6 +2885,12 @@
+@@ -2782,6 +2870,12 @@
      }
 
      fn playback_duration_changed(&self, duration: Option<Duration>) {
@@ -4764,7 +3804,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let duration = duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64());
 
          if self.duration.get() == duration {
-@@ -2958,16 +3052,22 @@
+@@ -2943,16 +3037,22 @@
 
      fn playback_state_changed(&self, cx: &mut JSContext, state: &PlaybackState) {
          let mut media_session_playback_state = MediaSessionPlaybackState::None_;
@@ -4789,7 +3829,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                      self.change_ready_state(cx, ReadyState::HaveEnoughData);
                  }
              },
-@@ -2990,6 +3090,11 @@
+@@ -2975,6 +3075,11 @@
      }
 
      fn seekable(&self) -> TimeRangesContainer {
@@ -4801,7 +3841,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let mut seekable = TimeRangesContainer::default();
          if let Some(ref player) = *self.player.borrow() {
              let ranges = player.lock().unwrap().seekable();
-@@ -3374,19 +3479,23 @@
+@@ -3359,19 +3464,23 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
@@ -4815,11 +3855,11 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                  SrcObject::MediaStream(stream) => {
 -                    MediaStreamOrBlob::MediaStream(DomRoot::from_ref(stream))
 +                    MediaStreamOrMediaSourceOrBlob::MediaStream(DomRoot::from_ref(stream))
-+                },
+                 },
 +                // Mercury (MED-1)
 +                SrcObject::MediaSource(media_source) => {
 +                    MediaStreamOrMediaSourceOrBlob::MediaSource(DomRoot::from_ref(media_source))
-                 },
++                },
              })
      }
 
@@ -4829,7 +3869,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          *self.src_object.borrow_mut() = value.map(|value| value.into());
          self.media_element_load_algorithm(cx);
      }
-@@ -3608,7 +3717,12 @@
+@@ -3595,7 +3704,12 @@
      /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
      fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
          let mut buffered = TimeRangesContainer::default();
@@ -4843,7 +3883,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              let ranges = player.lock().unwrap().buffered();
              for range in ranges {
                  let _ = buffered.add(range.start, range.end);
-@@ -3885,6 +3999,10 @@
+@@ -3872,6 +3986,10 @@
  enum Resource {
      Object,
      Url(ServoUrl),
@@ -4854,7 +3894,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
  }
 
  #[derive(Debug, MallocSizeOf, PartialEq)]
-@@ -4418,7 +4536,11 @@
+@@ -4405,7 +4523,11 @@
              },
              PlayerEvent::NeedData => element.playback_need_data(),
              PlayerEvent::PositionChanged(position) => {
@@ -4870,7 +3910,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
 diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_content/htmlvideoelement.rs
 --- a/dom/html/embedded_content/htmlvideoelement.rs
 +++ b/dom/html/embedded_content/htmlvideoelement.rs
-@@ -27,6 +27,8 @@
+@@ -25,6 +25,8 @@
  };
  use pixels::{Snapshot, SnapshotAlphaMode, SnapshotPixelFormat};
  use script_bindings::cell::DomRefCell;
@@ -4882,7 +3922,7 @@ diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_c
 diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls/htmlinputelement.rs
 --- a/dom/html/form_controls/htmlinputelement.rs
 +++ b/dom/html/form_controls/htmlinputelement.rs
-@@ -936,6 +936,17 @@
+@@ -1128,6 +1128,17 @@
          text_input.selection_for_layout
      }
 
@@ -4900,7 +3940,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
      pub(crate) fn width(self) -> LengthOrPercentageOrAuto {
          self.image_button_dimension(&local_name!("width"))
      }
-@@ -1059,6 +1070,32 @@
+@@ -1251,6 +1262,32 @@
          matches!(*self.input_type(), InputType::Password(_))
      }
 
@@ -4933,10 +3973,10 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
      fn placeholder_text<'a>(&'a self) -> Ref<'a, TracedDOMString> {
          self.placeholder.borrow()
      }
-@@ -1072,6 +1109,11 @@
-     }
-
+@@ -1266,6 +1303,11 @@
      fn handle_text_content_changed(&self, cx: &mut JSContext) {
+         *self.internal_value.safe_borrow_mut(cx.no_gc()) =
+             self.text_input.borrow().get_content().traced();
 +        // Mercury: a11y-1 item 4: the text a user typed is the value of the control.
 +        crate::dom::document::accessibility_attributes::damage_for_value_change(
 +            self.upcast::<Node>(),
@@ -4945,7 +3985,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          self.update_placeholder_shown_state(cx.no_gc());
          self.upcast::<Node>()
              .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
-@@ -1083,11 +1125,22 @@
+@@ -1277,10 +1319,21 @@
                  self.implicit_submission(cx);
              },
              KeyReaction::DispatchInput(text, input_type) => {
@@ -4960,8 +4000,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
 +                    None
 +                };
                  self.value_dirty.set(true);
-                 self.update_placeholder_shown_state(cx.no_gc());
-                 self.upcast::<Node>().dirty(cx.no_gc(), NodeDamage::Other);
+                 self.handle_text_content_changed(cx);
                  self.maybe_update_shared_selection();
 +                if fire_now {
 +                    self.fire_input_event_now(cx, text_to_fire_now, input_type);
@@ -4969,10 +4008,10 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
              },
              KeyReaction::RedrawSelection => {
                  self.maybe_update_shared_selection();
-@@ -2090,6 +2143,11 @@
-     }
-
-     fn value_changed(&self, cx: &mut JSContext) {
+@@ -2382,6 +2435,11 @@
+     fn value_changed(&self, cx: &mut JSContext, changed_by_user: bool) {
+         self.changed_by_user_while_focused
+             .set(changed_by_user && self.upcast::<Element>().focus_state());
 +        // Mercury: a11y-1 item 4: the value (a range's number, a number's text, ...) is an accessibility property.
 +        crate::dom::document::accessibility_attributes::damage_for_value_change(
 +            self.upcast::<Node>(),
@@ -4981,10 +4020,10 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          self.maybe_update_shared_selection();
          self.update_related_validity_states(cx);
          if self.upcast::<Node>().is_connected() {
-@@ -2170,6 +2228,12 @@
+@@ -2479,6 +2537,12 @@
              document
                  .embedder_controls()
-                 .hide_embedder_control(self.upcast());
+                 .hide_embedder_control_for_element(self.upcast());
 +            // Mercury: a composition does not survive the loss of focus; the text stays (EB11).
 +            self.text_input_mut().abandon_composition();
 +            self.maybe_update_composition_highlights();
@@ -4993,8 +4032,8 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
 +                .flush_text_input_state_after_input(cx);
          } else if *event_type == *"focus" {
              let input_type = &*self.input_type();
-             let Ok(input_method_type) = input_type.try_into() else {
-@@ -2199,6 +2263,10 @@
+             let Ok(mut input_method_type) = input_type.try_into() else {
+@@ -2519,6 +2583,10 @@
                  }),
                  None,
              );
@@ -5004,11 +4043,11 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
 +                .flush_text_input_state_after_input(cx);
          }
      }
- }
+
 diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_controls/htmlselectelement.rs
 --- a/dom/html/form_controls/htmlselectelement.rs
 +++ b/dom/html/form_controls/htmlselectelement.rs
-@@ -394,6 +394,11 @@
+@@ -442,6 +442,11 @@
      }
 
      pub(crate) fn update_shadow_tree(&self, cx: &mut JSContext) {
@@ -5023,7 +4062,7 @@ diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_control
 diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_controls/htmltextareaelement.rs
 --- a/dom/html/form_controls/htmltextareaelement.rs
 +++ b/dom/html/form_controls/htmltextareaelement.rs
-@@ -74,6 +74,14 @@
+@@ -78,6 +78,14 @@
          text_input.selection_for_layout
      }
 
@@ -5038,17 +4077,17 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
      pub(crate) fn get_cols(self) -> u32 {
          self.upcast::<Element>()
              .get_attr_for_layout(&ns!(), &local_name!("cols"))
-@@ -168,6 +176,9 @@
-             document
+@@ -181,6 +189,9 @@
                  .embedder_controls()
-                 .hide_embedder_control(self.upcast());
+                 .hide_embedder_control_for_element(self.upcast());
+             self.set_user_validity(cx.no_gc(), self.changed_by_user_while_focused.get());
 +            // Mercury: a composition does not survive the loss of focus; the text stays (EB11).
 +            self.text_input_mut().abandon_composition();
 +            self.maybe_update_composition_highlights();
          } else if *event_type == *"focus" {
              // If there is a Document selection collapse it. This isn't really specified
              // and there are quite a few open specification issues about the interaction
-@@ -194,6 +205,12 @@
+@@ -207,6 +218,12 @@
 
          // Focus changes can activate or deactivate a selection.
          self.maybe_update_shared_selection();
@@ -5061,7 +4100,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
      }
 
      /// <https://w3c.github.io/selection-api/#dfn-schedule-a-selectionchange-event>
-@@ -303,6 +320,22 @@
+@@ -331,6 +348,22 @@
          }
      }
 
@@ -5084,7 +4123,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
      fn placeholder_text<'a>(&'a self) -> Ref<'a, TracedDOMString> {
          self.placeholder.borrow()
      }
-@@ -316,6 +349,11 @@
+@@ -344,6 +377,11 @@
      }
 
      fn handle_text_content_changed(&self, cx: &mut JSContext) {
@@ -5093,10 +4132,10 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
 +            self.upcast::<Node>(),
 +            cx.no_gc(),
 +        );
-         self.validity_state(cx)
-             .perform_validation_and_update(cx, ValidationFlags::all());
+         self.update_related_validity_states(cx);
 
-@@ -335,10 +373,21 @@
+         let placeholder_shown =
+@@ -362,11 +400,22 @@
          match action {
              KeyReaction::TriggerDefaultAction => (),
              KeyReaction::DispatchInput(text, input_type) => {
@@ -5110,6 +4149,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
 +                    self.queue_input_event(text, input_type);
 +                    None
 +                };
+                 self.changed_by_user_while_focused.set(true);
                  self.value_dirty.set(true);
                  self.handle_text_content_changed(cx);
                  self.maybe_update_shared_selection();
@@ -5131,17 +4171,7 @@ diff --git a/dom/html/form_controls/input_type/text_input_widget.rs b/dom/html/f
  use markup5ever::QualName;
  use script_bindings::cell::DomRefCell;
  use script_bindings::codegen::GenericBindings::CharacterDataBinding::CharacterDataMethods;
-@@ -64,13 +66,51 @@
-
-         let mut updated = false;
-         if let Some(character_data) = shadow_tree.value_character_data() {
--            updated |= character_data.set_text_run_selection(new_range);
-+            // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+            updated |= character_data.set_text_run_selection(new_range, true);
-         }
-         if let Some(character_data) = shadow_tree.placeholder_character_data_if_exists() {
--            updated |= character_data.set_text_run_selection(new_range);
-+            updated |= character_data.set_text_run_selection(new_range, true);
+@@ -71,6 +73,43 @@
          }
          updated
      }
@@ -5188,7 +4218,7 @@ diff --git a/dom/html/form_controls/input_type/text_input_widget.rs b/dom/html/f
 diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/text_control.rs
 --- a/dom/html/form_controls/text_control.rs
 +++ b/dom/html/form_controls/text_control.rs
-@@ -15,7 +15,10 @@
+@@ -16,7 +16,10 @@
  use script_bindings::domstring::TracedDOMString;
  use script_bindings::inheritance::Castable;
  use script_bindings::refcounted::Trusted;
@@ -5200,8 +4230,8 @@ diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/tex
 
  use crate::dom::bindings::codegen::Bindings::HTMLFormElementBinding::SelectionMode;
  use crate::dom::bindings::error::{Error, ErrorResult};
-@@ -50,6 +53,16 @@
-     fn read_only_or_disabled(&self) -> bool;
+@@ -51,6 +54,16 @@
+     fn is_read_only_or_disabled(&self) -> bool;
      fn handle_text_content_changed(&self, cx: &mut JSContext);
      fn handle_key_reaction(&self, cx: &mut JSContext, action: KeyReaction);
 +    // Mercury: push the IME highlights (the marked text and the selected clause) into the text run
@@ -5217,7 +4247,7 @@ diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/tex
 
      fn insert_content(&self, cx: &mut JSContext, text_content: &str) {
          self.text_input_mut().insert(text_content);
-@@ -69,13 +82,99 @@
+@@ -70,13 +83,99 @@
 
          let key_reaction = self.text_input_mut().perform_editing_action(action);
          if key_reaction == KeyReaction::Nothing {
@@ -5317,7 +4347,7 @@ diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/tex
      /// Returns true if and only if the editing action should be canceled.
      fn maybe_fire_beforeinput_event_for_editing_action(
          &self,
-@@ -151,29 +250,23 @@
+@@ -152,29 +251,23 @@
              .user_interaction_task_source()
              .queue(task!(fire_input_event: move |cx| {
                  let target = target.root();
@@ -5361,7 +4391,7 @@ diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/tex
      /// <https://html.spec.whatwg.org/multipage/#dom-textarea/input-select>
      fn dom_select(&self, cx: &mut JSContext) {
          // Step 1: If this element is an input element, and either select() does not apply
-@@ -548,3 +641,33 @@
+@@ -549,3 +642,33 @@
          self.maybe_update_shared_selection();
      }
  }
@@ -5490,7 +4520,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
      pub fn edit_point(&self) -> RopeIndex {
          self.edit_point
      }
-@@ -306,10 +354,8 @@
+@@ -311,10 +359,8 @@
          self.rope.index_to_utf16_offset(self.selection_start())
      }
 
@@ -5503,7 +4533,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
 
      /// The end of the selection (or the edit point, if there is no selection). Always greater
      /// than or equal to selection_start(), regardless of the selection direction.
-@@ -419,6 +465,7 @@
+@@ -424,6 +470,7 @@
          let start = self.selection_start();
          let end = self.selection_end();
          let end_index_of_insertion = self.rope.replace_range(start..end, string_to_insert);
@@ -5511,7 +4541,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
 
          self.was_last_change_by_set_content = false;
          self.clear_selection();
-@@ -558,13 +605,24 @@
+@@ -563,13 +610,24 @@
                  self.insert(&text);
                  KeyReaction::DispatchInput(Some(text), InputEventType::InsertText)
              },
@@ -5540,7 +4570,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
              },
              EditingAction::Delete => {
                  if self.delete_unit_or_selection(RopeMovement::Grapheme, EditingDirection::Forward)
-@@ -590,21 +648,171 @@
+@@ -595,21 +653,171 @@
                      KeyReaction::Nothing
                  }
              },
@@ -5721,7 +4751,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
      }
 
      fn edit_point_for_hit_test_result(&self, hit_test_result: &HitTestResult) -> RopeIndex {
-@@ -677,6 +885,11 @@
+@@ -682,6 +890,11 @@
              _ => false,
          };
 
@@ -5733,7 +4763,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
          if selection_changed && mouse_event.buttons().contains(MouseButtons::Primary) {
              element
                  .owner_document()
-@@ -711,7 +924,15 @@
+@@ -716,7 +929,15 @@
      /// Newline stripping only happens for incremental updates to the [`Rope`] as `<input>`
      /// elements currently need to store unsanitized values while being created.
      pub fn set_content(&mut self, content: DOMString) {
@@ -5750,7 +4780,7 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
          self.was_last_change_by_set_content = true;
 
          self.edit_point = self.rope.normalize_index(self.edit_point());
-@@ -718,6 +939,13 @@
+@@ -723,6 +944,13 @@
          self.selection_origin = self
              .selection_origin
              .map(|selection_origin| self.rope.normalize_index(selection_origin));
@@ -5764,35 +4794,6 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
      }
 
      pub fn set_selection_range_utf16(
-diff --git a/dom/html/htmlelement.rs b/dom/html/htmlelement.rs
---- a/dom/html/htmlelement.rs
-+++ b/dom/html/htmlelement.rs
-@@ -18,6 +18,8 @@
- use style::attr::AttrValue;
- use stylo_dom::ElementState;
-
-+// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+use crate::dom::NodeFlags;
- use crate::dom::activation::Activatable;
- use crate::dom::bindings::codegen::Bindings::CharacterDataBinding::CharacterData_Binding::CharacterDataMethods;
- use crate::dom::bindings::codegen::Bindings::EventHandlerBinding::{
-@@ -1367,6 +1369,16 @@
-             (&local_name!("form"), mutation) if self.is_form_associated_custom_element() => {
-                 self.form_attribute_mutated(cx, mutation);
-             },
-+            // Adding or removing a "contenteditable" attribute might make a 0-size selection
-+            // render its caret or not.
-+            (&local_name!("contenteditable"), ..) => {
-+                if let Some(selection) = self.owner_document().selection() &&
-+                    self.upcast::<Node>()
-+                        .get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION)
-+                {
-+                    selection.set_visible_selection_dirty();
-+                }
-+            },
-             // Adding or removing a "disabled" attribute may disable or enable a disableable
-             // form control.
-             (&local_name!("disabled"), _) => {
 diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
 --- a/dom/indexeddb/idbcursor.rs
 +++ b/dom/indexeddb/idbcursor.rs
@@ -6315,7 +5316,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
      }
 
      fn get_request(&self, name: String, request_id: &Uuid) -> Option<DomRoot<IDBOpenDBRequest>> {
-@@ -342,7 +346,14 @@
+@@ -343,7 +347,14 @@
                          "There should be a request to handle ConnectionMsg::VersionChange."
                      );
                  };
@@ -6331,7 +5332,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
 
                  // Step 10.2: fire a version change event named versionchange at entry with db’s version and version.
                  connection.dispatch_versionchange(cx, old_version, Some(version));
-@@ -460,6 +471,10 @@
+@@ -461,6 +472,10 @@
          let global = self.global();
          let request_id = request.get_id();
 
@@ -6342,7 +5343,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
          {
              let mut pending = self.connections.borrow_mut();
              let outer = pending.entry(DBName(name.to_string())).or_default();
-@@ -466,8 +481,6 @@
+@@ -467,8 +482,6 @@
              outer.insert(request_id, Dom::from_ref(request));
          }
 
@@ -6351,7 +5352,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
          // Step 5: Run these steps in parallel:
          // Step 5.1: Let result be the result of opening a database connection,
          // with storageKey, name, version if given and undefined otherwise, and request.
-@@ -664,7 +677,14 @@
+@@ -665,7 +678,14 @@
              .database_access_task_source()
              .to_sendable();
          let callback = GenericCallback::new(move |message| {
@@ -6367,7 +5368,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
              let Some(trusted_promise) = trusted_promise.take() else {
                  return error!("Callback for `DataBases` called twice.");
              };
-@@ -692,8 +712,13 @@
+@@ -693,8 +713,13 @@
                  },
              }
              }));
@@ -6383,7 +5384,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
 
          let get_operation = SyncOperation::GetDatabases(callback, storage_key);
          if global
-@@ -702,6 +727,8 @@
+@@ -703,6 +728,8 @@
              .is_err()
          {
              error!("Failed to send SyncOperation::GetDatabases");
@@ -6395,7 +5396,7 @@ diff --git a/dom/indexeddb/idbfactory.rs b/dom/indexeddb/idbfactory.rs
 diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 --- a/dom/indexeddb/idbindex.rs
 +++ b/dom/indexeddb/idbindex.rs
-@@ -1,10 +1,23 @@
+@@ -1,12 +1,24 @@
  /* This Source Code Form is subject to the terms of the Mozilla Public
   * License, v. 2.0. If a copy of the MPL was not distributed with this
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -6415,11 +5416,13 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
  use js::context::JSContext;
  use js::conversions::ToJSValConvertible;
  use js::gc::MutableHandleValue;
+ use js::jsapi::Heap;
+-use js::jsval::JSVal;
 +use js::jsval::{DoubleValue, JSVal, UndefinedValue};
  use js::rust::HandleValue;
  use script_bindings::cell::DomRefCell;
  use script_bindings::codegen::GenericBindings::IDBIndexBinding::IDBIndexMethods;
-@@ -13,19 +26,26 @@
+@@ -15,19 +27,26 @@
  use script_bindings::error::{Error, ErrorResult, Fallible};
  use script_bindings::reflector::{Reflector, reflect_dom_object};
  use script_bindings::str::DOMString;
@@ -6449,7 +5452,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 
  #[dom_struct]
  pub(crate) struct IDBIndex {
-@@ -154,22 +174,351 @@
+@@ -159,20 +178,349 @@
              count: None,
          };
 
@@ -6557,7 +5560,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +            // Mercury: the source of the request is this index.
 +            request.set_source(Some(RequestSource::Index(Dom::from_ref(self))));
 +        })
-     }
++    }
 +
 +    // Mercury: the keys that `value` has in this index, when the index is unique (net-1 review, finding 3): one
 +    // key, one per member of a multiEntry key, or none when the value has no valid key for it. A value whose key
@@ -6631,8 +5634,8 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +
 +        build_index_records(entries, self.unique, needs_values)
 +    }
- }
-
++}
++
 +/// What an index query hands back once the records of the index have been derived.
 +///
 +/// Mercury: from LunarWerxs pr/indexeddb 4b07849e2.
@@ -6797,14 +5800,12 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +    // A unique index keeps only the first record for each key.
 +    if unique {
 +        out.dedup_by(|later, earlier| later.key == earlier.key);
-+    }
+     }
 +    out
-+}
-+
+ }
+
  impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
-     /// <https://www.w3.org/TR/IndexedDB/#dom-idbindex-name>
-     fn Name(&self) -> DOMString {
-@@ -224,7 +573,8 @@
+@@ -229,7 +577,8 @@
          }
 
          // Step 9: Set index’s name to name.
@@ -6814,7 +5815,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 
          // Step 10: Set this’s name to name.
          *stored_name = name.traced();
-@@ -258,6 +608,41 @@
+@@ -264,6 +613,41 @@
          }
      }
 
@@ -6856,7 +5857,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbindex-opencursor>
      fn OpenCursor(
          &self,
-@@ -278,3 +663,153 @@
+@@ -284,3 +668,153 @@
          self.open_cursor(cx, query, direction, true)
      }
  }
@@ -7013,7 +6014,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
 --- a/dom/indexeddb/idbobjectstore.rs
 +++ b/dom/indexeddb/idbobjectstore.rs
-@@ -19,7 +19,7 @@
+@@ -20,7 +20,7 @@
  use servo_base::generic_channel::{GenericSend, GenericSender};
  use storage_traits::indexeddb::{
      self, AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
@@ -7022,7 +6023,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
  };
 
  use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
-@@ -105,6 +105,11 @@
+@@ -108,6 +108,11 @@
      has_key_generator: bool,
      key_generator_current_number: Cell<Option<i64>>,
 
@@ -7034,7 +6035,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
      // We store the db name in the object store to address backend operations
      // that are keyed by (origin, database name, object store name).
      db_name: TracedDOMString,
-@@ -159,6 +164,7 @@
+@@ -163,6 +168,7 @@
              transaction: Dom::from_ref(transaction),
              has_key_generator,
              key_generator_current_number: Cell::new(key_generator_current_number),
@@ -7042,7 +6043,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              db_name: db_name.traced(),
          }
      }
-@@ -189,6 +195,36 @@
+@@ -193,6 +199,36 @@
          self.name.borrow().clone().root()
      }
 
@@ -7079,7 +6080,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
      /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
      pub(crate) fn restore_metadata_after_abort(&self, cx: &mut JSContext) {
          let Some(abort_state) = self.abort_state_on_abort.borrow().as_ref().cloned() else {
-@@ -473,6 +509,8 @@
+@@ -477,6 +513,8 @@
          };
          // Step 12. Let operation be an algorithm to run store a record into an object store with
          // store, clone, key, and no-overwrite flag.
@@ -7088,7 +6089,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
          let request = IDBRequest::execute_async(
              cx,
              self,
-@@ -483,6 +521,7 @@
+@@ -487,6 +525,7 @@
                      value: serialized_value,
                      should_overwrite: !no_overwrite,
                      key_generator_current_number: key_generator_current_number_for_put,
@@ -7096,7 +6097,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
                  })
              },
              None,
-@@ -606,9 +645,13 @@
+@@ -610,9 +649,13 @@
      }
 
      /// The caller must ensure that the original index exists.
@@ -7112,7 +6113,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              new_name: new_name.to_string(),
          };
-@@ -625,18 +668,20 @@
+@@ -629,18 +672,20 @@
              .is_err()
          {
              warn!("Could not send AsyncSchemaOperation");
@@ -7142,7 +6143,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
      }
  }
 
-@@ -1027,8 +1072,9 @@
+@@ -1036,8 +1081,9 @@
          // Step 11. Let index be a new index in store.
          // Set index’s name to name and key path to keyPath. If unique is set, set index’s unique flag.
          // If multiEntry is set, set index’s multiEntry flag.
@@ -7153,7 +6154,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              key_path: key_path.clone().into(),
              unique: options.unique,
-@@ -1071,11 +1117,14 @@
+@@ -1080,11 +1126,14 @@
          if !self.index_set.borrow().contains_key(&name) {
              return Err(Error::NotFound(None));
          }
@@ -7920,20 +6921,21 @@ diff --git a/dom/indexeddb/key.rs b/dom/indexeddb/key.rs
  use std::ffi::CString;
  use std::ptr;
 
-@@ -13,9 +18,10 @@
-     JS_GetStringLength, JS_IsArrayBufferViewObject, NewArrayObject1, PropertyKey,
+@@ -13,9 +18,11 @@
+     JS_GetStringLength, JS_IsArrayBufferViewObject, JSPROP_ENUMERATE, NewArrayObject1, PropertyKey,
  };
  use js::jsval::{DoubleValue, ObjectValue, UndefinedValue};
 +// Mercury: JS_ClearPendingException, for convert_value_to_multientry_key.
  use js::rust::wrappers2::{
--    GetArrayLength, IsArrayObject, JS_HasOwnPropertyById, JS_IndexToId, JS_IsIdentifier,
--    NewDateObject, ObjectIsDate, SameValue,
-+    GetArrayLength, IsArrayObject, JS_ClearPendingException, JS_HasOwnPropertyById, JS_IndexToId,
-+    JS_IsIdentifier, NewDateObject, ObjectIsDate, SameValue,
+-    GetArrayLength, IsArrayObject, JS_DefinePropertyById2, JS_HasOwnPropertyById, JS_IndexToId,
+-    JS_IsIdentifier, JS_StringToId, NewDateObject, ObjectIsDate, SameValue,
++    GetArrayLength, IsArrayObject, JS_ClearPendingException, JS_DefinePropertyById2,
++    JS_HasOwnPropertyById, JS_IndexToId, JS_IsIdentifier, JS_StringToId, NewDateObject,
++    ObjectIsDate, SameValue,
  };
- use js::rust::{HandleValue, MutableHandleValue};
+ use js::rust::{HandleId, HandleObject, HandleValue, MutableHandleId, MutableHandleValue};
  use js::typedarray::{ArrayBuffer, ArrayBufferU8, ArrayBufferView};
-@@ -379,6 +385,106 @@
+@@ -379,6 +386,106 @@
      Ok(ConversionResult::Invalid)
  }
 
@@ -8040,7 +7042,7 @@ diff --git a/dom/indexeddb/key.rs b/dom/indexeddb/key.rs
  /// <https://www.w3.org/TR/IndexedDB-3/#convert-a-value-to-a-key-range>
  pub fn convert_value_to_key_range(
      cx: &mut JSContext,
-@@ -430,6 +536,40 @@
+@@ -430,6 +537,40 @@
      }
  }
 
@@ -8081,7 +7083,7 @@ diff --git a/dom/indexeddb/key.rs b/dom/indexeddb/key.rs
  /// The result of steps in
  /// <https://www.w3.org/TR/IndexedDB-3/#evaluate-a-key-path-on-a-value>
  pub(crate) enum EvaluationResult {
-@@ -805,18 +945,105 @@
+@@ -842,18 +983,105 @@
      // Step 3. Let key be the result of running the steps to convert a value to a key with r if the
      // multiEntry flag is unset, and the result of running the steps to convert a value to a
      // multiEntry key with r otherwise. Rethrow any exceptions.
@@ -8875,7 +7877,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod types {
      include!(concat!(env!("OUT_DIR"), "/InterfaceTypes.rs"));
  }
-@@ -275,6 +276,8 @@
+@@ -274,6 +275,8 @@
  pub(crate) use self::geometry::*;
  pub(crate) mod globalscope;
  pub(crate) use self::globalscope::*;
@@ -8884,7 +7886,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod html;
  pub(crate) use self::html::*;
  pub(crate) mod indexeddb;
-@@ -287,6 +290,9 @@
+@@ -286,6 +289,9 @@
  pub(crate) use self::media::*;
  pub(crate) mod mimetype;
  pub(crate) use self::mimetype::*;
@@ -8894,8 +7896,8 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +363,9 @@
- pub(crate) mod gpucanvascontext;
+@@ -354,6 +360,9 @@
+ pub(crate) use self::webgpu::*;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
 +// Mercury: Web Locks (servo/servo#47981).
@@ -10644,7 +9646,7 @@ diff --git a/dom/node/layout_dom.rs b/dom/node/layout_dom.rs
  use net_traits::image_cache::Image;
  use pixels::ImageMetadata;
  use script_bindings::codegen::InheritTypes::{
-@@ -280,10 +282,50 @@
+@@ -280,6 +282,40 @@
          Some(RangeAny::new(start, end))
      }
 
@@ -10683,99 +9685,24 @@ diff --git a/dom/node/layout_dom.rs b/dom/node/layout_dom.rs
 +    }
 +
      pub(crate) fn text_node_paints_caret(&self) -> bool {
--        // TODO: Add support for `contenteditable`.
-+        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
          self.parent_node_ref()
--            .is_some_and(|parent| parent.is_text_container_of_single_line_input())
-+            .is_some_and(|parent| parent.is_text_container_of_single_line_input()) ||
-+            (self
-+                .unsafe_get()
-+                .get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) &&
-+                self.owner_doc_for_layout()
-+                    .visible_selection_for_layout()
-+                    .is_some_and(|selection| selection.paints_caret_for_layout()))
-     }
-
-     pub(crate) fn text_node_needs_caret_placeholder(&self) -> bool {
-@@ -294,8 +336,21 @@
-
-     pub(crate) fn replaced_is_selected(&self) -> bool {
-         let unsafe_self = self.unsafe_get();
--        unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) &&
--            !unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
-+        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+        if !unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) ||
-+            unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
-+        {
-+            return false;
-+        }
-+
-+        let Some(selection) = self.owner_doc_for_layout().visible_selection_for_layout() else {
-+            return false;
-+        };
-+        let Some(range) = selection.range_for_layout() else {
-+            return false;
-+        };
-+
-+        !range.is_collapsed()
-     }
-
-     pub(crate) fn image_url(self) -> Option<ServoUrl> {
+             .is_some_and(|parent| parent.is_text_container_of_single_line_input()) ||
 diff --git a/dom/node/node.rs b/dom/node/node.rs
 --- a/dom/node/node.rs
 +++ b/dom/node/node.rs
-@@ -202,7 +202,13 @@
+@@ -206,7 +206,11 @@
          /// animating image. This flag is never cleared once it is set.
          const HAS_EVER_ANIMATED = 1 << 3;
 
--        // There are two free bits here.
+-        // There is one free bit here.
 +        // Mercury: lane txt-1 (EB7) takes one of the two free bits.
 +        /// Whether this text node is covered by a typed highlight of its document (an IME
 +        /// composition, a find match, ...: see `dom::highlights`). Layout only asks the nodes that
 +        /// have it.
 +        const OVERLAPS_HIGHLIGHT = 1 << 4;
-+
-+        // There is one free bit here.
 
-         /// Specifies whether the parser has set an associated form owner for
-         /// this element. Only applicable for form-associatable elements.
-@@ -2748,7 +2754,8 @@
-                 node.children_unrooted(cx.no_gc())
-                     .map(|node| Dom::from_ref(&**node)),
-             );
--            new_nodes.r()
-+            // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+            new_nodes.as_ref_slice()
-         } else {
-             from_ref(&node)
-         };
-@@ -3010,7 +3017,7 @@
-         let added_nodes = if let Some(node) = node.as_ref() {
-             if let NodeTypeId::DocumentFragment(_) = node.type_id() {
-                 added_nodes.extend(node.children().map(|child| Dom::from_ref(&*child)));
--                added_nodes.r()
-+                added_nodes.as_ref_slice()
-             } else {
-                 from_ref(node)
-             }
-@@ -3035,7 +3042,7 @@
-         if !removed_nodes.is_empty() || !added_nodes.is_empty() {
-             let mutation = LazyCell::new(|| Mutation::ChildList {
-                 added: Some(added_nodes),
--                removed: Some(removed_nodes.r()),
-+                removed: Some(removed_nodes.as_ref_slice()),
-                 prev: None,
-                 next: None,
-             });
-@@ -4111,7 +4118,7 @@
-             node.type_id() == NodeTypeId::DocumentFragment(DocumentFragmentTypeId::ShadowRoot)
-         {
-             nodes.extend(node.children().map(|node| Dom::from_ref(&*node)));
--            nodes.r()
-+            nodes.as_ref_slice()
-         } else {
-             from_ref(&node)
-         };
+         /// Whether the style declarations mapped from attributes (presentational hints)
+         /// have been resolved already and are up-to-date.
 diff --git a/dom/permission/permissions.rs b/dom/permission/permissions.rs
 --- a/dom/permission/permissions.rs
 +++ b/dom/permission/permissions.rs
@@ -10799,7 +9726,7 @@ diff --git a/dom/permission/permissions.rs b/dom/permission/permissions.rs
 diff --git a/dom/range/range.rs b/dom/range/range.rs
 --- a/dom/range/range.rs
 +++ b/dom/range/range.rs
-@@ -1628,9 +1628,11 @@
+@@ -1636,6 +1636,8 @@
              // offset to offset.
              let start_container = range.start_container();
              let start_offset = range.start_offset();
@@ -10807,226 +9734,11 @@ diff --git a/dom/range/range.rs b/dom/range/range.rs
 +            // a huge `count` no longer overflows u32 and panics. Drop at the bump that has it.
              if &*start_container == node &&
                  start_offset > offset &&
--                start_offset <= offset + removed_code_units
-+                start_offset <= offset.saturating_add(removed_code_units)
-             {
-                 range.set_start_without_reporting(node, offset);
-             }
-@@ -1641,7 +1643,7 @@
-             let end_offset = range.end_offset();
-             if &*end_container == node &&
-                 end_offset > offset &&
--                end_offset <= offset + removed_code_units
-+                end_offset <= offset.saturating_add(removed_code_units)
-             {
-                 range.set_end_without_reporting(node, offset);
-             }
-@@ -1648,7 +1650,8 @@
-             // Step 10: For each live range whose start node is node and start offset is
-             // greater than offset + count: increase its start offset by data’s length and
-             // decrease it by count.
--            if &*start_container == node && start_offset > offset + removed_code_units {
-+            if &*start_container == node && start_offset > offset.saturating_add(removed_code_units)
-+            {
-                 range.set_start_without_reporting(
-                     node,
-                     start_offset + added_code_units() - removed_code_units,
-@@ -1657,7 +1660,7 @@
-             // Step 11: For each live range whose end node is node and end offset is
-             // greater than offset + count: increase its end offset by data’s length and
-             // decrease it by count.
--            if &*end_container == node && end_offset > offset + removed_code_units {
-+            if &*end_container == node && end_offset > offset.saturating_add(removed_code_units) {
-                 range.set_end_without_reporting(
-                     node,
-                     end_offset + added_code_units() - removed_code_units,
-diff --git a/dom/selection.rs b/dom/selection.rs
---- a/dom/selection.rs
-+++ b/dom/selection.rs
-@@ -41,8 +41,11 @@
- use crate::dom::selection_range::{RootedSelectionBoundary, SelectionBoundary, SelectionRange};
- use crate::dom::staticrange::StaticRange;
- use crate::dom::traversal::FlatTreeForSelectionNoGcTraversal;
--use crate::dom::types::ShadowRoot;
--use crate::dom::{CharacterData, FlatTreeParent, NodeDamage, NodeFlags, StartOrEnd};
-+// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement, ShadowRoot};
-+// Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it. (`Element` joins
-+// this line; upstream also moved the `Node` and `NodeTraits` imports here.)
-+use crate::dom::{CharacterData, Element, FlatTreeParent, NodeDamage, NodeFlags, StartOrEnd};
-
- /// Used value of [`user-select`](https://drafts.csswg.org/css-ui-4/#propdef-user-select):
- /// like the computed value but excludes `auto`.
-@@ -77,6 +80,9 @@
-     /// * Boundaries are in flat tree order.
-     #[custom_trace]
-     visible_range: AtomicRefCell<Option<SelectionRange>>,
-+    /// Whether or not a blinking caret needs to be rendered for this selection when it
-+    /// is 0-length.
-+    paints_caret: Cell<bool>,
-     /// The [`Direction`] of this [`Selection`] which determines which endpoint of
-     /// [`Self::range`] is the anchor and which is the focus.
-     direction: Cell<Direction>,
-@@ -95,6 +101,7 @@
-             range: Default::default(),
-             live_range: MutNullableDom::new(None),
-             visible_range: Default::default(),
-+            paints_caret: Cell::new(false),
-             direction: Cell::new(Direction::Directionless),
-             has_scheduled_selectionchange_event: Cell::new(false),
-             visible_selection_dirty: Cell::new(false),
-@@ -338,6 +345,13 @@
-             return;
-         }
-
-+        self.paints_caret.set(
-+            self.range
-+                .borrow()
-+                .as_ref()
-+                .is_some_and(|range| self.should_paint_caret(range, no_gc)),
-+        );
-+
-         let previously_flagged_nodes = self
-             .iter_nodes_with_overlaps_document_selection_flag(no_gc)
-             .collect();
-@@ -347,10 +361,34 @@
-             previously_flagged_nodes,
-             flat_tree_selection.as_ref(),
-             &self.document,
-+            self.paints_caret.get(),
-         );
-         self.set_visible_range(no_gc, flat_tree_selection);
-     }
-
-+    fn should_paint_caret(&self, range: &SelectionRange, no_gc: &NoGC) -> bool {
-+        if let Some(shadow_root) = range.end.container.containing_shadow_root() {
-+            let host = shadow_root.host_unrooted(no_gc);
-+            if host.is::<HTMLInputElement>() || host.is::<HTMLTextAreaElement>() {
-+                // This is the case where, if `selection_for_text_node` returns a selection
-+                // it is a `TextInput` selection
-+                return true;
-+            }
-+        }
-+        // This is the case where, if `selection_for_text_node` returns a selection,
-+        // it is a document selection.
-+        servo_config::pref!(dom_exec_command_enabled) &&
-+            range.collapsed() &&
-+            self.document
-+                .focus_handler()
-+                .focused_area()
-+                .element()
-+                .is_some_and(|focused_element| {
-+                    Some(focused_element.upcast::<Node>()) ==
-+                        range.end.container.editing_host_of().as_deref()
-+                })
-+    }
-+
-     /// <https://w3c.github.io/selection-api/#dfn-schedule-a-selectionchange-event>
-     pub(crate) fn queue_selectionchange_task(&self) {
-         // Step 1. If target's has scheduled selectionchange event is true, abort these steps.
-@@ -1457,6 +1495,10 @@
-     pub(crate) fn range_for_layout(&self) -> Option<AtomicRef<'dom, SelectionRange>> {
-         AtomicRef::filter_map(self.unsafe_get().visible_range.borrow(), Option::as_ref)
-     }
-+
-+    pub(crate) fn paints_caret_for_layout(&self) -> bool {
-+        self.unsafe_get().paints_caret.get()
-+    }
- }
-
- enum FlatTreeNodePosition {
-@@ -1675,6 +1717,11 @@
-         })
-     }
-
-+    // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+    fn is_collapsed(&self) -> bool {
-+        self.start.container == self.end.container && self.start.offset == self.end.offset
-+    }
-+
-     fn range_for_character_data(&self, character_data: &CharacterData) -> RangeAny<Utf32CodeUnits> {
-         let text = character_data.data();
-         let node: &Node = character_data.upcast();
-@@ -1737,6 +1784,14 @@
-                     {
-                         self.skip_subtree = true;
-                     }
-+
-+                    // Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it.
-+                    if let Some(element) = node.downcast::<Element>() &&
-+                        let Some(shadow_root) = element.shadow_root() &&
-+                        shadow_root.is_user_agent_widget()
-+                    {
-+                        self.skip_subtree = true;
-+                    }
-                     return Some(node);
-                 },
-                 PrePostIteration::Leave(node) => {
-@@ -1761,6 +1816,8 @@
-     used_user_select_cache: FxHashMap<UnrootedDom<'no_gc, Node>, UsedUserSelect>,
-     /// Whether or not this update requires a display list update.
-     needs_new_display_list: bool,
-+    /// Whether or not the caret needs to be painted for the visible selection.
-+    paints_caret: bool,
- }
-
- impl<'no_gc> VisibleSelectionFlagUpdate<'no_gc> {
-@@ -1769,6 +1826,7 @@
-         previously_flagged_nodes: FxHashSet<UnrootedDom<'no_gc, Node>>,
-         flat_tree_selection: Option<&FlatTreeSelection<'_>>,
-         document: &Document,
-+        paints_caret: bool,
-     ) {
-         let mut update = Self {
-             no_gc,
-@@ -1775,6 +1833,7 @@
-             previously_flagged_nodes,
-             used_user_select_cache: Default::default(),
-             needs_new_display_list: false,
-+            paints_caret,
-         };
-
-         if let Some(flat_tree_selection) = flat_tree_selection {
-@@ -1824,7 +1883,7 @@
-         character_data: &CharacterData,
-         range: Option<RangeAny<Utf32CodeUnits>>,
-     ) {
--        if character_data.set_text_run_selection(range) {
-+        if character_data.set_text_run_selection(range, self.paints_caret) {
-             self.needs_new_display_list = true;
-         } else {
-             // Note: This isn't just necessary when the `CharacterData` doesn't have a
-@@ -1843,7 +1902,10 @@
-                 flat_tree_selection.range_for_character_data(character_data)
-             });
-             self.set_character_data_selection(character_data, range);
--        } else if node.set_element_selection(flat_tree_selection.is_some()) {
-+        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+        } else if node.set_element_selection(
-+            flat_tree_selection.is_some_and(|selection| !selection.is_collapsed()),
-+        ) {
-             self.needs_new_display_list = true;
-         }
-     }
-diff --git a/dom/selection_range.rs b/dom/selection_range.rs
---- a/dom/selection_range.rs
-+++ b/dom/selection_range.rs
-@@ -128,6 +128,11 @@
-         Self { start, end }
-     }
-
-+    // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+    pub(crate) fn is_collapsed(&self) -> bool {
-+        self.start == self.end
-+    }
-+
-     pub(crate) fn new_from_rooted(
-         start: RootedSelectionBoundary,
-         end: RootedSelectionBoundary,
+                 start_offset <= offset.saturating_add(removed_code_units)
 diff --git a/dom/serviceworker/notification.rs b/dom/serviceworker/notification.rs
 --- a/dom/serviceworker/notification.rs
 +++ b/dom/serviceworker/notification.rs
-@@ -881,6 +881,19 @@
+@@ -864,6 +864,19 @@
              }
          }
 
@@ -11091,133 +9803,6 @@ diff --git a/dom/url/url.rs b/dom/url/url.rs
          let origin = global.origin().immutable().clone();
 
          if let Ok(url) = ServoUrl::parse(&url.str()) &&
-diff --git a/dom/webgl/validations/tex_image_2d.rs b/dom/webgl/validations/tex_image_2d.rs
---- a/dom/webgl/validations/tex_image_2d.rs
-+++ b/dom/webgl/validations/tex_image_2d.rs
-@@ -783,11 +783,32 @@
-             context.webgl_error(InvalidEnum);
-             return Err(TexImageValidationError::InvalidTextureFormat);
-         }
-+        // Mercury: backport of servo/servo#49912 (merge commit 43753d9b4). texStorage rejects a compressed
-+        // format whose extension is not enabled (INVALID_ENUM) and a depth format for TEXTURE_3D
-+        // (INVALID_OPERATION).
-+        if internal_format.is_compressed() &&
-+            context
-+                .extension_manager()
-+                .get_tex_compression_format(internal_format.as_gl_constant())
-+                .is_none()
-+        {
-+            context.webgl_error(InvalidEnum);
-+            return Err(TexImageValidationError::InvalidCompressionFormat);
-+        }
-         // Compressed formats have no 3D layout, only 2D arrays of compressed images.
-         if target == TexImageTarget::Texture3D && internal_format.is_compressed() {
-             context.webgl_error(InvalidOperation);
-             return Err(TexImageValidationError::InvalidTextureFormat);
-         }
-+        if target == TexImageTarget::Texture3D &&
-+            matches!(
-+                internal_format.to_unsized(),
-+                TexFormat::DepthComponent | TexFormat::DepthStencil
-+            )
-+        {
-+            context.webgl_error(InvalidOperation);
-+            return Err(TexImageValidationError::InvalidTextureFormat);
-+        }
-
-         if self.levels < 1 {
-             context.webgl_error(InvalidValue);
-diff --git a/dom/webgl/webglrenderingcontext.rs b/dom/webgl/webglrenderingcontext.rs
---- a/dom/webgl/webglrenderingcontext.rs
-+++ b/dom/webgl/webglrenderingcontext.rs
-@@ -2329,45 +2329,34 @@
-                 self.bound_renderbuffer.get().to_jsval(cx, retval);
-                 return;
-             },
--            constants::TEXTURE_BINDING_2D => {
--                let texture = self
--                    .textures
--                    .active_texture_slot(constants::TEXTURE_2D, self.webgl_version())
--                    .unwrap()
--                    .get();
--                texture.to_jsval(cx, retval);
--                return;
--            },
--            WebGL2RenderingContextConstants::TEXTURE_BINDING_2D_ARRAY => {
--                let texture = self
--                    .textures
--                    .active_texture_slot(
--                        WebGL2RenderingContextConstants::TEXTURE_2D_ARRAY,
--                        self.webgl_version(),
--                    )
--                    .unwrap()
--                    .get();
--                texture.to_jsval(cx, retval);
--                return;
--            },
--            WebGL2RenderingContextConstants::TEXTURE_BINDING_3D => {
--                let texture = self
--                    .textures
--                    .active_texture_slot(
--                        WebGL2RenderingContextConstants::TEXTURE_3D,
--                        self.webgl_version(),
--                    )
--                    .unwrap()
--                    .get();
--                texture.to_jsval(cx, retval);
--                return;
--            },
-+            // Mercury: backport of servo/servo#49632 (merge commit e690242e4). An invalid binding constant for
-+            // the context's WebGL version sets INVALID_ENUM and returns null instead of panicking on `unwrap`.
-+            constants::TEXTURE_BINDING_2D |
-+            WebGL2RenderingContextConstants::TEXTURE_BINDING_2D_ARRAY |
-+            WebGL2RenderingContextConstants::TEXTURE_BINDING_3D |
-             constants::TEXTURE_BINDING_CUBE_MAP => {
--                let texture = self
-+                let target = match parameter {
-+                    constants::TEXTURE_BINDING_2D => constants::TEXTURE_2D,
-+                    WebGL2RenderingContextConstants::TEXTURE_BINDING_2D_ARRAY => {
-+                        WebGL2RenderingContextConstants::TEXTURE_2D_ARRAY
-+                    },
-+                    WebGL2RenderingContextConstants::TEXTURE_BINDING_3D => {
-+                        WebGL2RenderingContextConstants::TEXTURE_3D
-+                    },
-+                    constants::TEXTURE_BINDING_CUBE_MAP => constants::TEXTURE_CUBE_MAP,
-+                    _ => unreachable!(),
-+                };
-+                let slot = match self
-                     .textures
--                    .active_texture_slot(constants::TEXTURE_CUBE_MAP, self.webgl_version())
--                    .unwrap()
--                    .get();
-+                    .active_texture_slot(target, self.webgl_version())
-+                {
-+                    Ok(slot) => slot,
-+                    Err(err) => {
-+                        self.webgl_error(err);
-+                        return retval.set(NullValue());
-+                    },
-+                };
-+                let texture = slot.get();
-                 texture.to_jsval(cx, retval);
-                 return;
-             },
-diff --git a/dom/webgl/webgltexture.rs b/dom/webgl/webgltexture.rs
---- a/dom/webgl/webgltexture.rs
-+++ b/dom/webgl/webgltexture.rs
-@@ -623,7 +623,11 @@
-
-             width = cmp::max(1, width / 2);
-             height = cmp::max(1, height / 2);
--            depth = cmp::max(1, depth / 2);
-+            // Mercury: backport of servo/servo#49436 (merge commit c2c5117bf). Only a 3D texture halves its
-+            // depth with each level; a 2D array keeps its layer count.
-+            if target == TexImageTarget::Texture3D {
-+                depth = cmp::max(1, depth / 2);
-+            }
-         }
-
-         self.immutable_levels.set(Some(levels));
 diff --git a/dom/weblock/lock.rs b/dom/weblock/lock.rs
 new file mode 100644
 --- /dev/null
@@ -12076,7 +10661,7 @@ new file mode 100644
 diff --git a/dom/window/window.rs b/dom/window/window.rs
 --- a/dom/window/window.rs
 +++ b/dom/window/window.rs
-@@ -15,7 +15,8 @@
+@@ -16,7 +16,8 @@
  use std::sync::Arc;
  use std::time::{Duration, Instant};
 
@@ -12095,7 +10680,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
  use crate::dom::medialist::MediaList;
  use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
  use crate::dom::mediaquerylistevent::MediaQueryListEvent;
-@@ -569,6 +572,8 @@
+@@ -574,6 +577,8 @@
 
      fn clear_js_runtime_common(&self) {
          self.stop_geolocation_watches();
@@ -12104,7 +10689,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          self.as_global_scope()
              .remove_web_messaging_and_dedicated_workers_infra();
          self.current_state.set(WindowState::Zombie);
-@@ -599,6 +604,18 @@
+@@ -604,6 +609,18 @@
          self.navigator.get()?.maybe_geolocation()
      }
 
@@ -12123,8 +10708,8 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      /// A convenience method for
      /// <https://html.spec.whatwg.org/multipage/#a-browsing-context-is-discarded>
      pub(crate) fn discard_browsing_context(&self) {
-@@ -1080,10 +1097,13 @@
-             insecure_requests_policy,
+@@ -1092,10 +1109,13 @@
+                 .clone(),
              has_trustworthy_ancestor_origin,
              network_partition_key,
 +            browser_initiated_navigation: false,
@@ -12137,7 +10722,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn gc(&self, cx: &mut JSContext) {
          unsafe { JS_GC(cx, GCReason::API) };
      }
-@@ -2698,6 +2718,8 @@
+@@ -2755,6 +2775,8 @@
 
      /// Prepares to tick animations and then does a reflow which also advances the
      /// layout animation clock.
@@ -12146,7 +10731,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn advance_animation_clock(&self, no_gc: &NoGC, delta: TimeDuration) {
          self.Document()
              .advance_animation_timeline_for_testing(delta);
-@@ -2759,6 +2781,8 @@
+@@ -2816,6 +2838,8 @@
          if let Some(selection) = document.selection() {
              selection.update_overlaps_document_selection_flags(cx.no_gc());
          }
@@ -12155,7 +10740,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -3997,19 +4021,14 @@
+@@ -4085,19 +4109,14 @@
          }
      }
 
@@ -12181,9 +10766,9 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedworkerglobalscope.rs
 --- a/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/dom/workers/dedicatedworkerglobalscope.rs
-@@ -473,7 +473,9 @@
-                     is_nested_browsing_context,
+@@ -474,7 +474,9 @@
                      insecure_requests_policy,
+                     upgrade_insecure_navigations_set,
                      has_trustworthy_ancestor_origin: current_global_ancestor_trustworthy,
 -                    network_partition_key: None,
 +                    // Mercury: the creator's key (net-1 review, finding 1).
@@ -12195,9 +10780,9 @@ diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedwo
 diff --git a/dom/workers/sharedworkerglobalscope.rs b/dom/workers/sharedworkerglobalscope.rs
 --- a/dom/workers/sharedworkerglobalscope.rs
 +++ b/dom/workers/sharedworkerglobalscope.rs
-@@ -423,7 +423,9 @@
-                     is_nested_browsing_context,
+@@ -426,7 +426,9 @@
                      insecure_requests_policy,
+                     upgrade_insecure_navigations_set,
                      has_trustworthy_ancestor_origin: current_global_ancestor_trustworthy,
 -                    network_partition_key: None,
 +                    // Mercury: the creator's key (net-1 review, finding 1).
@@ -12210,14 +10795,14 @@ diff --git a/dom/workers/workerglobalscope.rs b/dom/workers/workerglobalscope.rs
 --- a/dom/workers/workerglobalscope.rs
 +++ b/dom/workers/workerglobalscope.rs
 @@ -28,6 +28,7 @@
+ use js::rust::{HandleValue, MutableHandleValue, ParentRuntime};
  use mime::Mime;
- use net_traits::blob_url_store::UrlWithBlobClaim;
  use net_traits::policy_container::PolicyContainer;
 +use net_traits::pub_domains::Site;
  use net_traits::request::{
      CredentialsMode, Destination, InsecureRequestsPolicy, ParserMetadata, RequestBuilder, RequestId,
  };
-@@ -161,6 +162,8 @@
+@@ -169,6 +170,8 @@
          #[cfg(feature = "webgl")]
          webgl_chan,
          online: global.online(),
@@ -12226,7 +10811,7 @@ diff --git a/dom/workers/workerglobalscope.rs b/dom/workers/workerglobalscope.rs
      }
  }
 
-@@ -358,6 +361,10 @@
+@@ -367,6 +370,10 @@
      #[no_trace]
      insecure_requests_policy: InsecureRequestsPolicy,
 
@@ -12237,7 +10822,7 @@ diff --git a/dom/workers/workerglobalscope.rs b/dom/workers/workerglobalscope.rs
      /// <https://w3c.github.io/reporting/#windoworworkerglobalscope-registered-reporting-observer-list>
      reporting_observer_list: DomRefCell<Vec<Dom<ReportingObserver>>>,
 
-@@ -476,9 +483,15 @@
+@@ -487,9 +494,15 @@
              font_context,
              module_map: Default::default(),
              online: init.online.into(),
@@ -12310,8 +10895,8 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
 +use net_traits::pub_domains::Site;
  use net_traits::request::{Destination, Origin, PreloadedResources, RequestClient};
  use rustc_hash::FxHashMap;
- use script_bindings::reflector::{Reflector, reflect_dom_object};
-@@ -200,6 +201,8 @@
+ use script_bindings::cell::DomRefCell;
+@@ -201,6 +202,8 @@
                  self.droppable_field.worklet_id,
                  self.global_type,
                  self.window.origin().immutable().clone(),
@@ -12320,7 +10905,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
                  global_scope.api_base_url(),
                  module_url_record,
                  global_scope.policy_container(),
-@@ -260,6 +263,7 @@
+@@ -261,6 +264,7 @@
          worklet_id: WorkletId,
          global_type: WorkletGlobalScopeType,
          origin: ImmutableOrigin,
@@ -12328,7 +10913,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          base_url: ServoUrl,
          script_url: ServoUrl,
          policy_container: Arc<PolicyContainer>,
-@@ -277,6 +281,8 @@
+@@ -278,6 +282,8 @@
      /// Queue a [`WorkletTask`] for execution on this [`WorkletThreadPool`].
      /// The task will be executed in the context of the [`WorkletGlobalScope`]
      /// represented by the [`WorketId`].
@@ -12337,7 +10922,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
      fn perform_a_worklet_task(&self, worklet_id: WorkletId, worklet_task: WorkletTask);
  }
 
-@@ -393,6 +399,7 @@
+@@ -394,6 +400,7 @@
          worklet_id: WorkletId,
          global_type: WorkletGlobalScopeType,
          origin: ImmutableOrigin,
@@ -12345,7 +10930,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          base_url: ServoUrl,
          script_url: ServoUrl,
          policy_container: Arc<PolicyContainer>,
-@@ -412,6 +419,7 @@
+@@ -413,6 +420,7 @@
                  worklet_id,
                  global_type,
                  origin: origin.clone(),
@@ -12353,7 +10938,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
                  base_url: base_url.clone(),
                  script_url: script_url.clone(),
                  policy_container: policy_container.clone(),
-@@ -469,6 +477,7 @@
+@@ -470,6 +478,7 @@
          worklet_id: WorkletId,
          global_type: WorkletGlobalScopeType,
          origin: ImmutableOrigin,
@@ -12361,7 +10946,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          base_url: ServoUrl,
          script_url: ServoUrl,
          policy_container: Arc<PolicyContainer>,
-@@ -754,6 +763,7 @@
+@@ -755,6 +764,7 @@
          global_scope: &WorkletGlobalScope,
          pipeline_id: PipelineId,
          origin: ImmutableOrigin,
@@ -12369,9 +10954,9 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          script_url: ServoUrl,
          policy_container: Arc<PolicyContainer>,
          credentials: RequestCredentials,
-@@ -776,7 +786,8 @@
-             is_nested_browsing_context: global.is_nested_browsing_context(),
+@@ -778,7 +788,8 @@
              insecure_requests_policy: global.insecure_requests_policy(),
+             upgrade_insecure_navigations_set: global.upgrade_insecure_navigations_set().clone(),
              has_trustworthy_ancestor_origin: global.has_trustworthy_ancestor_origin(),
 -            network_partition_key: None,
 +            network_partition_key,
@@ -12379,7 +10964,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          };
 
          // Step 2. If moduleResponsesMap[requestURL] is "fetching", wait in parallel until that entry's value changes, then queue a task on the networking task source to proceed with running the following steps.
-@@ -909,6 +920,7 @@
+@@ -911,6 +922,7 @@
                  worklet_id,
                  global_type,
                  origin,
@@ -12387,7 +10972,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
                  base_url,
                  script_url,
                  policy_container,
-@@ -932,6 +944,7 @@
+@@ -934,6 +946,7 @@
                      &global,
                      pipeline_id,
                      origin,
@@ -12407,7 +10992,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
  use net_traits::request::{Referrer, RequestId};
  use net_traits::response::ResponseInit;
  use net_traits::{
-@@ -3366,6 +3366,8 @@
+@@ -3386,6 +3386,8 @@
      }
 
      /// Handles animation tick requested during testing.
@@ -12416,7 +11001,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -4170,7 +4172,8 @@
+@@ -4205,7 +4207,8 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -12426,7 +11011,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4313,17 @@
+@@ -4345,6 +4348,17 @@
          }
      }
 
@@ -12444,7 +11029,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4346,8 @@
+@@ -4367,7 +4381,8 @@
                  metadata.final_url.clone(),
              ));
 
@@ -12459,7 +11044,7 @@ diff --git a/layout_dom/servo_layout_node.rs b/layout_dom/servo_layout_node.rs
 +++ b/layout_dom/servo_layout_node.rs
 @@ -12,6 +12,8 @@
      GenericLayoutData, HTMLCanvasData, HTMLMediaData, LayoutDataTrait, LayoutElement, LayoutNode,
-     LayoutNodeType, PseudoElementChain, SVGElementData, TrustedNodeAddress,
+     LayoutNodeType, PseudoElementChain, SVGElementData, TextAreaSize, TrustedNodeAddress,
  };
 +// Mercury: lane txt-1 (EB7).
 +use layout_api::TextHighlights;
@@ -12511,9 +11096,9 @@ diff --git a/navigation.rs b/navigation.rs
          let client_origin = match self.load_data.load_origin {
              LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
              _ => ImmutableOrigin::new_opaque(),
-@@ -240,7 +249,10 @@
-             is_nested_browsing_context: self.parent_info.is_some(),
-             insecure_requests_policy,
+@@ -244,7 +253,10 @@
+                 .inherited_upgrade_insecure_navigations_set
+                 .clone(),
              has_trustworthy_ancestor_origin: self.load_data.has_trustworthy_ancestor_origin,
 -            network_partition_key: None,
 +            network_partition_key,

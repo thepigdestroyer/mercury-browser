@@ -1,10 +1,10 @@
-# Mercury's changes to servo 0.8.0, against the crate as published on crates.io
-# (SHA-256 58a502704ce2fee976f20ee6192c575a3a77dfe844431f83cd4946da6e524985). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo 0.9.0, against the crate as published on crates.io
+# (SHA-256 5de0c1cc3153484a47e50d950e9e03c2b9137e38bb18914005bdb0b141973e4f). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -51,6 +51,11 @@
+@@ -53,6 +53,11 @@
  ))]
  mod gstreamer_plugins;
  mod javascript_evaluator;
@@ -16,7 +16,7 @@ diff --git a/lib.rs b/lib.rs
  mod network_manager;
  mod proxies;
  mod responders;
-@@ -74,6 +79,9 @@
+@@ -76,6 +81,9 @@
      GlApi as MediaGlApi, GlContext as MediaGlContext, NativeDisplay as MediaNativeDisplay,
  };
  pub use net::image_cache::should_panic_hook_suppress_termination;
@@ -26,7 +26,7 @@ diff --git a/lib.rs b/lib.rs
  pub use net_traits::CookieSource;
  // This API should probably not be exposed in this way. Instead there should be a fully
  // fleshed out public domains API if we want to expose it.
-@@ -112,6 +120,9 @@
+@@ -114,6 +122,9 @@
      GamepadDelegate, GamepadHapticEffectRequest, GamepadHapticEffectRequestType,
  };
  pub use crate::geolocation_delegate::{GeolocationDelegate, PositionRequest, PositionWatch};
@@ -155,7 +155,7 @@ new file mode 100644
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
 +++ b/servo.rs
-@@ -104,6 +104,8 @@
+@@ -106,6 +106,8 @@
  use crate::gamepad_delegate::{GamepadHapticEffectRequest, GamepadHapticEffectRequestType};
  use crate::geolocation_delegate::{PositionRequest, PositionWatch};
  use crate::javascript_evaluator::JavaScriptEvaluator;
@@ -164,7 +164,7 @@ diff --git a/servo.rs b/servo.rs
  use crate::network_manager::NetworkManager;
  use crate::proxies::ConstellationProxy;
  use crate::responders::ServoErrorChannel;
-@@ -527,6 +529,13 @@
+@@ -529,6 +531,13 @@
                  self.site_data_manager
                      .handle_cookie_response(operation_id, CookieOperationResponse::Done);
              },
@@ -178,7 +178,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -853,6 +862,12 @@
+@@ -864,6 +873,12 @@
                      webview.process_accessibility_tree_update(tree_update, epoch);
                  }
              },
@@ -191,7 +191,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -951,6 +966,12 @@
+@@ -962,6 +977,12 @@
                          .notify_media_session_event(webview, media_session_event);
                  }
              },
@@ -232,7 +232,7 @@ diff --git a/servo_delegate.rs b/servo_delegate.rs
 diff --git a/tests/common/mod.rs b/tests/common/mod.rs
 --- a/tests/common/mod.rs
 +++ b/tests/common/mod.rs
-@@ -76,7 +76,14 @@
+@@ -77,7 +77,14 @@
 
      /// Spin the Servo event loop until the provided callback returns `false`.
      pub fn spin(&self, callback: impl Fn() -> bool) {
@@ -247,7 +247,7 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
              self.servo.spin_event_loop();
              std::thread::sleep(Duration::from_millis(1));
          }
-@@ -83,6 +90,11 @@
+@@ -84,6 +91,11 @@
      }
  }
 
@@ -259,7 +259,7 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
  #[derive(Default)]
  pub(crate) struct WebViewDelegateImpl {
      pub(crate) url_changed: Cell<bool>,
-@@ -98,6 +110,10 @@
+@@ -99,6 +111,10 @@
      pub(crate) fullscreen: Cell<bool>,
      pub(crate) crashes: Cell<usize>,
      pub(crate) input_event_result: RefCell<Option<InputEventResult>>,
@@ -270,15 +270,15 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
  }
 
  #[allow(dead_code)] // Used by some tests and not others
-@@ -116,6 +132,7 @@
+@@ -117,6 +133,7 @@
          self.fullscreen.set(false);
          self.crashes.set(0);
          *self.input_event_result.borrow_mut() = None;
 +        self.text_states.borrow_mut().clear();
      }
- }
 
-@@ -188,6 +205,20 @@
+     pub fn last_embedder_control_rect(&self) -> DeviceIntRect {
+@@ -207,6 +224,20 @@
      ) {
          *self.input_event_result.borrow_mut() = Some(result);
      }
@@ -302,34 +302,11 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
 diff --git a/tests/input_methods.rs b/tests/input_methods.rs
 --- a/tests/input_methods.rs
 +++ b/tests/input_methods.rs
-@@ -275,3 +275,27 @@
-     assert_eq!(ime.input_method_type(), InputMethodType::Text);
-     assert!(ime.multiline());
+@@ -298,3 +298,4 @@
+         ]
+     );
  }
 +
-+// Mercury: backport of servo/servo#49400 (13fbe153e). Drop at the bump that has it.
-+#[test]
-+fn test_commit_without_composition() {
-+    let test = InputMethodTest::new(
-+        "<!DOCTYPE html> \
-+        <input id=\"my-input\" />",
-+    );
-+    test.install_event_listeners("my-input");
-+    test.focus("my-input");
-+    test.send_input_event(InputEvent::Ime(ImeEvent::Commit("hello".to_owned())));
-+    assert_eq!(test.get_text_control_value("my-input"), "hello");
-+    test.send_input_event(InputEvent::Ime(ImeEvent::Commit("世界".to_owned())));
-+    assert_eq!(test.get_text_control_value("my-input"), "hello世界");
-+    assert_eq!(
-+        test.drain_received_events().as_slice(),
-+        &[
-+            InputMethodEvent::BeforeInput("insertText".to_owned(), Some("hello".to_owned())),
-+            InputMethodEvent::Input("insertText".to_owned(), Some("hello".to_owned())),
-+            InputMethodEvent::BeforeInput("insertText".to_owned(), Some("世界".to_owned())),
-+            InputMethodEvent::Input("insertText".to_owned(), Some("世界".to_owned())),
-+        ]
-+    );
-+}
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644
 --- /dev/null
@@ -1489,7 +1466,7 @@ new file mode 100644
 diff --git a/webview.rs b/webview.rs
 --- a/webview.rs
 +++ b/webview.rs
-@@ -1025,6 +1025,29 @@
+@@ -1054,6 +1054,29 @@
      }
 
      pub(crate) fn process_accessibility_tree_update(&self, tree_update: TreeUpdate, epoch: Epoch) {
@@ -1558,7 +1535,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
  }
 
  /// An intercepted web resource load. This struct allows the client to send an alternative response
-@@ -1073,6 +1089,13 @@
+@@ -1086,6 +1102,13 @@
      /// <https://developer.mozilla.org/en-US/docs/Web/API/Console_API>
      fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, _message: String) {}
 
@@ -1572,7 +1549,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
      /// There is a new accessibility tree update from this [`WebView`].
      ///
      /// Generally the impl should send this update to an AccessKit adapter, but it may need to queue
-@@ -1223,6 +1246,10 @@
+@@ -1236,6 +1259,10 @@
              referrer_url: None,
              is_for_main_frame: false,
              is_redirect: false,
@@ -1583,7 +1560,7 @@ diff --git a/webview_delegate.rs b/webview_delegate.rs
          };
          let web_resource_response = || {
              WebResourceResponse::new(
-@@ -1299,4 +1326,66 @@
+@@ -1312,4 +1339,66 @@
          drop(request);
          assert!(errors.try_recv().is_none());
      }

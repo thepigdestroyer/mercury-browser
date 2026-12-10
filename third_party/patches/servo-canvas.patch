@@ -1,5 +1,5 @@
-# Mercury's changes to servo-canvas 0.8.0, against the crate as published on crates.io
-# (SHA-256 318945d504987838d404bb7dce122e0ad17afeaf02ebd3d3a3167b739b73db7d). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-canvas 0.9.0, against the crate as published on crates.io
+# (SHA-256 be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-canvas.
 diff --git a/canvas_data.rs b/canvas_data.rs
 --- a/canvas_data.rs
@@ -264,8 +264,7 @@ diff --git a/vello_backend.rs b/vello_backend.rs
 +        };
 +        Self::with_renderer_for(device, queue, &renderer, None, size)
 +    }
-
--    fn new(size: Size2D<u32>) -> Self {
++
 +    /// Mercury: a GPU canvas resized to `size`, or `None` if it must move to
 +    /// the CPU backend.
 +    pub(crate) fn try_similar(&self, size: Size2D<u64>) -> Option<Self> {
@@ -301,7 +300,8 @@ diff --git a/vello_backend.rs b/vello_backend.rs
 +        }
 +        true
 +    }
-+
+
+-    fn new(size: Size2D<u32>) -> Self {
 +    /// Mercury: each canvas's previous frame lives in its renderer's image
 +    /// atlas (at most 8192x8192), next to the images drawn into it. A canvas
 +    /// larger than 2048x2048 in area (a sixteenth of the atlas) gets a renderer
@@ -506,7 +506,7 @@ diff --git a/vello_backend.rs b/vello_backend.rs
 
          let size = extend3d(self.size);
          // TODO(perf): do a render pass that will multiply with alpha on GPU
-@@ -749,11 +903,24 @@
+@@ -749,7 +903,14 @@
              if let Err(error) =
                  vello::util::block_on_wgpu(&self.device, receiver.receive()).unwrap()
              {
@@ -521,16 +521,4 @@ diff --git a/vello_backend.rs b/vello_backend.rs
 +                self.rendered_buffer.unmap();
                  return f(None);
              }
--            let data = buf_slice.get_mapped_range();
--            f(Some(&data))
-+            // Mercury: wgpu 30 returns a `Result` here.
-+            match buf_slice.get_mapped_range() {
-+                Ok(data) => f(Some(&data)),
-+                Err(error) => {
-+                    log::warn!("VELLO WGPU GET MAPPED RANGE ERROR {error}");
-+                    f(None)
-+                },
-+            }
-         };
-         self.rendered_buffer.unmap();
-         result
+             match buf_slice.get_mapped_range() {

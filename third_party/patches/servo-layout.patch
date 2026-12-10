@@ -1,5 +1,5 @@
-# Mercury's changes to servo-layout 0.8.0, against the crate as published on crates.io
-# (SHA-256 02047fd51cca1b92cfd38bc4663c9f11f6ebf99cd2d5550bac507a0a2b77addc). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-layout 0.9.0, against the crate as published on crates.io
+# (SHA-256 14cae69b05fe40c703915e9ae7634e44979af661dcfe33df8ae0f82a0c1b04d1). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-layout.
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -51,7 +51,7 @@ diff --git a/Cargo.toml b/Cargo.toml
  [dependencies.app_units]
  version = "0.7"
 
-@@ -231,6 +259,10 @@
+@@ -234,6 +262,10 @@
  [dependencies.unicode-script]
  version = "0.5"
 
@@ -83,8 +83,8 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +use rustc_hash::FxHashMap;
  use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
  use servo_base::print_tree::PrintTree;
- use servo_config::pref;
-@@ -26,6 +27,8 @@
+ use servo_base::text::RangeAny;
+@@ -27,6 +28,8 @@
  use webrender_api::units::LayoutVector2D;
 
  use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate, TreeChange};
@@ -93,7 +93,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  use crate::ArcRefCell;
  use crate::accessibility::AccessibilityContext;
  use crate::cell::WeakRefCell;
-@@ -100,6 +103,14 @@
+@@ -70,6 +73,14 @@
      scroll_offset: Option<LayoutVector2D>,
      /// Any dirty state for the current update.
      dirty_state: DirtyState,
@@ -108,7 +108,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  }
 
  impl AccessibilityNode {
-@@ -116,6 +127,9 @@
+@@ -86,6 +97,9 @@
              opaque_node: None,
              scroll_offset: None,
              dirty_state: DirtyState::empty(),
@@ -118,7 +118,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
      }
 
-@@ -142,7 +156,7 @@
+@@ -112,7 +126,7 @@
          let mut local_damage = LocalAccessibilityDamage::empty();
 
          let dom_node = update.take_dom_node(&self.id);
@@ -127,7 +127,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          let mut children_changed = false;
 
          if let Some(dom_node) = dom_node {
-@@ -149,6 +163,19 @@
+@@ -119,6 +133,19 @@
              local_damage.insert(self.update_properties_and_children_from_dom_node(
                  &ref_self, &dom_node, damage, tree, update,
              ));
@@ -147,7 +147,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
              local_damage
                  .insert(self.update_node_from_layout(&dom_node, damage, hidden, context, update));
 
-@@ -232,7 +259,7 @@
+@@ -202,7 +229,7 @@
          &mut self,
          ref_self: &ArcRefCell<Self>,
          dom_node: &ServoLayoutNode<'update>,
@@ -156,7 +156,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
-@@ -254,9 +281,16 @@
+@@ -222,9 +249,16 @@
          update.counters.nodes_updated_from_dom += 1;
 
          if dom_damage.intersects(AccessibilityDamage::Node) {
@@ -174,7 +174,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if dom_damage.intersects(AccessibilityDamage::Children | AccessibilityDamage::Layout) {
              // If this node has damage from layout, this ensures that all of its children have
              // their corresponding DOM nodes in `update`.
-@@ -276,7 +310,8 @@
+@@ -244,7 +278,8 @@
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
@@ -184,7 +184,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          let mut old_child_ids = self.child_ids().iter().peekable();
 
          // Iterate over existing children and DOM children while they match. No action is necessary
-@@ -345,12 +380,17 @@
+@@ -313,9 +348,12 @@
      }
 
      /// Update this node's properties from its corresponding DOM node.
@@ -197,15 +197,57 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +        tree: &mut AccessibilityTree,
 +        update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
+         if let Some(dom_element) = dom_node.as_element() {
+             self.set_properties_from_dom_element(&dom_element)
+@@ -361,35 +399,24 @@
+         role: Option<Role>,
+     ) -> LocalAccessibilityDamage {
          let mut local_damage = LocalAccessibilityDamage::empty();
--        local_damage.insert(self.set_role(role_from_dom_node(dom_node)));
 +        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
 +        // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
 +        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
-         if dom_node.type_id() == Some(LayoutNodeType::Text) {
-             let text_content = dom_node.text_content();
-             trace!("node text content = {text_content:?}");
-@@ -439,52 +479,22 @@
++        // Upstream's anchor URL, kept beside Mercury's semantics (which owns the role and the
++        // actions): <a> with href has an implicit role of `link` unless it is overridden.
+         if let Some(href) = element.attribute(&ns!(), &local_name!("href")) {
+-            // <a> with href has an implicit role of `link`, but the role may be overridden.
+-            let role = role.unwrap_or(Role::Link);
+-            local_damage.insert(self.set_role(role));
+-
+-            if role == Role::Link {
++            if role.unwrap_or(Role::Link) == Role::Link {
+                 self.set_url(href);
+             }
+-
+-            // Even if the role was overridden, the element is still intrinsically clickable
+-            // and focusable.
+-            self.add_action(Action::Click);
+-            self.add_action(Action::Focus);
+-            self.add_action(Action::Blur);
+         } else {
+-            // Without href, the <a> has a default role of `generic`. This may be overridden
+-            // with the `link` role (or any other role), but the element is no longer
+-            // interactive by default.
+-            local_damage.insert(self.set_role(role.unwrap_or(Role::GenericContainer)));
+-
+             self.clear_url();
+-
+-            // TODO(#50373): check for click listeners
+-            self.remove_action(Action::Click);
+-
+-            // TODO(#50374): check for tabindex
+-            self.remove_action(Action::Focus);
+-            self.remove_action(Action::Blur);
+         }
++        if dom_node.type_id() == Some(LayoutNodeType::Text) {
++            let text_content = dom_node.text_content();
++            trace!("node text content = {text_content:?}");
++            // FIXME: this should take into account editing selection units (grapheme clusters?)
++            local_damage.insert(self.set_value(&text_content));
++        }
+
+         local_damage
+     }
+@@ -486,7 +513,7 @@
          local_damage: LocalAccessibilityDamage,
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
@@ -214,6 +256,8 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if local_damage.is_empty() {
              return new_damage;
          }
+@@ -493,46 +520,16 @@
+
          update.counters.nodes_updated_from_tree += 1;
 
 -        if local_damage.contains(LocalAccessibilityDamage::SubtreeChanged) ||
@@ -265,7 +309,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -594,22 +604,31 @@
+@@ -642,22 +639,31 @@
          self.accesskit_node.label()
      }
 
@@ -289,11 +333,6 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +            .is_some_and(|old| Some(old) != signature.as_deref());
 +        self.id_signature = signature.map(String::into_boxed_str);
 +        changed
-+    }
-+
-+    /// The accesskit node as it is now.
-+    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
-+        &self.accesskit_node
      }
 
 -    fn clear_label(&mut self) -> LocalAccessibilityDamage {
@@ -301,6 +340,11 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -            return LocalAccessibilityDamage::empty();
 -        }
 -        self.accesskit_node.clear_label();
++    /// The accesskit node as it is now.
++    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
++        &self.accesskit_node
++    }
++
 +    /// Replace the accesskit node with a computed one (see `semantics::merge_computed`, which keeps
 +    /// the children, bounds, transform and hidden flag this node owns).
 +    pub(super) fn replace_accesskit_node(&mut self, accesskit_node: accesskit::Node) {
@@ -310,7 +354,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -624,10 +643,6 @@
+@@ -672,10 +678,6 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -321,7 +365,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
          if Some(value) == self.accesskit_node.value() {
              return LocalAccessibilityDamage::empty();
-@@ -641,21 +656,36 @@
+@@ -689,21 +691,36 @@
          self.accesskit_node.is_hidden()
      }
 
@@ -367,7 +411,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          self.dirty_state |= DirtyState::Updated;
          LocalAccessibilityDamage::VisibilityChanged
      }
-@@ -756,6 +786,9 @@
+@@ -861,6 +878,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -377,23 +421,15 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -767,6 +800,7 @@
-         .cloned()
- }
-
-+#[allow(dead_code)] // Mercury: a11y-1 item 4: see `role_from_role_attribute`.
- fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
-     if let Some(dom_element) = dom_node.as_element() {
-         role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-@@ -837,6 +871,7 @@
+@@ -957,6 +977,7 @@
      }
  }
 
 +#[allow(dead_code)] // Mercury: a11y-1 item 4: see `role_from_role_attribute`.
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
-         // FIXME: only a with href!
-@@ -861,6 +896,5 @@
+         (local_name!("article"), Role::Article),
+@@ -979,6 +1000,5 @@
      .collect()
  });
 
@@ -4649,7 +4685,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +    TextFragment,
  };
  use crate::geom::{
-     LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
+     AuOrAuto, LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
  };
 +// Mercury: lane txt-1 (EB7), the arithmetic of the typed highlights.
 +use crate::highlights::{
@@ -4659,7 +4695,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
  use crate::replaced::NaturalSizes;
  use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
-@@ -1021,9 +1029,45 @@
+@@ -1041,7 +1049,43 @@
          if style.get_inherited_box().visibility != Visibility::Visible {
              return;
          }
@@ -4671,8 +4707,8 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            None, // Mercury: lane txt-1 (ED7), the text is not elided
 +        );
-     }
-
++    }
++
 +    // Mercury: lane txt-1 (ED7), `text-overflow` (hand-port of servo/servo#42394). Text that the
 +    // end of the line cuts short: it is painted like any text, but only its kept glyphs. The overflow
 +    // marker is a text fragment of its own and goes through `visit_text`. Needs
@@ -4701,12 +4737,10 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            Some(fragment),
 +        );
-+    }
-+
-     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
-         fragment.base.visit_fragment(self);
      }
-@@ -1162,6 +1206,17 @@
+
+     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
+@@ -1182,6 +1226,17 @@
      }
  }
 
@@ -4724,7 +4758,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
  impl Fragment {
      fn build_display_list_for_text_fragment(
          fragment: &TextFragment,
-@@ -1168,6 +1223,8 @@
+@@ -1188,6 +1243,8 @@
          builder: &mut DisplayListBuilder,
          state: &TraversalState,
          line_box_rect: &PhysicalRect<Au>,
@@ -4733,7 +4767,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
      ) {
          // NB: The order of painting text components (CSS Text Decoration Module Level 3) is:
          // shadows, underline, overline, text, text-emphasis, and then line-through.
-@@ -1174,6 +1231,10 @@
+@@ -1194,6 +1251,10 @@
          let rect = fragment.base.rect().translate(state.origin.to_vector());
          let mut baseline_origin = rect.origin;
          baseline_origin.y += fragment.font_metrics.ascent;
@@ -4744,7 +4778,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 
          let (largest_advance, entirely_white_space) = collect_glyphs(
              &mut builder.glyph_buffer,
-@@ -1182,6 +1243,19 @@
+@@ -1202,6 +1263,19 @@
              fragment.justification_adjustment,
          );
 
@@ -4764,7 +4798,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
          if builder.glyph_buffer.is_empty() && !fragment.is_empty_for_text_cursor {
              return;
          }
-@@ -1217,6 +1291,19 @@
+@@ -1234,6 +1308,19 @@
              );
          }
 
@@ -4784,7 +4818,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
          Self::build_display_list_for_text_selection(fragment, builder, state, line_box_rect);
 
          for decoration in [
-@@ -1295,8 +1382,153 @@
+@@ -1317,6 +1404,151 @@
          if !shadows.0.is_empty() {
              builder.wr().pop_all_shadows();
          }
@@ -4798,8 +4832,8 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            line_box_rect,
 +            TextHighlightPhase::Decorations,
 +        );
-     }
-
++    }
++
 +    // Mercury: lane txt-1 (EB7). The typed highlights of the text run that fall in this text
 +    // fragment, placed on its glyphs (see `crate::highlights`). Empty, and free, when the text run
 +    // has no highlight, which is nearly always. As for the selection, RTL and vertical text are not
@@ -4933,27 +4967,15 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +                }
 +            }
 +        }
-+    }
-+
+     }
+
      fn build_display_list_for_text_decoration_line(
-         state: &TraversalState,
-         parent_style: &ServoArc<ComputedValues>,
-@@ -1575,7 +1807,8 @@
-             return;
-         }
-
--        if !fragment.run_data.paints_caret {
-+        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+        if !fragment.run_data.paints_caret.load(Ordering::Relaxed) {
-             return;
-         }
-
 diff --git a/display_list/paint_traversal.rs b/display_list/paint_traversal.rs
 --- a/display_list/paint_traversal.rs
 +++ b/display_list/paint_traversal.rs
 @@ -13,9 +13,10 @@
      ClipId, ContainerTimingRootChain, ContainerTimingRoots, FragmentTextDecoration,
-     StackingContext, StackingContextFragments,
+     StackingContext, StackingContextFragments, resolve_underline_offset,
  };
 +// Mercury: lane txt-1 (ED7). `ElidedTextFragment` is new here.
  use crate::fragment_tree::{
@@ -5013,7 +5035,7 @@ diff --git a/display_list/paint_traversal.rs b/display_list/paint_traversal.rs
 diff --git a/display_list/stacking_context.rs b/display_list/stacking_context.rs
 --- a/display_list/stacking_context.rs
 +++ b/display_list/stacking_context.rs
-@@ -633,7 +633,11 @@
+@@ -667,7 +667,11 @@
                      parent_info,
                  );
              },
@@ -5029,16 +5051,7 @@ diff --git a/display_list/stacking_context.rs b/display_list/stacking_context.rs
 diff --git a/dom.rs b/dom.rs
 --- a/dom.rs
 +++ b/dom.rs
-@@ -3,6 +3,8 @@
-  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-
- use std::marker::PhantomData;
-+// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+use std::sync::atomic::Ordering;
-
- use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
- use layout_api::{
-@@ -9,6 +11,8 @@
+@@ -11,6 +11,8 @@
      GenericLayoutDataTrait, LayoutDataTrait, LayoutElement, LayoutElementType, LayoutNode,
      LayoutNodeType as ScriptLayoutNodeType, NodeRenderingType, SVGElementData,
  };
@@ -5047,34 +5060,10 @@ diff --git a/dom.rs b/dom.rs
  use malloc_size_of_derive::MallocSizeOf;
  use script::layout_dom::ServoLayoutNode;
  use servo_arc::Arc as ServoArc;
-@@ -396,7 +400,11 @@
-         self
+@@ -437,6 +439,27 @@
+         }
      }
 
--    fn set_text_run_selection(&self, new_range: Option<RangeAny<Utf32CodeUnits>>) -> bool {
-+    fn set_text_run_selection(
-+        &self,
-+        new_range: Option<RangeAny<Utf32CodeUnits>>,
-+        new_paints_caret: bool,
-+    ) -> bool {
-         let inner = self.0.borrow();
-         // When `::first-letter` is used, one DOM text node can generate multiple text runs
-         // so there isn’t a single place to set the new range
-@@ -409,6 +417,32 @@
-         }
-         if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
-             *text_run.borrow().run_data.selection.borrow_mut() = new_range;
-+            text_run
-+                .borrow()
-+                .run_data
-+                .paints_caret
-+                .store(new_paints_caret, Ordering::Relaxed);
-+            true
-+        } else {
-+            false
-+        }
-+    }
-+
 +    // Mercury: lane txt-1 (EB7). Beside `set_text_run_selection`, which is unchanged.
 +    fn set_text_run_highlights(&self, highlights: TextHighlights) -> bool {
 +        let inner = self.0.borrow();
@@ -5090,9 +5079,15 @@ diff --git a/dom.rs b/dom.rs
 +        }
 +        if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
 +            *text_run.borrow().run_data.highlights.borrow_mut() = highlights;
-             true
-         } else {
-             false
++            true
++        } else {
++            false
++        }
++    }
++
+     fn set_element_selection(&self, selected: bool) -> bool {
+         let inner = self.0.borrow();
+         let inner_box = inner.self_box.borrow();
 diff --git a/dom_traversal.rs b/dom_traversal.rs
 --- a/dom_traversal.rs
 +++ b/dom_traversal.rs
@@ -5105,7 +5100,7 @@ diff --git a/dom_traversal.rs b/dom_traversal.rs
  use crate::lists::generate_counter_representation;
  use crate::quotes::quotes_for_lang;
  use crate::replaced::ReplacedContents;
-@@ -385,10 +387,23 @@
+@@ -418,10 +420,23 @@
                              };
                              maybe_quote.map(PseudoElementContentItem::Text)
                          },
@@ -5522,14 +5517,10 @@ diff --git a/flow/inline/construct.rs b/flow/inline/construct.rs
          let mut offset_map = self.offset_map.borrow_mut();
          let original_size_before = offset_map.total_original_size();
 
-@@ -493,8 +530,11 @@
-                 character_range_in_ifc_text: new_character_range,
-                 original_offset: original_size_before,
+@@ -495,6 +532,8 @@
                  selection: AtomicRefCell::new(selection),
--                paints_caret: info.node.text_node_paints_caret(),
                  needs_caret_placeholder,
-+                // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+                paints_caret: info.node.text_node_paints_caret().into(),
+                 paints_caret: info.node.text_node_paints_caret().into(),
 +                // Mercury: lane txt-1 (EB7).
 +                highlights: AtomicRefCell::new(highlights),
                  offset_map: self.offset_map.clone(),
@@ -5550,7 +5541,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
  use itertools::Either;
  use servo_base::text::Utf32CodeUnits;
  use style::Zero;
-@@ -18,13 +21,16 @@
+@@ -18,17 +21,23 @@
  use style::values::specified::align::AlignFlags;
  use style::values::specified::box_::DisplayOutside;
  use unicode_bidi::{BidiInfo, Level};
@@ -5559,23 +5550,35 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
  use super::inline_box::{InlineBoxContainerState, InlineBoxIdentifier, InlineBoxTreePathToken};
  use super::{InlineFormattingContextLayout, LineBlockSizes, line_height};
  use crate::cell::ArcRefCell;
+ use crate::containing_block::ContainingBlock;
 +use crate::ellipsis::{self, Direction as EllipsisDirection, GlyphMetrics};
  use crate::flow::inline::text_run::{FontAndScriptInfo, SharedTextRunData};
  use crate::fragment_tree::{
--    BaseFragment, BaseFragmentInfo, BoxFragment, Fragment, FragmentFlags, TextFragment,
-+    BaseFragment, BaseFragmentInfo, BoxFragment, ElidedTextFragment, Fragment, FragmentFlags,
-+    TextFragment,
+-    BaseFragment, BaseFragmentInfo, BoxFragment, Fragment, FragmentAndLogicalRect,
+-    FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment, WithLogicalRect,
++    BaseFragment, BaseFragmentInfo, BoxFragment, ElidedTextFragment, Fragment,
++    FragmentAndLogicalRect, FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment,
++    WithLogicalRect,
  };
- use crate::geom::{
-     LogicalRect, LogicalSides, LogicalVec2, PhysicalRect, PhysicalSize, ToLogical,
-@@ -263,9 +269,15 @@
+-use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalRect};
++use crate::geom::{
++    LogicalRect, LogicalSides, LogicalVec2, PhysicalRect, PhysicalSize, ToLogical,
++    ToLogicalWithContainingBlock,
++};
+ use crate::positioned::{
+     AbsolutelyPositionedBox, PositioningContext, PositioningContextLength, StaticPositionRect,
+     relative_adjustement,
+@@ -162,6 +171,9 @@
 
      /// Whether this line contains only a block-level box.
      for_block_level: bool,
-+
 +    /// Mercury: set when `text-overflow` elides the end of this line (hand-port of
 +    /// servo/servo#42394). See [`LineElisionState`].
 +    elision: Option<LineElisionState>,
+
+     /// The cumulative relative offset of all the current inline boxes due to relative positioning.
+     cumulative_relative_offset: LogicalVec2<Au>,
+@@ -168,6 +180,8 @@
  }
 
  impl LineItemLayout<'_, '_> {
@@ -5584,28 +5587,28 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
      pub(super) fn layout_line_items(
          layout: &mut InlineFormattingContextLayout,
          line_items: Vec<LineItem>,
-@@ -274,8 +286,12 @@
+@@ -176,8 +190,12 @@
          justification_adjustment: Au,
          is_phantom_line: bool,
          for_block_level: bool,
 +        // Mercury: text-overflow. `Some` for a line that overflows a block that elides its end.
 +        elision: Option<LineElision>,
-     ) -> Vec<Fragment> {
+     ) -> Vec<FragmentAndLogicalRect> {
          let baseline_offset = effective_block_advance.find_baseline_offset();
 +        // Mercury: text-overflow. Shaping the marker may fail, and then the line is left as it is.
 +        let elision = elision.and_then(|elision| LineElisionState::new(layout, elision));
          LineItemLayout {
              layout,
              state_stack: Vec::new(),
-@@ -291,6 +307,7 @@
+@@ -193,6 +211,7 @@
              justification_adjustment,
              is_phantom_line,
              for_block_level,
 +            elision,
+             cumulative_relative_offset: LogicalVec2::zero(),
          }
          .layout(line_items)
-     }
-@@ -416,6 +433,16 @@
+@@ -320,6 +339,16 @@
          // Move back to the root of the inline box tree, so that all boxes are ended.
          self.prepare_layout_for_inline_box(None);
 
@@ -5616,13 +5619,13 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            .as_mut()
 +            .and_then(|elision| elision.marker_fragment.take())
 +        {
-+            self.current_state.fragments_and_data.push(marker);
++            self.current_state.fragments_and_logical_rect.push(marker);
 +        }
 +
-         FragmentAndData::resolve_physical_rects_and_adjust_floats(
-             std::mem::take(&mut self.current_state.fragments_and_data),
-             self.layout.containing_block(),
-@@ -702,21 +729,26 @@
+         std::mem::take(&mut self.current_state.fragments_and_logical_rect)
+     }
+
+@@ -589,21 +618,26 @@
          );
 
          self.current_state.inline_advance += inline_advance;
@@ -5644,8 +5647,8 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            inline_advance,
 +        );
          self.current_state
-             .fragments_and_data
--            .push(FragmentAndData::new(
+             .fragments_and_logical_rect
+-            .push(FragmentAndLogicalRect::new(
 -                Fragment::Text(Arc::new(TextFragment {
 -                    base: BaseFragment::new(text_item.base_fragment_info, PhysicalRect::zero()),
 -                    run_data: text_item.text_fragment_run_data,
@@ -5658,11 +5661,11 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 -                })),
 -                content_rect,
 -            ));
-+            .push(FragmentAndData::new(fragment, content_rect));
++            .push(FragmentAndLogicalRect::new(fragment, content_rect));
      }
 
      fn layout_atomic(&mut self, atomic: AtomicLineItem) {
-@@ -1106,3 +1138,288 @@
+@@ -977,3 +1011,288 @@
          }
      }
  }
@@ -5797,7 +5800,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +    cut_done: bool,
 +    /// The marker, placed where the first cut run ends, to be added as the last fragment of the
 +    /// line.
-+    marker_fragment: Option<FragmentAndData>,
++    marker_fragment: Option<FragmentAndLogicalRect>,
 +}
 +
 +impl LineElisionState {
@@ -5907,7 +5910,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +                    inline: marker.advance,
 +                },
 +            };
-+            elision.marker_fragment = Some(FragmentAndData::new(
++            elision.marker_fragment = Some(FragmentAndLogicalRect::new(
 +                Fragment::Text(marker.fragment.clone()),
 +                content_rect,
 +            ));
@@ -5954,7 +5957,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 --- a/flow/inline/mod.rs
 +++ b/flow/inline/mod.rs
-@@ -1317,6 +1317,10 @@
+@@ -1319,6 +1319,10 @@
              block_end_position
          };
 
@@ -5963,9 +5966,9 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        let elision = self.line_elision(hanging_white_space, is_phantom_line);
 +
          // Set up the new line now that we no longer need the old one.
-         let line_to_layout = std::mem::replace(
+         let mut line_to_layout = std::mem::replace(
              &mut self.current_line,
-@@ -1360,6 +1364,7 @@
+@@ -1362,6 +1366,7 @@
              justification_adjustment,
              is_phantom_line,
              line_to_layout.for_block_level,
@@ -5973,7 +5976,7 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
          );
 
          if !is_phantom_line {
-@@ -1421,6 +1426,88 @@
+@@ -1423,6 +1428,88 @@
          }
      }
 
@@ -6065,21 +6068,10 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 diff --git a/flow/inline/text_run.rs b/flow/inline/text_run.rs
 --- a/flow/inline/text_run.rs
 +++ b/flow/inline/text_run.rs
-@@ -4,6 +4,7 @@
-
- use std::mem;
- use std::ops::Range;
-+use std::sync::atomic::AtomicBool;
- use std::sync::{Arc, OnceLock};
-
- use app_units::Au;
-@@ -349,7 +350,13 @@
-     // TODO: make this more compact with a pair of `AtomicUsize`?
+@@ -358,6 +358,11 @@
      pub selection: AtomicRefCell<Option<RangeAny<Utf32CodeUnits>>>,
      /// Whether a caret should be painted when the selection is an empty range (start == end)
--    pub paints_caret: bool,
-+    // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+    pub paints_caret: AtomicBool,
+     pub paints_caret: AtomicBool,
 +    // Mercury: lane txt-1 (EB7). Beside `selection`, which stays the fast path for the document
 +    // selection and the caret.
 +    /// The typed highlights (IME composition, find matches, spelling, ...) of this text run, in
@@ -6088,7 +6080,7 @@ diff --git a/flow/inline/text_run.rs b/flow/inline/text_run.rs
      /// Whether a caret placeholder should be added for empty text runs or for empty
      /// lines after a forced line break.
      pub needs_caret_placeholder: bool,
-@@ -359,6 +366,28 @@
+@@ -367,6 +372,28 @@
  }
 
  impl SharedTextRunData {
@@ -6120,7 +6112,7 @@ diff --git a/flow/inline/text_run.rs b/flow/inline/text_run.rs
 diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
 --- a/fragment_tree/fragment.rs
 +++ b/fragment_tree/fragment.rs
-@@ -51,6 +51,9 @@
+@@ -52,6 +52,9 @@
      Text(#[conditional_malloc_size_of] Arc<TextFragment>),
      Image(#[conditional_malloc_size_of] Arc<ImageFragment>),
      IFrame(#[conditional_malloc_size_of] Arc<IFrameFragment>),
@@ -6129,8 +6121,8 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
 +    ElidedText(#[conditional_malloc_size_of] Arc<ElidedTextFragment>),
  }
 
- #[derive(Clone, MallocSizeOf)]
-@@ -109,6 +112,33 @@
+ /// A combination of a [`Fragment`] and its logical rectangle, which is used to keep
+@@ -140,6 +143,33 @@
      pub is_empty_for_text_cursor: bool,
  }
 
@@ -6164,7 +6156,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
  #[derive(MallocSizeOf)]
  pub(crate) struct ImageFragment {
      pub base: BaseFragment,
-@@ -151,6 +181,8 @@
+@@ -182,6 +212,8 @@
              Fragment::Image(fragment) => RefOrAtomicRef::Ref(&fragment.base),
              Fragment::IFrame(fragment) => RefOrAtomicRef::Ref(&fragment.base),
              Fragment::Float(fragment) => RefOrAtomicRef::Ref(&fragment.base),
@@ -6173,7 +6165,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          })
      }
 
-@@ -167,6 +199,7 @@
+@@ -198,6 +230,7 @@
              },
              Fragment::AbsoluteOrFixedPositionedPlaceholder(..) |
              Fragment::Text(..) |
@@ -6181,7 +6173,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::Image(..) |
              Fragment::IFrame(..) => {},
          }
-@@ -192,6 +225,7 @@
+@@ -219,6 +252,7 @@
              Fragment::Text(fragment) => fragment.print(tree),
              Fragment::Image(fragment) => fragment.print(tree),
              Fragment::IFrame(fragment) => fragment.print(tree),
@@ -6189,7 +6181,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          }
      }
 
-@@ -233,6 +267,11 @@
+@@ -260,6 +294,11 @@
              },
              Fragment::Positioning(fragment) => fragment.scrollable_overflow_for_parent(),
              Fragment::Text(fragment) => fragment.scrollable_overflow_for_parent(),
@@ -6201,7 +6193,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
              Fragment::Image(..) |
              Fragment::IFrame(..) => self.base().map(|base| base.rect()).unwrap_or_default(),
-@@ -269,9 +308,11 @@
+@@ -302,9 +341,11 @@
              // rectangle should include that.
              Fragment::Positioning(fragment) => Some(fragment.base.rect()),
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) => None,
@@ -6216,7 +6208,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          }
      }
 
-@@ -300,6 +341,7 @@
+@@ -333,6 +374,7 @@
                  cumulative_content_rect_calculation,
              )),
              Fragment::Text(_) |
@@ -6224,7 +6216,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
              Fragment::Image(_) |
              Fragment::IFrame(_) => None,
-@@ -404,6 +446,8 @@
+@@ -437,6 +479,8 @@
              },
              Fragment::Box(fragment) => &fragment.style,
              Fragment::Text(fragment) => &fragment.run_data.inline_styles.style,
@@ -6233,7 +6225,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) => return,
              Fragment::Positioning(fragment) => &fragment.style,
              Fragment::Image(fragment) => &fragment.style,
-@@ -579,6 +623,35 @@
+@@ -636,6 +680,35 @@
      }
  }
 
@@ -6555,15 +6547,15 @@ new file mode 100644
 diff --git a/layout_impl.rs b/layout_impl.rs
 --- a/layout_impl.rs
 +++ b/layout_impl.rs
-@@ -89,6 +89,7 @@
- use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
- use crate::display_list::{DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree};
+@@ -94,6 +94,7 @@
+     DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+ };
  use crate::dom::NodeExt;
 +use crate::counter_walk::CounterState; // Mercury: ED5 (lane txt-1)
  use crate::query::{
      BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
      process_box_area_request, process_box_areas_request, process_client_rect_request,
-@@ -197,6 +198,9 @@
+@@ -202,6 +203,9 @@
      /// The box tree.
      box_tree: RefCell<Option<Arc<BoxTree>>>,
 
@@ -6573,7 +6565,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
      /// The fragment tree.
      fragment_tree: RefCell<Option<Rc<FragmentTree>>>,
 
-@@ -906,6 +910,7 @@
+@@ -928,6 +932,7 @@
              need_new_display_list: Cell::new(false),
              need_new_stacking_context_tree: Cell::new(false),
              box_tree: Default::default(),
@@ -6581,7 +6573,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              fragment_tree: Default::default(),
              stacking_context_tree: Default::default(),
              paint_api: config.paint_api,
-@@ -1351,6 +1356,8 @@
+@@ -1382,6 +1387,8 @@
              parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
              parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
              device_size: reflow_request.viewport_details.device_size.cast_unit(),
@@ -6590,7 +6582,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let restyle = reflow_request
-@@ -1387,7 +1394,19 @@
+@@ -1418,7 +1425,19 @@
          }
 
          let root_node = root_element.as_node();
@@ -6611,7 +6603,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1394,6 +1413,9 @@
+@@ -1425,6 +1444,9 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
@@ -6624,9 +6616,9 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -10,14 +10,22 @@
- mod accessibility;
+@@ -11,14 +11,22 @@
  mod cell;
+ mod containing_block;
  mod context;
 +// Mercury: lane txt-1 (ED5): the counter pass and the counter styles.
 +mod counter_styles;
@@ -6843,63 +6835,6 @@ diff --git a/query.rs b/query.rs
      }
  }
 
-diff --git a/replaced.rs b/replaced.rs
---- a/replaced.rs
-+++ b/replaced.rs
-@@ -165,6 +165,18 @@
-     Audio,
- }
-
-+// Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+impl ReplacedContentKind {
-+    pub(crate) fn paints_selection_highlight(&self) -> bool {
-+        !matches!(
-+            self,
-+            ReplacedContentKind::Audio |
-+                ReplacedContentKind::IFrame(..) |
-+                ReplacedContentKind::Canvas(..)
-+        )
-+    }
-+}
-+
- impl ReplacedContents {
-     pub fn for_element(node: ServoLayoutNode<'_>, context: &LayoutContext) -> Option<Self> {
-         if let Some(ref data_attribute_string) = node.as_typeless_object_with_data_attribute() &&
-@@ -227,11 +239,14 @@
-                 .handle_animated_image(node.opaque(), image.clone());
-         }
-
-+        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+        let paint_selection_highlight =
-+            kind.paints_selection_highlight() && node.replaced_is_selected();
-         Some(Self {
-             base_fragment_info: node.into(),
-             kind,
-             is_content_replacement: false,
--            selected: Arc::new(AtomicBool::new(node.replaced_is_selected())),
-+            selected: Arc::new(AtomicBool::new(paint_selection_highlight)),
-             selected_style: SharedStyle::new(node.selected_style(&context.style_context)),
-             natural_size,
-         })
-@@ -795,13 +810,11 @@
-     /// Set whether or not this [`ReplacedContents`] is selected. Returns `true` if anything
-     /// changed.
-     pub(crate) fn set_selection(&self, selected: bool) -> bool {
--        // Only build a display list if the value changed and if this isn't an `<iframe>`
--        // or `<audio>` element as they do not paint a selection tint.
--        self.selected.swap(selected, Ordering::Relaxed) != selected &&
--            !matches!(
--                self.kind,
--                ReplacedContentKind::Audio | ReplacedContentKind::IFrame(..)
--            )
-+        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
-+        // Only build a display list if the value changed and its content actually paints a
-+        // selection highlight.
-+        self.kind.paints_selection_highlight() &&
-+            self.selected.swap(selected, Ordering::Relaxed) != selected
-     }
- }
-
 diff --git a/rustfmt.toml b/rustfmt.toml
 new file mode 100644
 --- /dev/null
@@ -6910,36 +6845,6 @@ new file mode 100644
 +match_block_trailing_comma = true
 +reorder_imports = true
 +style_edition = "2024"
-diff --git a/stylesheets/user-agent.css b/stylesheets/user-agent.css
---- a/stylesheets/user-agent.css
-+++ b/stylesheets/user-agent.css
-@@ -438,10 +438,23 @@
-   white-space: nowrap;
- }
-
--/* https://drafts.csswg.org/css-ui-4/#content-selection */
-+/* https://drafts.csswg.org/css-ui-4/#content-selection
-+
-+   There seem to be discrepencies between browsers about which input types should have
-+   what `user-select` values. See
-+   https://github.com/w3c/csswg-drafts/issues/9709#issuecomment-2041439088
-+
-+   Mercury: backport of servo/servo#49885 (afc9224b1), adds [type=file]. Drop at the bump that has it.
-+*/
- button, meter, progress, select,
--/* https://github.com/w3c/csswg-drafts/issues/9709#issuecomment-2041439088 */
--input:is([type=color], [type=range], [type=reset], [type=button], [type=submit])
-+input:is(
-+    [type=button],
-+    [type=color],
-+    [type=file],
-+    [type=range],
-+    [type=reset],
-+    [type=submit]
-+)
- {
-   user-select: none;
- }
 diff --git a/tests/counter_styles.rs b/tests/counter_styles.rs
 new file mode 100644
 --- /dev/null

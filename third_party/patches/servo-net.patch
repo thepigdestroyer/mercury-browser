@@ -1,55 +1,10 @@
-# Mercury's changes to servo-net 0.8.0, against the crate as published on crates.io
-# (SHA-256 e274e25650db0dacd2a290d13f51effd12735c17d5448403c2c77fea530e034d). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-net 0.9.0, against the crate as published on crates.io
+# (SHA-256 4e4a81cdfd98a2462d0aa61223048c4a33cced3839b14f63034b988c8173456f). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-net.
-diff --git a/Cargo.lock b/Cargo.lock
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -1284,9 +1284,9 @@
-
- [[package]]
- name = "form_urlencoded"
--version = "1.2.2"
-+version = "1.2.3"
- source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
-+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
- dependencies = [
-  "percent-encoding",
- ]
-@@ -3935,8 +3935,6 @@
- [[package]]
- name = "servo-embedder-traits"
- version = "0.8.0"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af"
- dependencies = [
-  "accesskit",
-  "bitflags 2.13.2",
-@@ -4215,8 +4213,6 @@
- [[package]]
- name = "servo-net-traits"
- version = "0.8.0"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417"
- dependencies = [
-  "bytes",
-  "content-security-policy",
-@@ -5368,9 +5364,9 @@
-
- [[package]]
- name = "url"
--version = "2.5.8"
-+version = "2.5.9"
- source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
-+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
- dependencies = [
-  "form_urlencoded",
-  "idna",
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -359,6 +359,10 @@
+@@ -371,6 +371,10 @@
  [dependencies.webrender_api]
  version = "0.70"
 
@@ -517,18 +472,7 @@ diff --git a/connector.rs b/connector.rs
  use crate::hosts::replace_host;
 
  pub const BUF_SIZE: usize = 32768;
-@@ -42,6 +43,10 @@
- /// ALPN identifier for HTTP/2 (RFC 7540 §3.1).
- pub const ALPN_H2: &str = "h2";
-
-+// Mercury: backport of servo/servo#49981 (merge commit 552c43da1). The HTTP/2 default of 16 KiB for the
-+// header list is too small for YouTube, whose responses fail with "client error (SendRequest)".
-+const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
-+
- #[derive(Clone)]
- pub struct ServoHttpConnector {
-     inner: HyperHttpConnector,
-@@ -299,14 +304,18 @@
+@@ -301,14 +302,18 @@
  pub type Connector = InstrumentedConnector<ServoHttpConnector>;
  pub type TlsConfig = ClientConfig;
 
@@ -552,7 +496,7 @@ diff --git a/connector.rs b/connector.rs
  }
 
  /// This data structure is used to track certificate verification errors and overrides.
-@@ -321,10 +330,13 @@
+@@ -323,10 +328,13 @@
          Self(Default::default())
      }
 
@@ -570,7 +514,7 @@ diff --git a/connector.rs b/connector.rs
      }
 
      /// Given the a string representation of a sever host name, remove information about
-@@ -334,17 +346,21 @@
+@@ -336,17 +344,21 @@
          &self,
          host: &str,
      ) -> Option<CertificateDer<'static>> {
@@ -602,7 +546,7 @@ diff --git a/connector.rs b/connector.rs
      }
  }
 
-@@ -367,6 +383,10 @@
+@@ -369,6 +381,10 @@
      ignore_certificate_errors: bool,
      override_manager: CertificateErrorOverrideManager,
  ) -> TlsConfig {
@@ -613,7 +557,7 @@ diff --git a/connector.rs b/connector.rs
      let verifier = CertificateVerificationOverrideVerifier::new(
          ca_certificates,
          ignore_certificate_errors,
-@@ -374,10 +394,12 @@
+@@ -376,10 +392,12 @@
      );
      // TODO: After <https://github.com/rustls/rustls-platform-verifier/pull/204> is merged,
      // `dangerous` can be removed.
@@ -628,7 +572,7 @@ diff --git a/connector.rs b/connector.rs
  }
 
  #[derive(Clone)]
-@@ -558,11 +580,11 @@
+@@ -567,11 +585,11 @@
              return Ok(rustls::client::danger::ServerCertVerified::assertion());
          }
 
@@ -645,7 +589,7 @@ diff --git a/connector.rs b/connector.rs
          }
          self.override_manager
              .0
-@@ -609,7 +631,8 @@
+@@ -618,7 +636,8 @@
  }
 
  impl ProxyConnector {
@@ -655,15 +599,6 @@ diff --git a/connector.rs b/connector.rs
          let matcher_builder = hyper_util::client::proxy::matcher::Matcher::builder()
              .http(servo_config::pref!(network_http_proxy_uri))
              .https(servo_config::pref!(network_https_proxy_uri))
-@@ -668,6 +691,8 @@
-
-     Client::builder(TokioExecutor {})
-         .http1_title_case_headers(true)
-+        // The default 16 KiB size is insufficient for certain sites like YouTube
-+        .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
-         // This is necessary to allow hyper to perform various background tasks for HTTP/2.
-         .timer(TokioTimer::new())
-         // This is necessary for hyper to reap unused idle keep-alive connections.
 diff --git a/cookie.rs b/cookie.rs
 --- a/cookie.rs
 +++ b/cookie.rs
@@ -705,7 +640,7 @@ diff --git a/cookie.rs b/cookie.rs
 diff --git a/cookie_storage.rs b/cookie_storage.rs
 --- a/cookie_storage.rs
 +++ b/cookie_storage.rs
-@@ -219,8 +219,22 @@
+@@ -351,8 +351,22 @@
 
      // http://tools.ietf.org/html/rfc6265#section-5.4
      pub fn cookies_for_url(&mut self, url: &ServoUrl, source: CookieSource) -> Option<String> {
@@ -729,7 +664,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 
          let reducer = |acc: String, cookie: Cookie<'static>| -> String {
              // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order:
-@@ -238,9 +252,16 @@
+@@ -370,9 +384,16 @@
          };
 
          // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order
@@ -739,16 +674,16 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +        let result = cookie_list
 +            .inspect(|_| sent_count += 1)
 +            .fold(String::new(), reducer);
-+
+
+-        info!(" === COOKIES SENT: {}", result);
 +        // Mercury: log only the number of cookies, never the cookie string (it holds the values of session
 +        // cookies). Servo logs the string at info level (EC13).
 +        info!(" === COOKIES SENT: {} cookie(s)", sent_count);
-
--        info!(" === COOKIES SENT: {}", result);
++
          match result.len() {
              0 => None,
              _ => Some(result),
-@@ -273,12 +294,24 @@
+@@ -405,12 +426,24 @@
          url: &'a ServoUrl,
          source: CookieSource,
      ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
@@ -774,7 +709,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
              .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
                  // The user agent SHOULD sort the cookie-list
                  CookieStorage::cookie_comparator(a, b)
-@@ -299,6 +332,11 @@
+@@ -431,6 +464,12 @@
      }
  }
 
@@ -783,9 +718,10 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +    true
 +}
 +
- fn reg_host(url: &str) -> String {
-     let host_for_ip_parse = url
-         .strip_prefix('[')
++
+ /// <https://cookiestore.spec.whatwg.org/#observable-changes>
+ fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<CookieChange> {
+     // > The observable changes for url are the set of cookie changes to cookies in a cookie store
 diff --git a/embedder.rs b/embedder.rs
 --- a/embedder.rs
 +++ b/embedder.rs
@@ -823,21 +759,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  use log::{debug, trace, warn};
  use malloc_size_of_derive::MallocSizeOf;
  use mime::{self, Mime};
-@@ -23,10 +20,9 @@
- use net_traits::http_status::HttpStatus;
- use net_traits::policy_container::PolicyContainer;
- use net_traits::request::{
--    BodyChunkRequest, BodyChunkResponse, CredentialsMode, Destination, Initiator,
--    InsecureRequestsPolicy, InternalRequest, Origin, ParserMetadata, RedirectMode, Referrer,
--    Request, RequestBody, RequestId, RequestMode, ResponseTainting, is_cors_safelisted_method,
--    is_cors_safelisted_request_header,
-+    CredentialsMode, Destination, Initiator, InsecureRequestsPolicy, InternalRequest, Origin,
-+    ParserMetadata, RedirectMode, Referrer, Request, RequestBody, RequestId, RequestMode,
-+    ResponseTainting, is_cors_safelisted_method, is_cors_safelisted_request_header,
- };
- use net_traits::response::{Response, ResponseBody, ResponseType, TerminationReason};
- use net_traits::{
-@@ -37,7 +33,6 @@
+@@ -37,7 +34,6 @@
  use parking_lot::Mutex;
  use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
  use rustc_hash::FxHashMap;
@@ -845,7 +767,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  use serde::{Deserialize, Serialize};
  use servo_base::generic_channel::CallbackSetter;
  use servo_base::id::PipelineId;
-@@ -335,6 +330,31 @@
+@@ -337,6 +333,31 @@
      Some(csp_request)
  }
 
@@ -877,7 +799,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  /// <https://www.w3.org/TR/CSP/#should-block-request>
  pub fn should_request_be_blocked_by_csp(
      csp_request: &csp::Request,
-@@ -506,7 +526,13 @@
+@@ -508,7 +529,13 @@
      if should_request_be_blocked_due_to_a_bad_port(&request.current_url()) {
          response = Some(Response::network_error(NetworkError::InvalidPort));
      }
@@ -892,7 +814,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
          response = Some(Response::network_error(NetworkError::MixedContent));
      }
 
-@@ -527,7 +553,12 @@
+@@ -529,7 +556,12 @@
          Referrer::ReferrerUrl(referrer_source) | Referrer::Client(referrer_source) => {
              request.headers.remove(header::REFERER);
              determine_requests_referrer(
@@ -906,7 +828,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
                  referrer_source,
                  request.current_url(),
              )
-@@ -545,8 +576,8 @@
+@@ -547,8 +579,8 @@
      // Step 11. If recursive is false, then run the remaining steps in parallel.
      // Not applicable: see fetch_async.
 
@@ -917,7 +839,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 
      // Intercept the request and maybe override the response.
      context
-@@ -553,9 +584,32 @@
+@@ -555,9 +587,32 @@
          .request_interceptor
          .lock()
          .await
@@ -951,7 +873,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
      let mut response = match response {
          Some(response) => response,
          // Step 12. If response is null, then set response to the result
-@@ -707,8 +761,17 @@
+@@ -709,8 +764,17 @@
              should_be_blocked_due_to_nosniff(request.destination, &response.headers);
          let should_replace_with_mime_type_error = !response_is_network_error &&
              should_be_blocked_due_to_mime_type(request.destination, &response.headers);
@@ -970,7 +892,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
          let should_replace_with_csp_error = csp_request.is_some_and(|csp_request| {
              let (check_result, violations) = should_response_be_blocked_by_csp(
                  &csp_request,
-@@ -1014,67 +1077,10 @@
+@@ -1032,68 +1096,11 @@
      response
  }
 
@@ -1018,7 +940,11 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 -        None => return error("Could not find ampersand in data"),
 -    };
 -    let (secret, cert_base64) = body_bytes.split_at(split_idx);
--
++// Mercury: `handle_allowcert_request` is removed. `chrome:allowcert` added a bare certificate that
++// was then accepted for every host, and its per-process secret cannot work with content processes
++// anyway. A user decision now becomes an exception only through
++// `HttpState::accept_failed_certificate(host, certificate)` (certificate_exceptions.rs).
+
 -    let secret = str::from_utf8(secret).ok().and_then(|s| s.parse().ok());
 -    if secret != Some(*net_traits::PRIVILEGED_SECRET) {
 -        return error("Invalid secret sent. Ignoring request");
@@ -1035,14 +961,11 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 -        .add_override(&CertificateDer::from_slice(&cert_bytes).into_owned());
 -    Ok(())
 -}
-+// Mercury: `handle_allowcert_request` is removed. `chrome:allowcert` added a bare certificate that
-+// was then accepted for every host, and its per-process secret cannot work with content processes
-+// anyway. A user decision now becomes an exception only through
-+// `HttpState::accept_failed_certificate(host, certificate)` (certificate_exceptions.rs).
-
+-
  /// [Scheme fetch](https://fetch.spec.whatwg.org#scheme-fetch)
  async fn scheme_fetch(
-@@ -1099,9 +1105,8 @@
+     fetch_params: &mut FetchParams,
+@@ -1117,9 +1124,8 @@
          },
 
          "chrome" if url_and_blob_lock.path() == "allowcert" => {
@@ -1057,7 +980,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 diff --git a/http_loader.rs b/http_loader.rs
 --- a/http_loader.rs
 +++ b/http_loader.rs
-@@ -99,6 +99,12 @@
+@@ -102,6 +102,12 @@
      CacheKey, CachedResourcesOrGuard, HttpCache, ValidationStatus, construct_response,
      invalidate_cached_resources, refresh,
  };
@@ -1070,7 +993,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  use crate::resource_thread::{AuthCache, AuthCacheEntry};
  use crate::websocket_loader::start_websocket;
 
-@@ -129,6 +135,8 @@
+@@ -132,6 +138,8 @@
      pub client: ServoClient,
      pub override_manager: CertificateErrorOverrideManager,
      pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
@@ -1079,7 +1002,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  }
 
  impl HttpState {
-@@ -167,8 +175,16 @@
+@@ -170,8 +178,16 @@
          let for_proxy = response.status == StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
          // If this is not actually a navigation request return None.
@@ -1097,7 +1020,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
 
          let (sender, receiver) = tokio::sync::oneshot::channel();
-@@ -179,7 +195,12 @@
+@@ -182,7 +198,12 @@
                  for_proxy,
                  sender,
              ));
@@ -1111,7 +1034,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      }
  }
 
-@@ -355,14 +376,18 @@
+@@ -358,14 +379,18 @@
      }
  }
 
@@ -1131,7 +1054,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
      {
          headers.insert(header::COOKIE, cookie_list_header_value);
-@@ -369,19 +394,30 @@
+@@ -372,19 +397,30 @@
      }
  }
 
@@ -1164,7 +1087,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  ) {
      for cookie in headers.get_all(header::SET_COOKIE) {
          let cookie_bytes = cookie.as_bytes();
-@@ -389,7 +425,7 @@
+@@ -392,7 +428,7 @@
              continue;
          }
          if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
@@ -1173,7 +1096,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
  }
-@@ -1530,6 +1566,14 @@
+@@ -1553,6 +1589,14 @@
              .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
      }
 
@@ -1188,7 +1111,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      // Steps 8.16 to 8.18
      append_cache_data_to_headers(http_request);
 
-@@ -1555,12 +1599,21 @@
+@@ -1578,12 +1622,21 @@
      if include_credentials {
          // Substep 1
          // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
@@ -1216,7 +1139,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          // Substep 2
          if !http_request.headers.contains_key(header::AUTHORIZATION) {
              // Substep 3
-@@ -1969,9 +2022,10 @@
+@@ -1992,9 +2045,10 @@
      revalidation_request.service_workers_mode = ServiceWorkersMode::None;
 
      let context = context.clone();
@@ -1229,7 +1152,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      spawn_task(async move {
          let mut target = DiscardFetch;
-@@ -2183,9 +2237,11 @@
+@@ -2206,9 +2260,11 @@
      let url = request.current_url();
      let request_id = request.id.0;
      if log_enabled!(log::Level::Info) {
@@ -1244,7 +1167,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2279,9 +2335,14 @@
+@@ -2302,9 +2358,14 @@
      let request = &mut fetch_params.request;
 
      if log_enabled!(log::Level::Info) {
@@ -1262,7 +1185,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2327,9 +2388,9 @@
+@@ -2350,9 +2411,9 @@
      response.status = HttpStatus::new(response_stream.status(), status_text);
 
      info!(
@@ -1274,7 +1197,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      response.headers = response_stream.headers().clone();
      response.referrer = request.referrer.to_url().cloned();
-@@ -2411,7 +2472,7 @@
+@@ -2434,7 +2495,7 @@
                  future::ready(Ok(response_body_accumulator))
              })
              .and_then(move |complete_response_body| {
@@ -1283,7 +1206,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = complete_response_body.lock();
                  let mut completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2440,13 +2501,13 @@
+@@ -2471,13 +2532,13 @@
              })
              .map_err(move |error| {
                  if let std::io::ErrorKind::InvalidData = error.kind() {
@@ -1299,7 +1222,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = response_body2.lock();
                  let completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2475,14 +2536,25 @@
+@@ -2506,14 +2567,25 @@
 
      // TODO this step isn't possible yet
      // Step 15
@@ -1330,7 +1253,7 @@ diff --git a/http_loader.rs b/http_loader.rs
 
      // TODO these steps
      // Step 16
-@@ -2634,9 +2706,11 @@
+@@ -2665,9 +2737,11 @@
              return Response::network_error(NetworkError::CorsMethod);
          }
 
@@ -1347,7 +1270,7 @@ diff --git a/http_loader.rs b/http_loader.rs
 diff --git a/image_cache.rs b/image_cache.rs
 --- a/image_cache.rs
 +++ b/image_cache.rs
-@@ -86,11 +86,10 @@
+@@ -89,11 +89,10 @@
      bytes: &[u8],
      usvg_options: Arc<usvg::Options>,
  ) -> Result<usvg::Tree, &'static str> {
@@ -1363,7 +1286,7 @@ diff --git a/image_cache.rs b/image_cache.rs
  }
 
  fn decode_bytes_sync(
-@@ -845,7 +844,8 @@
+@@ -848,7 +847,8 @@
 
          let opt = usvg::Options {
              image_href_resolver: usvg::ImageHrefResolver {
@@ -5254,7 +5177,7 @@ diff --git a/request_interceptor.rs b/request_interceptor.rs
 diff --git a/resource_thread.rs b/resource_thread.rs
 --- a/resource_thread.rs
 +++ b/resource_thread.rs
-@@ -66,6 +66,9 @@
+@@ -65,6 +65,9 @@
  use crate::hsts::{self, HstsList};
  use crate::http_cache::{HttpCache, HttpCacheAssignment};
  use crate::http_loader::{HttpState, http_redirect_fetch};
@@ -5264,7 +5187,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
  use crate::protocols::ProtocolRegistry;
  use crate::request_interceptor::RequestInterceptor;
  use crate::websocket_loader::create_handshake_request;
-@@ -227,6 +230,8 @@
+@@ -225,6 +228,8 @@
          )),
          override_manager,
          embedder_proxy: embedder_proxy.clone(),
@@ -5273,7 +5196,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      let override_manager = CertificateErrorOverrideManager::new();
-@@ -244,6 +249,8 @@
+@@ -242,6 +247,8 @@
          )),
          override_manager,
          embedder_proxy,
@@ -5282,20 +5205,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      (Arc::new(http_state), Arc::new(private_http_state))
-@@ -483,6 +490,12 @@
-                 return true;
-             },
-             CoreResourceMsg::DeleteCookieAsync(cookie_store_id, url, name) => {
-+                // Mercury: `cookieStore` messages carry no site, so they are answered as if no cookie
-+                // existed while third-party blocking is on (EC5, decisions D5 and D7).
-+                if mercury_cookies::async_cookie_messages_refused(http_state) {
-+                    self.send_cookie_response(cookie_store_id, CookieData::Delete(Ok(())));
-+                    return true;
-+                }
-                 http_state
-                     .cookie_jar
-                     .write()
-@@ -523,6 +536,11 @@
+@@ -502,6 +509,11 @@
                  }
              },
              CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
@@ -5307,7 +5217,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  self.resource_manager.set_cookie_for_url(
                      &url,
                      cookie.into_inner().to_owned(),
-@@ -536,6 +554,27 @@
+@@ -518,6 +530,27 @@
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
              },
@@ -5335,7 +5245,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
              CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
-@@ -546,6 +585,11 @@
+@@ -528,6 +561,11 @@
                  consumer.send_or_ignore(cookies);
              },
              CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
@@ -5347,8 +5257,8 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookie = cookie_jar
-@@ -556,6 +600,11 @@
-                 self.send_cookie_response(cookie_store_id, CookieData::Get(cookie));
+@@ -538,6 +576,11 @@
+                 cookie_jar.send_response(cookie_store_id, CookieData::Get(cookie));
              },
              CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
 +                // Mercury: answered as if no cookie existed while third-party blocking is on (EC5, D5, D7).
@@ -8103,7 +8013,7 @@ new file mode 100644
 diff --git a/tests/fetch.rs b/tests/fetch.rs
 --- a/tests/fetch.rs
 +++ b/tests/fetch.rs
-@@ -795,7 +795,12 @@
+@@ -798,7 +798,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -8117,7 +8027,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
      }
 
      {
-@@ -837,7 +842,10 @@
+@@ -840,7 +845,10 @@
      let embedder_proxy = create_generic_embedder_proxy();
 
      let mut context = FetchContext {
@@ -8129,7 +8039,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
          user_agent: DEFAULT_USER_AGENT.into(),
          devtools_chan: None,
          filemanager: FileManager::new(
-@@ -855,11 +863,7 @@
+@@ -858,11 +866,7 @@
          in_flight_keep_alive_records: Default::default(),
      };
 
@@ -8142,7 +8052,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
 
      let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
          .method(Method::GET)
-@@ -942,7 +946,12 @@
+@@ -945,7 +949,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -8159,7 +8069,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
 diff --git a/tests/http_loader.rs b/tests/http_loader.rs
 --- a/tests/http_loader.rs
 +++ b/tests/http_loader.rs
-@@ -2009,7 +2009,12 @@
+@@ -2059,7 +2059,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -12129,16 +12039,16 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      Ok(protocol_in_use)
  }
-@@ -177,7 +190,7 @@
+@@ -178,7 +191,7 @@
 
      dom_action_receiver.set_callback(move |message| {
          let dom_action = message.expect("Ws dom_action message to deserialize");
 -        trace!("handling WS DOM action: {:?}", dom_action);
 +        trace!("handling WS DOM action: {}", variant_for_log(&dom_action));
          match dom_action {
-             WebSocketDomAction::SendMessage(MessageData::Text(data)) => {
-                 if let Err(e) = sender.send(DomMsg::Send(Message::Text(data.into()))) {
-@@ -216,7 +229,7 @@
+             WebSocketDomAction::Abort => {
+                 initiated_close.store(true, Ordering::SeqCst);
+@@ -221,7 +234,7 @@
      loop {
          select! {
              dom_msg = dom_receiver.recv() => {
@@ -12147,7 +12057,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
                  let dom_msg = match dom_msg {
                      Some(msg) => msg,
                      None => break,
-@@ -240,7 +253,7 @@
+@@ -246,7 +259,7 @@
                  }
              }
              ws_msg = stream.next() => {
@@ -12156,7 +12066,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
                  let msg = match ws_msg {
                      Some(Ok(msg)) => msg,
                      Some(Err(e)) => {
-@@ -310,17 +323,15 @@
+@@ -316,17 +329,15 @@
      tls_config: TlsConfig,
      dom_action_receiver: CallbackSetter<WebSocketDomAction>,
  ) -> Result<Response, Error> {
@@ -12164,7 +12074,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 +    trace!("starting WS connection to {}", url_for_log(&client.url()));
 
      let initiated_close = Arc::new(AtomicBool::new(false));
-     let dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
+     let mut dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
 
      let url = client.url();
 -    let host = replace_host(url.host_str().expect("URL has no host"));
@@ -12178,20 +12088,20 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      let domain = net_url
          .host()
-@@ -329,7 +340,9 @@
-         .port_or_known_default()
-         .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
+@@ -338,7 +349,9 @@
+     // Race the entire connection attempt (including DNS, TCP and TLS) against
+     // cancellation, so a stalled handshake cannot retain the DOM callback.
+     let connection = async {
+-        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
++        // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
++        let try_socket =
++            mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
+         let socket = try_socket.map_err(Error::Io)?;
+         let connector = TlsConnector::from(Arc::new(tls_config));
 
--    let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
-+    // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
-+    let try_socket =
-+        mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
-     let socket = try_socket.map_err(Error::Io)?;
-     let connector = TlsConnector::from(Arc::new(tls_config));
-
-@@ -352,7 +365,9 @@
-     let (stream, response) =
-         client_async_tls_with_connector_and_config(builder, socket, Some(connector), None).await?;
+@@ -368,7 +381,9 @@
+         result = connection => result?,
+     };
 
 -    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
 +    // Mercury: the policy decides which cookies of the answer are stored (EC5, EC6).
@@ -12200,7 +12110,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      if !initiated_close.load(Ordering::SeqCst) {
          if resource_event_sender
-@@ -362,10 +377,13 @@
+@@ -378,10 +393,13 @@
              return Ok(response);
          }
 

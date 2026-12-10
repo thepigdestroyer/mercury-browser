@@ -1,5 +1,5 @@
-# Mercury's changes to servo-media-player 0.8.0, against the crate as published on crates.io
-# (SHA-256 fd072c0c9456f27cd17e9b3a752bf3a6e570468e806bc7d085d1a521e76f9083). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-media-player 0.9.0, against the crate as published on crates.io
+# (SHA-256 7a645a44f425f52dd413b03bb051f373fe31da5b66f51af215a4bfa071ddfa2f). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-media-player.
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -31,10 +31,10 @@ diff --git a/lib.rs b/lib.rs
 +// and the script crate name it through the player crate they already depend on.
 +pub use mercury_mse as mse;
 +
+ use malloc_size_of::MallocSizeOf;
+ use malloc_size_of_derive::MallocSizeOf;
  use serde::{Deserialize, Serialize};
- use servo_base::generic_channel::{self, GenericSender};
- use servo_media_traits::MediaInstance;
-@@ -94,6 +99,10 @@
+@@ -96,6 +101,10 @@
      Stream,
      /// The stream is seekable.
      Seekable,
@@ -44,8 +44,8 @@ diff --git a/lib.rs b/lib.rs
 +    MediaSource,
  }
 
- pub trait Player: Send + MediaInstance {
-@@ -131,4 +140,17 @@
+ pub trait Player: Send + MediaInstance + MallocSizeOf {
+@@ -133,4 +142,17 @@
      fn render_use_gl(&self) -> bool;
      fn set_audio_track(&self, stream_index: i32, enabled: bool) -> Result<(), PlayerError>;
      fn set_video_track(&self, stream_index: i32, enabled: bool) -> Result<(), PlayerError>;

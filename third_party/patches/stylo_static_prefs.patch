@@ -1,5 +1,5 @@
-# Mercury's changes to stylo_static_prefs 0.23.0, against the crate as published on crates.io
-# (SHA-256 8e06c605a1d428d159798ebfed3f81f3a145f1838872360ebb24ec6d85993fe1). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to stylo_static_prefs 0.25.0, against the crate as published on crates.io
+# (SHA-256 1af656aa33c06c184349a32eea4899c21b173960ffc433ec93ede79e8855dcbd). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of stylo_static_prefs.
 diff --git a/build.rs b/build.rs
 --- a/build.rs

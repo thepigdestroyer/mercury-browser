@@ -1,23 +1,10 @@
-# Mercury's changes to servo-script-bindings 0.8.0, against the crate as published on crates.io
-# (SHA-256 75f9bbcb6eb03e96610c1cbd9e71a26869874178e4f109a9a1c3f810bce88f81). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-script-bindings 0.9.0, against the crate as published on crates.io
+# (SHA-256 09ad82fec7474c9eb617084276fa3e85ea10bbe33cd50e76b7c57f11b37eb423). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-script-bindings.
-diff --git a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -82,7 +82,8 @@
- features = ["std"]
-
- [dependencies.js]
--version = "=0.26.13"
-+# Mercury: mozjs 0.27.0 (SpiderMonkey 153.7.0, mozjs_sys 153.7.0-0) for its security fixes, servo/servo#49907.
-+version = "=0.27.0"
- features = [
-     "intl",
-     "libz-sys",
 diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 --- a/codegen/Bindings.conf
 +++ b/codegen/Bindings.conf
-@@ -871,8 +871,9 @@
+@@ -1101,8 +1101,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
 
@@ -28,8 +15,8 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'IDBKeyRange': {
-@@ -918,6 +919,12 @@
-     'cx': ['Blur', 'Focus'],
+@@ -1149,6 +1150,12 @@
+     'cx': ['Blur', 'Dataset', 'Focus'],
  },
 
 +# Mercury: Web Locks (servo/servo#47981). `realm` like StorageManager's promise methods; the pull request
@@ -41,7 +28,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaDevices': {
      'realm': ['GetUserMedia'],
      'cx': ['EnumerateDevices'],
-@@ -935,6 +942,17 @@
+@@ -1166,6 +1173,17 @@
      'cx': ['GetMetadata'],
  },
 
@@ -59,7 +46,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaStreamTrack': {
      'cx': ['Clone'],
  },
-@@ -975,9 +993,10 @@
+@@ -1210,9 +1228,10 @@
      'realm': ['Disable', 'Enable', 'GetState', 'SetHeaderValue'],
  },
 
@@ -70,8 +57,8 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 +        'Storage', 'Plugins', 'UserActivation', 'WakeLock', 'Xr', 'MediaDevices', 'MediaSession', 'Permissions', 'GetGamepads', 'Locks'],
  },
 
- 'WakeLock': {
-@@ -1520,8 +1539,9 @@
+ 'SVGCircleElement': {
+@@ -1940,8 +1959,9 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'Fetch'],
  },
 
@@ -82,41 +69,6 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'Worklet': {
-diff --git a/codegen/codegen.py b/codegen/codegen.py
---- a/codegen/codegen.py
-+++ b/codegen/codegen.py
-@@ -9528,7 +9528,8 @@
- def process_arg(expr: str, arg: IDLArgument | FakeArgument) -> str:
-     if arg.type.isGeckoInterface() and not arg.type.unroll().inner.isCallback():
-         if arg.variadic or arg.type.isSequence():
--            expr += ".r()"
-+            # Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+            expr += ".as_ref_slice()"
-         elif arg.type.nullable() and arg.optional and not arg.defaultValue:
-             expr += ".as_ref().map(Option::as_deref)"
-         elif arg.type.nullable() or arg.optional and not arg.defaultValue:
-diff --git a/root.rs b/root.rs
---- a/root.rs
-+++ b/root.rs
-@@ -461,7 +461,8 @@
-     T: JSTraceable + DomObject,
- {
-     /// Returns the slice of `T` references.
--    fn r(&self) -> &[&T];
-+    // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+    fn as_ref_slice(&self) -> &[&T];
- }
-
- impl<T> DomSlice<T> for [Dom<T>]
-@@ -469,7 +470,7 @@
-     T: JSTraceable + DomObject,
- {
-     #[inline]
--    fn r(&self) -> &[&T] {
-+    fn as_ref_slice(&self) -> &[&T] {
-         let _ = mem::transmute::<Dom<T>, &T>;
-         unsafe { &*(self as *const [Dom<T>] as *const [&T]) }
-     }
 diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 --- a/webidls/HTMLMediaElement.webidl
 +++ b/webidls/HTMLMediaElement.webidl

@@ -1,5 +1,5 @@
-# Mercury's changes to servo-embedder-traits 0.8.0, against the crate as published on crates.io
-# (SHA-256 76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-embedder-traits 0.9.0, against the crate as published on crates.io
+# (SHA-256 4b54dbe0a750b1ec1306e9350521d71f3223f28c22294840de4184835707a9e7). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-embedder-traits.
 diff --git a/input_events.rs b/input_events.rs
 --- a/input_events.rs
@@ -13,7 +13,7 @@ diff --git a/input_events.rs b/input_events.rs
  use std::sync::atomic::{AtomicUsize, Ordering};
 
  use bitflags::bitflags;
-@@ -415,12 +417,76 @@
+@@ -424,7 +426,9 @@
  }
 
  /// The types of an input method event.
@@ -22,12 +22,12 @@ diff --git a/input_events.rs b/input_events.rs
 +// `mercury/text.rs`.
 +#[derive(Clone, Deserialize, MallocSizeOf, Serialize)]
  pub enum ImeEvent {
-+    /// See [CompositionEvent].
+     /// See [CompositionEvent].
      Composition(CompositionEvent),
-+    /// The input method committed text. Note that this can be sent without
-+    /// an active composition.
-+    // Mercury: backport of servo/servo#49400 (13fbe153e). Drop at the bump that has it.
-+    Commit(String),
+@@ -431,10 +435,66 @@
+     /// The input method committed text. Note that this can be sent without
+     /// an active composition.
+     Commit(String),
 +    // Mercury: marked text with the IME's selected range, its clauses and an optional range to
 +    // replace (EB11, the text lane). Ranges are in UTF-16 code units.
 +    /// The input method set (or replaced) its marked text. A composition is started if none is
@@ -51,7 +51,7 @@ diff --git a/input_events.rs b/input_events.rs
 +        text: String,
 +        replacement: Option<ImeReplacement>,
 +    },
-+    /// The input method was dismissed.
+     /// The input method was dismissed.
      Dismissed,
  }
 
@@ -112,7 +112,7 @@ diff --git a/lib.rs b/lib.rs
  use crate::user_contents::UserContentManagerId;
  pub use crate::webdriver::*;
 
-@@ -563,6 +567,11 @@
+@@ -572,6 +576,11 @@
      InputEventsHandled(WebViewId, Vec<InputEventOutcome>),
      /// Send the embedder an accessibility tree update.
      AccessibilityTreeUpdate(WebViewId, TreeUpdate, Epoch),
@@ -124,7 +124,7 @@ diff --git a/lib.rs b/lib.rs
  }
 
  impl Debug for EmbedderMsg {
-@@ -701,11 +710,24 @@
+@@ -710,11 +719,24 @@
          serialize_with = "::hyper_serde::serialize"
      )]
      pub headers: HeaderMap,
@@ -149,7 +149,7 @@ diff --git a/lib.rs b/lib.rs
  }
 
  #[derive(Clone, Deserialize, Serialize)]
-@@ -722,6 +744,10 @@
+@@ -731,6 +753,10 @@
      CancelLoad,
      /// Signal that this load will not be intercepted.
      DoNotIntercept,

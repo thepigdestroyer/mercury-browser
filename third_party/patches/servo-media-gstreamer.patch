@@ -1,5 +1,5 @@
-# Mercury's changes to servo-media-gstreamer 0.8.0, against the crate as published on crates.io
-# (SHA-256 7bb5bc60a53436a224a57f23059a494bf84296119f1c6e8f5bbba8a2af3fa96f). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-media-gstreamer 0.9.0, against the crate as published on crates.io
+# (SHA-256 582b954d15a032e9d06595c6d4d18de3a32e94cddb5abe52c316eae3c5fcf55f). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-media-gstreamer.
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -21,9 +21,9 @@ diff --git a/Cargo.toml b/Cargo.toml
 +path = "../../crates/mercury-mse-gst"
 +version = ">=0.2.0"
 +
- [dependencies.servo-base]
- version = "=0.8.0"
-
+ [dependencies.malloc_size_of]
+ version = "=0.9.0"
+ package = "servo-malloc-size-of"
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -83,7 +83,7 @@ diff --git a/media_capture.rs b/media_capture.rs
 diff --git a/media_stream.rs b/media_stream.rs
 --- a/media_stream.rs
 +++ b/media_stream.rs
-@@ -52,6 +52,31 @@
+@@ -53,6 +53,31 @@
      fn ty(&self) -> MediaStreamType {
          self.type_
      }
@@ -115,7 +115,7 @@ diff --git a/media_stream.rs b/media_stream.rs
  }
 
  impl GStreamerMediaStream {
-@@ -141,13 +166,17 @@
+@@ -142,13 +167,17 @@
              MediaStreamType::Video => {
                  let vp8enc = gstreamer::ElementFactory::make("vp8enc")
                      .property("deadline", 1i64)
@@ -251,7 +251,7 @@ new file mode 100644
 diff --git a/player.rs b/player.rs
 --- a/player.rs
 +++ b/player.rs
-@@ -21,6 +21,7 @@
+@@ -23,6 +23,7 @@
  use servo_media_player::audio::AudioRenderer;
  use servo_media_player::context::PlayerGLContext;
  use servo_media_player::metadata::Metadata;
@@ -259,7 +259,7 @@ diff --git a/player.rs b/player.rs
  use servo_media_player::video::VideoFrameRenderer;
  use servo_media_player::{
      PlaybackState, Player, PlayerError, PlayerEvent, SeekLock, SeekLockMsg, StreamType,
-@@ -31,6 +32,7 @@
+@@ -33,6 +34,7 @@
  use super::BACKEND_BASE_TIME;
  use crate::media_stream::GStreamerMediaStream;
  use crate::media_stream_source::{ServoMediaStreamSrc, register_servo_media_stream_src};
@@ -267,13 +267,10 @@ diff --git a/player.rs b/player.rs
  use crate::render::GStreamerRender;
  use crate::source::{ServoSrc, register_servo_src};
 
-@@ -139,6 +141,15 @@
-     last_metadata: Option<Metadata>,
-     cat: gstreamer::DebugCategory,
+@@ -157,6 +159,12 @@
      enough_data: Arc<AtomicBool>,
-+    /// To allow teardown to free seek_data that is waiting for the script thread.
-+    /// Mercury: servo/servo#49784 (EA0 backport), with the weak references and the teardown in `Drop`.
-+    seek_lock: Option<SeekLock>,
+     /// To allow teardown to free seek_data that is waiting for the script thread.
+     seek_lock: Option<SeekLock>,
 +    /// Mercury: (MED-1) what to do with a seek of a MediaSource player: `GstPlay` drops a seek until it
 +    /// has media info and `playbin3` refuses one until its first buffer has arrived, so a seek asked
 +    /// for before that is held and sent later (`mercury_mse::SeekHold`, with its tests).
@@ -283,7 +280,7 @@ diff --git a/player.rs b/player.rs
  }
 
  impl PlayerInner {
-@@ -179,7 +190,8 @@
+@@ -197,7 +205,8 @@
      }
 
      pub fn set_playback_rate(&mut self, playback_rate: f64) -> Result<(), PlayerError> {
@@ -293,7 +290,7 @@ diff --git a/player.rs b/player.rs
              return Err(PlayerError::NonSeekableStream);
          }
 
-@@ -219,6 +231,7 @@
+@@ -237,6 +246,7 @@
          self.paused.set(true);
          self.can_resume.set(false);
          self.last_metadata = None;
@@ -301,7 +298,7 @@ diff --git a/player.rs b/player.rs
          self.source = None;
          Ok(())
      }
-@@ -259,10 +272,14 @@
+@@ -277,10 +287,14 @@
      }
 
      pub fn seek(&mut self, time: f64) -> Result<(), PlayerError> {
@@ -318,7 +315,7 @@ diff --git a/player.rs b/player.rs
              let Some(ref duration) = metadata.duration &&
              duration < &time::Duration::new(time as u64, 0)
          {
-@@ -270,6 +287,25 @@
+@@ -288,6 +302,25 @@
              return Err(PlayerError::SeekOutOfRange);
          }
 
@@ -344,7 +341,7 @@ diff --git a/player.rs b/player.rs
          let time = time * 1_000_000_000.;
          self.player
              .seek(gstreamer::ClockTime::from_nseconds(time as u64));
-@@ -401,6 +437,24 @@
+@@ -419,6 +452,24 @@
      }
  }
 
@@ -369,16 +366,23 @@ diff --git a/player.rs b/player.rs
  macro_rules! notify(
      ($observer:expr_2021, $event:expr_2021) => {
          $observer.lock().unwrap().send($event)
-@@ -454,6 +508,28 @@
+@@ -480,8 +531,12 @@
      /// Whether to enable download buffering. This is only enabled heuristically for some media,
      /// because it causes issues in certain situations. See <https://github.com/servo/servo/issues/23241>.
      download_buffering_enabled: AtomicBool,
 +    /// Mercury: (MED-1) the MediaSource backend whose frame feed a `StreamType::MediaSource` player
 +    /// plays (set by `connect_media_source`, which comes before `setup`; read by `source-setup`).
 +    media_source: Mutex<Option<Arc<dyn MediaSourceBackend>>>,
-+}
-+
+ }
+
 +/// Mercury: servo/servo#49889 (EA0 backport).
+ /// downloadbuffer keeps the download in the user cache directory and it will
+ /// make the whole pipeline fail if it can't be accessed.
+ fn ensure_download_directory() -> bool {
+@@ -500,6 +555,24 @@
+     }
+ }
+
 +/// downloadbuffer keeps the download in the user cache directory and it will
 +/// make the whole pipeline fail if it can't be accessed.
 +fn ensure_download_directory() -> bool {
@@ -395,10 +399,12 @@ diff --git a/player.rs b/player.rs
 +            false
 +        },
 +    }
- }
-
++}
++
  impl GStreamerPlayer {
-@@ -486,6 +562,7 @@
+     #[allow(clippy::too_many_arguments)]
+     pub fn new(
+@@ -530,6 +603,7 @@
              stream_type,
              render: Arc::new(Mutex::new(GStreamerRender::new(gl_context))),
              download_buffering_enabled: AtomicBool::new(false),
@@ -406,13 +412,10 @@ diff --git a/player.rs b/player.rs
          }
      }
 
-@@ -509,9 +586,19 @@
+@@ -555,8 +629,17 @@
          let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
          let pipeline = player.pipeline();
 
--        // FIXME(#282): The progressive downloading breaks playback on Windows and Android.
--        if !cfg!(any(target_os = "windows", target_os = "android")) &&
--            self.download_buffering_enabled.load(Ordering::Relaxed)
 +        // Mercury: (MED-1) a MediaSource has no download to buffer: it is a pull source of coded frames.
 +        let media_source = self.media_source.lock().unwrap().clone();
 +        if self.stream_type == StreamType::MediaSource && media_source.is_none() {
@@ -421,15 +424,13 @@ diff --git a/player.rs b/player.rs
 +            ));
 +        }
 +
-+        // FIXME(#43421): The progressive downloading breaks playback on Android.
-+        if !cfg!(target_os = "android") &&
+         // FIXME(#43421): The progressive downloading breaks playback on Android.
+         if !cfg!(target_os = "android") &&
 +            self.stream_type != StreamType::MediaSource &&
-+            self.download_buffering_enabled.load(Ordering::Relaxed) &&
-+            ensure_download_directory()
+             self.download_buffering_enabled.load(Ordering::Relaxed) &&
+             ensure_download_directory()
          {
-             // Set player to perform progressive downloading. This will make the
-             // player store the downloaded media in a local temporary file for
-@@ -627,6 +714,9 @@
+@@ -674,6 +757,9 @@
                  })?;
                  "servosrc://".to_value()
              },
@@ -439,29 +440,20 @@ diff --git a/player.rs b/player.rs
          };
          player.set_property("uri", &uri);
 
-@@ -652,6 +742,9 @@
-             last_metadata: None,
+@@ -700,6 +786,8 @@
              cat: gstreamer::DebugCategory::get("servoplayer").unwrap(),
              enough_data: Arc::new(AtomicBool::new(false)),
-+            seek_lock: None,
+             seek_lock: None,
 +            seek_hold: SeekHold::new(), // Mercury: (MED-1)
 +            observer: self.observer.clone(),
          })));
 
          let inner = self.inner.borrow();
-@@ -668,11 +761,30 @@
-             let _ = notify!(observer, PlayerEvent::Error(error.to_string()));
-         });
-
--        let inner_clone = inner.clone();
-+        let weak_inner = Arc::downgrade(inner);
-         let observer = self.observer.clone();
-         // Handle `state-changed` signal.
-         signal_adapter.connect_state_changed(move |_, play_state| {
+@@ -723,7 +811,23 @@
+             let Some(inner_clone) = weak_inner.upgrade() else {
+                 return;
+             };
 -            inner_clone.lock().unwrap().play_state = play_state;
-+            let Some(inner_clone) = weak_inner.upgrade() else {
-+                return;
-+            };
 +            // Mercury: (MED-1) a MediaSource player that settles (Paused, Playing) frees a seek that was
 +            // held for media info that never said "seekable"; the seek is made after the lock is released.
 +            let (released, player) = {
@@ -482,37 +474,9 @@ diff --git a/player.rs b/player.rs
 
              let state = match play_state {
                  gstreamer_play::PlayState::Buffering => Some(PlaybackState::Buffering),
-@@ -701,7 +813,7 @@
-         });
+@@ -792,6 +896,11 @@
+                     .is_some_and(|last_metadata| last_metadata.duration != new_duration);
 
-         // Handle `media-info-updated` signal.
--        let inner_clone = inner.clone();
-+        let weak_inner = Arc::downgrade(inner);
-         let observer = self.observer.clone();
-         signal_adapter.connect_media_info_updated(move |_, info| {
-             let Ok(metadata) = metadata_from_media_info(info) else {
-@@ -708,6 +820,9 @@
-                 return;
-             };
-
-+            let Some(inner_clone) = weak_inner.upgrade() else {
-+                return;
-+            };
-             let mut inner = inner_clone.lock().unwrap();
-
-             if inner.last_metadata.as_ref() == Some(&metadata) {
-@@ -730,7 +845,20 @@
-                 }
-             }
-
-+            // Mercury: servo/servo#49889 (EA0 backport), report a duration that arrives with the metadata.
-+            let new_duration = metadata.duration;
-+            let duration_changed = new_duration.is_some() &&
-+                inner
-+                    .last_metadata
-+                    .as_ref()
-+                    .is_some_and(|last_metadata| last_metadata.duration != new_duration);
-+
              inner.last_metadata = Some(metadata.clone());
 +            // Mercury: (MED-1) `GstPlay` has media info now: a seek held for it can go. It is done below,
 +            // after the lock is released: a signal handler must not call into the player with it held.
@@ -522,25 +486,7 @@ diff --git a/player.rs b/player.rs
              gstreamer::info!(
                  inner.cat,
                  obj = &inner.player,
-@@ -739,13 +867,35 @@
-             );
-             let _ = notify!(observer, PlayerEvent::MetadataUpdated(metadata));
-
-+
-+            // We need to check this here because there is no guarantee that
-+            // duration-changed and media-info-updated come in the same order.
-+            // If the latter arrives before the former, it will look like the
-+            // new duration was the old one.
-+            if duration_changed {
-+                gstreamer::info!(
-+                    inner.cat,
-+                    obj = &inner.player,
-+                    "Duration changed with metadata: {:?}",
-+                    new_duration
-+                );
-+                let _ = notify!(observer, PlayerEvent::DurationChanged(new_duration));
-+            }
-+
+@@ -817,6 +926,13 @@
              if send_pause_event {
                  let _ = notify!(observer, PlayerEvent::StateChanged(PlaybackState::Paused));
              }
@@ -554,62 +500,7 @@ diff --git a/player.rs b/player.rs
          });
 
          // Handle `duration-changed` signal.
--        let inner_clone = inner.clone();
-+        let weak_inner = Arc::downgrade(inner);
-         let observer = self.observer.clone();
-         signal_adapter.connect_duration_changed(move |_, duration| {
-             let duration = duration.map(|duration| {
-@@ -755,6 +905,9 @@
-                 )
-             });
-
-+            let Some(inner_clone) = weak_inner.upgrade() else {
-+                return;
-+            };
-             let mut inner = inner_clone.lock().unwrap();
-             if let Some(ref mut metadata) = inner.last_metadata &&
-                 metadata.duration != duration
-@@ -822,7 +975,7 @@
-         };
-
-         let (receiver, error_handler_id) = {
--            let inner_clone = inner.clone();
-+            let weak_inner = Arc::downgrade(inner);
-             let inner = inner.lock().unwrap();
-             let pipeline = inner.player.pipeline();
-
-@@ -835,6 +988,7 @@
-             pipeline.connect("source-setup", false, move |args| {
-                 let source = args[1].get::<gstreamer::Element>().unwrap();
-
-+                let inner_clone = weak_inner.upgrade()?;
-                 let mut inner = inner_clone.lock().unwrap();
-                 let source = match inner.stream_type {
-                     StreamType::Seekable => {
-@@ -852,10 +1006,11 @@
-                         let observer_ = observer.clone();
-                         let observer__ = observer.clone();
-                         let observer___ = observer.clone();
--                        let servosrc_ = servosrc.clone();
-+                        let weak_servosrc = servosrc.downgrade();
-                         let enough_data_ = inner.enough_data.clone();
-                         let enough_data__ = inner.enough_data.clone();
-                         let seek_channel = Arc::new(Mutex::new(SeekChannel::new()));
-+                        inner.seek_lock = Some(seek_channel.lock().unwrap().sender());
-                         servosrc.set_callbacks(
-                             gstreamer_app::AppSrcCallbacks::builder()
-                                 .need_data(move |_, _| {
-@@ -876,6 +1031,9 @@
-                                     let _ = notify!(observer__, PlayerEvent::EnoughData);
-                                 })
-                                 .seek_data(move |_, offset| {
-+                                    let Some(servosrc_) = weak_servosrc.upgrade() else {
-+                                        return false;
-+                                    };
-                                     let (ret, ack_channel) = if servosrc_.set_seek_offset(offset) {
-                                         let _ = notify!(
-                                             observer___,
-@@ -912,6 +1070,25 @@
+@@ -995,6 +1111,25 @@
                          });
                          PlayerSource::Stream(media_stream_src)
                      },
@@ -635,7 +526,7 @@ diff --git a/player.rs b/player.rs
                  };
 
                  inner.set_src(source);
-@@ -1019,6 +1196,29 @@
+@@ -1102,6 +1237,29 @@
      fn render_use_gl(&self) -> bool {
          self.render.lock().unwrap().is_gl()
      }
@@ -665,106 +556,3 @@ diff --git a/player.rs b/player.rs
  }
 
  impl MediaInstance for GStreamerPlayer {
-@@ -1057,5 +1257,41 @@
-                 tx_ack,
-             });
-         let _ = rx_ack.recv();
-+        // We dispose the GstPlay from this thread while we still have a
-+        // reference, so that the GstPlay thread join happens here. Otherwise,
-+        // if the last reference was held by a GstPlay message being posted, the
-+        // GstPlay dispose would be done from its own thread and it would be
-+        // freed while still in use. Besides, the seek_data can be blocked
-+        // waiting for the script thread, which is this one, busy disposing the
-+        // player. We release it first so that the join does not wait forever.
-+        if let Some(inner) = self.inner.borrow_mut().take() {
-+            let seek_lock = inner.lock().unwrap().seek_lock.take();
-+            let player = inner.lock().unwrap().player.clone();
-+            let (ack_sender, _ack_receiver) =
-+                generic_channel::channel::<()>().expect("Couldn't create IPC channel");
-+            if let Some(seek_lock) = seek_lock {
-+                let _ = seek_lock.lock_channel.send((false, ack_sender));
-+            }
-+            // This code below can be reverted once we ensure we are using the
-+            // code at
-+            // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/merge_requests/13022
-+            // SAFETY: nobody uses the player after this moment. Handlers keep weak refs.
-+            unsafe {
-+                player.run_dispose();
-+            }
-+            // Let's ensure the safety we claim above.
-+            let unique = Arc::try_unwrap(inner).is_ok();
-+            let play_refs = player.ref_count();
-+            if !unique || play_refs > 1 {
-+                gstreamer::error!(
-+                    gstreamer::DebugCategory::get("servoplayer").unwrap(),
-+                    "GStreamerPlayer drop: inner is not unique or player has other references, there be dragons!"
-+                );
-+                debug_assert!(
-+                    false,
-+                    "GStreamerPlayer drop: inner is not unique or player has other references"
-+                );
-+            }
-+        }
-     }
- }
-diff --git a/render.rs b/render.rs
---- a/render.rs
-+++ b/render.rs
-@@ -5,6 +5,7 @@
- use std::sync::Arc;
-
- use glib::prelude::*;
-+use gstreamer_video::prelude::*;
- use servo_media_gstreamer_render::Render;
- use servo_media_player::PlayerError;
- use servo_media_player::context::PlayerGLContext;
-@@ -82,12 +83,23 @@
-
- struct GStreamerBuffer {
-     frame: gstreamer_video::VideoFrame<gstreamer_video::video_frame::Readable>,
-+    stride: usize,
-+    row_bytes: usize,
- }
-
- impl Buffer for GStreamerBuffer {
-     fn to_vec(&self) -> Option<VideoFrameData> {
-         let data = self.frame.plane_data(0).ok()?;
--        Some(VideoFrameData::Raw(Arc::new(data.to_vec())))
-+        if self.stride == self.row_bytes {
-+            return Some(VideoFrameData::Raw(Arc::new(data.to_vec())));
-+        }
-+        // Whatever consumes VideoFrame expects packed lines, so we discard the
-+        // padding at the end of each line.
-+        let mut packed = Vec::with_capacity(self.row_bytes * self.frame.height() as usize);
-+        for row in data.chunks_exact(self.stride) {
-+            packed.extend_from_slice(&row[..self.row_bytes]);
-+        }
-+        Some(VideoFrameData::Raw(Arc::new(packed)))
-     }
- }
-
-@@ -118,11 +130,23 @@
-             let caps = sample.caps()?;
-             let info = gstreamer_video::VideoInfo::from_caps(caps).ok()?;
-             let frame = gstreamer_video::VideoFrame::from_buffer_readable(buffer, &info).ok()?;
-+            // Mercury: servo/servo#49661 (EA0 backport), pack the rows when the decoder pads them.
-+            let row_bytes = info.width() as usize * 4; // BGRA => 4
-+            // This comes from the mapped frame, that respects GstVideoMeta.
-+            // Caps understate it when the decoder aligns rows, as VideoToolbox
-+            // does on macOS.
-+            let stride = usize::try_from(*frame.plane_stride().first()?)
-+                .ok()
-+                .filter(|stride| *stride >= row_bytes)?;
-
-             VideoFrame::new(
-                 info.width() as i32,
-                 info.height() as i32,
--                Arc::new(GStreamerBuffer { frame }),
-+                Arc::new(GStreamerBuffer {
-+                    frame,
-+                    stride,
-+                    row_bytes,
-+                }),
-             )
-         }
-     }

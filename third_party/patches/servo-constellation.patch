@@ -1,5 +1,5 @@
-# Mercury's changes to servo-constellation 0.8.0, against the crate as published on crates.io
-# (SHA-256 327d28714f0dcbb946844c83995ca01926d103c2bcbf6c6797f3f09c7893b4ea). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-constellation 0.9.0, against the crate as published on crates.io
+# (SHA-256 6adad68f2692691a0e4ac3db314c3b9128aa7db3d9720974bb192d7582589323). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-constellation.
 diff --git a/constellation.rs b/constellation.rs
 --- a/constellation.rs
@@ -17,7 +17,7 @@ diff --git a/constellation.rs b/constellation.rs
  use std::borrow::ToOwned;
  use std::cell::{Cell, OnceCell, RefCell};
  use std::collections::hash_map::Entry;
-@@ -533,6 +539,10 @@
+@@ -552,6 +558,10 @@
 
      /// Whether Servo is online or not. This is controlled by the embedder.
      online: bool,
@@ -28,7 +28,7 @@ diff --git a/constellation.rs b/constellation.rs
  }
 
  /// State needed to construct a constellation.
-@@ -764,6 +774,8 @@
+@@ -775,6 +785,8 @@
                      user_contents_for_manager_id: Default::default(),
                      // Servo is online by default.
                      online: true,
@@ -37,7 +37,7 @@ diff --git a/constellation.rs b/constellation.rs
                  };
 
                  constellation.run();
-@@ -1480,6 +1492,10 @@
+@@ -1518,6 +1530,10 @@
              EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                  self.handle_set_network_online_state(online);
              },
@@ -45,10 +45,10 @@ diff --git a/constellation.rs b/constellation.rs
 +            EmbedderToConstellationMessage::Mercury(message) => {
 +                self.handle_mercury_embedder_message(message);
 +            },
-         }
-     }
-
-@@ -2075,6 +2091,10 @@
+             EmbedderToConstellationMessage::StoreCacheToDisk(sender) => {
+                 self.public_resource_threads.store_cache_to_disk(sender);
+             },
+@@ -2125,6 +2141,10 @@
                      }
                  },
              },
@@ -56,10 +56,10 @@ diff --git a/constellation.rs b/constellation.rs
 +            ScriptToConstellationMessage::Mercury(message) => {
 +                self.handle_mercury_script_message(webview_id, source_pipeline_id, message);
 +            },
-         }
-     }
-
-@@ -3268,6 +3288,8 @@
+             ScriptToConstellationMessage::AddTupleToUpgradeInsecureNavigationsSet(tuple) => {
+                 let browsing_context_id = match self.pipelines.get(&source_pipeline_id) {
+                     Some(pipeline) => pipeline.browsing_context_id,
+@@ -3388,6 +3408,8 @@
              ScriptThreadMessage::SetAccessibilityActive(pipeline_id, active, epoch),
              "Set accessibility active after closure",
          );
@@ -68,7 +68,7 @@ diff --git a/constellation.rs b/constellation.rs
      }
 
      fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
-@@ -3277,8 +3299,11 @@
+@@ -3397,8 +3419,11 @@
              .copied()
              .find(|&pipeline_id| TreeId::from(pipeline_id) == action_request.target_tree)
          else {
@@ -81,7 +81,7 @@ diff --git a/constellation.rs b/constellation.rs
              );
              return;
          };
-@@ -6104,6 +6129,10 @@
+@@ -6303,6 +6328,10 @@
              return warn!("Tried closing unknown pipeline: {pipeline_id:?}");
          };
 
@@ -92,7 +92,7 @@ diff --git a/constellation.rs b/constellation.rs
          if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
              browsing_context.pipelines.remove(&pipeline_id);
          }
-@@ -6247,6 +6276,9 @@
+@@ -6446,6 +6475,9 @@
              return;
          };
          if webview.active_top_level_pipeline_id == Some(new_pipeline_id) {
@@ -102,7 +102,7 @@ diff --git a/constellation.rs b/constellation.rs
              return;
          }
 
-@@ -6282,6 +6314,9 @@
+@@ -6481,6 +6513,9 @@
              ),
              "Set accessibility active after closure",
          );
@@ -689,15 +689,15 @@ diff --git a/tracing.rs b/tracing.rs
                  Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
 +                // Mercury: every lane message shares one target.
 +                Self::Mercury(..) => target!("Mercury"),
+                 Self::StoreCacheToDisk(..) => target!("StoreCacheToDisk"),
              }
          }
-     }
-@@ -205,6 +207,8 @@
+@@ -207,6 +209,8 @@
                  Self::TriggerGarbageCollection => target!("TriggerGarbageCollection"),
                  Self::AcquireWakeLock(..) => target!("AcquireWakeLock"),
                  Self::ReleaseWakeLock(..) => target!("ReleaseWakeLock"),
 +                // Mercury: every lane message shares one target.
 +                Self::Mercury(..) => target!("Mercury"),
-             }
-         }
-     }
+                 Self::AddTupleToUpgradeInsecureNavigationsSet(..) => {
+                     target!("AddTupleToUpgradeInsecureNavigationsSet")
+                 },

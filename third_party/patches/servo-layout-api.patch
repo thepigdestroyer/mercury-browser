@@ -1,10 +1,10 @@
-# Mercury's changes to servo-layout-api 0.8.0, against the crate as published on crates.io
-# (SHA-256 3ba7c3c73cc25b20dbdf2f6b04a886a6dc595dc7d11c8b412200570d04f1555e). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-layout-api 0.9.0, against the crate as published on crates.io
+# (SHA-256 fb0ffcdadcd444f975910031373304f0b1f6185aa9f09ae4079667690b8994b4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-layout-api.
 diff --git a/accessibility.rs b/accessibility.rs
 --- a/accessibility.rs
 +++ b/accessibility.rs
-@@ -25,6 +25,10 @@
+@@ -22,6 +22,10 @@
  }
  malloc_size_of::malloc_size_of_is_0!(AccessibilityDamage);
 
@@ -586,7 +586,7 @@ diff --git a/layout_node.rs b/layout_node.rs
 +++ b/layout_node.rs
 @@ -26,6 +26,8 @@
      GenericLayoutData, HTMLCanvasData, HTMLMediaData, LayoutDataTrait, LayoutDomTypeBundle,
-     LayoutNodeType, SVGElementData,
+     LayoutNodeType, SVGElementData, TextAreaSize,
  };
 +// Mercury: lane txt-1 (EB7).
 +use crate::TextHighlights;
@@ -619,7 +619,7 @@ diff --git a/lib.rs b/lib.rs
  mod largest_contentful_paint_candidate;
  mod layout_damage;
  mod layout_dom;
-@@ -36,6 +38,11 @@
+@@ -37,6 +39,11 @@
  use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
  use euclid::{Point2D, Rect};
  use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -631,17 +631,9 @@ diff --git a/lib.rs b/lib.rs
  pub use largest_contentful_paint_candidate::LCPCandidate;
  pub use layout_damage::LayoutDamage;
  pub use layout_dom::{
-@@ -91,8 +98,19 @@
-     fn as_any(&self) -> &dyn Any;
-
-     /// Returns whether `new_range` was successfully set on an existing text run
--    fn set_text_run_selection(&self, new_range: Option<RangeAny<Utf32CodeUnits>>) -> bool;
-+    fn set_text_run_selection(
-+        &self,
-+        new_range: Option<RangeAny<Utf32CodeUnits>>,
-+        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+        new_paints_caret: bool,
-+    ) -> bool;
+@@ -100,6 +107,12 @@
+         new_paints_caret: bool,
+     ) -> bool;
 
 +    // Mercury: new method (lane txt-1, EB7), next to `set_text_run_selection` and independent of it.
 +    /// Returns whether `highlights` was successfully set on an existing text run. The highlights
@@ -652,7 +644,7 @@ diff --git a/lib.rs b/lib.rs
      /// Set whether or not this node is selected when it is an element. Returns `true`
      /// if anything changed that requires a new display list.
      fn set_element_selection(&self, selected: bool) -> bool;
-@@ -655,6 +673,8 @@
+@@ -642,6 +655,8 @@
  }
 
  malloc_size_of_is_0!(RestyleReason);

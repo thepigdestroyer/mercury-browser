@@ -1,18 +1,18 @@
-# Mercury's changes to servo-constellation-traits 0.8.0, against the crate as published on crates.io
-# (SHA-256 a877d7852a4d254dc250fc6e9883b5c01db639012660aab65050be2f53835ec8). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-constellation-traits 0.9.0, against the crate as published on crates.io
+# (SHA-256 cba3350c51ef6ad4a11556194dd0f51b9386c2d5699d02c6dde061344d512bd4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-constellation-traits.
 diff --git a/from_script_message.rs b/from_script_message.rs
 --- a/from_script_message.rs
 +++ b/from_script_message.rs
-@@ -21,6 +21,7 @@
+@@ -22,6 +22,7 @@
  use http::{HeaderMap, Method};
  use malloc_size_of_derive::MallocSizeOf;
  use net_traits::policy_container::PolicyContainer;
 +use net_traits::pub_domains::Site;
- use net_traits::request::{Destination, InsecureRequestsPolicy, Referrer, RequestBody};
- use net_traits::{ReferrerPolicy, ResourceThreads};
- use paint_api::CrossProcessPaintApi;
-@@ -47,8 +48,8 @@
+ use net_traits::request::{
+     Destination, InsecureRequestsPolicy, Referrer, RequestBody, UpgradeInsecureNavigations,
+ };
+@@ -50,8 +51,8 @@
 
  use crate::structured_data::{BroadcastChannelMsg, StructuredSerializedData};
  use crate::{
@@ -23,7 +23,7 @@ diff --git a/from_script_message.rs b/from_script_message.rs
  };
 
  pub type ScriptToConstellationSender =
-@@ -583,6 +584,11 @@
+@@ -596,6 +597,11 @@
      pub webgl_chan: Option<WebGLChan>,
      /// Whether or not Servo is online.
      pub online: bool,
@@ -35,7 +35,7 @@ diff --git a/from_script_message.rs b/from_script_message.rs
  }
 
  /// Message delivered to a worker event loop to run animation frame callbacks.
-@@ -873,6 +879,11 @@
+@@ -888,6 +894,11 @@
      /// aggregate lock count and notify the provider only when the count transitions from N to 0.
      /// <https://w3c.github.io/screen-wake-lock/#dfn-release-wake-lock>
      ReleaseWakeLock(WakeLockType),
@@ -44,9 +44,9 @@ diff --git a/from_script_message.rs b/from_script_message.rs
 +    /// A message from script to the constellation for one of Mercury's lanes. See
 +    /// [`MercuryScriptToConstellation`].
 +    Mercury(MercuryScriptToConstellation),
+     /// Add tuple to upgrade insecure navigations set to keep in sync with global scope.
+     AddTupleToUpgradeInsecureNavigationsSet(UpgradeInsecureNavigations),
  }
-
- impl fmt::Debug for ScriptToConstellationMessage {
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -68,7 +68,7 @@ diff --git a/lib.rs b/lib.rs
  use paint_api::PinchZoomInfos;
  use paint_api::display_list::PaintTimingInfo;
  use profile_traits::mem::MemoryReportResult;
-@@ -126,6 +130,11 @@
+@@ -127,6 +131,11 @@
      /// Inform the `Constellation` that the embedder has changed the network
      /// online state.
      SetNetworkOnlineState(bool),
@@ -77,9 +77,9 @@ diff --git a/lib.rs b/lib.rs
 +    /// A message from Mercury to the constellation, grouped by lane. See
 +    /// [`MercuryEmbedderToConstellation`].
 +    Mercury(MercuryEmbedderToConstellation),
+     /// Stores the http cache to disk and sends a message back when it is done.
+     StoreCacheToDisk(GenericSender<()>),
  }
-
- pub enum UserContentManagerAction {
 diff --git a/mercury/a11y.rs b/mercury/a11y.rs
 new file mode 100644
 --- /dev/null

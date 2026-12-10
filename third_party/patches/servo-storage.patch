@@ -1,18 +1,6 @@
-# Mercury's changes to servo-storage 0.8.0, against the crate as published on crates.io
-# (SHA-256 346be02eac3b3be12d17a806b56076f2cb706adbe2aa1b3331964a77ec3a5856). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-storage 0.9.0, against the crate as published on crates.io
+# (SHA-256 2fc6c232d334f194f9f0bfbea355182a8c0b38348feee0ffdf6f526aeb8982df). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-storage.
-diff --git a/Cargo.lock b/Cargo.lock
---- a/Cargo.lock
-+++ b/Cargo.lock
-@@ -3685,8 +3685,6 @@
- [[package]]
- name = "servo-storage-traits"
- version = "0.8.0"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "e74add8ac3dcd4bd29c91f6f06e4aaeb9d047e903d74d3324d4dbfe8d3447640"
- dependencies = [
-  "malloc_size_of_derive",
-  "serde",
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
@@ -41,7 +29,7 @@ diff --git a/Cargo.toml b/Cargo.toml
 +features = ["multiprocess"]
 +
  [dev-dependencies.profile]
- version = "=0.8.0"
+ version = "=0.9.0"
  package = "servo-profile"
 diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
 --- a/indexeddb/engines/sqlite.rs

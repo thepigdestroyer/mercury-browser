@@ -1,5 +1,5 @@
-# Mercury's changes to servo-config 0.8.0, against the crate as published on crates.io
-# (SHA-256 cdc1c3fa6136a6d3337ba6297118e3ce5194a9e5a17d41ef91a4973fde68d74e). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-config 0.9.0, against the crate as published on crates.io
+# (SHA-256 abb47a952cc57d9fec613b313826289f7a098be87482c7885950f14e445f1599). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-config.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
@@ -238,7 +238,7 @@ diff --git a/prefs.rs b/prefs.rs
 
  static PREFERENCES: RwLock<Preferences> = RwLock::new(Preferences::const_default());
 
-@@ -72,6 +74,9 @@
+@@ -76,6 +78,9 @@
          "layout.css.writing-mode.enabled",
          preferences.layout_css_writing_mode_enabled
      );
@@ -248,7 +248,7 @@ diff --git a/prefs.rs b/prefs.rs
 
      *PREFERENCES.write().unwrap() = preferences;
 
-@@ -425,6 +430,52 @@
+@@ -440,6 +445,52 @@
      /// Exposes internal JS API functions that are usually restricted to `about:...` pages
      /// Useful if you want to get memory report or force GC in a test page
      pub expose_servointernals_globally: bool,
@@ -301,7 +301,7 @@ diff --git a/prefs.rs b/prefs.rs
  }
 
  impl Preferences {
-@@ -615,6 +666,27 @@
+@@ -633,6 +684,27 @@
              user_agent: String::new(),
              viewport_meta_enabled: false,
              expose_servointernals_globally: false,
@@ -326,6 +326,6 @@ diff --git a/prefs.rs b/prefs.rs
 +            media_autoplay_block_origins: String::new(),
 +            media_webrtc_ip_policy: String::new(),
 +            stylo_prefs: String::new(),
+             embedder_name: String::new(),
          }
      }
-
