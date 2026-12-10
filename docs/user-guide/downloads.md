@@ -9,6 +9,8 @@ description: Save links, images and pages, find your downloads, and what Mercury
 
 - **Save page as…** (Cmd+S on macOS, Ctrl+S elsewhere) saves the page's HTML as the site
   serves it. Images, style sheets and scripts are not saved with it.
+- **⌥-click (Option-click) a link** downloads what it points at instead of opening it, like
+  "Save link as…" would.
 - Files go to your Downloads folder. Mercury picks the name from the site's answer and never
   replaces a file that is already there: it adds a number instead.
 - On macOS, every downloaded file carries the usual "downloaded from the internet" mark, so the
@@ -26,8 +28,36 @@ description: Save links, images and pages, find your downloads, and what Mercury
   - remove an entry, or clear the whole list.
 - Programs, installers, scripts, web pages and shortcut files get no "Open" button, only "Show
   in Finder", so a download is never one click away from running.
+- **Drag a finished download out of the list** to Finder or another application to move or copy
+  the file there (macOS). Only a file that is still the one downloaded can be dragged.
 - If you quit while files are still downloading, Mercury asks first. Downloads stopped this way
   can be resumed the next time you open Mercury, if the site allows it.
+- Settings, Downloads chooses when finished entries leave the list: manually (the default),
+  after a day, or when Mercury quits.
+
+## Warnings
+
+Mercury warns about a download before you keep it when something is wrong:
+
+- **Dangerous files** can run code or install software: applications, installers, scripts,
+  and files that open an address (`.app`, `.pkg`, `.exe`, `.sh`, `.webloc`…). The entry shows
+  **Keep** and **Discard** instead of Open; keeping it lets you open or show it. A file type is
+  never opened from the list while it can run code.
+- **Insecure sources** are plain `http:` addresses (not `https:`), where the file could be
+  changed on the way. Local addresses (`localhost`, `127.0.0.1`) are not warned about. The
+  entry says so; you can still keep the file.
+- **Known dangerous sites** come from the online safety lists (see Settings, Online
+  services), when they are turned on: the entry says why the file was flagged.
+
+A page that starts a download on its own gets the same warnings on its bar, where Keep and
+Discard replace Download and Block.
+
+## What to do with each file type
+
+Settings, Downloads lists what to do with a file type (`type/subtype`, or a whole group such
+as `image/*`): **Ask** shows the bar before it is fetched, **Save** downloads it (the default),
+and **Open** opens it when it has finished. A type that can run code is never opened
+automatically; PDF files follow the PDF files setting instead.
 
 ## Files the engine cannot show
 

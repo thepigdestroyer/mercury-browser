@@ -1944,4 +1944,31 @@ mod tests {
         assert_eq!(controller.borrow_mut().next_command(), None);
         super::DOWNLOADS.with(|current| current.borrow_mut().take());
     }
+
+    #[test]
+    fn the_installed_service_lists_are_consulted() {
+        use std::rc::Rc;
+
+        use mercury_downloads::safety::{Danger, ListAnswer, NoLists, SafetyLists};
+        use url::Url;
+
+        use super::{install_lists, safety_of};
+
+        struct Blocking;
+        impl SafetyLists for Blocking {
+            fn check(&self, url: &Url) -> ListAnswer {
+                ListAnswer::Blocked(format!("a list knows {}", url.host_str().unwrap_or("")))
+            }
+        }
+
+        let url = Url::parse("https://bad.example/x.zip").unwrap();
+        install_lists(Rc::new(Blocking));
+        assert_eq!(
+            safety_of(&url, "x.zip", None).danger,
+            Some(Danger::Listed("a list knows bad.example".into()))
+        );
+        // Back to none, for whatever runs next on this thread.
+        install_lists(Rc::new(NoLists));
+        assert_eq!(safety_of(&url, "x.zip", None).danger, None);
+    }
 }
