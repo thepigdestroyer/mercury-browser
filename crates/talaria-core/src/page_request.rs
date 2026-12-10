@@ -173,6 +173,14 @@ pub enum PageRequestKind {
         app: Option<String>,
         always_label: Option<String>,
     },
+    // site-settings
+    /// A page asks to handle links of one scheme (`navigator.registerProtocolHandler`), or to
+    /// stop handling them. `url` is the handler's template, with `%s` where the link goes.
+    ProtocolHandler {
+        scheme: String,
+        url: String,
+        register: bool,
+    },
 }
 
 impl PageRequestKind {
@@ -215,6 +223,16 @@ impl PageRequestKind {
                 scheme,
                 app: app.map(|app| sanitize_page_text(&app, false, MAX_APP_NAME_CHARS)),
                 always_label,
+            },
+            // site-settings
+            Self::ProtocolHandler {
+                scheme,
+                url,
+                register,
+            } => Self::ProtocolHandler {
+                scheme,
+                url: sanitize_page_text(&url, false, MAX_EXTERNAL_URL_CHARS),
+                register,
             },
             other => other,
         }

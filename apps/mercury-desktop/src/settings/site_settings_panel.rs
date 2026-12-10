@@ -221,9 +221,18 @@ pub(super) fn fill(window: &SettingsWindow) {
     window.set_site_settings_handlers(ModelRc::new(VecModel::from(handler_rows(&site))));
 }
 
-/// The registered protocol handlers, one row each (Task 4 fills the model's list).
-fn handler_rows(_site: &SiteSettingsHandle) -> Vec<SiteHandlerRow> {
-    Vec::new()
+/// The registered protocol handlers, one row each.
+fn handler_rows(site: &SiteSettingsHandle) -> Vec<SiteHandlerRow> {
+    site.settings()
+        .handlers()
+        .into_iter()
+        .map(|handler| SiteHandlerRow {
+            scheme: handler.scheme.into(),
+            origin: handler.origin.to_string().into(),
+            title: handler.title.into(),
+            is_default: handler.is_default,
+        })
+        .collect()
 }
 
 /// The value a choice's label stands for.
@@ -313,12 +322,28 @@ pub(super) fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
         refresh(&reset.0, &reset.1);
     });
 
-    // Task 4: the handler list's two buttons.
-    window.on_site_settings_handler_default(|_scheme, _origin| {
+    let handler_default = (handle.clone(), window_weak.clone());
+    window.on_site_settings_handler_default(move |scheme, origin| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
+        let (Some(site), Ok(origin)) = (site_settings::handle(), Origin::parse(&origin)) else {
+            return;
+        };
+        site.edit(|model| {
+            model.set_default_handler(&scheme, &origin);
+        });
+        refresh(&handler_default.0, &handler_default.1);
     });
-    window.on_site_settings_handler_remove(|_scheme, _origin| {
+
+    let handler_remove = (handle, window_weak);
+    window.on_site_settings_handler_remove(move |scheme, origin| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
+        let (Some(site), Ok(origin)) = (site_settings::handle(), Origin::parse(&origin)) else {
+            return;
+        };
+        site.edit(|model| {
+            model.remove_handler(&scheme, &origin);
+        });
+        refresh(&handler_remove.0, &handler_remove.1);
     });
 }
 

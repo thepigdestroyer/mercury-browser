@@ -133,6 +133,21 @@ impl SiteSettings {
         found
     }
 
+    /// Every registered handler, one scheme group after another (the scheme's default first,
+    /// then by `added_at`), for the settings window's list.
+    pub fn handlers(&self) -> Vec<ProtocolHandler> {
+        let schemes = self
+            .handlers
+            .handlers
+            .keys()
+            .map(|(scheme, _)| scheme.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        schemes
+            .iter()
+            .flat_map(|scheme| self.handlers_for(scheme))
+            .collect()
+    }
+
     /// The default handler for `scheme`, if the user has one.
     pub fn default_handler(&self, scheme: &str) -> Option<ProtocolHandler> {
         self.handlers

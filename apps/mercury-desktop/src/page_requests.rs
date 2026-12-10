@@ -503,6 +503,25 @@ pub(crate) fn page_request_view(
                 ..PageRequestView::default()
             }
         }
+        // site-settings: answered as soon as it arrives (`site_settings::protocol_handlers`),
+        // so this is only reached if that did not run.
+        PageRequestKind::ProtocolHandler {
+            scheme,
+            url,
+            register,
+        } => PageRequestView {
+            style: PageRequestStyle::Confirm,
+            heading: if *register {
+                format!("{site} wants to open {scheme}: links")
+            } else {
+                format!("{site} wants to stop opening {scheme}: links")
+            }
+            .into(),
+            message: url.as_str().into(),
+            accept_label: "Allow".into(),
+            decline_label: "Block".into(),
+            ..PageRequestView::default()
+        },
     };
     PageRequestView {
         // Ids outside `int` cannot be answered; they would need 2^31 requests in one run.
@@ -601,6 +620,26 @@ mod tests {
         assert_eq!(view.detail, "Asked by example.com");
         assert_eq!(view.accept_label, "Leave");
         assert_eq!(view.decline_label, "Stay");
+    }
+
+    #[test]
+    fn a_protocol_handler_request_names_the_page_and_the_scheme() {
+        let view = page_request_view(
+            &pending(
+                "https://mail.example.com/inbox",
+                PageRequestKind::ProtocolHandler {
+                    scheme: "mailto".to_owned(),
+                    url: "https://mail.example.com/go?to=%s".to_owned(),
+                    register: true,
+                },
+            ),
+            None,
+        );
+
+        assert_eq!(view.style, PageRequestStyle::Confirm);
+        assert_eq!(view.heading, "mail.example.com wants to open mailto: links");
+        assert_eq!(view.accept_label, "Allow");
+        assert_eq!(view.decline_label, "Block");
     }
 
     #[test]

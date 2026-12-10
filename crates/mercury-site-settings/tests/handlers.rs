@@ -328,3 +328,63 @@ fn stored_rows_that_no_longer_validate_are_ignored_and_kept() {
         2
     );
 }
+
+#[test]
+fn the_list_has_every_handler_with_each_scheme_grouped_and_its_default_first() {
+    let mut s = SiteSettings::new();
+    for (scheme, site, title, at) in [
+        ("mailto", "https://mail.a.com", "A Mail", NOW),
+        ("webcal", "https://cal.a.com", "A Calendar", NOW + 1),
+        ("mailto", "https://mail.b.com", "B Mail", NOW + 2),
+    ] {
+        s.register_handler(
+            scheme,
+            &origin(site),
+            &format!("{site}/go?to=%s"),
+            title,
+            at,
+        )
+        .expect("register");
+    }
+
+    let listed = s.handlers();
+    let rows: Vec<(&str, &str, bool)> = listed
+        .iter()
+        .map(|handler| {
+            (
+                handler.scheme.as_str(),
+                handler.origin.host(),
+                handler.is_default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("mailto", "mail.a.com", true),
+            ("mailto", "mail.b.com", false),
+            ("webcal", "cal.a.com", true),
+        ]
+    );
+
+    s.set_default_handler("mailto", &origin("https://mail.b.com"));
+    let listed = s.handlers();
+    let rows: Vec<(&str, &str, bool)> = listed
+        .iter()
+        .map(|handler| {
+            (
+                handler.scheme.as_str(),
+                handler.origin.host(),
+                handler.is_default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("mailto", "mail.b.com", true),
+            ("mailto", "mail.a.com", false),
+            ("webcal", "cal.a.com", true),
+        ]
+    );
+}

@@ -12,9 +12,10 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use servo::protocol_handler::ProtocolHandlerRegistration;
 use servo::{
     AllowOrDenyRequest, AuthenticationRequest, LoadStatus, PermissionFeature, PermissionRequest,
-    SimpleDialog,
+    RegisterOrUnregister, SimpleDialog,
 };
 use talaria_core::{PagePermission, PageRequestAnswer, PageRequestId, PageRequestKind};
 
@@ -168,6 +169,17 @@ pub(crate) fn arms_document_start(navigation: Navigation, status: LoadStatus) ->
     navigation == Navigation::Reload || status == LoadStatus::Started
 }
 
+/// The browser-side request for a page's protocol-handler registration.
+pub(crate) fn protocol_handler_kind(
+    registration: &ProtocolHandlerRegistration,
+) -> talaria_core::PageRequestKind {
+    talaria_core::PageRequestKind::ProtocolHandler {
+        scheme: registration.scheme.clone(),
+        url: registration.url.to_string(),
+        register: registration.register_or_unregister == RegisterOrUnregister::Register,
+    }
+}
+
 pub(crate) enum ServoPageRequest {
     Dialog(SimpleDialog),
     Unload(AllowOrDenyRequest),
@@ -175,6 +187,8 @@ pub(crate) enum ServoPageRequest {
     Permission(PermissionRequest),
     // clipboard: a page's `navigator.clipboard.readText()`, asked as `PagePermission::ClipboardRead`.
     ClipboardRead(crate::clipboard::ClipboardReadRequest),
+    // site-settings: a page's `registerProtocolHandler` / `unregisterProtocolHandler`.
+    ProtocolHandler(AllowOrDenyRequest),
 }
 
 impl EngineRequest for ServoPageRequest {
@@ -203,6 +217,9 @@ impl EngineRequest for ServoPageRequest {
             // clipboard
             (Self::ClipboardRead(request), Accept) => request.allow(),
             (Self::ClipboardRead(request), _) => request.deny(),
+            // site-settings
+            (Self::ProtocolHandler(request), Accept) => request.allow(),
+            (Self::ProtocolHandler(request), _) => request.deny(),
             // Anything else carries no meaning for the request: leave it to the default.
             (_, _) => {}
         }
@@ -592,5 +609,36 @@ mod tests {
             *log.borrow(),
             vec![("auth", Some(PageRequestAnswer::Credentials(credentials)))]
         );
+    }
+
+    // site-settings
+    #[test]
+    fn a_protocol_handler_registration_names_its_scheme_url_and_kind() {
+        let registration = ProtocolHandlerRegistration {
+            scheme: "mailto".to_owned(),
+            url: "https://mail.a.test/go?to=%s".parse().expect("a url"),
+            register_or_unregister: RegisterOrUnregister::Register,
+        };
+
+        assert_eq!(
+            protocol_handler_kind(&registration),
+            talaria_core::PageRequestKind::ProtocolHandler {
+                scheme: "mailto".to_owned(),
+                url: "https://mail.a.test/go?to=%s".to_owned(),
+                register: true,
+            }
+        );
+
+        let unregistering = ProtocolHandlerRegistration {
+            register_or_unregister: RegisterOrUnregister::Unregister,
+            ..registration
+        };
+        assert!(matches!(
+            protocol_handler_kind(&unregistering),
+            talaria_core::PageRequestKind::ProtocolHandler {
+                register: false,
+                ..
+            }
+        ));
     }
 }

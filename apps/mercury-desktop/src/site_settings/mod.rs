@@ -20,6 +20,9 @@ use mercury_site_settings::{
 };
 use talaria_core::{PagePermission, PermissionDecision, PermissionDecisions};
 
+// site-settings: the engine's protocol-handler requests.
+pub(crate) mod protocol_handlers;
+
 thread_local! {
     /// This run's model, for the parts of the window that read it (the settings section, the
     /// protocol-handler prompt).

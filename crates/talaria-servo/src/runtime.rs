@@ -1271,6 +1271,23 @@ impl servo::WebViewDelegate for BrowserDelegate {
     fn show_notification(&self, _web_view: servo::WebView, notification: servo::Notification) {
         log::debug!("page notification: {}", notification.title);
     }
+
+    // site-settings: a page's registerProtocolHandler / unregisterProtocolHandler. The browser
+    // answers it at once from the page's own origin (a handler is stored for that origin only,
+    // and never used until the user makes it the default), so no prompt is shown.
+    fn request_protocol_handler(
+        &self,
+        web_view: servo::WebView,
+        registration: servo::protocol_handler::ProtocolHandlerRegistration,
+        request: servo::AllowOrDenyRequest,
+    ) {
+        let kind = crate::page_requests::protocol_handler_kind(&registration);
+        self.forward_page_request(
+            web_view.url(),
+            kind,
+            ServoPageRequest::ProtocolHandler(request),
+        );
+    }
 }
 
 // dialogs
