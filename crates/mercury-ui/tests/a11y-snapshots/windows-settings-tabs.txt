@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+# Reading order of the interface, one element per line: role | label | description | flags.
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
+tab-list | Settings sections | |
+tab | General | | unselected, item 0 of 8
+tab | Appearance | | unselected, item 1 of 8
+tab | Tab groups | | unselected, item 2 of 8
+tab | Privacy and security | | unselected, item 3 of 8
+tab | Downloads | | unselected, item 4 of 8
+tab | Passwords | | unselected, item 5 of 8
+tab | Advanced | | unselected, item 6 of 8
+tab | Tabs | | selected, item 7 of 8
+text | Tabs | |
+combobox | Open new tabs | | collapsed, value "At the end"
+checkbox | Switch to a new tab at once | | unchecked
+text | Switch to a new tab at once | |
+checkbox | Return to the opener when a tab closes | | unchecked
+text | Return to the opener when a tab closes | |
+combobox | Close idle tabs | | collapsed, value "Never"
+text | Pinned, active, loading, audible and grouped tabs are kept, and so are tabs with a dialog or permission prompt open. Unsent form text is not protected yet. A tab's age starts when it was last active, and survives a restart. | |

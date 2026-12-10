@@ -929,6 +929,30 @@ fn the_appearance_section_is_frozen_and_its_boxes_toggle() {
 }
 
 #[test]
+fn the_tabs_section_is_frozen_and_its_controls_toggle() {
+    let window = settings_window(section::TABS);
+
+    let nodes = freeze(&window, "windows-settings-tabs");
+
+    for label in ["Open new tabs", "Close idle tabs"] {
+        find(&nodes, Role::Combobox, label);
+    }
+    for label in [
+        "Switch to a new tab at once",
+        "Return to the opener when a tab closes",
+    ] {
+        find(&nodes, Role::Checkbox, label);
+    }
+    let log = settings_log(&window);
+    press(&window, Role::Checkbox, "Switch to a new tab at once");
+    press(&window, Role::Checkbox, "Return to the opener when a tab closes");
+    assert_eq!(
+        entries(&log),
+        ["toggled switch-to-new-tab true", "toggled return-to-opener true"]
+    );
+}
+
+#[test]
 fn the_privacy_section_groups_the_filter_lists_and_labels_each_control() {
     let window = settings_window(section::PRIVACY);
 

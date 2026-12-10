@@ -195,6 +195,78 @@ fn render_pinned_tabs(theme: ChromeTheme, name: &str) {
     window.hide().expect("the window can be hidden");
 }
 
+/// The selected, duplicate and unloaded marks really draw. Three 184 px tabs, no pinned ones:
+/// the first is selected, the second repeats an address, the third is unloaded (its title is
+/// drawn dimmed).
+fn the_marks_render(theme: ChromeTheme, name: &str) {
+    let marked = vec![
+        BrowserTab {
+            selected: true,
+            ..tab(1, "Selected", false, false)
+        },
+        BrowserTab {
+            duplicate: true,
+            ..tab(2, "Duplicate", false, false)
+        },
+        BrowserTab {
+            unloaded: true,
+            ..tab(3, "Same", false, false)
+        },
+    ];
+    let plain = vec![
+        tab(1, "Selected", false, false),
+        tab(2, "Duplicate", false, false),
+        tab(3, "Same", false, false),
+    ];
+    let left = |index: usize| STRIP_X + index as f32 * STRIDE;
+    let marked_window = window_with(theme, marked, 0);
+    let marked_pixels = marked_window
+        .window()
+        .take_snapshot()
+        .expect("the window renders");
+    save(&marked_pixels, &format!("tab-strip-marks-{name}.png"));
+    let plain_window = window_with(theme, plain, 0);
+    let plain_pixels = plain_window
+        .window()
+        .take_snapshot()
+        .expect("the window renders");
+    let palette = marked_window.global::<ChromePalette>();
+
+    // Selection: the tab's background is the selection colour (and only there).
+    let body = |pixels: &SharedPixelBuffer<slint::Rgba8Pixel>, index: usize| {
+        pixel(pixels, left(index) + 10.0, TAB_Y + 10.0)
+    };
+    assert_eq!(
+        body(&marked_pixels, 0),
+        rgb(palette.get_item_selected()),
+        "{name}: the selected tab"
+    );
+    assert_ne!(body(&plain_pixels, 0), rgb(palette.get_item_selected()));
+
+    // Duplicate: the accent dot at the top right of the second tab (4 px at y 4..8 of the tab,
+    // which starts 7 px from the top).
+    let dot = |pixels: &SharedPixelBuffer<slint::Rgba8Pixel>, index: usize| {
+        pixel(pixels, left(index) + 184.0 - 6.0, 13.0)
+    };
+    assert_eq!(
+        dot(&marked_pixels, 1),
+        rgb(palette.get_accent()),
+        "{name}: the duplicate dot"
+    );
+    assert_ne!(dot(&plain_pixels, 1), rgb(palette.get_accent()));
+
+    // Unloaded: the title is drawn at reduced opacity, so its pixels differ from the loaded one.
+    let title_box = |index: usize| (left(index) + 36.0, left(index) + 120.0);
+    let (start, end) = title_box(2);
+    let dimmed = (start as u32..end as u32).any(|x| {
+        (18..34).any(|y| pixel(&marked_pixels, x as f32, y as f32) != pixel(&plain_pixels, x as f32, y as f32))
+    });
+    assert!(dimmed, "{name}: the unloaded tab is dimmed");
+
+    marked_window.hide().expect("the window can be hidden");
+    plain_window.hide().expect("the window can be hidden");
+}
+
 fn dragging_reorders_and_pins() {
     let window = window_with(ChromeTheme::Dark, sample_tabs(), 2);
     let moves = Rc::new(RefCell::new(Vec::new()));
@@ -968,6 +1040,7 @@ fn the_tab_strip_renders_and_responds() {
         (ChromeTheme::System, "system"),
     ] {
         render_pinned_tabs(theme, name);
+        the_marks_render(theme, name);
         the_tab_menu_pins_and_closes(theme, name);
         the_overflow_button_opens_tab_search(theme, name);
         hovering_shows_the_preview(theme, name);
