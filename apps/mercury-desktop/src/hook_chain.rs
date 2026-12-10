@@ -112,7 +112,7 @@ pub(crate) enum RingKey {
 }
 
 /// Where the hooks keep what they remember between events.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Hooks {
     ctrl_tab: Option<CtrlTab>,
     f6: F6Memory,
@@ -121,11 +121,48 @@ struct Hooks {
     /// Keys whose ⌥ press went to the ring: their repeats and ups are consumed too, even after
     /// the ring has closed (the ⌥ release that commits comes first).
     ring_keys: Vec<KeyCode>,
+    /// The active tab at the last call (D18: a tab change cancels the ⌃⇥ hold).
+    last_tab: Option<talaria_core::TabId>,
+    /// Tab changes still to be accepted as the arming ⌃⇥ press's own switch (D18). The press
+    /// reaches `shortcuts.rs`, which switches one tab; that change is not a cancel.
+    accepted_tab_changes: u32,
+    /// The controller, for the hold timer, which runs with no key event to read the tab from.
+    /// Weak: the window's hook does not keep the controller alive.
+    controller: Option<std::rc::Weak<RefCell<BrowserController>>>,
 }
 
 impl Hooks {
     fn ctrl_tab(&mut self) -> &mut CtrlTab {
         self.ctrl_tab.get_or_insert_with(|| CtrlTab::new(RING_HOLD))
+    }
+
+    /// Whether the active tab changed since the last call, other than the switches the arming
+    /// presses made themselves (D18).
+    fn tab_changed(&mut self) -> bool {
+        let Some(controller) = self.controller.as_ref().and_then(std::rc::Weak::upgrade) else {
+            return false;
+        };
+        let Ok(controller) = controller.try_borrow() else {
+            return false;
+        };
+        let tab = controller.active_tab_id();
+        match self.last_tab.replace(tab) {
+            None => false,
+            Some(last) if last == tab => false,
+            Some(_) => {
+                if self.accepted_tab_changes > 0 {
+                    self.accepted_tab_changes -= 1;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    /// The next active-tab change is the one this ⌃⇥ press causes in `shortcuts.rs`.
+    fn accept_next_tab_change(&mut self) {
+        self.accepted_tab_changes = self.accepted_tab_changes.saturating_add(1);
     }
 
     /// D23. `ring_open` is `RingHost::is_open()` now.
@@ -196,7 +233,8 @@ fn step_ctrl_tab(
     ring: Option<&dyn RingHost>,
     call: impl FnOnce(&mut CtrlTab, Duration, CtrlTabEnv) -> CtrlTabOutcome,
 ) -> CtrlTabOutcome {
-    let env = CtrlTabEnv::from_host(ring, crate::ime::composition_active());
+    let tab_changed = with_hooks(Hooks::tab_changed);
+    let env = CtrlTabEnv::from_host(ring, crate::ime::composition_active(), tab_changed);
     let now = clock_now();
     let (outcome, deadline) = with_hooks(|hooks| {
         let machine = hooks.ctrl_tab();
@@ -296,6 +334,8 @@ fn early_parts(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
+    // The hold timer runs with no event: it reads the active tab through this.
+    with_hooks(|hooks| hooks.controller = Some(Rc::downgrade(controller)));
     let ring = ring_host();
     let ring_open = ring.as_ref().is_some_and(|ring| ring.is_open());
     if with_hooks(|hooks| hooks.ring_edge(ring_open)) {
@@ -348,6 +388,19 @@ fn early_parts(
     let outcome = step_ctrl_tab(ring.as_deref(), |machine, now, env| {
         machine.on_key(now, ctrl_key, env)
     });
+    if !outcome.consume
+        && ctrl_key.tab
+        && ctrl_key.down
+        && !ctrl_key.repeat
+        && ctrl_key.control
+        && !ctrl_key.command
+        && !ctrl_key.alt
+        && with_hooks(|hooks| hooks.ctrl_tab().deadline().is_some())
+    {
+        // This press reaches `shortcuts.rs`, which switches one tab: that change is this
+        // hold's own, not a cancel of it (D18).
+        with_hooks(Hooks::accept_next_tab_change);
+    }
     outcome.consume
 }
 
@@ -429,6 +482,8 @@ pub(crate) fn reset(window: &MainWindow, controller: &Rc<RefCell<BrowserControll
         hooks.f6.reset();
         hooks.ring_keys.clear();
         hooks.ring_was_open = false;
+        hooks.last_tab = None;
+        hooks.accepted_tab_changes = 0;
         hooks.ctrl_tab().reset()
     });
     arm_ctrl_tab_timer(None);

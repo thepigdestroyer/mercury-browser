@@ -67,16 +67,24 @@ pub(crate) struct CtrlTabEnv {
     pub composing: bool,
     /// `RingHost::is_open()`; `false` with no host registered.
     pub ring_open: bool,
+    /// The active tab changed from outside since the hold began (D18): the first change after an
+    /// arming ⌃⇥ press is that press's own tab switch and is not reported.
+    pub tab_changed: bool,
 }
 
 impl CtrlTabEnv {
     /// The environment of one call. With no host registered every ring flag is `false`, so the
     /// machine arms nothing and consumes nothing (brief D22).
-    pub(crate) fn from_host(host: Option<&dyn RingHost>, composing: bool) -> Self {
+    pub(crate) fn from_host(
+        host: Option<&dyn RingHost>,
+        composing: bool,
+        tab_changed: bool,
+    ) -> Self {
         Self {
             ring_available: host.is_some_and(|host| host.available()),
             composing,
             ring_open: host.is_some_and(|host| host.is_open()),
+            tab_changed,
         }
     }
 }
@@ -246,13 +254,24 @@ impl CtrlTab {
         effect
     }
 
-    /// The start of every call: a ring that closed itself ends the hold (no effect), the clock
-    /// moves forward (never back), and the hold deadline is applied.
+    /// The start of every call: a ring that closed itself ends the hold (no effect), a tab change
+    /// from outside cancels the hold (D18), the clock moves forward (never back), and the hold
+    /// deadline is applied.
     fn begin(&mut self, now: Duration, env: CtrlTabEnv) -> Option<RingEffect> {
         if self.state == State::Open && !env.ring_open {
             self.state = self.resting();
         }
         self.clock = self.clock.max(now);
+        if env.tab_changed {
+            match self.state {
+                State::Armed(_) => self.state = State::Quiet,
+                State::Open => {
+                    self.state = State::Quiet;
+                    return Some(RingEffect::Close);
+                }
+                State::Idle | State::Quiet => {}
+            }
+        }
         if let State::Armed(t0) = self.state
             && self.clock >= t0.saturating_add(self.hold)
         {
@@ -533,6 +552,7 @@ mod tests {
         machine: CtrlTab,
         ring: FakeRing,
         composing: bool,
+        tab_changed: bool,
     }
 
     impl Rig {
@@ -541,11 +561,12 @@ mod tests {
                 machine: CtrlTab::new(RING_HOLD),
                 ring: FakeRing::new(),
                 composing: false,
+                tab_changed: false,
             }
         }
 
         fn env(&self) -> CtrlTabEnv {
-            CtrlTabEnv::from_host(Some(&self.ring), self.composing)
+            CtrlTabEnv::from_host(Some(&self.ring), self.composing, self.tab_changed)
         }
 
         fn key(&mut self, at: u64, key: CtrlTabKey) -> CtrlTabOutcome {
@@ -1052,6 +1073,53 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_change_before_the_deadline_cancels_the_hold() {
+        let mut rig = Rig::new();
+        rig.press_ctrl_tab(0);
+        rig.tab_changed = true;
+        assert_eq!(rig.poll(400), CtrlTabOutcome::PASS);
+        assert_eq!(rig.machine.deadline(), None);
+        assert!(rig.calls().is_empty());
+    }
+
+    #[test]
+    fn a_tab_change_with_no_hold_does_nothing() {
+        let mut rig = Rig::new();
+        rig.tab_changed = true;
+        assert_eq!(rig.poll(400), CtrlTabOutcome::PASS);
+        rig.tab_changed = false;
+        assert!(rig.calls().is_empty());
+    }
+
+    #[test]
+    fn a_tab_change_in_open_abandons_the_ring() {
+        let mut rig = open_rig();
+        rig.tab_changed = true;
+        let outcome = rig.key(500, tab_down(CTRL));
+        assert_eq!(
+            outcome,
+            CtrlTabOutcome {
+                consume: false,
+                effect: Some(RingEffect::Close)
+            }
+        );
+        assert!(!rig.machine.holding());
+        assert_eq!(rig.calls(), vec![Call::Open, Call::Close]);
+    }
+
+    #[test]
+    fn after_a_tab_change_cancelled_the_hold_a_fresh_press_arms_again() {
+        let mut rig = Rig::new();
+        rig.press_ctrl_tab(0);
+        rig.tab_changed = true;
+        rig.poll(400);
+        rig.tab_changed = false;
+        rig.mods(500, NONE);
+        rig.press_ctrl_tab(1_000);
+        assert_eq!(rig.poll(1_400).effect, Some(RingEffect::Open));
+    }
+
+    #[test]
     fn a_modifier_key_is_not_another_key() {
         // ⇧ pressed after ⌃⇥ (a ⌃⇧⇥ hold built in two steps): its KeyboardInput must not cancel
         let mut rig = Rig::new();
@@ -1252,22 +1320,33 @@ mod tests {
 
     #[test]
     fn the_environment_with_no_host_is_all_false() {
-        assert_eq!(CtrlTabEnv::from_host(None, false), CtrlTabEnv::default());
         assert_eq!(
-            CtrlTabEnv::from_host(None, true),
+            CtrlTabEnv::from_host(None, false, false),
+            CtrlTabEnv::default()
+        );
+        assert_eq!(
+            CtrlTabEnv::from_host(None, true, false),
             CtrlTabEnv {
                 composing: true,
+                ..CtrlTabEnv::default()
+            }
+        );
+        assert_eq!(
+            CtrlTabEnv::from_host(None, false, true),
+            CtrlTabEnv {
+                tab_changed: true,
                 ..CtrlTabEnv::default()
             }
         );
         let ring = FakeRing::new();
         ring.open.set(true);
         assert_eq!(
-            CtrlTabEnv::from_host(Some(&ring), false),
+            CtrlTabEnv::from_host(Some(&ring), false, false),
             CtrlTabEnv {
                 ring_available: true,
                 composing: false,
-                ring_open: true
+                ring_open: true,
+                tab_changed: false,
             }
         );
     }
@@ -1306,7 +1385,7 @@ mod tests {
     fn with_no_host_a_long_sequence_passes_every_key_and_calls_nothing() {
         // brief D22: nothing registered, nothing changes
         let mut machine = CtrlTab::new(RING_HOLD);
-        let env = CtrlTabEnv::from_host(None, false);
+        let env = CtrlTabEnv::from_host(None, false, false);
         let mut rng = Lcg(0x5eed_0004);
         let mut now = 0u64;
         let mut m = NONE;
@@ -1538,6 +1617,7 @@ mod tests {
             };
             rig.composing = rng.chance(5);
             rig.ring.available.set(!rng.chance(15));
+            rig.tab_changed = rng.chance(10);
 
             match rng.below(100) {
                 0..=34 => {
