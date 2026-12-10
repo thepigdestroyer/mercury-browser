@@ -22,6 +22,9 @@
 /// (`id % 2 == 1 || domain == host`) is just the parity check here. The ids in the FST map are
 /// `2 * rank + include_subdomains`, so an odd id means the entry covers subdomains.
 pub(crate) fn is_listed_above(map: &fst::Map<Vec<u8>>, base_domain: &str) -> bool {
+    // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so strip it: a fully-qualified host
+    // must find its public-suffix ancestors like any other.
+    let base_domain = base_domain.strip_suffix('.').unwrap_or(base_domain);
     let mut ancestor = base_domain.split_once('.').map(|(_, parent)| parent);
     while let Some(domain) = ancestor {
         if map.get(domain).is_some_and(|id| id % 2 == 1) {
@@ -80,6 +83,15 @@ mod tests {
         let not_listed = preload(&[("appspot.com", false)]);
         assert!(not_listed.is_host_secure("appspot.com"));
         assert!(!not_listed.is_host_secure("foo.appspot.com"));
+    }
+
+    #[test]
+    fn a_trailing_dot_host_still_finds_its_public_suffix_ancestor() {
+        // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so the walk must strip it or a
+        // fully-qualified host like `example.dev.` never reaches the `dev` entry.
+        let listed = preload(&[("dev", true)]);
+        assert!(listed.is_host_secure("example.dev."), "one label below");
+        assert!(listed.is_host_secure("a.b.dev."), "two labels below");
     }
 
     #[test]
