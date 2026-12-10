@@ -172,25 +172,51 @@ impl SiteSettingsHandle {
         }
     }
 
-    /// A document of `tab` started showing `url`: a visit to the origin it left has ended.
+    /// A document of `tab` started showing `url`: a visit to the origin it left has ended when
+    /// no other tab still shows that origin (the lifetime ends with the site's *last* tab).
     /// Returns whether the tab's site changed.
     pub(crate) fn note_shown(&self, tab: talaria_core::TabId, url: &str) -> bool {
-        let Some(origin) = self.origin_of(url) else {
-            self.tabs.borrow_mut().remove(&tab);
-            return false;
+        let origin = self.origin_of(url);
+        let left = {
+            let mut tabs = self.tabs.borrow_mut();
+            let left = tabs.get(&tab).cloned();
+            match &origin {
+                Some(origin) => {
+                    tabs.insert(tab, origin.clone());
+                }
+                // A page without an origin (`about:blank`, a file) leaves the site: its visit
+                // ends like any other departure.
+                None => {
+                    tabs.remove(&tab);
+                }
+            }
+            left
         };
-        let left = self.tabs.borrow_mut().insert(tab, origin.clone());
         let Some(left) = left else {
-            return true;
+            return origin.is_some();
         };
-        if left == origin {
+        if origin.as_ref() == Some(&left) {
             return false;
         }
-        let ended = self.model.borrow_mut().end_visit(&left);
-        if ended > 0 {
-            log::debug!("site settings: {ended} temporary rule(s) ended for {left}");
-        }
+        self.end_visit_if_last(&left);
         true
+    }
+
+    /// Ends the visit to `origin` if no tab shows it any more; the last tab leaving is what
+    /// ends a `ThisVisit` lifetime.
+    fn end_visit_if_last(&self, origin: &Origin) {
+        if self
+            .tabs
+            .borrow()
+            .values()
+            .any(|current| current == origin)
+        {
+            return;
+        }
+        let ended = self.model.borrow_mut().end_visit(origin);
+        if ended > 0 {
+            log::debug!("site settings: {ended} temporary rule(s) ended for {origin}");
+        }
     }
 
     /// The value a site's rules give an axis, when a rule decides it (the built-in default is
@@ -270,11 +296,12 @@ impl SiteSettingsHandle {
         }
     }
 
-    /// The tab closed: a visit to its origin has ended.
+    /// The tab closed: a visit to its origin has ended, if it was the last tab there.
     pub(crate) fn forget_tab(&self, tab: talaria_core::TabId) {
-        if let Some(origin) = self.tabs.borrow_mut().remove(&tab) {
-            self.model.borrow_mut().end_visit(&origin);
-        }
+        let Some(origin) = self.tabs.borrow_mut().remove(&tab) else {
+            return;
+        };
+        self.end_visit_if_last(&origin);
     }
 
     /// Drops timed rules that have ended, at most once a minute (called on every engine pump).

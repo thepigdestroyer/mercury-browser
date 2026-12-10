@@ -91,6 +91,91 @@ fn remember_writes_a_this_visit_rule_and_forget_removes_it() {
 }
 
 #[test]
+fn a_visit_ends_when_the_last_tab_leaves_the_site() {
+    use talaria_core::TabId;
+
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+    let first = TabId::new(1);
+    let second = TabId::new(2);
+    assert!(handle.note_shown(first, "https://example.com/a"));
+    assert!(handle.note_shown(second, "https://example.com/b"));
+    decisions.remember(
+        "https://example.com",
+        PagePermission::Camera,
+        PermissionDecision::Allow,
+    );
+    let decision = decisions.decision("https://example.com", PagePermission::Camera);
+    assert_eq!(decision, Some(PermissionDecision::Allow));
+
+    // One tab leaves: the other is still visiting the site, so the answer stands.
+    assert!(handle.note_shown(first, "https://other.test/"));
+    assert_eq!(
+        decisions.decision("https://example.com", PagePermission::Camera),
+        Some(PermissionDecision::Allow),
+        "the second tab still visits example.com"
+    );
+
+    // The last tab leaves: the visit is over.
+    assert!(handle.note_shown(second, "https://other.test/"));
+    assert_eq!(
+        decisions.decision("https://example.com", PagePermission::Camera),
+        None
+    );
+}
+
+#[test]
+fn a_tab_that_goes_to_a_page_without_an_origin_ends_its_visit() {
+    use talaria_core::TabId;
+
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+    let tab = TabId::new(1);
+    handle.note_shown(tab, "https://example.com/");
+    decisions.remember(
+        "https://example.com",
+        PagePermission::Camera,
+        PermissionDecision::Allow,
+    );
+
+    assert!(handle.note_shown(tab, "about:blank"));
+
+    assert_eq!(
+        decisions.decision("https://example.com", PagePermission::Camera),
+        None
+    );
+}
+
+#[test]
+fn closing_one_of_two_tabs_keeps_the_visit_and_closing_the_last_ends_it() {
+    use talaria_core::TabId;
+
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+    let first = TabId::new(1);
+    let second = TabId::new(2);
+    handle.note_shown(first, "https://example.com/");
+    handle.note_shown(second, "https://example.com/");
+    decisions.remember(
+        "https://example.com",
+        PagePermission::Camera,
+        PermissionDecision::Allow,
+    );
+
+    handle.forget_tab(first);
+    assert_eq!(
+        decisions.decision("https://example.com", PagePermission::Camera),
+        Some(PermissionDecision::Allow)
+    );
+
+    handle.forget_tab(second);
+    assert_eq!(
+        decisions.decision("https://example.com", PagePermission::Camera),
+        None
+    );
+}
+
+#[test]
 fn every_promptable_permission_maps_to_an_axis_or_is_listed_as_having_none() {
     let table = [
         (PagePermission::Geolocation, true),
