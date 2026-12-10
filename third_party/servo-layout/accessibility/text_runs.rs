@@ -21,13 +21,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use accesskit::{Role, TextDirection};
+use accesskit::{ActionData, NodeId, Role, TextDirection, TextPosition, TextSelection};
 use app_units::Au;
-use layout_api::LayoutNode;
+use layout_api::{AccessibilitySelection, LayoutNode};
 use rustc_hash::FxHashMap;
 use script::layout_dom::ServoLayoutNode;
 use servo_base::text::{AssumeUnder4GB, RangeAny, Utf32CodeUnits};
 use style::dom::NodeInfo;
+use style::dom::OpaqueNode;
 
 use super::accessibility_node::{AccessibilityNode, DirtyState, LocalAccessibilityDamage};
 use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
@@ -36,6 +37,7 @@ use crate::cell::WeakRefCell;
 use crate::dom::NodeExt;
 use crate::fragment_tree::Fragment;
 use crate::flow::inline::text_run::SharedTextRunData;
+use mercury_a11y::text::{RunSpec, SelectionSpec, TextPositionSpec, clip_selection};
 
 /// Every text fragment of one update's fragment tree, by the text run it came from.
 pub(super) type TextFragments = FxHashMap<*const SharedTextRunData, Vec<TextFragmentInfo>>;
@@ -281,7 +283,7 @@ pub(super) fn update_children(
                 let metric_graphemes = run.character_lengths.len();
                 if update.counters.text_run_graphemes + metric_graphemes
                     <= mercury_a11y::text::MAX_METRIC_GRAPHEMES_PER_UPDATE
-                    && let (Some(positions), Some(widths)) = (run.positions, run.widths)
+                    && let (Some(positions), Some(widths)) = (run.positions.clone(), run.widths.clone())
                 {
                     update.counters.text_run_graphemes += metric_graphemes;
                     accesskit_node.set_character_positions(positions);
@@ -289,19 +291,21 @@ pub(super) fn update_children(
                 } else {
                     update.counters.text_run_metrics_dropped += 1;
                 }
-                desired.push(accesskit_node);
+                desired.push((accesskit_node, run));
             }
         }
     }
     update.text_fragments = Some(fragments);
-    replace_runs(node, desired, tree, update, parent)
+    let mut damage = replace_runs(node, desired, tree, update, parent);
+    damage.insert(apply_selection(node, &context.selection));
+    damage
 }
 
 /// Make the node's `TextRun` children exactly `desired`, reusing the nodes of runs that did not
 /// change. Returned damage says whether the children changed.
 fn replace_runs(
     node: &mut AccessibilityNode,
-    desired: Vec<accesskit::Node>,
+    desired: Vec<(accesskit::Node, RunSpec)>,
     tree: &mut AccessibilityTree,
     update: &mut AccessibilityUpdate<'_>,
     parent: WeakRefCell<AccessibilityNode>,
@@ -311,7 +315,7 @@ fn replace_runs(
         && old
             .iter()
             .zip(&desired)
-            .all(|(old, desired)| old.borrow().accesskit_node() == desired)
+            .all(|(old, (desired, _))| old.borrow().accesskit_node() == desired)
     {
         node.append_text_run_children(old, parent);
         return LocalAccessibilityDamage::empty();
@@ -320,18 +324,119 @@ fn replace_runs(
         tree.remove_synthetic_node(old.borrow().id());
     }
     let mut runs = Vec::with_capacity(desired.len());
-    for accesskit_node in desired {
+    let mut specs = Vec::with_capacity(desired.len());
+    for (accesskit_node, spec) in desired {
         let (_, run) = tree.create_synthetic_node(update);
         {
             let mut run = run.borrow_mut();
             run.replace_accesskit_node(accesskit_node);
+            run.set_text_run_dom_offsets(spec.dom_offsets.clone());
             run.add_dirty_state(DirtyState::Updated);
             update.add(&mut run);
         }
         runs.push(run);
+        specs.push(spec);
     }
     node.append_text_run_children(runs, parent);
+    node.set_text_run_specs(specs);
     LocalAccessibilityDamage::SubtreeChanged
+}
+
+/// The AccessKit text selection of this label or control from the selection this reflow carries:
+/// the control's own range, or the document selection clipped to this node's runs. `None` when the
+/// selection does not touch this node.
+fn selection_for(
+    node_opaque: Option<OpaqueNode>,
+    selection: &AccessibilitySelection,
+    runs: &[RunSpec],
+    run_ids: &[NodeId],
+) -> Option<TextSelection> {
+    if runs.is_empty() {
+        return None;
+    }
+    let text_length = runs.last().map(|run| run.dom_end).unwrap_or(0);
+    let (dom_anchor, dom_focus) = if let Some(control) = &selection.control {
+        if node_opaque != Some(control.node) {
+            return None;
+        }
+        if control.backward {
+            (control.end, control.start)
+        } else {
+            (control.start, control.end)
+        }
+    } else {
+        let ends = selection.document.as_ref()?;
+        let node = node_opaque?;
+        if ends.anchor.0 == node {
+            (ends.anchor.1, if ends.focus.0 == node { ends.focus.1 } else { text_length })
+        } else if ends.focus.0 == node {
+            (0, ends.focus.1)
+        } else {
+            // Both ends are in other nodes: this node is either inside the selection or outside
+            // it, and the selection carries no order to tell (a limit; see MERCURY.md).
+            return None;
+        }
+    };
+    let clipped: SelectionSpec = clip_selection(runs, dom_anchor, dom_focus)?;
+    Some(TextSelection {
+        anchor: text_position(run_ids, clipped.anchor),
+        focus: text_position(run_ids, clipped.focus),
+    })
+}
+
+/// A run position as the AccessKit one: the id of the run's node.
+fn text_position(run_ids: &[NodeId], position: TextPositionSpec) -> TextPosition {
+    TextPosition {
+        node: run_ids[position.run],
+        character_index: position.character_index,
+    }
+}
+
+/// Set (or clear) the node's AccessKit text selection from the selection this reflow carries.
+pub(super) fn apply_selection(
+    node: &mut AccessibilityNode,
+    selection: &AccessibilitySelection,
+) -> LocalAccessibilityDamage {
+    let run_ids: Vec<NodeId> = node
+        .text_run_children()
+        .iter()
+        .map(|run| run.borrow().id())
+        .collect();
+    let text_selection = selection_for(
+        node.opaque_node(),
+        selection,
+        node.text_run_specs(),
+        &run_ids,
+    );
+    node.set_text_selection(text_selection)
+}
+
+/// Translate a `SetTextSelection` action from positions in text runs into positions in the DOM:
+/// each character index becomes a UTF-32 offset in the target's text (the value of a text control),
+/// and the node becomes the action's target, which is all script needs. Other actions (and other
+/// data) are returned as they are.
+pub(super) fn action_data_in_dom_offsets(
+    tree: &AccessibilityTree,
+    request: &accesskit::ActionRequest,
+) -> Option<ActionData> {
+    let ActionData::SetTextSelection(text_selection) = request.data.as_ref()? else {
+        return None;
+    };
+    let target = request.target_node;
+    let translate = |position: &TextPosition| {
+        let offset = tree
+            .node_for_id(position.node)
+            .map(|node| node.borrow().text_run_dom_offset(position.character_index))
+            .unwrap_or(position.character_index);
+        TextPosition {
+            node: target,
+            character_index: offset,
+        }
+    };
+    Some(ActionData::SetTextSelection(TextSelection {
+        anchor: translate(&text_selection.anchor),
+        focus: translate(&text_selection.focus),
+    }))
 }
 
 #[cfg(test)]

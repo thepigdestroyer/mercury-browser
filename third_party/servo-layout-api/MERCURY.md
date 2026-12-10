@@ -49,6 +49,21 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
 - **Tested by:** 13 unit tests in `highlights.rs` and `servo-layout/tests/highlights.rs`.
 - **Drop when:** never as a whole; reconcile if upstream adds highlights.
 
+## Changes: selection (lane a11y-2, 9 Dec 2026)
+
+### The document and control selection at a reflow (EE6-C) — `accessibility.rs`, `lib.rs`
+
+- **What:** `AccessibilitySelection { document: Option<DomSelectionEnds>, control: Option<ControlSelection> }`,
+  `DomSelectionEnds { anchor, focus: (OpaqueNode, usize) }` (UTF-32 offsets in the node's text) and
+  `ControlSelection { node, start, end, backward }`, plus `ReflowRequestAccessibility::selection`, filled by script
+  (`accessibility_attributes::selection_state`) and read by layout's text runs.
+- **Why:** a text selection reaches AccessKit on each touched `Label` and on a text control, so layout must see the
+  document selection and the focused control's range (with its direction).
+- **Upstream:** none in 0.8.
+- **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context) and the
+  pure mapping tests in `servo-layout`'s `text_runs.rs`.
+- **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

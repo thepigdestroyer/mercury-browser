@@ -61,6 +61,7 @@ pub const SUPPORTED_ACTIONS: &[Action] = &[
     Action::Expand,
     Action::Collapse,
     Action::ShowContextMenu,
+    Action::SetTextSelection,
 ];
 
 /// Roles with a default action: pressing them does what a click does.

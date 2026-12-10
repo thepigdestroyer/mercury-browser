@@ -308,6 +308,12 @@ impl TextControlElement for HTMLTextAreaElement {
             selection
         };
 
+        // Mercury: A11Y-2 EE6-C. The control's selection changed: its accessibility node carries
+        // the new one.
+        crate::dom::document::accessibility_attributes::damage_for_selection_change(
+            self.upcast::<Node>(),
+        );
+
         if self
             .text_input_widget
             .borrow()

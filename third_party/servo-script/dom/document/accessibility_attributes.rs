@@ -35,6 +35,18 @@ use layout_api::AccessibilityDamage;
 use stylo_dom::ElementState;
 
 use crate::dom::node::Node;
+// Mercury: A11Y-2 EE6-C. Selection.
+use layout_api::{AccessibilitySelection, ControlSelection, DomSelectionEnds};
+use servo_base::text::Utf16CodeUnits;
+
+use crate::dom::bindings::inheritance::Castable;
+use crate::dom::document::Document;
+use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
+use crate::dom::html::form_controls::text_control::TextControlElement;
+use crate::dom::html::form_controls::text_input::SelectionDirection;
+use crate::dom::selection_range::RootedSelectionBoundary;
+use crate::dom::text::Text;
 
 /// Whether a change to the attribute with this name can change what `mercury-a11y` computes for the
 /// node: every `aria-*` attribute, the attributes that name, describe or give a state to a native
@@ -114,4 +126,85 @@ pub(crate) fn damage_for_state_change(node: &Node, which: ElementState, no_gc: &
 /// a `<select>`.
 pub(crate) fn damage_for_value_change(node: &Node, no_gc: &NoGC) {
     node.add_pending_accessibility_damage(no_gc, AccessibilityDamage::Node);
+}
+
+// Mercury: A11Y-2 EE6-C. Selection.
+//
+// The accessibility tree carries a text selection on the Label of a text node (clipped to its
+// runs) and on a text control (its own selection, with its direction). Script knows both at each
+// reflow: the document selection's ends, and the focused text control's range. Offsets are
+// UTF-32 offsets in the node's text, the unit of the text runs (`mercury_a11y::text`).
+
+/// The selection of this reflow, for layout to put on the text runs.
+pub(crate) fn selection_state(document: &Document) -> AccessibilitySelection {
+    let document_ends = document.selection().and_then(|selection| {
+        Some(DomSelectionEnds {
+            anchor: selection_end(&selection.composed_anchor_position()?)?,
+            focus: selection_end(&selection.composed_focus_position()?)?,
+        })
+    });
+    let control = document
+        .focus_handler()
+        .focused_area()
+        .element()
+        .and_then(control_selection);
+    AccessibilitySelection {
+        document: document_ends,
+        control,
+    }
+}
+
+/// One end of the document selection as `(node, UTF-32 offset)`, or `None` when it is not in a text
+/// node (an element end is a child index, which the text runs do not map).
+fn selection_end(boundary: &RootedSelectionBoundary) -> Option<(style::dom::OpaqueNode, usize)> {
+    let text = boundary.container.downcast::<Text>()?;
+    let data = text.upcast::<crate::dom::characterdata::CharacterData>().data();
+    let offset =
+        Utf16CodeUnits(boundary.offset).to_utf32_code_units_in(data.as_str());
+    Some((boundary.container.upcast::<Node>().to_opaque(), offset.0 as usize))
+}
+
+/// The focused text control's selection, with its direction; `None` for anything else and for a
+/// password (whose value and runs are never exposed, D7).
+fn control_selection(element: &crate::dom::element::Element) -> Option<ControlSelection> {
+    let control: &dyn TextControlElement = if let Some(input) =
+        element.downcast::<HTMLInputElement>()
+    {
+        input
+    } else if let Some(textarea) = element.downcast::<HTMLTextAreaElement>() {
+        textarea
+    } else {
+        return None;
+    };
+    if control.is_password_field() {
+        return None;
+    }
+    let value = control.value_text();
+    let text_input = control.text_input();
+    let start = text_input
+        .selection_start_utf16()
+        .to_utf32_code_units_in(&value.str())
+        .0 as usize;
+    let end = text_input
+        .selection_end_utf16()
+        .to_utf32_code_units_in(&value.str())
+        .0 as usize;
+    let backward = text_input.selection_direction() == SelectionDirection::Backward;
+    Some(ControlSelection {
+        node: element.upcast::<Node>().to_opaque(),
+        start: start.min(end),
+        end: start.max(end),
+        backward,
+    })
+}
+
+/// Damage a node's accessibility properties after its selection changed: the Label or control
+/// must be recomputed so that its `text_selection` is the new one.
+pub(crate) fn damage_for_selection_change(node: &Node) {
+    let document = node.owner_doc();
+    if document.accessibility_active() {
+        document
+            .accessibility_data_mut()
+            .add_pending_accessibility_damage_for_node(node, AccessibilityDamage::Node);
+    }
 }

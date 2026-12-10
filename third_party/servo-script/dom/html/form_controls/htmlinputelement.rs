@@ -1055,6 +1055,12 @@ impl TextControlElement for HTMLInputElement {
             selection
         };
 
+        // Mercury: A11Y-2 EE6-C. The control's selection changed: its accessibility node carries
+        // the new one.
+        crate::dom::document::accessibility_attributes::damage_for_selection_change(
+            self.upcast::<Node>(),
+        );
+
         // If an already laid out text run exists, we only need to repaint. If it doesn't
         // exist (or the layout box is for different element type), it indicates that
         // layout is not up-to-date and layout will get the selection value from the DOM

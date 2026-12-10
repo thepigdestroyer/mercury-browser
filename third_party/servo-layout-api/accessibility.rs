@@ -8,6 +8,8 @@ use accesskit::Role;
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::Atom;
+// Mercury: A11Y-2 EE6-C.
+use style::dom::OpaqueNode;
 
 bitflags! {
     #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
@@ -140,3 +142,30 @@ pub static ACCESSKIT_ROLE_TO_ARIA_ROLE: LazyLock<FxHashMap<Role, Atom>> = LazyLo
     accesskit_to_aria.insert(Role::GenericContainer, Atom::from("none"));
     accesskit_to_aria
 });
+
+// Mercury: A11Y-2 EE6-C. What script knows about the selection at a reflow; layout maps it onto
+// the text runs of each Label and text control.
+
+/// The selection of this reflow: the document selection and the focused text control's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AccessibilitySelection {
+    pub document: Option<DomSelectionEnds>,
+    pub control: Option<ControlSelection>,
+}
+
+/// The document selection's ends: a node and a UTF-32 offset in its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DomSelectionEnds {
+    pub anchor: (OpaqueNode, usize),
+    pub focus: (OpaqueNode, usize),
+}
+
+/// The selection of the focused text control: its node, the start and end of the selected range
+/// (UTF-32 offsets in its value, start <= end) and whether it was made backwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlSelection {
+    pub node: OpaqueNode,
+    pub start: usize,
+    pub end: usize,
+    pub backward: bool,
+}
