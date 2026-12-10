@@ -133,6 +133,10 @@ fn window_for(case: &Case) -> Result<MainWindow, Box<dyn Error>> {
         pinned: false,
         url: "https://example.com/".into(),
         audio: TabAudioState::Silent,
+        // tab-organise-1
+        selected: false,
+        duplicate: false,
+        unloaded: false,
     }])));
     window.set_is_new_tab(false);
     window.set_address("https://example.com/article".into());

@@ -93,9 +93,6 @@ pub(crate) enum ShortcutAction {
     /// (`view_source::shortcut`).
     ViewSource,
     // tab-organise-1
-    /// Cmd+A (Ctrl+A off macOS) when neither the page nor a text field has focus: selects
-    /// every unpinned tab in the strip.
-    SelectAllTabs,
     /// Escape: clears the strip's multi-selection.
     ClearTabSelection,
 }
@@ -253,8 +250,6 @@ pub(crate) fn shortcut_action(
             (Some(","), false) => Some(ShowSettings),
             // tabs-plus
             (Some("a"), true) => Some(SearchTabs),
-            // tab-organise-1
-            (Some("a"), false) => Some(SelectAllTabs),
             // media-session lane
             (Some("m"), true) if platform == Platform::MacOs => Some(ToggleMute),
             (Some("m"), false) if platform == Platform::Other => Some(ToggleMute),
@@ -378,13 +373,9 @@ pub(crate) fn handle_browser_shortcut(
             let action = browser_action(&event.logical_key, modifiers, platform, page_fullscreen)
                 .filter(|action| {
                     let focused_text = web_view_focused.get() || window.get_text_input_focused();
-                    // tab-organise-1: the strip's select-all and Escape never take these keys
-                    // from the page or a text field.
-                    if matches!(
-                        action,
-                        ShortcutAction::SelectAllTabs | ShortcutAction::ClearTabSelection
-                    ) && focused_text
-                    {
+                    // tab-organise-1: Escape never takes the key from the page or a text
+                    // field (Cmd+A is not bound at all: it stays Select All).
+                    if matches!(action, ShortcutAction::ClearTabSelection) && focused_text {
                         return false;
                     }
                     !(yields_to_focused_text(&event.logical_key, platform) && focused_text)
@@ -529,18 +520,6 @@ pub(crate) fn run_shortcut(
             crate::view_source::open_source_of_active_tab(window, controller)
         }
         // tab-organise-1
-        ShortcutAction::SelectAllTabs => {
-            let mut controller = controller.borrow_mut();
-            let unpinned = controller
-                .tabs()
-                .filter(|tab| !tab.is_pinned())
-                .map(|tab| tab.id())
-                .collect::<Vec<_>>();
-            let mut selection = controller.selection().clone();
-            selection.select_all(&unpinned);
-            controller.set_selection(selection);
-            sync_ui(window, &controller);
-        }
         ShortcutAction::ClearTabSelection => {
             let mut controller = controller.borrow_mut();
             if controller.selection().is_empty() {
@@ -843,7 +822,6 @@ mod tests {
             (FindPrevious, true),
             (ViewSource, false), // sh-pages
             // tab-organise-1
-            (SelectAllTabs, false),
             (ClearTabSelection, false),
         ];
         for (action, repeats) in expectations {
@@ -883,7 +861,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
-                SelectAllTabs | ClearTabSelection => {} // tab-organise-1
+                ClearTabSelection => {}        // tab-organise-1
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1042,8 +1020,8 @@ mod tests {
         assert_eq!(mac(character("a"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(mac(character("A"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("A"), CTRL | SHIFT), Some(SearchTabs));
-        // Cmd+A is the strip's select-all (the page keeps its own while focused).
-        assert_eq!(mac(character("a"), CMD), Some(SelectAllTabs));
+        // Cmd+A stays Select All (the Edit menu item and the page's own).
+        assert_eq!(mac(character("a"), CMD), None);
     }
 
     #[test]
@@ -1379,7 +1357,6 @@ mod tests {
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
             // tab-organise-1: only while the page and text fields are not focused
-            row("SelectAllTabs", &["cmd+a"], &["ctrl+a"]),
             row("ClearTabSelection", &["escape"], &["escape"]),
         ];
         for number in 1..=8_usize {

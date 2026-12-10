@@ -141,6 +141,7 @@ path = [
   "tests/pages/same-title.html",
   "tests/pages/site-data.html",
   "tests/pages/svg-deep-nesting.html",
+  "tests/pages/tabs-organise.html",
   "tests/pages/two-pop-ups.html",
   "tests/pages/unstyled.html",
   "tests/pages/untitled.html",
