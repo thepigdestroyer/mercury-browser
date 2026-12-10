@@ -102,8 +102,9 @@ authenticator with three adapters (`src/builtin.rs`): `PasskeyCredentialStore` (
   without the user.
 - A private key is read from the store only when passkey-rs asks for it, after the user approved.
 
-passkey-rs sets the "backup eligible" and "backed up" flags in the authenticator data of every passkey and Mercury cannot
-change that: until Mercury's own sync exists a site is told a passkey is backed up when it is not (open item).
+Mercury sets the "backup eligible" flag and clears "backed up" in every authenticator data it makes (a patch to the
+vendored `passkey-types`): a Mercury passkey may be synced by Mercury's own sync later, but none is backed up until a
+credential is actually synced. A site must not treat a Mercury passkey as already synced.
 
 ### The user-verification hook
 

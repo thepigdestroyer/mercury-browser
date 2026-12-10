@@ -490,8 +490,9 @@ impl<B: PasskeyBackend + 'static> UserValidationMethod for UserValidation<B> {
 /// - A passkey is never created or used without a `verify` call that returned presence.
 /// - ES256 only; the credential id is 32 random bytes from the operating system; the AAGUID is
 ///   all zeros and the attestation format is `none`; passkeys have no signature counter.
-/// - The authenticator data carries passkey-rs' default flags (backup eligible and backed up) in
-///   addition to user presence and, when the user was verified, user verification.
+/// - The authenticator data carries backup eligible set and backed up clear (Mercury's own sync
+///   does not exist yet), in addition to user presence and, when the user was verified, user
+///   verification.
 /// - [`UserVerification::Required`] needs a verifier whose capabilities say it can verify the user
 ///   (`verification == Some(true)`); otherwise the call fails with
 ///   [`PasskeyError::UnsupportedOption`] before the user is asked anything.
