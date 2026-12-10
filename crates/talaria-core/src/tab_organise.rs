@@ -82,9 +82,7 @@ pub fn menu_actions(tabs: &[StripTab], target: TabId) -> TabMenuActions {
     if !pinned {
         // The run is contiguous for a group; loose tabs are scattered, so scan the side.
         actions.close_left = tabs[..index].iter().any(|(_, p, g)| !p && *g == group);
-        actions.close_right = tabs[index + 1..]
-            .iter()
-            .any(|(_, p, g)| !p && *g == group);
+        actions.close_right = tabs[index + 1..].iter().any(|(_, p, g)| !p && *g == group);
     }
     let neighbour = |other: usize| {
         let (_, other_pinned, other_group) = tabs[other];
@@ -261,41 +259,56 @@ mod tests {
             (id(6), false, None),
         ];
         // The pinned tab moves among pinned tabs only, and closes nothing.
-        assert_eq!(menu_actions(&tabs, id(1)), TabMenuActions {
-            close_left: false,
-            close_right: false,
-            move_left: false,
-            move_right: false,
-        });
+        assert_eq!(
+            menu_actions(&tabs, id(1)),
+            TabMenuActions {
+                close_left: false,
+                close_right: false,
+                move_left: false,
+                move_right: false,
+            }
+        );
         // The first tab of a group: no close-left (its run is right of it), move-left is the
         // pinned tab before the run, which is refused.
-        assert_eq!(menu_actions(&tabs, id(2)), TabMenuActions {
-            close_left: false,
-            close_right: true,
-            move_left: false,
-            move_right: true,
-        });
+        assert_eq!(
+            menu_actions(&tabs, id(2)),
+            TabMenuActions {
+                close_left: false,
+                close_right: true,
+                move_left: false,
+                move_right: true,
+            }
+        );
         // A middle tab of the run: both closes and both moves.
-        assert_eq!(menu_actions(&tabs, id(3)), TabMenuActions {
-            close_left: true,
-            close_right: true,
-            move_left: true,
-            move_right: true,
-        });
+        assert_eq!(
+            menu_actions(&tabs, id(3)),
+            TabMenuActions {
+                close_left: true,
+                close_right: true,
+                move_left: true,
+                move_right: true,
+            }
+        );
         // A loose tab: its run is every loose tab, so it closes loose tabs across the group
         // run on the left, and moves over the run on the right.
-        assert_eq!(menu_actions(&tabs, id(5)), TabMenuActions {
-            close_left: false,
-            close_right: true,
-            move_left: true,
-            move_right: true,
-        });
-        assert_eq!(menu_actions(&tabs, id(6)), TabMenuActions {
-            close_left: true,
-            close_right: false,
-            move_left: true,
-            move_right: false,
-        });
+        assert_eq!(
+            menu_actions(&tabs, id(5)),
+            TabMenuActions {
+                close_left: false,
+                close_right: true,
+                move_left: true,
+                move_right: true,
+            }
+        );
+        assert_eq!(
+            menu_actions(&tabs, id(6)),
+            TabMenuActions {
+                close_left: true,
+                close_right: false,
+                move_left: true,
+                move_right: false,
+            }
+        );
         assert_eq!(menu_actions(&tabs, id(99)), TabMenuActions::default());
     }
 

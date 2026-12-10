@@ -259,7 +259,9 @@ fn the_marks_render(theme: ChromeTheme, name: &str) {
     let title_box = |index: usize| (left(index) + 36.0, left(index) + 120.0);
     let (start, end) = title_box(2);
     let dimmed = (start as u32..end as u32).any(|x| {
-        (18..34).any(|y| pixel(&marked_pixels, x as f32, y as f32) != pixel(&plain_pixels, x as f32, y as f32))
+        (18..34).any(|y| {
+            pixel(&marked_pixels, x as f32, y as f32) != pixel(&plain_pixels, x as f32, y as f32)
+        })
     });
     assert!(dimmed, "{name}: the unloaded tab is dimmed");
 

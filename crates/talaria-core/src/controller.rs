@@ -512,8 +512,7 @@ impl BrowserController {
         ids.iter()
             .filter(|id| {
                 let audible = self.tabs.iter().any(|tab| {
-                    tab.id() == **id
-                        && matches!(tab.state().audio_indicator(), TabAudio::Playing)
+                    tab.id() == **id && matches!(tab.state().audio_indicator(), TabAudio::Playing)
                 });
                 !audible && self.unload_tab(**id)
             })

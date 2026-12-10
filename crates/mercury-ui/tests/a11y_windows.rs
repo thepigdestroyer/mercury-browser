@@ -945,10 +945,17 @@ fn the_tabs_section_is_frozen_and_its_controls_toggle() {
     }
     let log = settings_log(&window);
     press(&window, Role::Checkbox, "Switch to a new tab at once");
-    press(&window, Role::Checkbox, "Return to the opener when a tab closes");
+    press(
+        &window,
+        Role::Checkbox,
+        "Return to the opener when a tab closes",
+    );
     assert_eq!(
         entries(&log),
-        ["toggled switch-to-new-tab true", "toggled return-to-opener true"]
+        [
+            "toggled switch-to-new-tab true",
+            "toggled return-to-opener true"
+        ]
     );
 }
 
