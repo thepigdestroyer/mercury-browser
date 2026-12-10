@@ -387,6 +387,60 @@ fn origin_binding_a_page_at_evil_example_cannot_create_or_use_a_bank_example_pas
 }
 
 #[test]
+fn security_key_answers_must_confirm_the_user() {
+    let key = FakeSecurityKey::new();
+    let ui = RecordingUi::with_pins(Vec::new());
+    let authenticator = authenticator(&key, &ui);
+
+    // User presence unset in a creation answer.
+    let mut absent = fake_create_response("example.com", &CREDENTIAL);
+    absent.authenticator_data[32] &= !0x01;
+    key.push_create(FakeKeyScript::succeed(absent));
+    assert!(matches!(
+        authenticator.make_credential(&create_request()),
+        Err(PasskeyError::DeviceFailure(_))
+    ));
+
+    // The page required verification and the key did not verify.
+    let mut unverified = fake_create_response("example.com", &CREDENTIAL);
+    unverified.authenticator_data[32] &= !0x04;
+    key.push_create(FakeKeyScript::succeed(unverified));
+    let mut required = create_request();
+    required.user_verification = UserVerification::Required;
+    assert!(matches!(
+        authenticator.make_credential(&required),
+        Err(PasskeyError::DeviceFailure(_))
+    ));
+
+    // The same answer with the UV flag set is accepted.
+    let mut verified = fake_create_response("example.com", &CREDENTIAL);
+    verified.authenticator_data[32] |= 0x04;
+    key.push_create(FakeKeyScript::succeed(verified));
+    authenticator
+        .make_credential(&required)
+        .expect("a verified answer");
+
+    // The assertion path checks presence too, and verification when required.
+    let mut absent = fake_assert_response("example.com", &CREDENTIAL, None);
+    absent.authenticator_data[32] &= !0x01;
+    key.push_assert(FakeKeyScript::succeed(absent));
+    assert!(matches!(
+        authenticator.get_assertion(&assert_request()),
+        Err(PasskeyError::DeviceFailure(_))
+    ));
+
+    let mut unverified = fake_assert_response("example.com", &CREDENTIAL, None);
+    unverified.authenticator_data[32] &= !0x04;
+    key.push_assert(FakeKeyScript::succeed(unverified));
+    let mut required = assert_request();
+    required.user_verification = UserVerification::Required;
+    assert!(matches!(
+        authenticator.get_assertion(&required),
+        Err(PasskeyError::DeviceFailure(_))
+    ));
+}
+
+#[test]
 fn malformed_answers_are_refused() {
     let key = FakeSecurityKey::new();
     let ui = RecordingUi::with_pins(Vec::new());

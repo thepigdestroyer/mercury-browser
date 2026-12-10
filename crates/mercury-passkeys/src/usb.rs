@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 use crate::{
     AssertRequest, AssertResponse, AuthenticatorKind, CreateRequest, CreateResponse,
     MAX_CREDENTIAL_ID_BYTES, MAX_USER_HANDLE_BYTES, PasskeyAuthenticator, PasskeyError, UserEntity,
-    validate_name, validate_rp_id, validate_rp_name,
+    UserVerification, validate_name, validate_rp_id, validate_rp_name,
 };
 
 /// How long a security key is given when the page names no timeout.
@@ -226,6 +226,32 @@ fn authenticator_data_is_for(authenticator_data: &[u8], rp_id: &str) -> bool {
         && authenticator_data[..32] == RustCryptoSha2::sha256(rp_id.as_bytes())
 }
 
+/// Authenticator data flag: a user was present.
+const FLAG_USER_PRESENT: u8 = 0x01;
+/// Authenticator data flag: the user was verified.
+const FLAG_USER_VERIFIED: u8 = 0x04;
+
+/// The key's answer says the user was present and, when the page required it, verified. WebAuthn
+/// makes the client reject an answer without user presence; a page that required verification
+/// must not accept one without it. The length is checked before this is called.
+fn check_user_flags(
+    authenticator_data: &[u8],
+    wanted: UserVerification,
+) -> Result<(), PasskeyError> {
+    let flags = authenticator_data[32];
+    if flags & FLAG_USER_PRESENT == 0 {
+        return Err(PasskeyError::DeviceFailure(
+            "the security key did not confirm the user's presence",
+        ));
+    }
+    if wanted == UserVerification::Required && flags & FLAG_USER_VERIFIED == 0 {
+        return Err(PasskeyError::DeviceFailure(
+            "the security key did not verify the user",
+        ));
+    }
+    Ok(())
+}
+
 fn check_create_response(
     request: &CreateRequest,
     response: &CreateResponse,
@@ -235,6 +261,7 @@ fn check_create_response(
             "the security key answered for a different site",
         ));
     }
+    check_user_flags(&response.authenticator_data, request.user_verification)?;
     if response.credential_id.is_empty()
         || response.credential_id.len() > MAX_CREDENTIAL_ID_BYTES
         || response.attestation_object.is_empty()
@@ -255,6 +282,7 @@ fn check_assert_response(
             "the security key answered for a different site",
         ));
     }
+    check_user_flags(&response.authenticator_data, request.user_verification)?;
     if response.credential_id.is_empty()
         || response.credential_id.len() > MAX_CREDENTIAL_ID_BYTES
         || response.signature.is_empty()
