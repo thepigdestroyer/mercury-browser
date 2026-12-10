@@ -275,9 +275,29 @@ impl Drop for SystemNowPlaying {
     }
 }
 
-#[derive(Default)]
 pub(super) struct SystemPowerAssertions {
     assertion: Option<u32>,
+    /// What the assertion is for, as the system's log shows it.
+    reason: &'static str,
+}
+
+impl Default for SystemPowerAssertions {
+    fn default() -> Self {
+        Self {
+            assertion: None,
+            reason: "Mercury Browser is playing a fullscreen video",
+        }
+    }
+}
+
+impl SystemPowerAssertions {
+    /// An assertion named `reason` in the system's log.
+    pub(super) fn named(reason: &'static str) -> Self {
+        Self {
+            assertion: None,
+            reason,
+        }
+    }
 }
 
 impl PowerAssertions for SystemPowerAssertions {
@@ -290,7 +310,7 @@ impl PowerAssertions for SystemPowerAssertions {
             return true;
         }
         let assertion_type = NSString::from_str(PREVENT_USER_IDLE_DISPLAY_SLEEP);
-        let name = NSString::from_str("Mercury Browser is playing a fullscreen video");
+        let name = NSString::from_str(self.reason);
         let mut assertion_id = 0;
         // SAFETY: both strings are `NSString`s, toll-free bridged to `CFStringRef`, alive for
         // the call; `assertion_id` is a valid out pointer.
@@ -307,7 +327,7 @@ impl PowerAssertions for SystemPowerAssertions {
             return false;
         }
         self.assertion = Some(assertion_id);
-        log::info!("display sleep: prevented while a fullscreen video plays");
+        log::info!("display sleep: prevented ({})", self.reason);
         true
     }
 

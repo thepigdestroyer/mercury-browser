@@ -406,6 +406,8 @@ fn runtime_options(options: &LaunchOptions, profile: &ActiveProfile) -> RuntimeO
         // geolocation: the system's in normal runs; off or MERCURY_FAKE_GEOLOCATION when automated
         geolocation: geolocation::setup_for_this_run(options.is_automated()),
         http_disk_cache_dir: profile.http_cache_dir(),
+        // page-1: the screen wake lock's OS side (only an interactive macOS launch has one).
+        display_awake: media_session::display_awake(media_session::uses_system_services(options)),
         // settings-ui: filled in by `settings::with_privacy`.
         ..RuntimeOptions::default()
     }
@@ -599,6 +601,10 @@ mod tests {
                 config_dir: Some(root.join("servo")),
                 experimental_web_features: false,
                 http_disk_cache_dir: Some(root.join("http-cache")),
+                // page-1: an interactive macOS launch gets the display assertion, others none.
+                display_awake: media_session::display_awake(media_session::uses_system_services(
+                    &options
+                )),
                 ..RuntimeOptions::default()
             }
         );

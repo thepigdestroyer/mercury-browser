@@ -13,6 +13,7 @@ mod display_sleep;
 mod macos;
 mod now_playing;
 mod probe;
+mod wake_lock;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,6 +24,7 @@ use slint::ComponentHandle;
 use talaria_core::{BrowserCommand, BrowserController, TabAudio};
 
 pub(crate) use display_sleep::{DisplaySleepPolicy, PowerAssertions};
+pub(crate) use wake_lock::display_awake;
 
 /// Which implementation stands behind a service trait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
