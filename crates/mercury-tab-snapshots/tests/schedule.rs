@@ -191,7 +191,10 @@ fn only_the_tab_of_the_last_presented_frame_may_be_captured() {
     assert_eq!(scheduler.capture_now(A, SIZE, ms(500)), Err(Skip::WrongTab));
     // Back to A: now it is B that is not in the context.
     quiet_frame(&mut scheduler, A, ms(600));
-    assert_eq!(scheduler.tab_leaving(B, SIZE, ms(1_000)), Err(Skip::WrongTab));
+    assert_eq!(
+        scheduler.tab_leaving(B, SIZE, ms(1_000)),
+        Err(Skip::WrongTab)
+    );
     ok(scheduler.tab_leaving(A, SIZE, ms(1_000)));
 }
 

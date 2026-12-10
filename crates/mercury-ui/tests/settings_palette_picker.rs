@@ -13,8 +13,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mercury_appearance::panels::palette_panel::{PaletteSwatch, palette_panel};
 use mercury_appearance::palettes::selectable;
+use mercury_appearance::panels::palette_panel::{PaletteSwatch, palette_panel};
 use mercury_appearance::{Colour, Scheme};
 use mercury_settings::AppearanceSettings;
 use mercury_ui::SettingsWindow;

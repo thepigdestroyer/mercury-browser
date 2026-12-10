@@ -19,7 +19,9 @@ use std::rc::Rc;
 use common::a11y::{self, Node};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use mercury_appearance::palettes::selectable;
-use mercury_appearance::panels::layout_panel::{AppearanceAction, Choice, layout_panel, set_choice};
+use mercury_appearance::panels::layout_panel::{
+    AppearanceAction, Choice, layout_panel, set_choice,
+};
 use mercury_appearance::panels::palette_panel::{palette_panel, set_palette};
 use mercury_settings::AppearanceSettings;
 use mercury_ui::SettingsWindow;
@@ -203,7 +205,11 @@ fn the_chosen_palette_is_the_checked_card() {
 #[test]
 fn a_hand_edited_pair_checks_no_card_and_reads_the_note() {
     let mut settings = AppearanceSettings::default();
-    assert!(set_choice(&mut settings, Choice::Palette, names().len() - 1));
+    assert!(set_choice(
+        &mut settings,
+        Choice::Palette,
+        names().len() - 1
+    ));
     settings.palette_dark = AppearanceSettings::default().palette_dark;
     let panel = palette_panel(&settings);
     assert_eq!(panel.selected, None);

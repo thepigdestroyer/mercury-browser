@@ -20,9 +20,9 @@ use mercury_appearance::panels::layout_panel::{
 };
 use mercury_appearance::panels::palette_panel::palette_panel;
 use mercury_settings::AppearanceSettings;
-use mercury_ui::{Look, SettingsWindow, apply_look};
 use mercury_ui::settings_sections::appearance;
 use mercury_ui::settings_sections::section;
+use mercury_ui::{Look, SettingsWindow, apply_look};
 use slint::language::ColorScheme;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PlatformError, WindowAdapter, WindowEvent};

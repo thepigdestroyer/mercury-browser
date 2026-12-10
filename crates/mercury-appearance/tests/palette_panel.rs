@@ -41,7 +41,11 @@ fn the_cards_are_the_selectable_palettes_in_order() {
     let expected: Vec<(&str, &str)> = selectable()
         .map(|palette| (palette.id, palette.name))
         .collect();
-    let shown: Vec<(&str, &str)> = panel.cards.iter().map(|card| (card.id, card.name)).collect();
+    let shown: Vec<(&str, &str)> = panel
+        .cards
+        .iter()
+        .map(|card| (card.id, card.name))
+        .collect();
     assert_eq!(shown, expected);
     assert!(!panel.cards.is_empty());
 }

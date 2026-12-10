@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use mercury_appearance::panels::layout_panel::{AppearanceAction, Choice, Control, LayoutPanel};
-use mercury_appearance::panels::palette_panel::{PaletteSwatch, PalettePanel};
+use mercury_appearance::panels::palette_panel::{PalettePanel, PaletteSwatch};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{AppearanceUi, PaletteCardUi, PaletteLookUi, SettingsWindow};

@@ -9,10 +9,10 @@ mod common;
 
 use common::a11y;
 use i_slint_backend_testing::AccessibleRole as Role;
-use mercury_settings::AppearanceSettings;
-use mercury_ui::settings_sections::{appearance, section};
-use mercury_ui::SettingsWindow;
 use mercury_appearance::panels::layout_panel::layout_panel;
+use mercury_settings::AppearanceSettings;
+use mercury_ui::SettingsWindow;
+use mercury_ui::settings_sections::{appearance, section};
 
 /// The narrowest settings window (`min-width: 560px`), tall enough for the Appearance section.
 const NARROW: (f32, f32) = (560.0, 800.0);
@@ -30,10 +30,7 @@ fn the_theme_list_fits_the_narrowest_settings_window() {
     window.set_section(section::APPEARANCE);
     window.set_theme_index(0);
     window.set_show_bookmarks_bar(true);
-    appearance::fill(
-        &window,
-        &layout_panel(&AppearanceSettings::default(), true),
-    );
+    appearance::fill(&window, &layout_panel(&AppearanceSettings::default(), true));
     a11y::open_window(&window, NARROW.0, NARROW.1);
 
     let (width, _) = a11y::window_size(&window);
