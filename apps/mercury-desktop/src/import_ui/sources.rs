@@ -192,6 +192,17 @@ mod tests {
     }
 
     #[test]
+    fn a_safari_export_row_says_it_imports_bookmarks_and_history() {
+        let profile = safari_export_profile(PathBuf::from("/fixtures/Safari export.zip"));
+        assert_eq!(profile.label(), "Safari — Safari export.zip");
+        assert_eq!(
+            profile.holds(),
+            "Bookmarks and history from an exported file"
+        );
+        assert_eq!(profile.family, Family::Safari);
+    }
+
+    #[test]
     fn an_empty_directory_has_no_profiles() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(discover(&[root.path().to_owned()]), Vec::new());

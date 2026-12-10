@@ -329,7 +329,9 @@ export component ImportWindow inherits Window {
                 }
 
                 Note {
-                    text: "Passwords, cookies and settings are not imported. Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here.";
+                    text: root.can-import-safari-export
+                        ? "Passwords, cookies and settings are not imported. Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here."
+                        : "Passwords, cookies and settings are not imported. Safari's own files need Full Disk Access; a Safari export can be imported on macOS.";
                 }
 
                 HorizontalLayout {
@@ -382,7 +384,9 @@ export component ImportWindow inherits Window {
                 }
 
                 Note {
-                    text: "Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here.";
+                    text: root.can-import-safari-export
+                        ? "Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here."
+                        : "Safari's own files need Full Disk Access; a Safari export can be imported on macOS.";
                 }
 
                 HorizontalLayout {

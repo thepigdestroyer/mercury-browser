@@ -342,6 +342,28 @@ fn the_import_window_lists_the_profiles_as_rows_with_the_selection() {
 }
 
 #[test]
+fn the_safari_export_row_says_what_it_holds() {
+    let window = import_window(ImportPage::Choose);
+    window.set_profiles(ModelRc::new(VecModel::from(vec![profile(
+        "Safari",
+        "Safari export.zip",
+        "Bookmarks and history from an exported file",
+        true,
+        true,
+    )])));
+    window.set_selected(0);
+
+    let nodes = freeze(&window, "windows-import-choose-safari");
+
+    let row = find(
+        &nodes,
+        Role::ListItem,
+        "Safari, Safari export.zip, Bookmarks and history from an exported file",
+    );
+    assert_eq!(row.item, Some((0, 1)));
+}
+
+#[test]
 fn the_import_window_with_an_unfinished_import_offers_to_continue_it() {
     let window = import_window(ImportPage::Choose);
     window
