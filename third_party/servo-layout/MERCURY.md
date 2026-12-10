@@ -151,6 +151,25 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Drop when:** the Servo bump that contains #42394 (or its successor): restore `fragment.rs`, `line.rs`, `inline/mod.rs`,
   `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `text_run.rs`; delete `ellipsis.rs` and its test.
 
+## Changes: scroll anchoring (lane scr-1, 10 Dec 2026)
+
+### The scroll-anchoring selection and offset core (ED21) — new `scroll_anchoring.rs`, `lib.rs`, `tests/scroll_anchoring.rs`
+
+- **What:** `AnchorKey` (a `Tag::to_display_list_fragment_id()`), `AnchorRect`/`AnchorPoint` (`euclid`
+  rectangles in `Au`), `AnchorCandidate`, `select_anchor` (the first fully visible, non-excluded
+  candidate in tree order, else the first partially visible one, `None` when nothing intersects the
+  scrollport) and `anchored_offset` (`current + (new - old)`, per axis). `lib.rs` gets
+  `mod scroll_anchoring;`. The module carries `#![allow(dead_code)]` until the fragment-tree adapter
+  lands (SCR-1 T6).
+- **Why:** content inserted above the viewport must not push the visible content away; the pure core is
+  what the unit tests can run without an engine.
+- **Upstream:** nothing yet in Servo 0.8 (CSS Scroll Anchoring 1 §2.1; Gecko's
+  `ScrollAnchorContainer::FindAnchor`).
+- **Tested by:** `tests/scroll_anchoring.rs` (5 pure tests, run by `make test` through
+  `crates/mercury-engine-tests`): full beats partial, first partial, exclusion, nothing visible, and the
+  offset delta in both axes and signs.
+- **Drop when:** upstream implements scroll anchoring.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

@@ -37,6 +37,8 @@ mod positioned;
 mod query;
 mod quotes;
 mod replaced;
+// Mercury: lane scr-1 (ED21): scroll anchoring.
+mod scroll_anchoring;
 mod selection;
 mod sizing;
 mod style_ext;
