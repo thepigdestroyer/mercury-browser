@@ -25,6 +25,9 @@ pub const MAX_SHORT_TEXT_CHARS: usize = 128;
 pub struct WebAppManifest {
     /// Where the manifest was fetched from (relative members resolve against it).
     pub manifest_url: Url,
+    /// The page that linked the manifest (the installability origin is the document's,
+    /// which need not be the manifest's: a manifest may be served from a CDN).
+    pub document_url: Url,
     /// The app's entry point, resolved and http(s).
     pub start_url: Url,
     /// The URL space the app owns; the start URL's directory when the manifest says nothing.
@@ -158,6 +161,7 @@ impl WebAppManifest {
 
         Ok(Self {
             manifest_url: manifest_url.clone(),
+            document_url: document_url.clone(),
             start_url,
             scope,
             id: member_str(object, "id")

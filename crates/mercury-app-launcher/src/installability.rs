@@ -25,9 +25,12 @@ pub enum InstallRefusal {
     /// The manifest asks for an ordinary browser page.
     #[error("it asks to open as an ordinary browser page (display: browser)")]
     DisplayBrowser,
-    /// The start URL is not on the manifest's origin.
-    #[error("its start URL {0} is not on the manifest's site")]
+    /// The start URL is not on the page's origin.
+    #[error("its start URL {0} is not on this page's site")]
     CrossOriginStart(String),
+    /// The start URL is outside the app's scope.
+    #[error("its start URL {0} is outside its scope {1}")]
+    StartOutsideScope(String, String),
 }
 
 impl Installability {
@@ -56,9 +59,17 @@ pub fn installability(manifest: Result<&WebAppManifest, String>) -> Installabili
     if manifest.display == crate::manifest::DisplayMode::Browser {
         return Installability::NotInstallable(InstallRefusal::DisplayBrowser);
     }
-    if manifest.start_url.origin() != manifest.manifest_url.origin() {
+    // W3C compares the start URL with the *document* the user is on, not with the manifest's
+    // URL: a manifest may be served from a CDN.
+    if manifest.start_url.origin() != manifest.document_url.origin() {
         return Installability::NotInstallable(InstallRefusal::CrossOriginStart(
             manifest.start_url.to_string(),
+        ));
+    }
+    if !manifest.start_url.as_str().starts_with(manifest.scope.as_str()) {
+        return Installability::NotInstallable(InstallRefusal::StartOutsideScope(
+            manifest.start_url.to_string(),
+            manifest.scope.to_string(),
         ));
     }
     Installability::Installable
@@ -111,6 +122,35 @@ mod tests {
             installability(Ok(&manifest)),
             Installability::NotInstallable(InstallRefusal::CrossOriginStart(_))
         ));
+    }
+
+    #[test]
+    fn a_manifest_hosted_elsewhere_is_fine_when_the_start_url_is_on_the_page_origin() {
+        let manifest = WebAppManifest::parse(
+            br#"{"start_url":"https://docs.example.com/app","display":"standalone"}"#,
+            &Url::parse("https://cdn.example.net/manifest.json").expect("a URL"),
+            &Url::parse("https://docs.example.com/page").expect("a URL"),
+        )
+        .expect("a manifest");
+        assert_eq!(installability(Ok(&manifest)), Installability::Installable);
+    }
+
+    #[test]
+    fn a_start_url_outside_the_scope_is_not_installable() {
+        let manifest = manifest(
+            r#"{"start_url":"/app","scope":"/other/","display":"standalone"}"#,
+            "https://docs.example.com/manifest.json",
+        );
+        assert!(matches!(
+            installability(Ok(&manifest)),
+            Installability::NotInstallable(InstallRefusal::StartOutsideScope(_, _))
+        ));
+
+        let inside = manifest(
+            r#"{"start_url":"/app/","scope":"/app/","display":"standalone"}"#,
+            "https://docs.example.com/manifest.json",
+        );
+        assert_eq!(installability(Ok(&inside)), Installability::Installable);
     }
 
     #[test]
