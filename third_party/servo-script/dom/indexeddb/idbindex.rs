@@ -17,13 +17,8 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::conversions::ToJSValConvertible;
 use js::gc::MutableHandleValue;
-<<<<<<< ours
-use js::jsval::{DoubleValue, JSVal, UndefinedValue};
-||||||| original
-=======
 use js::jsapi::Heap;
-use js::jsval::JSVal;
->>>>>>> theirs
+use js::jsval::{DoubleValue, JSVal, UndefinedValue};
 use js::rust::HandleValue;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::IDBIndexBinding::IDBIndexMethods;

@@ -206,23 +206,15 @@ bitflags! {
         /// animating image. This flag is never cleared once it is set.
         const HAS_EVER_ANIMATED = 1 << 3;
 
-<<<<<<< ours
         // Mercury: lane txt-1 (EB7) takes one of the two free bits.
         /// Whether this text node is covered by a typed highlight of its document (an IME
         /// composition, a find match, ...: see `dom::highlights`). Layout only asks the nodes that
         /// have it.
         const OVERLAPS_HIGHLIGHT = 1 << 4;
 
-        // There is one free bit here.
-||||||| original
-        // There are two free bits here.
-=======
-        // There is one free bit here.
-
         /// Whether the style declarations mapped from attributes (presentational hints)
         /// have been resolved already and are up-to-date.
         const HAS_RESOLVED_PRESENTATIONAL_HINTS = 1 << 5;
->>>>>>> theirs
 
         /// Specifies whether the parser has set an associated form owner for
         /// this element. Only applicable for form-associatable elements.
@@ -2948,14 +2940,7 @@ impl Node {
                 node.children_unrooted(cx.no_gc())
                     .map(|node| Dom::from_ref(&**node)),
             );
-<<<<<<< ours
-            // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
             new_nodes.as_ref_slice()
-||||||| original
-            new_nodes.r()
-=======
-            new_nodes.as_ref_slice()
->>>>>>> theirs
         } else {
             from_ref(&node)
         };

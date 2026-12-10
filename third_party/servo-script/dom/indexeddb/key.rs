@@ -20,16 +20,9 @@ use js::jsapi::{
 use js::jsval::{DoubleValue, ObjectValue, UndefinedValue};
 // Mercury: JS_ClearPendingException, for convert_value_to_multientry_key.
 use js::rust::wrappers2::{
-<<<<<<< ours
-    GetArrayLength, IsArrayObject, JS_ClearPendingException, JS_HasOwnPropertyById, JS_IndexToId,
-    JS_IsIdentifier, NewDateObject, ObjectIsDate, SameValue,
-||||||| original
-    GetArrayLength, IsArrayObject, JS_HasOwnPropertyById, JS_IndexToId, JS_IsIdentifier,
-    NewDateObject, ObjectIsDate, SameValue,
-=======
-    GetArrayLength, IsArrayObject, JS_DefinePropertyById2, JS_HasOwnPropertyById, JS_IndexToId,
-    JS_IsIdentifier, JS_StringToId, NewDateObject, ObjectIsDate, SameValue,
->>>>>>> theirs
+    GetArrayLength, IsArrayObject, JS_ClearPendingException, JS_DefinePropertyById2,
+    JS_HasOwnPropertyById, JS_IndexToId, JS_IsIdentifier, JS_StringToId, NewDateObject,
+    ObjectIsDate, SameValue,
 };
 use js::rust::{HandleId, HandleObject, HandleValue, MutableHandleId, MutableHandleValue};
 use js::typedarray::{ArrayBuffer, ArrayBufferU8, ArrayBufferView};

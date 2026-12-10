@@ -81,7 +81,6 @@ features = ["v1_18"]
 [dependencies.log]
 version = "0.4.32"
 
-<<<<<<< ours
 # Mercury: (MED-1) Mercury's Media Source Extensions backend (crates/mercury-mse) and its GStreamer
 # source element (crates/mercury-mse-gst), workspace members with no Servo dependency. See
 # `mercury_mse.rs` and the hooks in `player.rs`. The version requirements are open so that
@@ -95,8 +94,6 @@ version = ">=0.2.0"
 path = "../../crates/mercury-mse-gst"
 version = ">=0.2.0"
 
-||||||| original
-=======
 [dependencies.malloc_size_of]
 version = "=0.9.0"
 package = "servo-malloc-size-of"
@@ -104,7 +101,6 @@ package = "servo-malloc-size-of"
 [dependencies.malloc_size_of_derive]
 version = "0.1"
 
->>>>>>> theirs
 [dependencies.servo-base]
 version = "=0.9.0"
 

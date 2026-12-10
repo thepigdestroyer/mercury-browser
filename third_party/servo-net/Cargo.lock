@@ -3912,17 +3912,9 @@ dependencies = [
 
 [[package]]
 name = "servo-embedder-traits"
-<<<<<<< ours
-version = "0.8.0"
-||||||| original
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af"
-=======
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b54dbe0a750b1ec1306e9350521d71f3223f28c22294840de4184835707a9e7"
->>>>>>> theirs
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -4209,17 +4201,9 @@ dependencies = [
 
 [[package]]
 name = "servo-net-traits"
-<<<<<<< ours
-version = "0.8.0"
-||||||| original
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417"
-=======
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "834bd68f32a2e2e0f1469062b6e9470056309fa0d8ab7b0ee9e92e40d514ebb7"
->>>>>>> theirs
 dependencies = [
  "bytes",
  "content-security-policy",

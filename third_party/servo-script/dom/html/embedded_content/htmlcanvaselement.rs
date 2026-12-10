@@ -340,22 +340,6 @@ impl HTMLCanvasElement {
         Some(context)
     }
 
-<<<<<<< ours
-    // Mercury: unused in Mercury's feature set (see MERCURY.md, "Warnings").
-    #[allow(dead_code)]
-    #[cfg(not(feature = "webgpu"))]
-    fn get_or_init_webgpu_context(&self) -> Option<DomRoot<GPUCanvasContext>> {
-        None
-    }
-
-||||||| original
-    #[cfg(not(feature = "webgpu"))]
-    fn get_or_init_webgpu_context(&self) -> Option<DomRoot<GPUCanvasContext>> {
-        None
-    }
-
-=======
->>>>>>> theirs
     #[cfg(feature = "webgpu")]
     fn get_or_init_webgpu_context(
         &self,

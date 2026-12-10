@@ -22,18 +22,11 @@ use crate::dom::node::Node;
 use crate::dom::selection::Selection;
 
 /// <https://w3c.github.io/editing/docs/execCommand/#indent>
-<<<<<<< ours
-// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
-pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: Vec<DomRoot<Node>>) {
-||||||| original
-pub(crate) fn indent(cx: &mut JSContext, document: &Document, node_list: Vec<DomRoot<Node>>) {
-=======
 pub(crate) fn indent(
     cx: &mut JSContext,
     context_object: &Document,
     node_list: VecDeque<DomRoot<Node>>,
 ) {
->>>>>>> theirs
     // Step 1. If node list is empty, do nothing and abort these steps.
     if node_list.is_empty() {
         return;

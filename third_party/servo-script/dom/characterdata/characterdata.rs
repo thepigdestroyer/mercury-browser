@@ -111,19 +111,12 @@ impl CharacterData {
     pub(crate) fn set_text_run_selection(
         &self,
         new_range: Option<RangeAny<Utf32CodeUnits>>,
-<<<<<<< ours
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         new_paints_caret: bool,
-||||||| original
-=======
-        new_paints_caret: bool,
->>>>>>> theirs
     ) -> bool {
         self.upcast::<Node>()
             .layout_data()
             .borrow()
             .as_ref()
-<<<<<<< ours
             .is_some_and(|layout_data| {
                 layout_data.set_text_run_selection(new_range, new_paints_caret)
             })
@@ -138,13 +131,6 @@ impl CharacterData {
             .borrow()
             .as_ref()
             .is_some_and(|layout_data| layout_data.set_text_run_highlights(highlights))
-||||||| original
-            .is_some_and(|layout_data| layout_data.set_text_run_selection(new_range))
-=======
-            .is_some_and(|layout_data| {
-                layout_data.set_text_run_selection(new_range, new_paints_caret)
-            })
->>>>>>> theirs
     }
 
     /// Returns the rendered text for this [`CharacterData`].

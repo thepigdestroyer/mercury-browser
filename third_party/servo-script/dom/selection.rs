@@ -40,21 +40,10 @@ use crate::dom::range::Range;
 use crate::dom::selection_range::{RootedSelectionBoundary, SelectionBoundary, SelectionRange};
 use crate::dom::staticrange::StaticRange;
 use crate::dom::traversal::FlatTreeForSelectionNoGcTraversal;
-<<<<<<< ours
-// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement, ShadowRoot};
-// Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it. (`Element` joins
-// this line; upstream also moved the `Node` and `NodeTraits` imports here.)
-use crate::dom::{CharacterData, Element, FlatTreeParent, NodeDamage, NodeFlags, StartOrEnd};
-||||||| original
-use crate::dom::types::ShadowRoot;
-use crate::dom::{CharacterData, FlatTreeParent, NodeDamage, NodeFlags, StartOrEnd};
-=======
 use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement, ShadowRoot};
 use crate::dom::{
     CharacterData, Element, FlatTreeParent, Node, NodeDamage, NodeFlags, NodeTraits, StartOrEnd,
 };
->>>>>>> theirs
 
 /// Used value of [`user-select`](https://drafts.csswg.org/css-ui-4/#propdef-user-select):
 /// like the computed value but excludes `auto`.
@@ -1726,19 +1715,10 @@ impl<'no_gc> FlatTreeSelection<'no_gc> {
         })
     }
 
-<<<<<<< ours
-    // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
     fn is_collapsed(&self) -> bool {
         self.start.container == self.end.container && self.start.offset == self.end.offset
     }
 
-||||||| original
-=======
-    fn is_collapsed(&self) -> bool {
-        self.start.container == self.end.container && self.start.offset == self.end.offset
-    }
-
->>>>>>> theirs
     fn range_for_character_data(&self, character_data: &CharacterData) -> RangeAny<Utf32CodeUnits> {
         let text = character_data.data();
         let node: &Node = character_data.upcast();
@@ -1801,17 +1781,6 @@ impl<'no_gc> Iterator for VisibleSelectionTraversal<'no_gc> {
                     {
                         self.skip_subtree = true;
                     }
-<<<<<<< ours
-
-                    // Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it.
-                    if let Some(element) = node.downcast::<Element>() &&
-                        let Some(shadow_root) = element.shadow_root() &&
-                        shadow_root.is_user_agent_widget()
-                    {
-                        self.skip_subtree = true;
-                    }
-||||||| original
-=======
 
                     if let Some(element) = node.downcast::<Element>() &&
                         let Some(shadow_root) = element.shadow_root() &&
@@ -1819,7 +1788,6 @@ impl<'no_gc> Iterator for VisibleSelectionTraversal<'no_gc> {
                     {
                         self.skip_subtree = true;
                     }
->>>>>>> theirs
                     return Some(node);
                 },
                 PrePostIteration::Leave(node) => {
@@ -1930,18 +1898,9 @@ impl<'no_gc> VisibleSelectionFlagUpdate<'no_gc> {
                 flat_tree_selection.range_for_character_data(character_data)
             });
             self.set_character_data_selection(character_data, range);
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         } else if node.set_element_selection(
             flat_tree_selection.is_some_and(|selection| !selection.is_collapsed()),
         ) {
-||||||| original
-        } else if node.set_element_selection(flat_tree_selection.is_some()) {
-=======
-        } else if node.set_element_selection(
-            flat_tree_selection.is_some_and(|selection| !selection.is_collapsed()),
-        ) {
->>>>>>> theirs
             self.needs_new_display_list = true;
         }
     }
