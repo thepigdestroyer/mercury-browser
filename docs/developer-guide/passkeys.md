@@ -53,6 +53,32 @@ prompt or an unknown passkey, so a page cannot tell which; `InvalidStateError` f
 A router (the engine lane's) tries the built-in manager when it holds a matching passkey and a security key otherwise,
 or when the page asks for `cross-platform`. Nothing in this crate chooses between authenticators.
 
+### CRED-1 checklist (what the engine must do)
+
+The authenticators check that the origin's host is the relying party id or a subdomain of it
+(`validate_origin`, called from `CreateRequest::validate_origin` and `AssertRequest::validate_origin` in
+builtin, USB and contract paths), but they trust the relying party id itself. The engine owns the rest:
+
+- [ ] Parse the page's origin once: `https` (or `http` on localhost only), no user information, no IP
+  address, canonical lower-case serialisation.
+- [ ] Refuse an `rp.id` that is not a registrable-domain suffix of the origin's host, and refuse a public
+  suffix (`com`, `co.uk`): this needs the Public Suffix List, which the engine has (Servo's `pub_domains`);
+  `validate_rp_id` alone cannot do it.
+- [ ] Build `clientDataJSON` from that one origin value: `type` (`webauthn.create` / `webauthn.get`), a fresh
+  random `challenge` (base64url), `origin`, `crossOrigin`, and `topOrigin` only when cross-origin. Hash it with
+  SHA-256 and pass that hash.
+- [ ] Show the user the same origin that goes into `clientDataJSON`; never `rp.name` as the identity.
+- [ ] Distinguish `allowCredentials` absent (discoverable, the account picker) from present but empty (fail after
+  the prompt, never the picker). The contract carries `allow: Vec<Vec<u8>>`, where empty means discoverable.
+- [ ] `excludeCredentials` holds only ids of the same relying party.
+- [ ] Apply the page's timeout and cancellation, and run the blocking calls on a worker thread.
+- [ ] Before giving anything to the page, check the answer: the `rpIdHash` in `authenticatorData`, user presence
+  set (user verification set when required), the credential id is one the page allowed, and the signature over
+  `authenticatorData || clientDataHash` verifies with the registered public key.
+- [ ] In a frame, require the permissions policy, and set `crossOrigin` / `topOrigin` correctly.
+- [ ] Treat `rp.name`, `user.name` and `user.displayName` as display text only (the crate refuses control, bidi
+  and format characters; the UI still renders them as text, never as markup).
+
 ## The built-in manager (EC42)
 
 `BuiltInAuthenticator::new(Arc<PasskeyStore<B>>, Arc<dyn UserVerifier>)` wraps 1Password's `passkey` 0.6 software

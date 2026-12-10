@@ -170,6 +170,16 @@ impl std::fmt::Debug for CreateRequest {
     }
 }
 
+impl CreateRequest {
+    /// Checks that the page's origin may use the relying party id it named: the origin's host is
+    /// `rp.id` or a subdomain of it ([`crate::validate_origin`]). The authenticators call this;
+    /// the engine should check it too, with a public suffix check on top (see the CRED-1
+    /// checklist in `docs/developer-guide/passkeys.md`).
+    pub fn validate_origin(&self) -> Result<(), PasskeyError> {
+        crate::validate_origin(&self.origin, &self.rp.id)
+    }
+}
+
 /// The authenticator's answer to a [`CreateRequest`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct CreateResponse {
@@ -255,6 +265,14 @@ impl std::fmt::Debug for AssertRequest {
             .field("user_verification", &self.user_verification)
             .field("timeout_ms", &self.timeout_ms)
             .finish()
+    }
+}
+
+impl AssertRequest {
+    /// Checks that the page's origin may use the relying party id it named, as
+    /// [`CreateRequest::validate_origin`] does.
+    pub fn validate_origin(&self) -> Result<(), PasskeyError> {
+        crate::validate_origin(&self.origin, &self.rp_id)
     }
 }
 

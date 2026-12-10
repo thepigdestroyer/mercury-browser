@@ -354,6 +354,33 @@ fn an_answer_for_another_site_is_refused() {
 }
 
 #[test]
+fn origin_binding_a_page_at_evil_example_cannot_create_or_use_a_bank_example_passkey() {
+    let key = FakeSecurityKey::new();
+    let ui = RecordingUi::with_pins(Vec::new());
+    let authenticator = authenticator(&key, &ui);
+
+    let mut create = create_request();
+    create.rp.id = "bank.example".to_owned();
+    create.origin = "https://evil.example".to_owned();
+    assert!(matches!(
+        authenticator.make_credential(&create),
+        Err(PasskeyError::InvalidInput(_))
+    ));
+
+    let mut assertion = assert_request();
+    assertion.rp_id = "bank.example".to_owned();
+    assertion.origin = "https://evil.example".to_owned();
+    assert!(matches!(
+        authenticator.get_assertion(&assertion),
+        Err(PasskeyError::InvalidInput(_))
+    ));
+    assert!(
+        key.create_requests().is_empty() && key.assert_requests().is_empty(),
+        "the key was contacted"
+    );
+}
+
+#[test]
 fn malformed_answers_are_refused() {
     let key = FakeSecurityKey::new();
     let ui = RecordingUi::with_pins(Vec::new());

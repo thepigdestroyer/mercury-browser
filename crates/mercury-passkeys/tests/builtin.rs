@@ -516,6 +516,32 @@ fn a_verifier_error_is_passed_on_and_nothing_is_stored() {
 }
 
 #[test]
+fn origin_binding_a_page_at_evil_example_cannot_create_or_use_a_bank_example_passkey() {
+    let h = harness();
+    let mut create = create_request("bank.example", b"user-1", "alice");
+    create.origin = "https://evil.example".to_owned();
+    assert_eq!(
+        h.authenticator
+            .make_credential(&create)
+            .expect_err("refused"),
+        PasskeyError::InvalidInput("the origin does not belong to the relying party")
+    );
+    assert!(h.store.all().expect("list").is_empty());
+    assert!(h.verifier.requests().is_empty(), "the user is not asked");
+
+    let created = create(&h, "bank.example", b"user-1", "alice");
+    let mut assertion = assert_request("bank.example", vec![created.credential_id.clone()]);
+    assertion.origin = "https://evil.example".to_owned();
+    assert_eq!(
+        h.authenticator
+            .get_assertion(&assertion)
+            .expect_err("refused"),
+        PasskeyError::InvalidInput("the origin does not belong to the relying party")
+    );
+    assert_eq!(h.verifier.requests().len(), 1, "only the creation prompt");
+}
+
+#[test]
 fn cancel_reaches_the_verifier() {
     let h = harness();
     h.authenticator.cancel();

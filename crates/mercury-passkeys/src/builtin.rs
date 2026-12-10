@@ -562,6 +562,7 @@ impl<B: PasskeyBackend + 'static> BuiltInAuthenticator<B> {
     /// verification is wanted.
     fn check_create(&self, request: &CreateRequest) -> Result<bool, PasskeyError> {
         validate_rp_id(&request.rp.id)?;
+        request.validate_origin()?;
         if request.user.id.is_empty() || request.user.id.len() > MAX_USER_HANDLE_BYTES {
             return Err(PasskeyError::InvalidInput(
                 "the user id has an unacceptable length",
@@ -729,6 +730,7 @@ impl<B: PasskeyBackend + 'static> PasskeyAuthenticator for BuiltInAuthenticator<
 
     fn get_assertion(&self, request: &AssertRequest) -> Result<AssertResponse, PasskeyError> {
         validate_rp_id(&request.rp_id)?;
+        request.validate_origin()?;
         let verify_user = self.wants_verification(request.user_verification)?;
         // With nothing stored for the site, passkey-rs still asks the user (to tell them so) before
         // it fails: the page must not learn that nothing matched without the user's involvement.

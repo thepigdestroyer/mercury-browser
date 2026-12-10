@@ -54,7 +54,8 @@ pub use model::{
     MIN_CREDENTIAL_ID_BYTES, PasskeyKey, PasskeyRecord, PasskeySummary, PrivateKey, SaveOutcome,
 };
 pub use store::{
-    ImportOutcome, MAX_PRIVATE_KEY_BYTES, PasskeyStore, validate_record, validate_rp_id,
+    ImportOutcome, MAX_PRIVATE_KEY_BYTES, PasskeyStore, validate_origin, validate_record,
+    validate_rp_id,
 };
 pub use verifier::{
     UserVerifier, Verification, VerificationPurpose, VerificationRequest, VerifierCapabilities,

@@ -278,6 +278,50 @@ pub fn validate_rp_id(rp_id: &str) -> Result<(), PasskeyError> {
     }
 }
 
+/// The rule that ties a page's origin to the relying party id it asks for.
+///
+/// `origin` is a serialised origin (`https://login.example.com:8443`). The host must be `rp_id`
+/// itself or a subdomain of it (a match at a label boundary: `bank.example.com` may use
+/// `example.com`, but `notexample.com` may not), and the scheme must be `https` - `http` is allowed
+/// only for `localhost` and its subdomains, which WebAuthn treats as secure.
+///
+/// This does not reject a public suffix: `https://bank.com` with `rp_id` `com` passes. The engine
+/// (CRED-1) must check `rp_id` against the public suffix list before calling an authenticator; see
+/// the CRED-1 checklist in `docs/developer-guide/passkeys.md`.
+pub fn validate_origin(origin: &str, rp_id: &str) -> Result<(), PasskeyError> {
+    validate_rp_id(rp_id)?;
+    let refused = || PasskeyError::InvalidInput("the origin does not belong to the relying party");
+    let (scheme, rest) = origin.split_once("://").ok_or_else(refused)?;
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    // No user information, no empty host, no IPv6 literal (which is never a relying party id).
+    if authority.is_empty() || authority.contains('@') || authority.starts_with('[') {
+        return Err(refused());
+    }
+    let host = match authority.rsplit_once(':') {
+        Some((host, port))
+            if !host.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            host
+        }
+        _ => authority.as_str(),
+    };
+    let local = host == "localhost" || host.ends_with(".localhost");
+    let secure = scheme.eq_ignore_ascii_case("https")
+        || (scheme.eq_ignore_ascii_case("http") && local);
+    if !secure || host.is_empty() {
+        return Err(refused());
+    }
+    if host == rp_id || host.ends_with(&format!(".{rp_id}")) {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
 fn is_valid_label(label: &str) -> bool {
     !label.is_empty()
         && label.len() <= MAX_RP_ID_LABEL_BYTES

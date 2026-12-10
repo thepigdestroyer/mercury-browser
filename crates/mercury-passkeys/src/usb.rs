@@ -196,6 +196,7 @@ fn validate_credential_list(ids: &[Vec<u8>]) -> Result<(), PasskeyError> {
 
 fn validate_create(request: &CreateRequest) -> Result<(), PasskeyError> {
     validate_rp_id(&request.rp.id)?;
+    request.validate_origin()?;
     if request.user.id.is_empty() || request.user.id.len() > MAX_USER_HANDLE_BYTES {
         return Err(PasskeyError::InvalidInput(
             "the user id must be 1 to 64 bytes",
@@ -221,6 +222,7 @@ fn validate_create(request: &CreateRequest) -> Result<(), PasskeyError> {
 
 fn validate_assert(request: &AssertRequest) -> Result<(), PasskeyError> {
     validate_rp_id(&request.rp_id)?;
+    request.validate_origin()?;
     validate_credential_list(&request.allow)
 }
 

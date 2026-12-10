@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! The relying party id rules of `validate_rp_id`: what a passkey may be bound to.
 
-use mercury_passkeys::validate_rp_id;
+use mercury_passkeys::{validate_origin, validate_rp_id};
 
 fn label(length: usize) -> String {
     "a".repeat(length)
@@ -98,4 +98,66 @@ fn bidi_controls_are_refused() {
     ] {
         assert!(validate_rp_id(rp_id).is_err(), "{rp_id:?} must be refused");
     }
+}
+
+#[test]
+fn origin_binding_accepts_the_site_and_its_subdomains() {
+    for (origin, rp_id) in [
+        ("https://example.com", "example.com"),
+        ("https://login.example.com", "example.com"),
+        ("https://a.b.example.co.uk:8443", "example.co.uk"),
+        ("https://example.com:8443", "example.com"),
+        ("https://example.com/some/path?q=1#fragment", "example.com"),
+        ("http://localhost:3000", "localhost"),
+        ("http://app.localhost", "localhost"),
+    ] {
+        assert!(
+            validate_origin(origin, rp_id).is_ok(),
+            "{origin:?} may use {rp_id:?}"
+        );
+    }
+}
+
+#[test]
+fn origin_binding_refuses_another_site() {
+    for (origin, rp_id) in [
+        ("https://evil.example", "bank.example"),
+        ("https://bank.example.evil.example", "bank.example"),
+        ("https://notbank.example", "bank.example"),
+        ("https://example.com.evil.com", "example.com"),
+        ("https://evil-example.com", "example.com"),
+        ("https://example.com.", "example.com"),
+    ] {
+        assert!(
+            validate_origin(origin, rp_id).is_err(),
+            "{origin:?} must not use {rp_id:?}"
+        );
+    }
+}
+
+#[test]
+fn origin_binding_refuses_a_non_secure_or_malformed_origin() {
+    for origin in [
+        "http://example.com",
+        "ftp://example.com",
+        "example.com",
+        "",
+        "https://",
+        "https://user:password@example.com",
+        "https://[::1]",
+        "https://example.com:not-a-port",
+        "https://127.0.0.1",
+    ] {
+        assert!(
+            validate_origin(origin, "example.com").is_err(),
+            "{origin:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn origin_binding_also_applies_the_rp_id_rules() {
+    assert!(validate_origin("https://example.com", "Example.com").is_err());
+    assert!(validate_origin("https://example.com", "").is_err());
+    assert!(validate_origin("https://example.com", "1.2.3.4").is_err());
 }
