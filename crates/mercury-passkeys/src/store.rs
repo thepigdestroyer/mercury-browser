@@ -383,9 +383,15 @@ pub fn validate_rp_id(rp_id: &str) -> Result<(), PasskeyError> {
 /// `example.com`, but `notexample.com` may not), and the scheme must be `https` - `http` is allowed
 /// only for `localhost` and its subdomains, which WebAuthn treats as secure.
 ///
-/// This does not reject a public suffix: `https://bank.com` with `rp_id` `com` passes. The engine
+/// A public suffix is not rejected here: `https://bank.com` with `rp_id` `co.uk` passes. The engine
 /// (CRED-1) must check `rp_id` against the public suffix list before calling an authenticator; see
-/// the CRED-1 checklist in `docs/developer-guide/passkeys.md`.
+/// the CRED-1 checklist in `docs/developer-guide/passkeys.md`. A single-label `rp_id` other than
+/// `localhost` is refused by [`validate_rp_id`] as a stopgap.
+///
+/// Only the canonical serialised form is accepted: the authority must be a plain lower-case host
+/// name (letters, digits, `-`, `_`, `.`, no empty label), optionally with a numeric port. A
+/// backslash is refused rather than read as `/`: a browser parses `https://evil.com\.example.com`
+/// as the host `evil.com`, so accepting the suffix `.example.com` would bind the wrong site.
 pub fn validate_origin(origin: &str, rp_id: &str) -> Result<(), PasskeyError> {
     validate_rp_id(rp_id)?;
     let refused = || PasskeyError::InvalidInput("the origin does not belong to the relying party");
@@ -409,10 +415,25 @@ pub fn validate_origin(origin: &str, rp_id: &str) -> Result<(), PasskeyError> {
         }
         _ => authority.as_str(),
     };
+    // The host must already be in the canonical form a browser serialises: no whitespace,
+    // backslash, percent-encoding or other character that a URL parser would reinterpret, and no
+    // empty label (a leading, trailing or doubled dot).
+    let canonical = !host.is_empty()
+        && host.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || byte == b'-'
+                || byte == b'_'
+                || byte == b'.'
+        })
+        && host.split('.').all(|label| !label.is_empty());
+    if !canonical {
+        return Err(refused());
+    }
     let local = host == "localhost" || host.ends_with(".localhost");
     let secure =
         scheme.eq_ignore_ascii_case("https") || (scheme.eq_ignore_ascii_case("http") && local);
-    if !secure || host.is_empty() {
+    if !secure {
         return Err(refused());
     }
     if host == rp_id || host.ends_with(&format!(".{rp_id}")) {

@@ -178,6 +178,27 @@ fn origin_binding_refuses_a_non_secure_or_malformed_origin() {
 }
 
 #[test]
+fn origin_binding_refuses_a_non_canonical_origin() {
+    for origin in [
+        // A browser reads the backslash as `/`, so this is the host `evil.com`, not a subdomain.
+        r"https://evil.com\.example.com",
+        "https://example.com\\",
+        "https://exa mple.com",
+        "https://example .com",
+        "https://example..com",
+        "https://.example.com",
+        "https://example.com.",
+        "https://example.com:",
+        "https://example%2ecom",
+    ] {
+        assert!(
+            validate_origin(origin, "example.com").is_err(),
+            "{origin:?} is not canonical and must be refused"
+        );
+    }
+}
+
+#[test]
 fn origin_binding_also_applies_the_rp_id_rules() {
     assert!(validate_origin("https://example.com", "Example.com").is_err());
     assert!(validate_origin("https://example.com", "").is_err());
