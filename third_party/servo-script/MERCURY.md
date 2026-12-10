@@ -470,19 +470,31 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
 
-### 24. Copy fidelity: HTML beside the plain text, sanitised HTML on paste, Copy Image (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
+### 25. Copy puts HTML and images on the clipboard; paste offers text and sanitised HTML (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
 
-- **What:** a Copy or Cut of a document selection puts `text/html` beside `text/plain`: the range's contents serialised, wrapped in its
-  inline-formatting ancestors up to the nearest block (Gecko's `nsDocumentEncoder` context rule), prefixed with `<meta charset='utf-8'>`,
-  and dropped when over 1 MiB (text only). A text control is text only. The Paste event offers `text/html` from the clipboard to the page's
-  own `paste` handler after the Sanitizer's default configuration; the engine never inserts pasted HTML into the document. Paste and Cut in
-  a `contenteditable` editing host go through the `inserttext`/`delete` commands with `insertFromPaste`/`deleteByCut` events; the context
-  menu lists "Copy Image" on an image and sends its pixels as a `RawImage` (16 Mpixel cap).
-- **Why:** pasting into Pages or Mail should keep the formatting, and a page's rich editor needs the sanitised HTML of what was pasted
-  (EB13, spec D4-D6).
-- **Tested by:** `dom/mercury_copy.rs` (`wrapper_tags_*`, `cap_html_refuses_over_a_mebibyte`, `an_oversized_image_is_not_copied`);
-  `third_party/servo/tests/mercury_clipboard.rs` (copy HTML, cut and paste in an editing host, the sanitised paste event, Copy Image).
-- **Drop when:** Servo has a rich clipboard and editing-host paste of its own.
+- **What:** a copy or cut of a document selection sends a `text/html` item beside `text/plain`: the range's contents
+  serialised by Servo's own serializer, wrapped in the inline-formatting ancestors of the common ancestor (the Gecko
+  `nsDocumentEncoder` context rule, `wrapper_tags`) under a `<meta charset='utf-8'>`, refused over 1 MiB (`cap_html`).
+  The context menu gains "Copy Image", which sends the image's straight RGBA8 pixels as `RawImage` (16 Mpixel cap)
+  through the clipboard write with `ClipboardSource::ContextMenu`. A page's paste event is offered `text/html` beside
+  `text/plain`, after the Sanitizer's default configuration. A paste or cut in an editing host goes through the same
+  `inserttext`/`delete` execCommand path as the keyboard (its events come from execCommand, not fired twice here).
+- **Why:** a copied word should keep its bold or its link in another app, and a page's paste handler must never see
+  unsanitised HTML from the system clipboard (spec D4-D6).
+- **Tested by:** `dom/mercury_copy.rs` unit tests (`wrapper_tags_*`, `cap_html_refuses_over_a_mebibyte`,
+  `an_oversized_image_is_not_copied`); `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo copies rich content itself, or the desktop encodes images.
+
+### 26. `Clipboard.read()` and `write()` with `ClipboardItem` (ED16) — `dom/clipboard/clipboard.rs`, `dom/clipboard/clipboarditem.rs`
+
+- **What:** `read()` asks the embedder through the same gate, origin and reply as `readText`, and builds one
+  `ClipboardItem` with a representation per supported type the delegate returned (`text/plain`, `text/html`,
+  `image/png`; others are skipped). `write(items)` awaits each representation's data promise (a `Blob` or a
+  `DOMString`), turns it into bytes, refuses a type the engine cannot write with `NotAllowedError` (as Chromium
+  does), and sends one `AsyncApi` write. `ClipboardItem` gains a constructor from representations for `read()`.
+- **Why:** ED16: the page needs the item-based methods beside the text ones, with the same origin gate.
+- **Tested by:** `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo implements the async clipboard API's item methods itself.
 
 ## Warnings
 
@@ -508,7 +520,7 @@ lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
 
-### 23. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
+### 24. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
 
 - **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` gain arms for the variants T1 added:
   `DateTimePicker`/`ValidationMessage` (not shown, as before) and `CopyImage`/`Media` (ignored, as before). Each arm is empty,

@@ -502,9 +502,7 @@ impl ContextMenuNodes {
                 let editing_context = document.editing_context(cx.no_gc(), &self.node);
                 editing_context.select_all(cx);
             },
-            // Mercury: ignored, as before the text lane. txt-2 T6 fills the media actions.
-            ContextMenuAction::Media(..) => {},
-            // Mercury: the image's pixels go to the clipboard as one item (EB13, D5).
+            // Mercury: the image's pixels go to the clipboard as a rich write (EB13).
             ContextMenuAction::CopyImage => {
                 let Some(image_element) = &self.image_element else {
                     return;
@@ -520,6 +518,8 @@ impl ContextMenuNodes {
                     true,
                 );
             },
+            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
+            ContextMenuAction::Media(..) => {},
         }
     }
 }

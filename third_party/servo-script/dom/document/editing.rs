@@ -35,7 +35,7 @@ use crate::dom::types::{
     ClipboardEvent, DataTransfer, Event, EventTarget, HTMLInputElement, HTMLTextAreaElement,
     MouseEvent, UIEvent,
 };
-use crate::dom::{Document, Element, Node, NodeTraits};
+use crate::dom::{Document, Node, NodeTraits};
 use crate::drag::document_selection_drag::{
     DocumentDragSegment, DocumentSelectionDragHandler, adjust_anchor_for_user_select,
 };
@@ -51,6 +51,16 @@ pub(crate) const CMD_OR_CONTROL: Modifiers = Modifiers::CONTROL;
 pub(crate) const ALT_OR_CONTROL: Modifiers = Modifiers::ALT;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const ALT_OR_CONTROL: Modifiers = Modifiers::CONTROL;
+
+// Mercury: the HTML of a document selection for a copy or cut (EB13); text controls are text
+// only, and a collapsed selection has no HTML either.
+fn selection_html_of(cx: &mut JSContext, editing_context: &EditingContext) -> Option<String> {
+    let EditingContext::Document(document) = editing_context else {
+        return None;
+    };
+    let selection = document.selection()?;
+    crate::dom::mercury_copy::selection_html(cx, &selection)
+}
 
 /// A selection action to use when handling mouse button events.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,13 +172,13 @@ impl Document {
                     // Implementations should create alternate text/html and text/plain
                     // clipboard formats when content in a web page is selected.
                     if let Some(selection) = editing_context.selection_content(cx) {
-                        // Mercury: a copy carries its source and origin (EB13), with the HTML
-                        // beside the plain text when the selection has markup worth keeping.
+                        // Mercury: a copy carries its source and origin, and the HTML beside
+                        // the plain text (EB13).
                         let mut items = vec![embedder_traits::ClipboardItem {
                             mime: "text/plain".to_owned(),
                             bytes: selection.into_bytes(),
                         }];
-                        if let Some(html) = editing_context.selection_html(cx) {
+                        if let Some(html) = selection_html_of(cx, editing_context) {
                             items.push(embedder_traits::ClipboardItem {
                                 mime: "text/html".to_owned(),
                                 bytes: html.into_bytes(),
@@ -202,12 +212,13 @@ impl Document {
                         // Step 3.1.1. Copy the selected contents, if any, to the clipboard.
                         // Implementations should create alternate text/html and text/plain
                         // clipboard formats when content in a web page is selected.
-                        // Mercury: a cut carries its source and origin (EB13), with the HTML.
+                        // Mercury: a cut carries its source and origin, and the HTML beside
+                        // the plain text (EB13).
                         let mut items = vec![embedder_traits::ClipboardItem {
                             mime: "text/plain".to_owned(),
                             bytes: selection.into_bytes(),
                         }];
-                        if let Some(html) = editing_context.selection_html(cx) {
+                        if let Some(html) = selection_html_of(cx, editing_context) {
                             items.push(embedder_traits::ClipboardItem {
                                 mime: "text/html".to_owned(),
                                 bytes: html.into_bytes(),
@@ -335,13 +346,21 @@ impl Document {
                 drag_data_store.set_mode(Mode::ReadWrite);
             },
             ClipboardEventType::Paste => {
-                // Mercury: the paste reads through the clipboard request with its source (EB13).
-                let pasted = crate::dom::mercury_clipboard::read_for_paste(self.window());
-                let text_contents = pasted
+                // Mercury: the paste reads through the clipboard request with its source, and
+                // offers the page both text and sanitised HTML (EB13).
+                let items = crate::dom::mercury_clipboard::read_for_paste(self.window());
+                let text_contents = items
                     .iter()
                     .find(|item| item.mime == "text/plain")
                     .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                     .unwrap_or_default();
+                let html_contents = items
+                    .iter()
+                    .find(|item| item.mime == "text/html")
+                    .and_then(|item| String::from_utf8(item.bytes.clone()).ok())
+                    .and_then(|html| {
+                        crate::dom::mercury_copy::sanitised_html(cx, self.window(), &html)
+                    });
 
                 // Step 7.1.1
                 drag_data_store.set_mode(Mode::ReadOnly);
@@ -355,27 +374,12 @@ impl Document {
                     let _ = drag_data_store.add(Kind::Text { data, type_ });
 
                     // Step 7.1.2.1.2 TODO If clipboard-part represents file references, then for each file reference
-                    // Step 7.1.2.1.3 If clipboard-part contains HTML- or XHTML-formatted text, then
-                    // Mercury: offer it to the page's own paste handler, after the Sanitizer's
-                    // default configuration (EB13, D6). Never inserted into the document here.
-                    if let Some(html) = pasted.iter().find(|item| item.mime == "text/html") {
-                        let html = String::from_utf8_lossy(&html.bytes).into_owned();
-                        let context = target
-                            .downcast::<Node>()
-                            .and_then(|node| node.downcast::<Element>().map(DomRoot::from_ref))
-                            .or_else(|| self.GetBody().map(DomRoot::upcast::<Element>));
-                        if let Some(context) = context &&
-                            let Some(sanitised) = crate::dom::mercury_copy::sanitised_html(
-                                cx,
-                                &self.window(),
-                                &context,
-                                &html,
-                            )
-                        {
-                            let data = DOMString::from(sanitised);
-                            let type_ = DOMString::from_static("text/html");
-                            let _ = drag_data_store.add(Kind::Text { data, type_ });
-                        }
+                    // Step 7.1.2.1.3 If clipboard-part contains HTML- or XHTML-formatted text, offer
+                    // it to the page after the Sanitizer's default configuration (spec D6).
+                    if let Some(html) = html_contents {
+                        let data = DOMString::from(html);
+                        let type_ = DOMString::from_static("text/html");
+                        let _ = drag_data_store.add(Kind::Text { data, type_ });
                     }
 
                     // Step 7.1.3 Update clipboard-event-data’s files to match clipboard-event-data’s items
@@ -688,18 +692,6 @@ impl EditingContext {
         }
     }
 
-    /// The HTML of the selection, beside [`Self::selection_content`]'s plain text: `None` for a
-    /// text control (text only) and for a document selection that has no markup to keep.
-    pub(crate) fn selection_html(&self, cx: &mut JSContext) -> Option<String> {
-        match self {
-            EditingContext::TextControl(_) => None,
-            EditingContext::Document(document) => {
-                let selection = document.selection()?;
-                crate::dom::mercury_copy::selection_html(cx, &selection)
-            },
-        }
-    }
-
     pub(crate) fn has_uncollapsed_selection(&self) -> bool {
         match self {
             EditingContext::TextControl(element) => {
@@ -749,12 +741,12 @@ impl EditingContext {
             EditingContext::TextControl(element) => {
                 !element.text_control_element().read_only_or_disabled()
             },
-            // Mercury: a selection inside an editing host can be edited (EB13).
+            // Mercury: a document paste needs a selection inside a writable editing host (EB13).
             EditingContext::Document(document) => document
                 .selection()
-                .and_then(|selection| selection.active_range(cx))
-                .and_then(|range| range.start_container().editing_host_of())
-                .is_some(),
+                .and_then(|selection| selection.GetFocusNode(cx))
+                .and_then(|node| node.editing_host_of())
+                .is_some_and(|host| !host.is_inert()),
         }
     }
 
@@ -765,17 +757,13 @@ impl EditingContext {
                     .text_control_element()
                     .remove_the_contents_of_the_selection(cx);
             },
-            // Mercury: a cut in an editing host goes through the `delete` command (EB13).
+            // Mercury: a cut in an editing host deletes through the same `execCommand` path
+            // as the keyboard's delete (EB13).
             EditingContext::Document(document) => {
-                let _ = document.exec_command_with_input_events(
+                let _ = document.exec_command_for_command_id(
                     cx,
                     DOMString::from_static("delete"),
                     DOMString::new(),
-                    Some(&crate::dom::execcommand::execcommands::composition::ImeInputEvents {
-                        input_type: "deleteByCut",
-                        composing: false,
-                        data: String::new(),
-                    }),
                 );
             },
         }
@@ -787,6 +775,8 @@ impl EditingContext {
             EditingContext::TextControl(element) => element
                 .text_control_element()
                 .fire_beforeinput_event(cx, None, InputEventType::DeleteByCut),
+            // Mercury: `execCommand("delete")` fires the beforeinput and input events of a
+            // contenteditable cut itself (EB13).
             EditingContext::Document(..) => false,
         }
     }
@@ -797,6 +787,8 @@ impl EditingContext {
             EditingContext::TextControl(element) => element
                 .text_control_element()
                 .fire_beforeinput_event(cx, Some(text), InputEventType::InsertFromPaste),
+            // Mercury: `execCommand("inserttext")` fires the beforeinput and input events of
+            // a contenteditable paste itself (EB13).
             EditingContext::Document(..) => false,
         }
     }
@@ -819,17 +811,13 @@ impl EditingContext {
                     .text_control_element()
                     .insert_content(cx, text_content);
             },
-            // Mercury: the `inserttext` command path the IME uses (EB13, D6).
+            // Mercury: plain-text paste into an editing host goes through the same
+            // `inserttext` command as the IME (EB13, spec D6).
             EditingContext::Document(document) => {
-                let _ = crate::dom::execcommand::execcommands::composition::insert_text(
+                let _ = document.exec_command_for_command_id(
                     cx,
-                    document,
-                    text_content,
-                    &crate::dom::execcommand::execcommands::composition::ImeInputEvents {
-                        input_type: "insertFromPaste",
-                        composing: false,
-                        data: text_content.to_owned(),
-                    },
+                    DOMString::from_static("inserttext"),
+                    DOMString::from(text_content),
                 );
             },
         }

@@ -175,36 +175,42 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
 diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 --- a/dom/clipboard/clipboard.rs
 +++ b/dom/clipboard/clipboard.rs
-@@ -2,82 +2,21 @@
+@@ -2,11 +2,12 @@
   * License, v. 2.0. If a copy of the MPL was not distributed with this
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
--use std::str::FromStr;
--
--use data_url::mime::Mime;
++use std::cell::{Cell, RefCell};
++use std::rc::Rc;
+ use std::str::FromStr;
+
+ use data_url::mime::Mime;
  use dom_struct::dom_struct;
 -use embedder_traits::EmbedderMsg;
  use js::context::JSContext;
  use js::realm::CurrentRealm;
--use js::rust::HandleValue as SafeHandleValue;
+ use js::rust::HandleValue as SafeHandleValue;
+@@ -13,9 +14,9 @@
  use script_bindings::reflector::reflect_dom_object;
--use servo_constellation_traits::BlobImpl;
+ use servo_constellation_traits::BlobImpl;
 
 -use super::clipboarditem::Representation;
 -use crate::dom::bindings::codegen::Bindings::ClipboardBinding::{
 -    ClipboardMethods, PresentationStyle,
--};
 +use crate::dom::bindings::codegen::Bindings::ClipboardBinding::ClipboardMethods;
++use crate::dom::bindings::conversions::{
++    ConversionResult, FromJSValConvertible, StringificationBehavior,
+ };
  use crate::dom::bindings::error::Error;
  use crate::dom::bindings::refcounted::TrustedPromise;
- use crate::dom::bindings::reflector::DomGlobal;
+@@ -23,60 +24,12 @@
  use crate::dom::bindings::root::DomRoot;
  use crate::dom::bindings::str::DOMString;
--use crate::dom::blob::Blob;
+ use crate::dom::blob::Blob;
++use crate::dom::clipboard::clipboarditem::{ClipboardItem, Representation};
  use crate::dom::eventtarget::EventTarget;
  use crate::dom::globalscope::GlobalScope;
--use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
--use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
+ use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
+ use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
 -use crate::dom::window::Window;
 -use crate::realms::enter_auto_realm;
 -use crate::routed_promise::{RoutedPromiseListener, callback_promise};
@@ -245,8 +251,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -}
 -
 -impl js::gc::Rootable for RepresentationDataPromiseRejectionHandler {}
-+use crate::dom::promise::{Promise, RootedPromise};
-
+-
 -impl Callback for RepresentationDataPromiseRejectionHandler {
 -    /// The rejection case of Step 3.4.1.1.4.3 of
 -    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-readtext>.
@@ -256,11 +261,11 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -        self.promise.reject_error(cx, Error::NotFound(None));
 -    }
 -}
--
++use crate::tasks::task_source::SendableTaskSource;
+
  #[dom_struct]
  pub(crate) struct Clipboard {
-     event_target: EventTarget,
-@@ -112,14 +51,49 @@
+@@ -112,14 +65,49 @@
          // to reject p with "NotAllowedError" DOMException in realm.
          // Step 3.2.2 Abort these steps.
 
@@ -274,7 +279,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            p.reject_error(realm, Error::NotAllowed(None));
 +            return p;
 +        }
-+
+
 +        // Step 3.3 Let data be a copy of the system clipboard data.
 +        let mut trusted_promise = Some(TrustedPromise::from(&p));
 +        let task_source = global.task_manager().clipboard_task_source().to_sendable();
@@ -306,7 +311,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +        if crate::dom::mercury_clipboard::async_read(window, Vec::new(), on_reply).is_err() {
 +            p.reject_error(realm, Error::NotAllowed(None));
 +        }
-
++
          // Step 3.4 Queue a global task on the clipboard task source,
          // given realm’s global object, to perform the below steps:
 -        // NOTE: We queue the task inside route_promise and perform the steps inside handle_response
@@ -314,7 +319,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 
          p
      }
-@@ -140,146 +114,43 @@
+@@ -140,146 +128,283 @@
          // to reject p with "NotAllowedError" DOMException in realm.
          // Step 3.2.2 Abort these steps.
 
@@ -347,17 +352,6 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            task_source.queue(task!(writetext_reply: move |cx| {
                  let promise = trusted_promise.root(cx);
 -                let global = promise.global();
--
--                // Step 3.3.1 Let itemList be an empty sequence<Blob>.
--                let mut item_list = Vec::new();
--
--                // Step 3.3.2 Let textBlob be a new Blob created with: type attribute set to "text/plain;charset=utf-8",
--                // and its underlying byte sequence set to the UTF-8 encoding of data.
--                let text_blob = Blob::new(
--                    cx,
--                    &global,
--                    BlobImpl::new_from_bytes(bytes, "text/plain;charset=utf-8".into()),
--                );
 +                // Step 3.3.6 Resolve p, or reject with NotAllowedError when refused or dropped.
 +                if written {
 +                    promise.resolve_native(cx, &());
@@ -370,25 +364,153 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            p.reject_error(realm, Error::NotAllowed(None));
 +        }
 
+-                // Step 3.3.1 Let itemList be an empty sequence<Blob>.
+-                let mut item_list = Vec::new();
++        // Step 3.4 Return p.
++        p
++    }
+
+-                // Step 3.3.2 Let textBlob be a new Blob created with: type attribute set to "text/plain;charset=utf-8",
+-                // and its underlying byte sequence set to the UTF-8 encoding of data.
+-                let text_blob = Blob::new(
+-                    cx,
+-                    &global,
+-                    BlobImpl::new_from_bytes(bytes, "text/plain;charset=utf-8".into()),
+-                );
++    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-read>
++    fn Read(&self, realm: &mut CurrentRealm) -> RootedPromise {
++        let global = self.global();
++        let p = Promise::new_in_realm(realm);
++        let window = global.as_window();
++        // Mercury: the same gate as readText (EB13, spec D7).
++        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
++            p.reject_error(realm, Error::NotAllowed(None));
++            return p;
++        }
+
 -                // Step 3.3.3 Add textBlob to itemList.
 -                item_list.push(text_blob);
--
++        let mut trusted_promise = Some(TrustedPromise::from(&p));
++        let task_source = global.task_manager().clipboard_task_source().to_sendable();
++        let on_reply = move |reply: Result<embedder_traits::ClipboardReadReply, _>| {
++            let Some(trusted_promise) = trusted_promise.take() else {
++                return;
++            };
++            let refused = matches!(
++                &reply,
++                Ok(embedder_traits::ClipboardReadReply::Refused(_)) | Err(_)
++            );
++            let items = match reply {
++                Ok(embedder_traits::ClipboardReadReply::Items(items)) => items,
++                _ => Vec::new(),
++            };
++            task_source.queue(task!(read_reply: move |cx| {
++                let promise = trusted_promise.root(cx);
++                if refused {
++                    promise.reject_error(cx, Error::NotAllowed(None));
++                    return;
++                }
++                let global = promise.global();
++                let window = global.as_window();
++                // One item with a representation per supported type the delegate returned.
++                let mut representations = Vec::new();
++                for item in items {
++                    if !SUPPORTED_MIME_TYPES.contains(&item.mime.as_str()) {
++                        continue;
++                    }
++                    let Ok(mime_type) = Mime::from_str(&item.mime) else {
++                        continue;
++                    };
++                    let blob =
++                        Blob::new(cx, &global, BlobImpl::new_from_bytes(item.bytes, item.mime));
++                    let data = Promise::new_resolved(cx, &global, blob).to_traced();
++                    representations.push(Representation {
++                        mime_type,
++                        is_custom: false,
++                        data,
++                    });
++                }
++                let item =
++                    ClipboardItem::new_from_representations(cx, &window, representations);
++                promise.resolve_native(cx, &vec![item]);
++            }));
++        };
++        if crate::dom::mercury_clipboard::async_read(window, Vec::new(), on_reply).is_err() {
++            p.reject_error(realm, Error::NotAllowed(None));
++        }
++        p
++    }
+
 -                // Step 3.3.4 Let option be set to "unspecified".
 -                let option = PresentationStyle::Unspecified;
--
++    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-write>
++    fn Write(&self, realm: &mut CurrentRealm, data: Vec<DomRoot<ClipboardItem>>) -> RootedPromise {
++        let global = self.global();
++        let p = Promise::new_in_realm(realm);
++        let window = global.as_window();
++        // Mercury: the same gate as writeText (EB13, spec D7).
++        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
++            p.reject_error(realm, Error::NotAllowed(None));
++            return p;
++        }
+
 -                // Step 3.3.5 Write blobs and option to the clipboard with itemList and option.
 -                write_blobs_and_option_to_the_clipboard(global.as_window(), item_list, option);
--
++        let task_source = global.task_manager().clipboard_task_source().to_sendable();
++        let state = Rc::new(WriteState {
++            promise: p.to_traced(),
++            task_source,
++            pending: Cell::new(0),
++            items: RefCell::new(Vec::new()),
++            refused: Cell::new(false),
++            sent: Cell::new(false),
++        });
+
 -                // Step 3.3.6 Resolve p.
 -                promise.resolve_native(cx, &());
 -            }),
 -        );
--
-         // Step 3.4 Return p.
++        // Collect first, then attach: an already-settled promise runs its handler at once.
++        let mut pending = Vec::new();
++        for item in data.iter() {
++            for representation in item.representations().borrow().iter() {
++                let mime = representation.mime_type.to_string();
++                if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
++                    // Like Chromium, a type the engine cannot write rejects the whole call.
++                    state.refused.set(true);
++                    continue;
++                }
++                pending.push((representation.data.root(realm), mime));
++            }
++        }
++        state.pending.set(pending.len());
++        for (representation_data_promise, mime) in pending {
++            rooted!(&in(realm) let mut fulfillment_handler = Some(WriteFulfillmentHandler {
++                state: state.clone(),
++                mime,
++            }));
++            rooted!(&in(realm) let mut rejection_handler = Some(WriteRejectionHandler {
++                state: state.clone(),
++            }));
++            let handler = PromiseNativeHandler::new(
++                realm,
++                &global,
++                fulfillment_handler
++                    .take()
++                    .map(|handler| Box::new(handler) as Box<dyn Callback>),
++                rejection_handler
++                    .take()
++                    .map(|handler| Box::new(handler) as Box<dyn Callback>),
++            );
++            representation_data_promise.append_native_handler(realm, &handler);
++        }
++        state.finish_if_done(realm);
+
+-        // Step 3.4 Return p.
          p
      }
  }
--
+
 -impl RoutedPromiseListener<crate::DomTypeHolder, Result<String, String>> for Clipboard {
 -    fn handle_response(
 -        &self,
@@ -398,16 +520,37 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -    ) {
 -        let global = self.global();
 -        let text = response.unwrap_or_default();
--
++/// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
++const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
+
 -        // Step 3.4.1 For each systemClipboardItem in data:
 -        // Step 3.4.1.1 For each systemClipboardRepresentation in systemClipboardItem:
 -        // TODO: Arboard provide the first item that has a String representation
--
++/// The shared state of one `Clipboard.write()`: the page's promise and the representations still
++/// to convert. Every representation promise settles into here; the last one sends the request.
++#[derive(JSTraceable, MallocSizeOf)]
++#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
++struct WriteState {
++    promise: TracedPromise,
++    task_source: SendableTaskSource,
++    pending: Cell<usize>,
++    #[no_trace]
++    #[ignore_malloc_size_of = "plain clipboard bytes"]
++    items: RefCell<Vec<embedder_traits::ClipboardItem>>,
++    refused: Cell<bool>,
++    sent: Cell<bool>,
++}
+
 -        // Step 3.4.1.1.1 Let mimeType be the result of running the
 -        // well-known mime type from os specific format algorithm given systemClipboardRepresentation’s name.
 -        // Note: This is done by arboard, so we just convert the format to a MIME
 -        let mime_type = Mime::from_str("text/plain").unwrap();
--
++impl WriteState {
++    fn settle_one(&self, cx: &mut CurrentRealm) {
++        self.pending.set(self.pending.get().saturating_sub(1));
++        self.finish_if_done(cx);
++    }
+
 -        // Step 3.4.1.1.2 If mimeType is null, continue this loop.
 -        // Note: Since the previous step is infallible, we don't need to handle this case
 -
@@ -419,10 +562,53 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -        });
 -
 -        // Step 3.4.1.1.4 If representation’s MIME type essence is "text/plain", then:
--
++    fn finish_if_done(&self, cx: &mut CurrentRealm) {
++        if self.pending.get() > 0 || self.sent.get() {
++            return;
++        }
++        self.sent.set(true);
++        let promise = self.promise.root(cx);
++        if self.refused.get() {
++            promise.reject_error(cx, Error::NotAllowed(None));
++            return;
++        }
++        let global = promise.global();
++        let window = global.as_window();
++        let items = self.items.borrow().clone();
++        let task_source = self.task_source.clone();
++        let mut trusted_promise = Some(TrustedPromise::from(&promise));
++        let reply_source = task_source.clone();
++        let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
++            let Some(trusted_promise) = trusted_promise.take() else {
++                return;
++            };
++            let written = matches!(reply, Ok(embedder_traits::ClipboardWriteReply::Written));
++            reply_source.queue(task!(write_reply: move |cx| {
++                let promise = trusted_promise.root(cx);
++                if written {
++                    promise.resolve_native(cx, &());
++                } else {
++                    promise.reject_error(cx, Error::NotAllowed(None));
++                }
++            }));
++        };
++        if crate::dom::mercury_clipboard::async_write(&window, items, on_reply).is_err() {
++            promise.reject_error(cx, Error::NotAllowed(None));
++        }
++    }
++}
+
 -        // Step 3.4.1.1.4.1 Set representation’s MIME type to mimeType.
 -        // Note: Done when creating a new representation
--
++/// Turns one representation's data promise (a `Blob` or a `DOMString`) into clipboard bytes.
++#[derive(JSTraceable, MallocSizeOf)]
++#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
++struct WriteFulfillmentHandler {
++    #[conditional_malloc_size_of]
++    state: Rc<WriteState>,
++    mime: String,
++}
+
 -        // Step 3.4.1.1.4.2 Let representationDataPromise be the representation’s data.
 -        // Step 3.4.1.1.4.3 React to representationDataPromise:
 -        rooted!(&in(cx) let mut fulfillment_handler = Some(RepresentationDataPromiseFulfillmentHandler {
@@ -444,13 +630,41 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -        let mut realm = enter_auto_realm(cx, &*global);
 -        let cx = &mut realm.current_realm();
 -        representation.data.append_native_handler(cx, &handler);
--
++impl js::gc::Rootable for WriteFulfillmentHandler {}
+
 -        // Step 3.4.2 Reject p with "NotFoundError" DOMException in realm.
 -        // Step 3.4.3 Return p.
 -        // NOTE: We follow the same behaviour of Gecko by doing nothing if no text is available instead of rejecting p
--    }
--}
--
++impl Callback for WriteFulfillmentHandler {
++    fn callback(&self, cx: &mut CurrentRealm, v: SafeHandleValue) {
++        let mut item = None;
++        // A string first only when it is a string: an object would stringify to "[object Blob]".
++        if v.get().is_string() {
++            if let Ok(ConversionResult::Success(string)) =
++                DOMString::from_jsval(cx, v, StringificationBehavior::Default)
++            {
++                item = Some(embedder_traits::ClipboardItem {
++                    mime: self.mime.clone(),
++                    bytes: string.as_bytes(cx.no_gc()).to_owned(),
++                });
++            }
++        } else if let Ok(result) = DomRoot::<Blob>::from_jsval(cx, v, ()) &&
++            let Some(blob) = result.get_success_value() &&
++            let Ok(bytes) = blob.get_bytes()
++        {
++            item = Some(embedder_traits::ClipboardItem {
++                mime: self.mime.clone(),
++                bytes,
++            });
++        }
++        match item {
++            Some(item) => self.state.items.borrow_mut().push(item),
++            None => self.state.refused.set(true),
++        }
++        self.state.settle_one(cx);
+     }
+ }
+
 -/// <https://w3c.github.io/clipboard-apis/#write-blobs-and-option-to-the-clipboard>
 -fn write_blobs_and_option_to_the_clipboard(
 -    window: &Window,
@@ -458,12 +672,20 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -    _presentation_style: PresentationStyle,
 -) {
 -    // TODO Step 1 Let webCustomFormats be a sequence<Blob>.
--
++/// A representation's data promise failed: the whole write rejects.
++#[derive(JSTraceable, MallocSizeOf)]
++#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
++struct WriteRejectionHandler {
++    #[conditional_malloc_size_of]
++    state: Rc<WriteState>,
++}
+
 -    // Step 2 For each item in items:
 -    for item in items {
 -        // TODO support more formats than just text/plain
 -        // Step 2.1 Let formatString be the result of running os specific well-known format given item’s type.
--
++impl js::gc::Rootable for WriteRejectionHandler {}
+
 -        // Step 2.2 If formatString is empty then follow the below steps:
 -
 -        // Step 2.2.1 Let webCustomFormatString be the item’s type.
@@ -487,11 +709,41 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -            )
 -            .expect("DOMString contained invalid bytes"),
 -        ));
--    }
++impl Callback for WriteRejectionHandler {
++    fn callback(&self, cx: &mut CurrentRealm, _v: SafeHandleValue) {
++        self.state.refused.set(true);
++        self.state.settle_one(cx);
+     }
 -
 -    // TODO Step 3 Write web custom formats given webCustomFormats.
 -    // Needs support to arbitrary formats inside arboard
--}
+ }
+diff --git a/dom/clipboard/clipboarditem.rs b/dom/clipboard/clipboarditem.rs
+--- a/dom/clipboard/clipboarditem.rs
++++ b/dom/clipboard/clipboarditem.rs
+@@ -133,6 +133,22 @@
+     ) -> DomRoot<ClipboardItem> {
+         reflect_dom_object_with_proto(cx, Box::new(ClipboardItem::new_inherited()), window, proto)
+     }
++
++    /// Mercury: the representations, for `Clipboard.write()` (ED16).
++    pub(super) fn representations(&self) -> &DomRefCell<Vec<Representation>> {
++        &self.representations
++    }
++
++    /// Mercury: an item built by `Clipboard.read()` from the embedder's answer (ED16).
++    pub(super) fn new_from_representations(
++        cx: &mut JSContext,
++        window: &Window,
++        representations: Vec<Representation>,
++    ) -> DomRoot<ClipboardItem> {
++        let item = ClipboardItem::new(cx, window, None);
++        *item.representations.borrow_mut() = representations;
++        item
++    }
+ }
+
+ impl ClipboardItemMethods<crate::DomTypeHolder> for ClipboardItem {
 diff --git a/dom/document/accessibility_actions.rs b/dom/document/accessibility_actions.rs
 new file mode 100644
 --- /dev/null
@@ -1611,9 +1863,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
                  let editing_context = document.editing_context(cx.no_gc(), &self.node);
                  editing_context.select_all(cx);
              },
-+            // Mercury: ignored, as before the text lane. txt-2 T6 fills the media actions.
-+            ContextMenuAction::Media(..) => {},
-+            // Mercury: the image's pixels go to the clipboard as one item (EB13, D5).
++            // Mercury: the image's pixels go to the clipboard as a rich write (EB13).
 +            ContextMenuAction::CopyImage => {
 +                let Some(image_element) = &self.image_element else {
 +                    return;
@@ -1629,6 +1879,8 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    true,
 +                );
 +            },
++            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
++            ContextMenuAction::Media(..) => {},
          }
      }
  }
@@ -1852,16 +2104,24 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 
  use crate::dom::clipboardevent::ClipboardEventType;
  use crate::dom::event::{EventBubbles, EventCancelable};
-@@ -36,7 +35,7 @@
-     ClipboardEvent, DataTransfer, Event, EventTarget, HTMLInputElement, HTMLTextAreaElement,
-     MouseEvent, UIEvent,
- };
--use crate::dom::{Document, Node, NodeTraits};
-+use crate::dom::{Document, Element, Node, NodeTraits};
- use crate::drag::document_selection_drag::{
-     DocumentDragSegment, DocumentSelectionDragHandler, adjust_anchor_for_user_select,
- };
-@@ -113,6 +112,24 @@
+@@ -53,6 +52,16 @@
+ #[cfg(not(target_os = "macos"))]
+ pub(crate) const ALT_OR_CONTROL: Modifiers = Modifiers::CONTROL;
+
++// Mercury: the HTML of a document selection for a copy or cut (EB13); text controls are text
++// only, and a collapsed selection has no HTML either.
++fn selection_html_of(cx: &mut JSContext, editing_context: &EditingContext) -> Option<String> {
++    let EditingContext::Document(document) = editing_context else {
++        return None;
++    };
++    let selection = document.selection()?;
++    crate::dom::mercury_copy::selection_html(cx, &selection)
++}
++
+ /// A selection action to use when handling mouse button events.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum MouseButtonSelectionAction {
+@@ -113,6 +122,24 @@
          editing_context: &EditingContext,
          action: ClipboardAction,
      ) -> InputEventResult {
@@ -1886,7 +2146,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
          let clipboard_event_type = match action {
              ClipboardAction::Copy => ClipboardEventType::Copy,
              ClipboardAction::Cut => ClipboardEventType::Cut,
-@@ -145,10 +162,25 @@
+@@ -145,10 +172,25 @@
                      // Implementations should create alternate text/html and text/plain
                      // clipboard formats when content in a web page is selected.
                      if let Some(selection) = editing_context.selection_content(cx) {
@@ -1894,13 +2154,13 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 -                            self.webview_id(),
 -                            selection,
 -                        ));
-+                        // Mercury: a copy carries its source and origin (EB13), with the HTML
-+                        // beside the plain text when the selection has markup worth keeping.
++                        // Mercury: a copy carries its source and origin, and the HTML beside
++                        // the plain text (EB13).
 +                        let mut items = vec![embedder_traits::ClipboardItem {
 +                            mime: "text/plain".to_owned(),
 +                            bytes: selection.into_bytes(),
 +                        }];
-+                        if let Some(html) = editing_context.selection_html(cx) {
++                        if let Some(html) = selection_html_of(cx, editing_context) {
 +                            items.push(embedder_traits::ClipboardItem {
 +                                mime: "text/html".to_owned(),
 +                                bytes: html.into_bytes(),
@@ -1916,7 +2176,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
                      }
                      // Step 3.2. Fire a clipboard event named clipboardchange
                      self.fire_clipboard_event(cx, &event_target, ClipboardEventType::Change);
-@@ -158,7 +190,7 @@
+@@ -158,7 +200,7 @@
                  },
                  ClipboardEventType::Cut => {
                      if let Some(selection) = editing_context.selection_content(cx) &&
@@ -1925,7 +2185,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
                      {
                          let canceled = editing_context.fire_cut_beforeinput_event(cx);
                          if canceled {
-@@ -170,10 +202,24 @@
+@@ -170,10 +212,25 @@
                          // Step 3.1.1. Copy the selected contents, if any, to the clipboard.
                          // Implementations should create alternate text/html and text/plain
                          // clipboard formats when content in a web page is selected.
@@ -1933,12 +2193,13 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 -                            self.webview_id(),
 -                            selection,
 -                        ));
-+                        // Mercury: a cut carries its source and origin (EB13), with the HTML.
++                        // Mercury: a cut carries its source and origin, and the HTML beside
++                        // the plain text (EB13).
 +                        let mut items = vec![embedder_traits::ClipboardItem {
 +                            mime: "text/plain".to_owned(),
 +                            bytes: selection.into_bytes(),
 +                        }];
-+                        if let Some(html) = editing_context.selection_html(cx) {
++                        if let Some(html) = selection_html_of(cx, editing_context) {
 +                            items.push(embedder_traits::ClipboardItem {
 +                                mime: "text/html".to_owned(),
 +                                bytes: html.into_bytes(),
@@ -1954,7 +2215,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 
                          // Step 3.1.2. Remove the contents of the selection from the document
                          // and collapse the selection.
-@@ -193,7 +239,7 @@
+@@ -193,7 +250,7 @@
                  },
                  ClipboardEventType::Paste => {
                      if editing_context.has_selection_or_cursor() &&
@@ -1963,7 +2224,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
                          let Some(text_content) = clipboard_event.text_content()
                      {
                          let canceled =
-@@ -289,12 +335,12 @@
+@@ -289,13 +346,21 @@
                  drag_data_store.set_mode(Mode::ReadWrite);
              },
              ClipboardEventType::Paste => {
@@ -1973,46 +2234,40 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 -                let text_contents = receiver
 -                    .recv()
 -                    .map(Result::unwrap_or_default)
-+                // Mercury: the paste reads through the clipboard request with its source (EB13).
-+                let pasted = crate::dom::mercury_clipboard::read_for_paste(self.window());
-+                let text_contents = pasted
++                // Mercury: the paste reads through the clipboard request with its source, and
++                // offers the page both text and sanitised HTML (EB13).
++                let items = crate::dom::mercury_clipboard::read_for_paste(self.window());
++                let text_contents = items
 +                    .iter()
 +                    .find(|item| item.mime == "text/plain")
 +                    .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                      .unwrap_or_default();
++                let html_contents = items
++                    .iter()
++                    .find(|item| item.mime == "text/html")
++                    .and_then(|item| String::from_utf8(item.bytes.clone()).ok())
++                    .and_then(|html| {
++                        crate::dom::mercury_copy::sanitised_html(cx, self.window(), &html)
++                    });
 
                  // Step 7.1.1
-@@ -309,7 +355,28 @@
+                 drag_data_store.set_mode(Mode::ReadOnly);
+@@ -309,7 +374,13 @@
                      let _ = drag_data_store.add(Kind::Text { data, type_ });
 
                      // Step 7.1.2.1.2 TODO If clipboard-part represents file references, then for each file reference
 -                    // Step 7.1.2.1.3 TODO If clipboard-part contains HTML- or XHTML-formatted text then
-+                    // Step 7.1.2.1.3 If clipboard-part contains HTML- or XHTML-formatted text, then
-+                    // Mercury: offer it to the page's own paste handler, after the Sanitizer's
-+                    // default configuration (EB13, D6). Never inserted into the document here.
-+                    if let Some(html) = pasted.iter().find(|item| item.mime == "text/html") {
-+                        let html = String::from_utf8_lossy(&html.bytes).into_owned();
-+                        let context = target
-+                            .downcast::<Node>()
-+                            .and_then(|node| node.downcast::<Element>().map(DomRoot::from_ref))
-+                            .or_else(|| self.GetBody().map(DomRoot::upcast::<Element>));
-+                        if let Some(context) = context &&
-+                            let Some(sanitised) = crate::dom::mercury_copy::sanitised_html(
-+                                cx,
-+                                &self.window(),
-+                                &context,
-+                                &html,
-+                            )
-+                        {
-+                            let data = DOMString::from(sanitised);
-+                            let type_ = DOMString::from_static("text/html");
-+                            let _ = drag_data_store.add(Kind::Text { data, type_ });
-+                        }
++                    // Step 7.1.2.1.3 If clipboard-part contains HTML- or XHTML-formatted text, offer
++                    // it to the page after the Sanitizer's default configuration (spec D6).
++                    if let Some(html) = html_contents {
++                        let data = DOMString::from(html);
++                        let type_ = DOMString::from_static("text/html");
++                        let _ = drag_data_store.add(Kind::Text { data, type_ });
 +                    }
 
                      // Step 7.1.3 Update clipboard-event-data’s files to match clipboard-event-data’s items
                      // Step 7.1.4 Update clipboard-event-data’s types to match clipboard-event-data’s items
-@@ -345,19 +412,19 @@
+@@ -345,19 +416,19 @@
      fn write_content_to_the_clipboard(&self, drag_data_store: &DragDataStore) {
          // Step 1
          if drag_data_store.list_len() > 0 {
@@ -2040,7 +2295,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
                      },
                      Kind::File { .. } => {
                          // Step 1.2.2 If data is of a type listed in the mandatory data types list, then
-@@ -366,6 +433,13 @@
+@@ -366,6 +437,13 @@
                      },
                  }
              }
@@ -2054,7 +2309,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
          } else {
              // Step 2.1
              if drag_data_store.clear_was_called {
-@@ -394,10 +468,17 @@
+@@ -394,10 +472,17 @@
          // This function does not do any checks for whether or not we are actually inside an
          // editing host, since those checks are performed by exec_command_for_command_id either way.
          let (command, argument) = match editing_action {
@@ -2075,7 +2330,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
              EditingAction::SelectAll | EditingAction::Clipboard(_) => {
                  unreachable!("Should have been handled before this point.")
              },
-@@ -434,8 +515,8 @@
+@@ -434,8 +519,8 @@
              // > with value equal to the text the user provided. If the user inserts multiple
              // > characters at once or in quick succession, this specification does not define
              // > whether it is treated as one insertion or several consecutive insertions.
@@ -2086,7 +2341,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
                  DOMString::from_static("inserttext"),
                  DOMString::from(text.as_str()),
              ),
-@@ -523,7 +604,8 @@
+@@ -523,7 +608,8 @@
  }
 
  impl TextControlElementEditingContext {
@@ -2096,26 +2351,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
          match self {
              TextControlElementEditingContext::TextArea(text_area) => &**text_area,
              TextControlElementEditingContext::Input(input) => &**input,
-@@ -606,6 +688,18 @@
-         }
-     }
-
-+    /// The HTML of the selection, beside [`Self::selection_content`]'s plain text: `None` for a
-+    /// text control (text only) and for a document selection that has no markup to keep.
-+    pub(crate) fn selection_html(&self, cx: &mut JSContext) -> Option<String> {
-+        match self {
-+            EditingContext::TextControl(_) => None,
-+            EditingContext::Document(document) => {
-+                let selection = document.selection()?;
-+                crate::dom::mercury_copy::selection_html(cx, &selection)
-+            },
-+        }
-+    }
-+
-     pub(crate) fn has_uncollapsed_selection(&self) -> bool {
-         match self {
-             EditingContext::TextControl(element) => {
-@@ -644,21 +738,23 @@
+@@ -644,21 +730,23 @@
          }
      }
 
@@ -2137,53 +2373,63 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 -                // TODO(mrobinson): Add support for integration with contenteditable.
 -                false
 -            },
-+            // Mercury: a selection inside an editing host can be edited (EB13).
++            // Mercury: a document paste needs a selection inside a writable editing host (EB13).
 +            EditingContext::Document(document) => document
 +                .selection()
-+                .and_then(|selection| selection.active_range(cx))
-+                .and_then(|range| range.start_container().editing_host_of())
-+                .is_some(),
++                .and_then(|selection| selection.GetFocusNode(cx))
++                .and_then(|node| node.editing_host_of())
++                .is_some_and(|host| !host.is_inert()),
          }
      }
 
-@@ -669,8 +765,18 @@
+@@ -669,8 +757,14 @@
                      .text_control_element()
                      .remove_the_contents_of_the_selection(cx);
              },
 -            EditingContext::Document(..) => {
 -                // TODO(mrobinson): Add support for integration with contenteditable.
-+            // Mercury: a cut in an editing host goes through the `delete` command (EB13).
++            // Mercury: a cut in an editing host deletes through the same `execCommand` path
++            // as the keyboard's delete (EB13).
 +            EditingContext::Document(document) => {
-+                let _ = document.exec_command_with_input_events(
++                let _ = document.exec_command_for_command_id(
 +                    cx,
 +                    DOMString::from_static("delete"),
 +                    DOMString::new(),
-+                    Some(&crate::dom::execcommand::execcommands::composition::ImeInputEvents {
-+                        input_type: "deleteByCut",
-+                        composing: false,
-+                        data: String::new(),
-+                    }),
 +                );
              },
          }
      }
-@@ -713,8 +819,18 @@
+@@ -681,6 +775,8 @@
+             EditingContext::TextControl(element) => element
+                 .text_control_element()
+                 .fire_beforeinput_event(cx, None, InputEventType::DeleteByCut),
++            // Mercury: `execCommand("delete")` fires the beforeinput and input events of a
++            // contenteditable cut itself (EB13).
+             EditingContext::Document(..) => false,
+         }
+     }
+@@ -691,6 +787,8 @@
+             EditingContext::TextControl(element) => element
+                 .text_control_element()
+                 .fire_beforeinput_event(cx, Some(text), InputEventType::InsertFromPaste),
++            // Mercury: `execCommand("inserttext")` fires the beforeinput and input events of
++            // a contenteditable paste itself (EB13).
+             EditingContext::Document(..) => false,
+         }
+     }
+@@ -713,8 +811,14 @@
                      .text_control_element()
                      .insert_content(cx, text_content);
              },
 -            EditingContext::Document(..) => {
 -                // TODO(mrobinson): Add support for integration with contenteditable.
-+            // Mercury: the `inserttext` command path the IME uses (EB13, D6).
++            // Mercury: plain-text paste into an editing host goes through the same
++            // `inserttext` command as the IME (EB13, spec D6).
 +            EditingContext::Document(document) => {
-+                let _ = crate::dom::execcommand::execcommands::composition::insert_text(
++                let _ = document.exec_command_for_command_id(
 +                    cx,
-+                    document,
-+                    text_content,
-+                    &crate::dom::execcommand::execcommands::composition::ImeInputEvents {
-+                        input_type: "insertFromPaste",
-+                        composing: false,
-+                        data: text_content.to_owned(),
-+                    },
++                    DOMString::from_static("inserttext"),
++                    DOMString::from(text_content),
 +                );
              },
          }
@@ -9749,75 +9995,71 @@ diff --git a/dom/mercury_copy.rs b/dom/mercury_copy.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mercury_copy.rs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,192 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
-+// Mercury: new file (lane txt-2, EB13). Copy fidelity: the HTML beside the plain text, and
-+// sanitised HTML for a page's paste event. The wrapper rule is Gecko's `nsDocumentEncoder`
-+// "context" idea (rules only, no code copied).
++// Mercury: new file (lane txt-2, EB13). Copy fidelity: the HTML beside the plain text, and the
++// sanitised HTML a page's paste event can read. The wrapper rule is Gecko's `nsDocumentEncoder`
++// "context" idea (the rule only, no code copied).
 +
 +//! The rich side of Copy, Cut and Paste (TXT-2 T4).
 +//!
-+//! `selection_html` serialises the selection with the inline ancestors it sits in, so a copied
-+//! word keeps its bold or its link. The wrapping rule is [`wrapper_tags`], pure and tested. On
-+//! paste, [`sanitised_html`] runs the page's HTML through the Sanitizer's default configuration
-+//! before the page's own `paste` handler can read it.
-+//!
-+//! Inline computed styles (colour, font) for cross-app paste are a later step: the walk is the
-+//! part most likely to move at a Servo bump. [`INLINE_COMPUTED_STYLES`] is the switch.
++//! [`selection_html`] serialises the selection together with the inline ancestors it sits in, so
++//! a copied word keeps its bold or its link. The wrapping rule is [`wrapper_tags`], pure and
++//! tested. On paste, [`sanitised_html`] runs the page's HTML through the Sanitizer's default
++//! configuration before the page's own `paste` handler can read it.
 +
++use embedder_traits::{MAX_COPIED_HTML_BYTES, MAX_RAW_IMAGE_PIXELS, RawImage};
++use html5ever::serialize::{HtmlSerializer, SerializeOpts, TraversalScope};
 +use js::context::JSContext;
-+use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
-+use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
++use pixels::{SnapshotAlphaMode, SnapshotPixelFormat};
++use script_bindings::codegen::GenericBindings::DocumentBinding::DocumentMethods;
 +use script_bindings::codegen::GenericBindings::RangeBinding::RangeMethods;
++use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
++use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 +use script_bindings::inheritance::Castable;
 +use script_bindings::root::DomRoot;
 +use script_bindings::str::DOMString;
 +
-+use crate::dom::bindings::codegen::Bindings::SanitizerBinding::SanitizerConfig;
++use crate::dom::bindings::codegen::Bindings::SanitizerBinding::SetHTMLOptions;
 +use crate::dom::documentfragment::DocumentFragment;
 +use crate::dom::element::Element;
 +use crate::dom::html::embedded_content::htmlimageelement::HTMLImageElement;
++use crate::dom::iterators::ShadowIncluding;
 +use crate::dom::node::Node;
-+use crate::dom::node::NodeTraits;
-+use crate::dom::security::sanitizer::Sanitizer;
++use crate::dom::sanitizer::Sanitizer;
 +use crate::dom::selection::Selection;
-+use crate::dom::servoparser::ServoParser;
++use crate::dom::servoparser::serialize_html_fragment;
 +use crate::dom::window::Window;
 +
-+/// Whether the copied HTML carries inline computed styles (colour, font). Off: the wrapper rule
-+/// keeps bold, italic, links and code, and the computed-style walk waits for the B1 bump.
-+pub(crate) const INLINE_COMPUTED_STYLES: bool = false;
++/// The inline-formatting elements a copied fragment is wrapped in (spec D4, the Gecko context
++/// rule). Anything else - a block, a table - ends the wrapper chain.
++const INLINE_FORMATTING_TAGS: &[&str] = &[
++    "a", "b", "i", "u", "s", "em", "strong", "code", "kbd", "samp", "sub", "sup", "mark", "small",
++    "span", "font",
++];
 +
-+/// The inline-formatting element names a copied fragment keeps as wrappers, innermost first,
-+/// from the ancestors of the range's common ancestor. Stops at the first block name: past it the
-+/// formatting belongs to a different paragraph.
++/// The tags to wrap a copied fragment with, innermost first: `ancestor_names` are the names of
++/// the common ancestor and its ancestors outward. Inline-formatting names are kept until the
++/// first block (or any non-formatting) name.
 +pub(crate) fn wrapper_tags(ancestor_names: &[&str]) -> Vec<String> {
-+    const INLINE: [&str; 16] = [
-+        "a", "b", "i", "u", "s", "em", "strong", "code", "kbd", "samp", "sub", "sup", "mark",
-+        "small", "span", "font",
-+    ];
 +    ancestor_names
 +        .iter()
-+        .take_while(|name| INLINE.contains(&name.to_ascii_lowercase().as_str()))
 +        .map(|name| name.to_ascii_lowercase())
++        .take_while(|name| INLINE_FORMATTING_TAGS.contains(&name.as_str()))
 +        .collect()
 +}
 +
-+/// `html` unless it is over the copied-HTML cap (then the copy is text only).
++/// Refuses HTML over the copy cap (spec §7); the caller falls back to text only.
 +pub(crate) fn cap_html(html: String) -> Option<String> {
-+    (html.len() <= embedder_traits::MAX_COPIED_HTML_BYTES).then_some(html)
++    (html.len() <= MAX_COPIED_HTML_BYTES).then_some(html)
 +}
 +
-+/// The HTML of a document selection: the range's contents, wrapped in its inline ancestors,
-+/// with a charset prefix. `None` for a collapsed range.
++/// The selection as HTML: the range's contents serialised, wrapped in its inline ancestors and
++/// prefixed with the charset meta, or `None` for a collapsed range or over the cap.
 +pub(crate) fn selection_html(cx: &mut JSContext, selection: &Selection) -> Option<String> {
-+    debug_assert!(
-+        !INLINE_COMPUTED_STYLES,
-+        "inline computed styles need the computed-style walk, a later step"
-+    );
 +    if selection.RangeCount() == 0 {
 +        return None;
 +    }
@@ -9827,101 +10069,87 @@ new file mode 100644
 +    }
 +    let fragment = range.CloneContents(cx).ok()?;
 +
-+    // The element ancestors of the common ancestor, innermost first.
-+    let mut names = Vec::new();
-+    let mut node = Some(range.CommonAncestorContainer());
-+    while let Some(current) = node {
-+        if let Some(element) = current.downcast::<Element>() {
-+            names.push(element.local_name().to_string());
-+        }
-+        node = current.GetParentNode();
-+    }
-+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-+    let wrappers = wrapper_tags(&name_refs);
++    let mut writer = Vec::new();
++    let mut serializer = HtmlSerializer::new(&mut writer, SerializeOpts::default());
++    serialize_html_fragment(
++        cx,
++        &DomRoot::upcast::<Node>(fragment),
++        &mut serializer,
++        TraversalScope::ChildrenOnly(None),
++        false,
++        Vec::new(),
++    )
++    .ok()?;
++    let contents = String::from_utf8(writer).ok()?;
 +
-+    let contents = fragment
-+        .upcast::<Node>()
-+        .html_serialize(
-+            cx,
-+            html5ever::serialize::TraversalScope::ChildrenOnly(None),
-+            false,
-+            vec![],
-+        )
-+        .to_string();
++    let common_ancestor = range.CommonAncestorContainer();
++    let names: Vec<String> = common_ancestor
++        .inclusive_ancestors(ShadowIncluding::No)
++        .filter_map(|node| {
++            node.downcast::<Element>()
++                .map(|element| element.local_name().to_string())
++        })
++        .collect();
++    let names: Vec<&str> = names.iter().map(String::as_str).collect();
++    let tags = wrapper_tags(&names);
 +
 +    let mut html = String::from("<meta charset='utf-8'>");
-+    for wrapper in wrappers.iter().rev() {
-+        html.push_str(&format!("<{wrapper}>"));
++    for tag in tags.iter().rev() {
++        html.push('<');
++        html.push_str(tag);
++        html.push('>');
 +    }
 +    html.push_str(&contents);
-+    for wrapper in &wrappers {
-+        html.push_str(&format!("</{wrapper}>"));
++    for tag in &tags {
++        html.push_str("</");
++        html.push_str(tag);
++        html.push('>');
 +    }
++
 +    cap_html(html)
 +}
 +
-+/// `html` after the Sanitizer's default configuration, serialised; `None` when parsing or
-+/// sanitising fails (the HTML item is then dropped, never given to the page unfiltered).
-+pub(crate) fn sanitised_html(
-+    cx: &mut JSContext,
-+    window: &Window,
-+    context: &Element,
-+    html: &str,
-+) -> Option<String> {
-+    let document = context.owner_document();
-+    let fragment = DomRoot::upcast::<Node>(DocumentFragment::new(cx, &document));
-+    let children = ServoParser::parse_html_fragment(cx, context, DOMString::from(html), true);
-+    for child in children {
-+        fragment.AppendChild(cx, &child).ok()?;
-+    }
-+    let sanitizer = Sanitizer::new_with_proto(cx, window, None, SanitizerConfig::default());
-+    sanitizer.sanitize(cx, &fragment, false).ok()?;
-+    Some(fragment.html_serialize(
-+        cx,
-+        html5ever::serialize::TraversalScope::ChildrenOnly(None),
-+        false,
-+        vec![],
-+    )
-+    .to_string())
++/// The straight RGBA8 pixels of a loaded image, or `None` when it is not loaded, empty or over
++/// the 16 Mpixel cap (spec D5).
++pub(crate) fn image_of(element: &HTMLImageElement) -> Option<RawImage> {
++    raw_image(element.get_raster_image_data()?)
 +}
 +
-+/// Whether an image of `width` x `height` pixels fits the raw-image cap.
-+pub(crate) fn fits_pixel_cap(width: u32, height: u32) -> bool {
-+    u64::from(width) * u64::from(height) <= embedder_traits::MAX_RAW_IMAGE_PIXELS
-+}
-+
-+/// The image of a loaded `<img>` as straight RGBA8, if it is loaded, non-empty and within the
-+/// pixel cap. `None` for a broken, empty or oversized image (nothing is sent).
-+pub(crate) fn image_of(element: &HTMLImageElement) -> Option<embedder_traits::RawImage> {
-+    let snapshot = element.get_raster_image_data()?;
++fn raw_image(mut snapshot: pixels::Snapshot) -> Option<RawImage> {
 +    let size = snapshot.size();
-+    let width = size.width;
-+    let height = size.height;
-+    if width == 0 || height == 0 || !fits_pixel_cap(width, height) {
++    if size.width == 0
++        || size.height == 0
++        || u64::from(size.width) * u64::from(size.height) > MAX_RAW_IMAGE_PIXELS
++    {
 +        return None;
 +    }
-+    let mut rgba = snapshot.as_raw_bytes().to_vec();
-+    if snapshot.format() == pixels::SnapshotPixelFormat::BGRA {
-+        for pixel in rgba.chunks_exact_mut(4) {
-+            pixel.swap(0, 2);
-+        }
-+    }
-+    if matches!(snapshot.alpha_mode().alpha(), pixels::Alpha::Premultiplied) {
-+        // Premultiplied alpha -> straight alpha, the form the pasteboard wants.
-+        for pixel in rgba.chunks_exact_mut(4) {
-+            let alpha = u32::from(pixel[3]);
-+            if alpha != 0 && alpha != 255 {
-+                for channel in &mut pixel[..3] {
-+                    *channel = ((u32::from(*channel) * 255) / alpha).min(255) as u8;
-+                }
-+            }
-+        }
-+    }
-+    Some(embedder_traits::RawImage {
-+        width,
-+        height,
-+        rgba,
++    snapshot.transform(
++        SnapshotAlphaMode::Transparent {
++            premultiplied: false,
++        },
++        SnapshotPixelFormat::RGBA,
++    );
++    Some(RawImage {
++        width: size.width,
++        height: size.height,
++        rgba: snapshot.as_raw_bytes().to_vec(),
 +    })
++}
++
++/// Runs `html` through the Sanitizer's default configuration and returns it serialised, for a
++/// page's paste event; `None` when the HTML cannot be parsed or sanitised.
++pub(crate) fn sanitised_html(cx: &mut JSContext, window: &Window, html: &str) -> Option<String> {
++    let document = window.Document();
++    let context = DomRoot::upcast::<Element>(document.GetBody()?);
++    let target = DomRoot::upcast::<Node>(DocumentFragment::new(cx, &document));
++    let options = SetHTMLOptions::default();
++    Sanitizer::set_and_filter_html(cx, &target, &context, DOMString::from(html), &options, true)
++        .ok()?;
++    Some(
++        target
++            .html_serialize(cx, TraversalScope::ChildrenOnly(None), false, Vec::new())
++            .to_string(),
++    )
 +}
 +
 +#[cfg(test)]
@@ -9930,12 +10158,12 @@ new file mode 100644
 +
 +    #[test]
 +    fn wrapper_tags_keeps_inline_ancestors_up_to_a_block() {
-+        assert_eq!(wrapper_tags(&["b", "a", "p", "body"]), ["b", "a"]);
++        assert_eq!(wrapper_tags(&["b", "a", "p", "body"]), vec!["b", "a"]);
 +    }
 +
 +    #[test]
 +    fn wrapper_tags_stops_at_block_even_when_inline_follows() {
-+        assert_eq!(wrapper_tags(&["span", "div", "b"]), ["span"]);
++        assert_eq!(wrapper_tags(&["span", "div", "b"]), vec!["span"]);
 +    }
 +
 +    #[test]
@@ -9944,20 +10172,20 @@ new file mode 100644
 +    }
 +
 +    #[test]
-+    fn an_oversized_image_is_not_copied() {
-+        assert!(fits_pixel_cap(2, 2));
-+        // Exactly 16 Mpixel (the cap) is allowed; one pixel more is not.
-+        assert!(fits_pixel_cap(4_096, 4_096));
-+        assert!(!fits_pixel_cap(5_000, 5_000));
-+        assert!(!fits_pixel_cap(4_097, 4_096));
++    fn cap_html_refuses_over_a_mebibyte() {
++        assert_eq!(cap_html("a".repeat(MAX_COPIED_HTML_BYTES + 1)), None);
++        assert!(cap_html("a".repeat(MAX_COPIED_HTML_BYTES)).is_some());
 +    }
 +
 +    #[test]
-+    fn cap_html_refuses_over_a_mebibyte() {
-+        let exactly = "a".repeat(embedder_traits::MAX_COPIED_HTML_BYTES);
-+        assert!(cap_html(exactly).is_some());
-+        let over = "a".repeat(embedder_traits::MAX_COPIED_HTML_BYTES + 1);
-+        assert_eq!(cap_html(over), None);
++    fn an_oversized_image_is_not_copied() {
++        let snapshot = pixels::Snapshot::from_vec(
++            euclid::default::Size2D::new(5000, 5000),
++            SnapshotPixelFormat::RGBA,
++            SnapshotAlphaMode::Opaque,
++            Vec::new(),
++        );
++        assert!(raw_image(snapshot).is_none());
 +    }
 +}
 diff --git a/dom/mod.rs b/dom/mod.rs
@@ -9981,7 +10209,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
 +pub(crate) mod highlights;
 +// Mercury: new module (lane txt-2, EB13), clipboard requests with source, origin and replies.
 +pub(crate) mod mercury_clipboard;
-+// Mercury: new module (lane txt-2, EB13), copied HTML and sanitised paste HTML.
++// Mercury: new module (lane txt-2, EB13), the HTML beside a copied selection.
 +pub(crate) mod mercury_copy;
  pub(crate) mod html;
  pub(crate) use self::html::*;

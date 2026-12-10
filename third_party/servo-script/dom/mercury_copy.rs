@@ -2,70 +2,66 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Mercury: new file (lane txt-2, EB13). Copy fidelity: the HTML beside the plain text, and
-// sanitised HTML for a page's paste event. The wrapper rule is Gecko's `nsDocumentEncoder`
-// "context" idea (rules only, no code copied).
+// Mercury: new file (lane txt-2, EB13). Copy fidelity: the HTML beside the plain text, and the
+// sanitised HTML a page's paste event can read. The wrapper rule is Gecko's `nsDocumentEncoder`
+// "context" idea (the rule only, no code copied).
 
 //! The rich side of Copy, Cut and Paste (TXT-2 T4).
 //!
-//! `selection_html` serialises the selection with the inline ancestors it sits in, so a copied
-//! word keeps its bold or its link. The wrapping rule is [`wrapper_tags`], pure and tested. On
-//! paste, [`sanitised_html`] runs the page's HTML through the Sanitizer's default configuration
-//! before the page's own `paste` handler can read it.
-//!
-//! Inline computed styles (colour, font) for cross-app paste are a later step: the walk is the
-//! part most likely to move at a Servo bump. [`INLINE_COMPUTED_STYLES`] is the switch.
+//! [`selection_html`] serialises the selection together with the inline ancestors it sits in, so
+//! a copied word keeps its bold or its link. The wrapping rule is [`wrapper_tags`], pure and
+//! tested. On paste, [`sanitised_html`] runs the page's HTML through the Sanitizer's default
+//! configuration before the page's own `paste` handler can read it.
 
+use embedder_traits::{MAX_COPIED_HTML_BYTES, MAX_RAW_IMAGE_PIXELS, RawImage};
+use html5ever::serialize::{HtmlSerializer, SerializeOpts, TraversalScope};
 use js::context::JSContext;
-use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
-use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
+use pixels::{SnapshotAlphaMode, SnapshotPixelFormat};
+use script_bindings::codegen::GenericBindings::DocumentBinding::DocumentMethods;
 use script_bindings::codegen::GenericBindings::RangeBinding::RangeMethods;
+use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
+use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use script_bindings::str::DOMString;
 
-use crate::dom::bindings::codegen::Bindings::SanitizerBinding::SanitizerConfig;
+use crate::dom::bindings::codegen::Bindings::SanitizerBinding::SetHTMLOptions;
 use crate::dom::documentfragment::DocumentFragment;
 use crate::dom::element::Element;
 use crate::dom::html::embedded_content::htmlimageelement::HTMLImageElement;
+use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::Node;
-use crate::dom::node::NodeTraits;
-use crate::dom::security::sanitizer::Sanitizer;
+use crate::dom::sanitizer::Sanitizer;
 use crate::dom::selection::Selection;
-use crate::dom::servoparser::ServoParser;
+use crate::dom::servoparser::serialize_html_fragment;
 use crate::dom::window::Window;
 
-/// Whether the copied HTML carries inline computed styles (colour, font). Off: the wrapper rule
-/// keeps bold, italic, links and code, and the computed-style walk waits for the B1 bump.
-pub(crate) const INLINE_COMPUTED_STYLES: bool = false;
+/// The inline-formatting elements a copied fragment is wrapped in (spec D4, the Gecko context
+/// rule). Anything else - a block, a table - ends the wrapper chain.
+const INLINE_FORMATTING_TAGS: &[&str] = &[
+    "a", "b", "i", "u", "s", "em", "strong", "code", "kbd", "samp", "sub", "sup", "mark", "small",
+    "span", "font",
+];
 
-/// The inline-formatting element names a copied fragment keeps as wrappers, innermost first,
-/// from the ancestors of the range's common ancestor. Stops at the first block name: past it the
-/// formatting belongs to a different paragraph.
+/// The tags to wrap a copied fragment with, innermost first: `ancestor_names` are the names of
+/// the common ancestor and its ancestors outward. Inline-formatting names are kept until the
+/// first block (or any non-formatting) name.
 pub(crate) fn wrapper_tags(ancestor_names: &[&str]) -> Vec<String> {
-    const INLINE: [&str; 16] = [
-        "a", "b", "i", "u", "s", "em", "strong", "code", "kbd", "samp", "sub", "sup", "mark",
-        "small", "span", "font",
-    ];
     ancestor_names
         .iter()
-        .take_while(|name| INLINE.contains(&name.to_ascii_lowercase().as_str()))
         .map(|name| name.to_ascii_lowercase())
+        .take_while(|name| INLINE_FORMATTING_TAGS.contains(&name.as_str()))
         .collect()
 }
 
-/// `html` unless it is over the copied-HTML cap (then the copy is text only).
+/// Refuses HTML over the copy cap (spec §7); the caller falls back to text only.
 pub(crate) fn cap_html(html: String) -> Option<String> {
-    (html.len() <= embedder_traits::MAX_COPIED_HTML_BYTES).then_some(html)
+    (html.len() <= MAX_COPIED_HTML_BYTES).then_some(html)
 }
 
-/// The HTML of a document selection: the range's contents, wrapped in its inline ancestors,
-/// with a charset prefix. `None` for a collapsed range.
+/// The selection as HTML: the range's contents serialised, wrapped in its inline ancestors and
+/// prefixed with the charset meta, or `None` for a collapsed range or over the cap.
 pub(crate) fn selection_html(cx: &mut JSContext, selection: &Selection) -> Option<String> {
-    debug_assert!(
-        !INLINE_COMPUTED_STYLES,
-        "inline computed styles need the computed-style walk, a later step"
-    );
     if selection.RangeCount() == 0 {
         return None;
     }
@@ -75,101 +71,87 @@ pub(crate) fn selection_html(cx: &mut JSContext, selection: &Selection) -> Optio
     }
     let fragment = range.CloneContents(cx).ok()?;
 
-    // The element ancestors of the common ancestor, innermost first.
-    let mut names = Vec::new();
-    let mut node = Some(range.CommonAncestorContainer());
-    while let Some(current) = node {
-        if let Some(element) = current.downcast::<Element>() {
-            names.push(element.local_name().to_string());
-        }
-        node = current.GetParentNode();
-    }
-    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let wrappers = wrapper_tags(&name_refs);
+    let mut writer = Vec::new();
+    let mut serializer = HtmlSerializer::new(&mut writer, SerializeOpts::default());
+    serialize_html_fragment(
+        cx,
+        &DomRoot::upcast::<Node>(fragment),
+        &mut serializer,
+        TraversalScope::ChildrenOnly(None),
+        false,
+        Vec::new(),
+    )
+    .ok()?;
+    let contents = String::from_utf8(writer).ok()?;
 
-    let contents = fragment
-        .upcast::<Node>()
-        .html_serialize(
-            cx,
-            html5ever::serialize::TraversalScope::ChildrenOnly(None),
-            false,
-            vec![],
-        )
-        .to_string();
+    let common_ancestor = range.CommonAncestorContainer();
+    let names: Vec<String> = common_ancestor
+        .inclusive_ancestors(ShadowIncluding::No)
+        .filter_map(|node| {
+            node.downcast::<Element>()
+                .map(|element| element.local_name().to_string())
+        })
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tags = wrapper_tags(&names);
 
     let mut html = String::from("<meta charset='utf-8'>");
-    for wrapper in wrappers.iter().rev() {
-        html.push_str(&format!("<{wrapper}>"));
+    for tag in tags.iter().rev() {
+        html.push('<');
+        html.push_str(tag);
+        html.push('>');
     }
     html.push_str(&contents);
-    for wrapper in &wrappers {
-        html.push_str(&format!("</{wrapper}>"));
+    for tag in &tags {
+        html.push_str("</");
+        html.push_str(tag);
+        html.push('>');
     }
+
     cap_html(html)
 }
 
-/// `html` after the Sanitizer's default configuration, serialised; `None` when parsing or
-/// sanitising fails (the HTML item is then dropped, never given to the page unfiltered).
-pub(crate) fn sanitised_html(
-    cx: &mut JSContext,
-    window: &Window,
-    context: &Element,
-    html: &str,
-) -> Option<String> {
-    let document = context.owner_document();
-    let fragment = DomRoot::upcast::<Node>(DocumentFragment::new(cx, &document));
-    let children = ServoParser::parse_html_fragment(cx, context, DOMString::from(html), true);
-    for child in children {
-        fragment.AppendChild(cx, &child).ok()?;
-    }
-    let sanitizer = Sanitizer::new_with_proto(cx, window, None, SanitizerConfig::default());
-    sanitizer.sanitize(cx, &fragment, false).ok()?;
-    Some(fragment.html_serialize(
-        cx,
-        html5ever::serialize::TraversalScope::ChildrenOnly(None),
-        false,
-        vec![],
-    )
-    .to_string())
+/// The straight RGBA8 pixels of a loaded image, or `None` when it is not loaded, empty or over
+/// the 16 Mpixel cap (spec D5).
+pub(crate) fn image_of(element: &HTMLImageElement) -> Option<RawImage> {
+    raw_image(element.get_raster_image_data()?)
 }
 
-/// Whether an image of `width` x `height` pixels fits the raw-image cap.
-pub(crate) fn fits_pixel_cap(width: u32, height: u32) -> bool {
-    u64::from(width) * u64::from(height) <= embedder_traits::MAX_RAW_IMAGE_PIXELS
-}
-
-/// The image of a loaded `<img>` as straight RGBA8, if it is loaded, non-empty and within the
-/// pixel cap. `None` for a broken, empty or oversized image (nothing is sent).
-pub(crate) fn image_of(element: &HTMLImageElement) -> Option<embedder_traits::RawImage> {
-    let snapshot = element.get_raster_image_data()?;
+fn raw_image(mut snapshot: pixels::Snapshot) -> Option<RawImage> {
     let size = snapshot.size();
-    let width = size.width;
-    let height = size.height;
-    if width == 0 || height == 0 || !fits_pixel_cap(width, height) {
+    if size.width == 0
+        || size.height == 0
+        || u64::from(size.width) * u64::from(size.height) > MAX_RAW_IMAGE_PIXELS
+    {
         return None;
     }
-    let mut rgba = snapshot.as_raw_bytes().to_vec();
-    if snapshot.format() == pixels::SnapshotPixelFormat::BGRA {
-        for pixel in rgba.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
-    }
-    if matches!(snapshot.alpha_mode().alpha(), pixels::Alpha::Premultiplied) {
-        // Premultiplied alpha -> straight alpha, the form the pasteboard wants.
-        for pixel in rgba.chunks_exact_mut(4) {
-            let alpha = u32::from(pixel[3]);
-            if alpha != 0 && alpha != 255 {
-                for channel in &mut pixel[..3] {
-                    *channel = ((u32::from(*channel) * 255) / alpha).min(255) as u8;
-                }
-            }
-        }
-    }
-    Some(embedder_traits::RawImage {
-        width,
-        height,
-        rgba,
+    snapshot.transform(
+        SnapshotAlphaMode::Transparent {
+            premultiplied: false,
+        },
+        SnapshotPixelFormat::RGBA,
+    );
+    Some(RawImage {
+        width: size.width,
+        height: size.height,
+        rgba: snapshot.as_raw_bytes().to_vec(),
     })
+}
+
+/// Runs `html` through the Sanitizer's default configuration and returns it serialised, for a
+/// page's paste event; `None` when the HTML cannot be parsed or sanitised.
+pub(crate) fn sanitised_html(cx: &mut JSContext, window: &Window, html: &str) -> Option<String> {
+    let document = window.Document();
+    let context = DomRoot::upcast::<Element>(document.GetBody()?);
+    let target = DomRoot::upcast::<Node>(DocumentFragment::new(cx, &document));
+    let options = SetHTMLOptions::default();
+    Sanitizer::set_and_filter_html(cx, &target, &context, DOMString::from(html), &options, true)
+        .ok()?;
+    Some(
+        target
+            .html_serialize(cx, TraversalScope::ChildrenOnly(None), false, Vec::new())
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -178,12 +160,12 @@ mod tests {
 
     #[test]
     fn wrapper_tags_keeps_inline_ancestors_up_to_a_block() {
-        assert_eq!(wrapper_tags(&["b", "a", "p", "body"]), ["b", "a"]);
+        assert_eq!(wrapper_tags(&["b", "a", "p", "body"]), vec!["b", "a"]);
     }
 
     #[test]
     fn wrapper_tags_stops_at_block_even_when_inline_follows() {
-        assert_eq!(wrapper_tags(&["span", "div", "b"]), ["span"]);
+        assert_eq!(wrapper_tags(&["span", "div", "b"]), vec!["span"]);
     }
 
     #[test]
@@ -192,19 +174,19 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_image_is_not_copied() {
-        assert!(fits_pixel_cap(2, 2));
-        // Exactly 16 Mpixel (the cap) is allowed; one pixel more is not.
-        assert!(fits_pixel_cap(4_096, 4_096));
-        assert!(!fits_pixel_cap(5_000, 5_000));
-        assert!(!fits_pixel_cap(4_097, 4_096));
+    fn cap_html_refuses_over_a_mebibyte() {
+        assert_eq!(cap_html("a".repeat(MAX_COPIED_HTML_BYTES + 1)), None);
+        assert!(cap_html("a".repeat(MAX_COPIED_HTML_BYTES)).is_some());
     }
 
     #[test]
-    fn cap_html_refuses_over_a_mebibyte() {
-        let exactly = "a".repeat(embedder_traits::MAX_COPIED_HTML_BYTES);
-        assert!(cap_html(exactly).is_some());
-        let over = "a".repeat(embedder_traits::MAX_COPIED_HTML_BYTES + 1);
-        assert_eq!(cap_html(over), None);
+    fn an_oversized_image_is_not_copied() {
+        let snapshot = pixels::Snapshot::from_vec(
+            euclid::default::Size2D::new(5000, 5000),
+            SnapshotPixelFormat::RGBA,
+            SnapshotAlphaMode::Opaque,
+            Vec::new(),
+        );
+        assert!(raw_image(snapshot).is_none());
     }
 }

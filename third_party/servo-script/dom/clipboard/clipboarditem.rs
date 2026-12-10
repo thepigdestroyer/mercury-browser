@@ -133,6 +133,22 @@ impl ClipboardItem {
     ) -> DomRoot<ClipboardItem> {
         reflect_dom_object_with_proto(cx, Box::new(ClipboardItem::new_inherited()), window, proto)
     }
+
+    /// Mercury: the representations, for `Clipboard.write()` (ED16).
+    pub(super) fn representations(&self) -> &DomRefCell<Vec<Representation>> {
+        &self.representations
+    }
+
+    /// Mercury: an item built by `Clipboard.read()` from the embedder's answer (ED16).
+    pub(super) fn new_from_representations(
+        cx: &mut JSContext,
+        window: &Window,
+        representations: Vec<Representation>,
+    ) -> DomRoot<ClipboardItem> {
+        let item = ClipboardItem::new(cx, window, None);
+        *item.representations.borrow_mut() = representations;
+        item
+    }
 }
 
 impl ClipboardItemMethods<crate::DomTypeHolder> for ClipboardItem {

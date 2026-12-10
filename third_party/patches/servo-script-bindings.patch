@@ -17,6 +17,15 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 --- a/codegen/Bindings.conf
 +++ b/codegen/Bindings.conf
+@@ -119,7 +119,7 @@
+ },
+
+ 'Clipboard': {
+-    'realm': ['ReadText', 'WriteText'],
++    'realm': ['Read', 'ReadText', 'Write', 'WriteText'],
+ },
+
+ 'ClipboardItem': {
 @@ -871,8 +871,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
@@ -117,6 +126,23 @@ diff --git a/root.rs b/root.rs
          let _ = mem::transmute::<Dom<T>, &T>;
          unsafe { &*(self as *const [Dom<T>] as *const [&T]) }
      }
+diff --git a/webidls/Clipboard.webidl b/webidls/Clipboard.webidl
+--- a/webidls/Clipboard.webidl
++++ b/webidls/Clipboard.webidl
+@@ -8,9 +8,11 @@
+
+ [SecureContext, Exposed=Window, Pref="dom_async_clipboard_enabled"]
+ interface Clipboard : EventTarget {
+-  // Promise<ClipboardItems> read();
++  // Mercury: read() and write() enabled (lane txt-2, ED16); the pref stays.
++  Promise<ClipboardItems> read();
+   Promise<DOMString> readText();
+-  // Promise<undefined> write(ClipboardItems data);
++  // Mercury: write() enabled (lane txt-2, ED16).
++  Promise<undefined> write(ClipboardItems data);
+   Promise<undefined> writeText(DOMString data);
+ };
+
 diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 --- a/webidls/HTMLMediaElement.webidl
 +++ b/webidls/HTMLMediaElement.webidl
