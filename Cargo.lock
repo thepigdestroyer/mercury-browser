@@ -10771,6 +10771,7 @@ dependencies = [
  "servo-webvtt",
  "servo-xpath",
  "servo_arc",
+ "sfv",
  "smallvec",
  "strum",
  "stylo",
@@ -11088,6 +11089,17 @@ checksum = "9f121f129345b5201873a0e253f630413d750b9d799613e2873fb768e592c2a7"
 dependencies = [
  "serde",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "sfv"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ad2f82c45c83ee1bf0628f2d677a4fd6b08d755c25fad27a9f5600fb2e470b2"
+dependencies = [
+ "base64 0.23.1",
+ "indexmap 2.14.2",
+ "ref-cast",
 ]
 
 [[package]]
