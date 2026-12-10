@@ -101,6 +101,9 @@ pub(super) struct AccessibilityNode {
     /// This node's scroll offset, if it is a scroll container which has scrolled. This is used to
     /// translate this node's children.
     scroll_offset: Option<LayoutVector2D>,
+    /// Mercury: A11Y-2 EE10: the scroll tree index last applied as a translation to the children,
+    /// so that a later re-apply (new children) can still skip fixed-position ones.
+    last_scrolled: Option<u64>,
     /// Any dirty state for the current update.
     dirty_state: DirtyState,
     // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
@@ -126,6 +129,7 @@ impl AccessibilityNode {
             child_nodes: vec![],
             opaque_node: None,
             scroll_offset: None,
+            last_scrolled: None, // Mercury: A11Y-2 EE10
             dirty_state: DirtyState::empty(),
             layout_hidden: false,   // Mercury: a11y-1 item 4
             semantic_hidden: false, // Mercury: a11y-1 item 4
@@ -211,7 +215,19 @@ impl AccessibilityNode {
 
         if children_changed && let Some(scroll_offset) = self.scroll_offset {
             // If this node may have new, or newly-visible, children, update their scroll offsets.
-            self.set_scroll_offset(scroll_offset, update);
+            // Mercury: A11Y-2 EE10: with the same fixed-position rule as the first application.
+            let scroll_tree = &context.stacking_context_tree.paint_info.scroll_tree;
+            let last_scrolled = self.last_scrolled;
+            self.set_scroll_offset(scroll_offset, update, last_scrolled, |child| match last_scrolled {
+                Some(index) => super::geometry::scroll_applies_to_child(scroll_tree, child, index),
+                None => true,
+            });
+        }
+
+        // Mercury: A11Y-2 EE10-a: a `display: contents` node has no box; its bounds are the union
+        // of its children's, which are final only now (the loop above updated them).
+        if let Some(dom_node) = dom_node {
+            super::geometry::contents_bounds(self, &dom_node);
         }
 
         local_damage.insert(self.update_node_local(local_damage, update));
@@ -417,8 +433,10 @@ impl AccessibilityNode {
         update: &mut AccessibilityUpdate,
     ) -> LocalAccessibilityDamage {
         let mut local_damage = LocalAccessibilityDamage::empty();
-        // Mercury: A11Y-2 EE10: union of the node's fragment rectangles; stub until A11Y-2 task 14.
-        super::geometry::bounds_for(self, dom_node);
+        // Mercury: A11Y-2 EE10: the bounds of this node from its fragments: the union of the
+        // border boxes, transformed by the reference frames (no scroll). `None` for a node with
+        // no box (text, `display: contents`): the code below falls back to the box-area query.
+        let geometric_bounds = super::geometry::bounds_for(self, dom_node, context);
 
         // Don't update bounds on nodes in hidden subtrees.
         if hidden || !layout_damage.intersects(AccessibilityDamage::Layout) {
@@ -449,15 +467,18 @@ impl AccessibilityNode {
         // carries the transform that composes them into AccessKit's coordinate space (see the
         // "Coordinates" section of
         // <https://docs.rs/accesskit/latest/accesskit/struct.Node.html>).
-        // TODO(#47166): This doesn't take any CSS transforms into account.
-        let bounds = process_box_area_request(
-            context.layout_thread,
-            context.stacking_context_tree,
-            *dom_node,
-            BoxAreaType::Border,
-            BoxAreaInclusion::Inlines,
-        )
-        .map(au_rect_to_accesskit_rect);
+        // Mercury: A11Y-2 EE10: `geometry::bounds_for` answered above with the AABB of the
+        // transformed border box (reference frames only); the box-area query is the fallback.
+        let bounds = geometric_bounds.or_else(|| {
+            process_box_area_request(
+                context.layout_thread,
+                context.stacking_context_tree,
+                *dom_node,
+                BoxAreaType::Border,
+                BoxAreaInclusion::Inlines,
+            )
+            .map(au_rect_to_accesskit_rect)
+        });
 
         // For now only nodes with a box of their own get bounds; anything else, including
         // `display: none` content, gets its bounds cleared. That leaves two kinds of nodes
@@ -580,15 +601,22 @@ impl AccessibilityNode {
         &mut self,
         offset: LayoutVector2D,
         update: &mut AccessibilityUpdate,
+        scrolled: Option<u64>,
+        applies: impl Fn(OpaqueNode) -> bool,
     ) {
         self.scroll_offset = Some(offset);
+        self.last_scrolled = scrolled;
         let transform = scroll_offset_to_affine(offset);
         for child in self.children() {
             let mut child = child.borrow_mut();
             if child.is_hidden() {
                 continue;
             }
-            child.set_transform(transform);
+            // Mercury: A11Y-2 EE10: a fixed-position child (or anything whose spatial chain does
+            // not contain this scroller) does not move with the scroll: clearing the transform
+            // (identity) is what makes it stay put.
+            let applies = child.opaque_node().is_some_and(&applies);
+            child.set_transform(if applies { transform } else { Affine::IDENTITY });
             if child.dirty_state.updated() {
                 update.add(&mut child);
             }
@@ -698,11 +726,11 @@ impl AccessibilityNode {
         LocalAccessibilityDamage::VisibilityChanged
     }
 
-    fn bounds(&self) -> Option<accesskit::Rect> {
+    pub(super) fn bounds(&self) -> Option<accesskit::Rect> {
         self.accesskit_node.bounds()
     }
 
-    fn set_bounds(&mut self, bounds: accesskit::Rect) {
+    pub(super) fn set_bounds(&mut self, bounds: accesskit::Rect) {
         if Some(bounds) == self.accesskit_node.bounds() {
             return;
         }
@@ -710,7 +738,7 @@ impl AccessibilityNode {
         self.dirty_state |= DirtyState::Updated;
     }
 
-    fn clear_bounds(&mut self) {
+    pub(super) fn clear_bounds(&mut self) {
         if self.accesskit_node.bounds().is_none() {
             return;
         }

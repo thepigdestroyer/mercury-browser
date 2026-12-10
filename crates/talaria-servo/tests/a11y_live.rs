@@ -25,7 +25,7 @@ fn with_subtree_text<'a>(page: &'a A11yPage, role: Role, text: &str) -> Option<T
 fn with_value<'a>(page: &'a A11yPage, value: &str) -> Option<TreeNode<'a>> {
     page.nodes()
         .into_iter()
-        .find(|node| node.value() == Some(value))
+        .find(|node| node.value().as_deref() == Some(value))
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn headless_servo_changing_a_polite_status_sets_the_value_and_live() {
     let status = with_subtree_text(&page, Role::Status, "Loading done").expect("the status region");
     assert_eq!(status.live(), Live::Polite);
     // `status` is atomic: the whole new text is spoken.
-    assert_eq!(status.value(), Some("Loading done"));
+    assert_eq!(status.value().as_deref(), Some("Loading done"));
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn headless_servo_a_polite_log_speaks_what_was_added() {
     let log = with_subtree_text(&page, Role::Log, "line one").expect("the log region");
     assert_eq!(log.live(), Live::Polite);
     // `log` is not atomic: only the added text is spoken.
-    assert_eq!(log.value(), Some(" one"));
+    assert_eq!(log.value().as_deref(), Some(" one"));
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn headless_servo_a_busy_region_is_silent() {
             .is_some_and(|node| node.value().is_some())
     });
     let busy = with_subtree_text(&page, Role::Status, "Working more").expect("the busy region");
-    assert_eq!(busy.value(), Some("Working more"));
+    assert_eq!(busy.value().as_deref(), Some("Working more"));
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn headless_servo_aria_notify_priority_high_is_assertive() {
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
-fn headless_servo_ariaNotify_exists_on_element_and_document() {
+fn headless_servo_aria_notify_exists_on_element_and_document() {
     let page = A11yPage::load_page("aria-notify.html");
     assert_eq!(page.eval("hasNotify()"), serde_json::Value::Bool(true));
 }

@@ -198,7 +198,8 @@ impl AccessibilityTree {
 
         self.update_focused_node(context.focused_element, &mut update);
 
-        self.handle_pending_scroll_updates(&mut update);
+        // Mercury: A11Y-2 EE10: the scroll tree decides which children a scroll translates.
+        self.handle_pending_scroll_updates(&mut update, &context.stacking_context_tree.paint_info.scroll_tree);
         // Mercury: A11Y-2 EE11: stub until A11Y-2 task 8 (no-op now).
         super::damage::gate(self, &mut update);
         // Mercury: A11Y-2 EE8: live regions and the ariaNotify announcements of this reflow.
@@ -311,26 +312,44 @@ impl AccessibilityTree {
     ///
     /// This should be called after the tree has been updated, so that we can be sure not to miss
     /// any newly-added nodes.
-    fn handle_pending_scroll_updates(&mut self, update: &mut AccessibilityUpdate) {
+    fn handle_pending_scroll_updates(
+        &mut self,
+        update: &mut AccessibilityUpdate,
+        scroll_tree: &paint_api::display_list::ScrollTree,
+    ) {
         let pending_scroll_updates = std::mem::take(&mut self.pending_scroll_updates);
-        for (opaque, offset) in
-            pending_scroll_updates
-                .into_iter()
-                .filter_map(|(scroll_id, translate)| {
-                    if scroll_id.is_root() {
-                        let root_node_opaque =
-                            self.root_node.as_ref()?.clone().borrow().opaque_node()?;
-                        return Some((root_node_opaque, translate));
-                    }
-                    let node_id = node_id_from_scroll_id(scroll_id.0 as usize);
-                    let opaque = OpaqueNode(node_id);
-                    Some((opaque, translate))
-                })
-        {
+        for (scroll_id, offset) in pending_scroll_updates {
+            let opaque = if scroll_id.is_root() {
+                let Some(root_node_opaque) =
+                    self.root_node.as_ref().and_then(|root| root.borrow().opaque_node())
+                else {
+                    continue;
+                };
+                root_node_opaque
+            } else {
+                let node_id = node_id_from_scroll_id(scroll_id.0 as usize);
+                OpaqueNode(node_id)
+            };
             let Some(node) = self.node_for_opaque(opaque) else {
                 continue;
             };
-            node.borrow_mut().set_scroll_offset(offset, update);
+            // Mercury: A11Y-2 EE10: the scroll tree node this update scrolls, if the tree has it;
+            // a fixed-position child of the scrolled node is not translated by it.
+            let scrolled = scroll_tree
+                .nodes
+                .iter()
+                .position(|scroll_node| {
+                    matches!(&scroll_node.info,
+                        paint_api::display_list::SpatialTreeNodeInfo::Scroll(info)
+                            if info.external_id == scroll_id)
+                })
+                .map(|index| index as u64);
+            node.borrow_mut()
+                .set_scroll_offset(offset, update, scrolled, |child| match scrolled {
+                    Some(index) =>
+                        super::geometry::scroll_applies_to_child(scroll_tree, child, index),
+                    None => true,
+                });
         }
     }
 

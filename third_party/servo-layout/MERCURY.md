@@ -174,12 +174,25 @@ tasks that fill them in are named in each entry.
 
 ### Bounds hook in `update_node_from_layout` — `accessibility/accessibility_node.rs`, new `accessibility/geometry.rs`
 
-- **What:** `update_node_from_layout` calls `geometry::bounds_for(self, dom_node)` before the hidden check. The stub
-  changes nothing. Filled in by A11Y-2 task 14 (EE10): the union of the fragment rectangles.
-- **Why:** a node's bounds must come from its fragments, including nodes whose box has no area of its own (the
-  `TODO(#47164)` case).
-- **Tested by:** `cargo check`; the engine tests with task 14.
-- **Drop when:** as above.
+- **What:** `update_node_from_layout` asks `geometry::bounds_for(self, dom_node, context)` for
+  this node's bounds and keeps the answer in preference to the box-area query. `bounds_for` is
+  the union of the node's border boxes, transformed by the reference-frame transforms of the
+  stacking context tree (`reference_frame_transform` walks the scroll tree and multiplies only
+  `ReferenceFrame` nodes, never a scroll offset), as an axis-aligned `accesskit::Rect`. A
+  `display: contents` node has no box: `geometry::contents_bounds` (a second hook at the end of
+  `update_subtree`, after the children were updated) sets its bounds to the union of its
+  children's, so nested contents nodes resolve bottom-up. `set_scroll_offset` takes the scroll
+  tree node being applied and a predicate: a child whose spatial chain does not contain that
+  scroll node (a `position: fixed` header) is not translated, and any old translation is cleared
+  (`AccessibilityTree::handle_pending_scroll_updates` finds the scroll node by its external id).
+  `AccessibilityNode` keeps the last applied scroll index for the re-apply after new children.
+- **Why:** a node's bounds must come from its fragments, including nodes whose box has no area
+  of its own (the `TODO(#47164)` case), a rotated element must have its AABB, and a fixed header
+  must not drift when the page scrolls.
+- **Tested by:** `cargo check` of this crate; the pure helpers in `crates/mercury-a11y/tests/geometry.rs`;
+  the engine tests `crates/talaria-servo/tests/a11y_geometry.rs` (`headless_servo_*`, run by
+  `make test-a11y-pages` where Servo can render).
+- **Drop when:** upstream resolves #47163, #47164 and #47166.
 
 ### Update-gate hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/damage.rs`
 

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Fixed header</title>
+<style>
+  body { margin: 0; }
+  #fixed {
+    position: fixed;
+    top: 0;
+    left: 0;
+    margin: 0;
+  }
+  #spacer { height: 3000px; }
+</style>
+</head>
+<body>
+  <h1 id="fixed">Fixed header</h1>
+  <div id="spacer"></div>
+  <script>
+    window.scrollPage = (y) => window.scrollTo(0, y);
+  </script>
+</body>
+</html>
