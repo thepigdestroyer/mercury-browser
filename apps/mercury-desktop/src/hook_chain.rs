@@ -28,7 +28,7 @@ use slint::winit_030::winit;
 use slint::{Timer, TimerMode};
 use talaria_core::BrowserController;
 use winit::event::{ElementState, KeyEvent};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 
 use crate::ctrl_tab::{self, CtrlTab, CtrlTabEnv, CtrlTabOutcome, RING_HOLD};
 use crate::focus_regions::{self, F6Event, F6Memory};
@@ -270,6 +270,32 @@ pub(crate) fn early(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
+    early_parts(
+        window,
+        controller,
+        web_view_focused,
+        &event.physical_key,
+        &event.logical_key,
+        event.state,
+        event.repeat,
+        modifiers,
+        is_synthetic,
+    )
+}
+
+/// [`early`] over the parts of a winit key event (one cannot be built in a test).
+#[allow(clippy::too_many_arguments)]
+fn early_parts(
+    window: &MainWindow,
+    controller: &Rc<RefCell<BrowserController>>,
+    web_view_focused: bool,
+    physical: &PhysicalKey,
+    logical: &Key,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+    is_synthetic: bool,
+) -> bool {
     let ring = ring_host();
     let ring_open = ring.as_ref().is_some_and(|ring| ring.is_open());
     if with_hooks(|hooks| hooks.ring_edge(ring_open)) {
@@ -277,14 +303,7 @@ pub(crate) fn early(
     }
 
     let ring_key = with_hooks(|hooks| {
-        hooks.ring_key(
-            ring_open,
-            &event.physical_key,
-            event.state,
-            event.repeat,
-            modifiers,
-            is_synthetic,
-        )
+        hooks.ring_key(ring_open, physical, state, repeat, modifiers, is_synthetic)
     });
     match (ring_key, ring.as_deref()) {
         (RingKey::Send(key), Some(ring)) => {
@@ -297,11 +316,13 @@ pub(crate) fn early(
 
     // The ring is on top while it is open: the ⌥ machine is suspended (D23).
     if !ring_open
-        && option_hook::key(
+        && option_hook::key_parts(
             window,
             controller,
             web_view_focused,
-            event,
+            physical,
+            state,
+            repeat,
             modifiers,
             is_synthetic,
         )
@@ -311,9 +332,9 @@ pub(crate) fn early(
 
     if let Some(orbit) = orbit_host()
         && orbit.is_open()
-        && event.state == ElementState::Pressed
+        && state == ElementState::Pressed
         && !is_synthetic
-        && let Some(key) = option_hook::orbit_key_from_winit(&event.logical_key)
+        && let Some(key) = option_hook::orbit_key_from_winit(logical)
         && orbit.handle_key(
             key,
             option_hook::orbit_mods_from_winit(modifiers),
@@ -323,14 +344,11 @@ pub(crate) fn early(
         return true;
     }
 
-    step_ctrl_tab(ring.as_deref(), |machine, now, env| {
-        machine.on_key(
-            now,
-            ctrl_tab::key_from_winit(event, modifiers, is_synthetic),
-            env,
-        )
-    })
-    .consume
+    let ctrl_key = ctrl_tab::key_from_parts(physical, state, repeat, modifiers, is_synthetic);
+    let outcome = step_ctrl_tab(ring.as_deref(), |machine, now, env| {
+        machine.on_key(now, ctrl_key, env)
+    });
+    outcome.consume
 }
 
 /// F6 and ⇧F6, after the popups and the suggestion list had their turn (D21). `true` consumes.
@@ -433,7 +451,7 @@ mod tests {
 
     use super::*;
     use crate::ctrl_tab::CtrlTabKey;
-    use crate::input_hooks::Region;
+    use crate::input_hooks::{OrbitHost, Region};
 
     const NONE: ModifiersState = ModifiersState::empty();
     const ALT: ModifiersState = ModifiersState::ALT;
@@ -921,5 +939,215 @@ mod tests {
             "F6 must not take a key from a popup or the suggestions"
         );
         assert!(f6 < shortcuts);
+    }
+
+    // ---- early(): the composition of the stages (D7, D11, D21, D23) -------------------------
+
+    #[derive(Default)]
+    struct FakeOrbit {
+        available: Cell<bool>,
+        open: Cell<bool>,
+        consume: Cell<bool>,
+        keys: RefCell<Vec<orbit_view::Key>>,
+        progress: RefCell<Vec<f32>>,
+        ends: RefCell<Vec<bool>>,
+    }
+
+    impl OrbitHost for FakeOrbit {
+        fn available(&self) -> bool {
+            self.available.get()
+        }
+        fn is_open(&self) -> bool {
+            self.open.get()
+        }
+        fn handle_key(
+            &self,
+            key: orbit_view::Key,
+            _mods: orbit_view::Mods,
+            _context: orbit_view::KeyContext,
+        ) -> bool {
+            self.keys.borrow_mut().push(key);
+            self.consume.get()
+        }
+        fn pinch_open_progress(&self, progress: f32) {
+            self.progress.borrow_mut().push(progress);
+        }
+        fn pinch_open_end(&self, commit: bool) {
+            self.ends.borrow_mut().push(commit);
+        }
+    }
+
+    fn early_rig() -> (MainWindow, Rc<RefCell<BrowserController>>) {
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the main window can be created");
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        (window, controller)
+    }
+
+    fn early_key(
+        window: &MainWindow,
+        controller: &Rc<RefCell<BrowserController>>,
+        physical: KeyCode,
+        logical: Key,
+        state: ElementState,
+        mods: ModifiersState,
+    ) -> bool {
+        early_parts(
+            window,
+            controller,
+            true,
+            &code(physical),
+            &logical,
+            state,
+            false,
+            mods,
+            false,
+        )
+    }
+
+    #[test]
+    fn orbit_keys_are_routed_only_on_key_down_while_orbit_is_open() {
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let orbit = Rc::new(FakeOrbit::default());
+        orbit.consume.set(true);
+        crate::input_hooks::register_orbit_host(orbit.clone());
+        let escape = || Key::Named(winit::keyboard::NamedKey::Escape);
+
+        assert!(!early_key(
+            &window,
+            &controller,
+            KeyCode::Escape,
+            escape(),
+            ElementState::Pressed,
+            NONE
+        ));
+        assert!(orbit.keys.borrow().is_empty(), "Orbit is closed");
+
+        orbit.open.set(true);
+        assert!(early_key(
+            &window,
+            &controller,
+            KeyCode::Escape,
+            escape(),
+            ElementState::Pressed,
+            NONE
+        ));
+        assert!(
+            !early_key(
+                &window,
+                &controller,
+                KeyCode::Escape,
+                escape(),
+                ElementState::Released,
+                NONE
+            ),
+            "key-ups are not Orbit's"
+        );
+        orbit.consume.set(false);
+        assert!(
+            !early_key(
+                &window,
+                &controller,
+                KeyCode::Escape,
+                escape(),
+                ElementState::Pressed,
+                NONE
+            ),
+            "Orbit did not act"
+        );
+        assert_eq!(
+            *orbit.keys.borrow(),
+            vec![orbit_view::Key::Escape, orbit_view::Key::Escape]
+        );
+    }
+
+    #[test]
+    fn option_s_reaches_an_open_ring_before_orbit() {
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let ring = Rc::new(FakeRing::default());
+        ring.open.set(true);
+        crate::input_hooks::register_ring_host(ring.clone());
+        let orbit = Rc::new(FakeOrbit::default());
+        orbit.open.set(true);
+        orbit.consume.set(true);
+        crate::input_hooks::register_orbit_host(orbit.clone());
+
+        assert!(early_key(
+            &window,
+            &controller,
+            KeyCode::KeyS,
+            Key::Character("ß".into()),
+            ElementState::Pressed,
+            ALT
+        ));
+        assert_eq!(*ring.log.borrow(), vec!["option S"]);
+        assert!(orbit.keys.borrow().is_empty(), "the ring is on top (D23)");
+    }
+
+    /// A tiny seeded generator (xorshift): repeatable noise, not a dependency.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next_u64() % bound
+        }
+
+        fn chance(&mut self, percent: u64) -> bool {
+            self.below(100) < percent
+        }
+    }
+
+    #[test]
+    fn five_thousand_events_with_no_hosts_pass_every_key() {
+        // Brief D22 and acceptance item 4, through the hook rather than one machine.
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let keys = [
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::Tab,
+            KeyCode::F6,
+            KeyCode::Escape,
+            KeyCode::Digit3,
+            KeyCode::ArrowLeft,
+        ];
+        let mut rng = Lcg(0x5eed_0007);
+        for step in 0..5_000 {
+            let physical = keys[rng.below(keys.len() as u64) as usize];
+            let state = if rng.chance(50) {
+                ElementState::Pressed
+            } else {
+                ElementState::Released
+            };
+            let repeat = rng.chance(20);
+            let mut mods = ModifiersState::empty();
+            mods.set(ModifiersState::ALT, rng.chance(30));
+            mods.set(ModifiersState::CONTROL, rng.chance(30));
+            mods.set(ModifiersState::SHIFT, rng.chance(30));
+            mods.set(ModifiersState::SUPER, rng.chance(10));
+            assert!(
+                !early_parts(
+                    &window,
+                    &controller,
+                    true,
+                    &code(physical),
+                    &Key::Character("s".into()),
+                    state,
+                    repeat,
+                    mods,
+                    false
+                ),
+                "step {step}: a key was consumed with no host"
+            );
+        }
     }
 }
