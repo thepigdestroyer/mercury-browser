@@ -35,6 +35,7 @@ use talaria_core::{
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
+use self::context_menu::with_media_actions; // media-extras
 use self::context_menu::with_view_source; // sh-pages
 use self::context_menu::{
     MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow, build_menu, with_login_chooser,
@@ -322,6 +323,11 @@ impl Controls {
                         state.url(),
                         state.password_field_menu(), // passwords-ui
                         crate::view_source::can_view_source(controller), // sh-pages
+                        // media-extras: the tab has a media session (the menu says Play or Pause)
+                        state
+                            .media()
+                            .has_session()
+                            .then(|| state.media().is_playing()),
                     )
                 }
             };
@@ -363,6 +369,7 @@ impl Controls {
         let mut closing = None;
         let mut fill_login = None; // passwords-ui
         let mut view_source = false; // sh-pages
+        let mut media_action = None; // media-extras
         match &mut state.popup {
             Popup::Select { model, rows, .. } => {
                 if let Some(key) = select_key(&event.logical_key) {
@@ -390,6 +397,7 @@ impl Controls {
                         MenuOutcome::Close(command) => {
                             fill_login = login_to_fill(command.as_ref()); // passwords-ui
                             view_source = view_source_chosen(command.as_ref()); // sh-pages
+                            media_action = media_menu_command(command.as_ref()); // media-extras
                             closing = Some(menu_answer(command));
                         }
                         MenuOutcome::Stay => {
@@ -419,6 +427,10 @@ impl Controls {
         if view_source {
             self.open_source();
         }
+        // media-extras: after the engine's menu was dismissed
+        if let Some(action) = media_action {
+            self.run_media_action(action);
+        }
         true
     }
 
@@ -429,6 +441,7 @@ impl Controls {
         let mut state = self.state.borrow_mut();
         let mut fill_login = None; // passwords-ui
         let mut view_source = false; // sh-pages
+        let mut media_action = None; // media-extras
         let closing = match &mut state.popup {
             Popup::Select { model, rows, .. } => match model.click(row) {
                 Outcome::Close(answer) => Some((answer, None)),
@@ -441,6 +454,7 @@ impl Controls {
                 MenuOutcome::Close(command) => {
                     fill_login = login_to_fill(command.as_ref()); // passwords-ui
                     view_source = view_source_chosen(command.as_ref()); // sh-pages
+                    media_action = media_menu_command(command.as_ref()); // media-extras
                     Some(menu_answer(command))
                 }
                 MenuOutcome::Stay => None,
@@ -469,6 +483,10 @@ impl Controls {
         if view_source {
             self.open_source();
         }
+        // media-extras: after the engine's menu was dismissed
+        if let Some(action) = media_action {
+            self.run_media_action(action);
+        }
     }
 
     // sh-pages
@@ -478,6 +496,24 @@ impl Controls {
             crate::view_source::open_source_of_active_tab(&window, &self.controller);
             window.window().request_redraw();
         }
+    }
+
+    // media-extras: after the engine's menu was dismissed
+    fn run_media_action(&self, action: MenuCommand) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let mut controller = self.controller.borrow_mut();
+        match action {
+            MenuCommand::Video(action) => {
+                crate::media_session::video_action(&mut controller, action);
+            }
+            MenuCommand::SaveVideoFrame => {
+                crate::media_session::save_video_frame(&window, &mut controller);
+            }
+            _ => return,
+        }
+        crate::engine::request_pump();
     }
 
     fn row_hovered(&self, row: usize) {
@@ -654,7 +690,8 @@ fn open_popup(
     id: ControlId,
     page_url: &str,
     password_field: Option<ControlId>,
-    view_source: bool, // sh-pages: the page has a source to view
+    view_source: bool,           // sh-pages: the page has a source to view
+    media_playing: Option<bool>, // media-extras: Some when the tab has media (playing or not)
 ) -> Popup {
     match request {
         ControlRequest::Select {
@@ -706,6 +743,8 @@ fn open_popup(
                 image_url.as_deref(),
                 view_source,
             );
+            // media-extras: the video rows at the top of the menu
+            model = with_media_actions(model, media_playing);
             // passwords-ui: "Fill login…" over the focused password field
             if let Some(fill) = password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url))
@@ -752,6 +791,17 @@ fn login_to_fill(command: Option<&MenuCommand>) -> Option<usize> {
 /// Whether the menu was closed by "View page source".
 fn view_source_chosen(command: Option<&MenuCommand>) -> bool {
     matches!(command, Some(MenuCommand::ViewSource))
+}
+
+// media-extras
+/// The menu command that acts on the tab's media, if that is what was chosen.
+fn media_menu_command(command: Option<&MenuCommand>) -> Option<MenuCommand> {
+    match command {
+        Some(command @ (MenuCommand::Video(_) | MenuCommand::SaveVideoFrame)) => {
+            Some(command.clone())
+        }
+        _ => None,
+    }
 }
 
 // passwords-ui: the menu became the list of logins; its height changed, so it is placed again
@@ -920,6 +970,8 @@ fn menu_answer(command: Option<MenuCommand>) -> (ControlAnswer, Option<String>) 
         }
         // sh-pages: the new tab follows the dismissed menu (`key`, `row_clicked`).
         Some(MenuCommand::ViewSource) => (ControlAnswer::Dismiss, None),
+        // media-extras: the media action follows the dismissed menu (`key`, `row_clicked`).
+        Some(MenuCommand::Video(_) | MenuCommand::SaveVideoFrame) => (ControlAnswer::Dismiss, None),
     }
 }
 

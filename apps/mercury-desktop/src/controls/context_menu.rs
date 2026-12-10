@@ -8,7 +8,7 @@
 //! (`request_create_new`); here they become "Open … in new tab" through the browser's own new
 //! tab path instead, and its copy items keep Servo's action under the browser's wording.
 
-use talaria_core::{ContextMenuAction, ContextMenuEntry};
+use talaria_core::{ContextMenuAction, ContextMenuEntry, VideoAction};
 
 /// Row heights in logical pixels; `ui/controls/context-menu.slint` uses the same values.
 pub(crate) const ITEM_HEIGHT: f32 = 26.0;
@@ -29,6 +29,11 @@ pub(crate) enum MenuCommand {
     /// "View page source": the page's source in a new tab next to it; the engine's menu is
     /// dismissed (`view_source.rs`).
     ViewSource,
+    // media-extras
+    /// Act on the tab's video element by script.
+    Video(VideoAction),
+    /// Capture the tab's current video frame and save it.
+    SaveVideoFrame,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +264,42 @@ fn browser_item(
         enabled,
         command: MenuCommand::Engine(action),
     })
+}
+
+// media-extras
+/// Puts the video rows at the top of a page menu when the tab has a media session: `playing`
+/// says whether its media plays, so the first row offers Pause or Play. The rows act on the
+/// tab's video element by script; "Save video frame" hands the frame to the browser.
+///
+/// They are tab-level, not element-level: Servo's context-menu information says only whether
+/// the element under the pointer is a link, an image, editable text or selected, so the browser
+/// cannot know it is a `<video>` without a vendor patch. A tab with media gets the rows on any
+/// right-click.
+pub(crate) fn with_media_actions(model: MenuModel, playing: Option<bool>) -> MenuModel {
+    let Some(playing) = playing else {
+        return model;
+    };
+    let item = |label: &str, command: MenuCommand| MenuRow::Item {
+        label: label.to_owned(),
+        enabled: true,
+        command,
+    };
+    let mut rows = vec![
+        item(
+            if playing { "Pause video" } else { "Play video" },
+            MenuCommand::Video(VideoAction::PlayPause),
+        ),
+        item("Mute video", MenuCommand::Video(VideoAction::Mute)),
+        item("Loop video", MenuCommand::Video(VideoAction::Loop)),
+        item(
+            "Show video controls",
+            MenuCommand::Video(VideoAction::ShowControls),
+        ),
+        item("Save video frame", MenuCommand::SaveVideoFrame),
+        MenuRow::Separator,
+    ];
+    rows.extend(model.rows);
+    MenuModel { rows, ..model }
 }
 
 #[derive(Debug)]
@@ -754,6 +795,69 @@ mod tests {
         assert_eq!(
             menu().content_height(),
             11.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT
+        );
+    }
+
+    // media-extras
+    #[test]
+    fn a_page_with_media_gets_the_video_rows_first() {
+        let menu = page_menu();
+        assert_eq!(with_media_actions(menu, None).rows(), page_menu().rows());
+
+        let model = with_media_actions(page_menu(), Some(true));
+        let media = &model.rows()[..6];
+        assert_eq!(
+            media
+                .iter()
+                .map(|row| match row {
+                    MenuRow::Item { label, .. } => label.clone(),
+                    MenuRow::Separator => "—".to_owned(),
+                })
+                .collect::<Vec<_>>(),
+            vec![
+                "Pause video",
+                "Mute video",
+                "Loop video",
+                "Show video controls",
+                "Save video frame",
+                "—",
+            ]
+        );
+        assert!(matches!(
+            &media[0],
+            MenuRow::Item {
+                command: MenuCommand::Video(VideoAction::PlayPause),
+                enabled: true,
+                ..
+            }
+        ));
+        // Servo's own rows follow, unchanged.
+        assert_eq!(&model.rows()[6..], page_menu().rows());
+
+        let paused = with_media_actions(page_menu(), Some(false));
+        assert_eq!(
+            match &paused.rows()[0] {
+                MenuRow::Item { label, .. } => label.as_str(),
+                MenuRow::Separator => "",
+            },
+            "Play video"
+        );
+    }
+
+    #[test]
+    fn the_video_rows_run_from_the_mouse_and_the_keyboard() {
+        let mut model = with_media_actions(page_menu(), Some(true));
+        assert_eq!(
+            model.click(4),
+            MenuOutcome::Close(Some(MenuCommand::SaveVideoFrame))
+        );
+
+        let mut model = with_media_actions(page_menu(), Some(true));
+        model.key(MenuKey::Down); // Pause video
+        model.key(MenuKey::Down); // Mute video
+        assert_eq!(
+            model.key(MenuKey::Return),
+            MenuOutcome::Close(Some(MenuCommand::Video(VideoAction::Mute)))
         );
     }
 
