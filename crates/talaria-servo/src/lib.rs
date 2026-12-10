@@ -3,7 +3,9 @@
 mod accessibility;
 mod adblocker;
 mod clipboard;
+// the content sandbox (R14 EC1): the engine hook's adapter and the launch setting.
 mod content_process;
+mod content_sandbox;
 mod document_starts;
 mod download_offers;
 mod downloads;
@@ -60,6 +62,9 @@ pub use adblocker::FilterEngineSlot;
 pub use clipboard::{ActivationUse, UserActivationCheck};
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
+};
+pub use content_sandbox::{
+    CONTENT_SANDBOX_DEFAULT_ON, SandboxSetting, sandbox_enabled, sandbox_for_run,
 };
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;

@@ -12029,6 +12029,7 @@ dependencies = [
  "log",
  "mercury-a11y",
  "mercury-proxy",
+ "mercury-sandbox",
  "mercury-site-security",
  "mercury-view-source",
  "objc2 0.6.5",

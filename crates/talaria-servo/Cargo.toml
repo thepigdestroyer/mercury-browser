@@ -26,6 +26,8 @@ talaria-core = { path = "../talaria-core" }
 mercury-a11y = { path = "../mercury-a11y" }
 # site security: Mercury's error pages, and Servo's other resources (patched, see Cargo.toml).
 getrandom.workspace = true
+# R14 EC1: the content sandbox the engine hook uses (`content_sandbox.rs`).
+mercury-sandbox = { path = "../mercury-sandbox" }
 mercury-proxy = { path = "../mercury-proxy" }
 mercury-site-security = { path = "../mercury-site-security" }
 # sh-pages: the view-source handler (`view_source.rs`) fetches, highlights and renders with this crate.

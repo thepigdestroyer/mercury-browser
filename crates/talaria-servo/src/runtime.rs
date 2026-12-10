@@ -21,6 +21,7 @@ use url::Url;
 use crate::accessibility::AccessibilitySink; // a11y-1
 use crate::adblocker::ContentBlocker;
 use crate::clipboard::{ClipboardRead, TabClipboard, UserActivationCheck};
+use crate::content_sandbox::{SandboxSetting, sandbox_for_run};
 use crate::document_starts::DocumentStarts;
 use crate::embedder_controls::{ControlIds, EmbedderControls};
 use crate::exit_clearing::{EngineSwitches, ExitClearing, clear_at_exit};
@@ -129,6 +130,10 @@ pub struct RuntimeOptions {
     /// the engine inside a test binary, which cannot be a content process (the engine tests of
     /// `tests/view_source_engine.rs`); the application never sets it.
     pub single_process: bool,
+    // content sandbox (R14 EC1)
+    /// Whether content processes are confined, from `--sandbox` / `--no-sandbox`; the staged
+    /// default is off (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`).
+    pub sandbox: SandboxSetting,
     // net: third-party cookies and Global Privacy Control (`net_policy.rs`).
     /// The network policy at start: Global Privacy Control is read now (a change applies at the next
     /// start), third-party cookie blocking also live through `ServoRuntime::switches`.
@@ -146,7 +151,8 @@ impl Default for RuntimeOptions {
             system_proxy: None,
             http_disk_cache_dir: None,
             geolocation: GeolocationSetup::Off,
-            single_process: false, // sh-pages
+            single_process: false,            // sh-pages
+            sandbox: SandboxSetting::Default, // the staged default is off
             // net: the owner's defaults, third-party cookies blocked and GPC on.
             net_policy: crate::net_policy::NetPolicySetup::default(),
         }
@@ -205,10 +211,16 @@ impl ServoRuntime {
             .http_disk_cache_dir
             .as_deref()
             .map(repair_http_disk_cache);
-        let mut options = mercury_options(runtime_options.config_dir.clone());
+        let mut options =
+            mercury_options(runtime_options.config_dir.clone(), runtime_options.sandbox);
         options.multiprocess &= !runtime_options.single_process; // sh-pages
+        // content sandbox: a single-process run never claims one.
+        options.sandbox = sandbox_for_run(runtime_options.sandbox, options.multiprocess);
         let multiprocess_enabled = options.multiprocess;
         let sandbox_enabled = options.sandbox;
+        if runtime_options.sandbox == SandboxSetting::Off {
+            log::warn!("--no-sandbox: the content sandbox is off for this run");
+        }
         let mut preferences = mercury_preferences(&runtime_options);
         // net: the process's network policy and `privacy_gpc_enabled`, from the one setting (net_policy.rs).
         crate::net_policy::install(&runtime_options.net_policy, &mut preferences);
@@ -510,13 +522,13 @@ impl Drop for ServoRuntime {
     }
 }
 
-fn mercury_options(config_dir: Option<PathBuf>) -> Opts {
+fn mercury_options(config_dir: Option<PathBuf>, sandbox: SandboxSetting) -> Opts {
     Opts {
         // Servo 0.8.0 content-process isolation renders correctly in Mercury.
-        // Keep the operating-system sandbox disabled independently: the
-        // current Linux gaol path is not yet reliable enough for a release.
+        // The content sandbox is macOS-only and staged off by default
+        // (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`); `--sandbox` turns it on.
         multiprocess: true,
-        sandbox: false,
+        sandbox: crate::content_sandbox::sandbox_enabled(sandbox),
         // With `hard_fail`, a page that panics would exit the whole browser; without it,
         // Servo replaces the page with its crash page and reports it through `notify_crashed`.
         hard_fail: false,
@@ -1510,19 +1522,20 @@ mod tests {
 
     #[test]
     fn enables_content_process_isolation() {
-        assert!(mercury_options(None).multiprocess);
-    }
-
-    #[test]
-    fn keeps_the_unreliable_os_sandbox_disabled() {
-        assert!(!mercury_options(None).sandbox);
+        assert!(mercury_options(None, SandboxSetting::Default).multiprocess);
     }
 
     use super::*;
 
     #[test]
+    fn the_content_sandbox_is_off_by_default_until_the_flip() {
+        assert!(!crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON);
+        assert!(!mercury_options(None, SandboxSetting::Default).sandbox);
+    }
+
+    #[test]
     fn hard_fail_is_disabled() {
-        assert!(!mercury_options(None).hard_fail);
+        assert!(!mercury_options(None, SandboxSetting::Default).hard_fail);
     }
 
     #[test]
@@ -1530,10 +1543,13 @@ mod tests {
         let config_dir = PathBuf::from("/profile/servo");
 
         assert_eq!(
-            mercury_options(Some(config_dir.clone())).config_dir,
+            mercury_options(Some(config_dir.clone()), SandboxSetting::Default).config_dir,
             Some(config_dir)
         );
-        assert_eq!(mercury_options(None).config_dir, None);
+        assert_eq!(
+            mercury_options(None, SandboxSetting::Default).config_dir,
+            None
+        );
     }
 
     #[test]
