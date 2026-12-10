@@ -267,7 +267,8 @@ fn browser_item(
             .map(|(url, _)| MenuRow::Item {
                 label: label.to_owned(),
                 enabled,
-                command: MenuCommand::OpenInNewTab(url.to_owned()),
+                // url-clean: the tab opens the cleaned address, the same rules as a link click.
+                command: MenuCommand::OpenInNewTab(crate::link_cleaning::for_opening(url)),
             })
     };
     let can_copy = |url: Option<(&str, UrlUse)>| url.is_none_or(|(_, url_use)| url_use.copy);
@@ -494,6 +495,31 @@ mod tests {
                 MenuRow::Separator,
                 engine("Reload", ContextMenuAction::Reload, true),
             ]
+        );
+    }
+
+    #[test]
+    fn opening_a_tracked_link_in_a_new_tab_cleans_it() {
+        let entries = vec![item(
+            "Open Link in New View",
+            ContextMenuAction::OpenLinkInNewView,
+            true,
+        )];
+
+        let rows = build_menu(
+            &entries,
+            Some("https://a.test/p?utm_source=x&id=7"),
+            None,
+            PAGE,
+        );
+
+        assert_eq!(
+            rows,
+            vec![MenuRow::Item {
+                label: "Open link in new tab".to_owned(),
+                enabled: true,
+                command: MenuCommand::OpenInNewTab("https://a.test/p?id=7".to_owned()),
+            }]
         );
     }
 
