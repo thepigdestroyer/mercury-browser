@@ -20,13 +20,15 @@ fn is_http(url: &ServoUrl) -> bool {
 /// Whether the embedder may replace the URL of a pending navigation from `method` in a top-level
 /// document with `new`. Only a top-level `GET` between two `http(s)` addresses qualifies: a form
 /// `POST` keeps its body, and an iframe does not move the page. An https page is never moved to
-/// http.
+/// http, and the new address never carries credentials.
 fn may_rewrite(method: &str, is_top_level: bool, old: &ServoUrl, new: &ServoUrl) -> bool {
     method == "GET"
         && is_top_level
         && is_http(old)
         && is_http(new)
         && !(old.scheme() == "https" && new.scheme() == "http")
+        && new.username().is_empty()
+        && new.password().is_none()
         && old.as_str() != new.as_str()
 }
 
@@ -151,6 +153,22 @@ mod tests {
             true,
             &url("http://click.example/r?q=1"),
             &url("http://news.example/a")
+        ));
+    }
+
+    #[test]
+    fn an_address_with_credentials_is_never_rewritten_to() {
+        assert!(!may_rewrite(
+            "GET",
+            true,
+            &url("https://click.example/r?q=1"),
+            &url("https://user:pass@news.example/a")
+        ));
+        assert!(!may_rewrite(
+            "GET",
+            true,
+            &url("https://click.example/r?q=1"),
+            &url("https://user@news.example/a")
         ));
     }
 
