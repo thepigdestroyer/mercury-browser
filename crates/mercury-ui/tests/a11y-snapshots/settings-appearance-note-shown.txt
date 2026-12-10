@@ -10,7 +10,7 @@ text | Tab group controls | |
 switch | Group dock | Bottom of the window. × shrinks it to a capsule; it never hides by itself. | checked
 combobox | Dock starts | | collapsed, value "Open"
 switch | Ring from the toolbar hub | Click the hub or hold Control-Tab. Search, status flags and ⌥ keys. | checked
-switch | Orbit overview | ⌘E, or “See everything” in the ring. | checked
+switch | Orbit overview | ⌥⌘E, or “See everything” in the ring. | checked
 switch | Pinch to open Orbit | Pinch in on a page at 100% zoom. | checked
 switch | Group keys (⌥ + letter) | Assign letters in Tab groups. | checked
 switch | Corner dial | Group colour and page loading in a corner; fans out into the ring. | checked
