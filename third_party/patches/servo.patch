@@ -228,10 +228,19 @@ diff --git a/servo.rs b/servo.rs
      not(target_arch = "arm"),
      not(target_arch = "aarch64"),
      not(target_arch = "riscv32"),
-@@ -1511,6 +1535,30 @@
+@@ -1511,15 +1535,44 @@
          .expect("Failed to activate sandbox!");
  }
 
+-#[cfg(any(
+-    target_os = "windows",
+-    target_os = "ios",
+-    target_os = "android",
+-    target_arch = "arm",
+-    target_arch = "aarch64",
+-    target_arch = "riscv32",
+-    target_arch = "riscv64",
+-    target_env = "ohos",
 +// Mercury: macOS enters the sandbox through the embedder's registered sandbox, not gaol. GStreamer
 +// is started first and waited for (a 20 s watchdog exits if it never finishes): its plugin
 +// loading and registry work must happen before page code, and the sandbox is per process, so the
@@ -256,9 +265,23 @@ diff --git a/servo.rs b/servo.rs
 +    }
 +}
 +
- #[cfg(any(
-     target_os = "windows",
-     target_os = "ios",
++// Mercury: macOS has its own `create_sandbox` above, so this arm never applies there (aarch64
++// macOS would otherwise match `target_arch = "aarch64"` and define it twice).
++#[cfg(all(
++    not(target_os = "macos"),
++    any(
++        target_os = "windows",
++        target_os = "ios",
++        target_os = "android",
++        target_arch = "arm",
++        target_arch = "aarch64",
++        target_arch = "riscv32",
++        target_arch = "riscv64",
++        target_env = "ohos",
++    )
+ ))]
+ fn create_sandbox() {
+     panic!("Sandboxing is not supported on Windows, iOS, ARM, RISC-V targets and android.");
 diff --git a/servo_delegate.rs b/servo_delegate.rs
 --- a/servo_delegate.rs
 +++ b/servo_delegate.rs

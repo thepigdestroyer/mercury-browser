@@ -648,7 +648,7 @@ diff --git a/mercury/sandbox.rs b/mercury/sandbox.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/sandbox.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,106 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -678,6 +678,10 @@ new file mode 100644
 +/// A registered sandbox. Built by [`submit_content_sandbox!`](crate::submit_content_sandbox).
 +pub struct ContentSandbox(pub &'static dyn ContentSandboxMethods);
 +
++// The macro expands in the embedder's crate, which does not depend on `inventory` itself.
++#[doc(hidden)]
++pub use inventory as _inventory;
++
 +inventory::collect!(ContentSandbox);
 +
 +/// The first of `entries`, or `None` when there are none.
@@ -706,7 +710,7 @@ new file mode 100644
 +#[macro_export]
 +macro_rules! submit_content_sandbox {
 +    ($sandbox:expr) => {
-+        $crate::inventory::submit! {
++        $crate::mercury::_inventory::submit! {
 +            $crate::ContentSandbox($sandbox)
 +        }
 +    };

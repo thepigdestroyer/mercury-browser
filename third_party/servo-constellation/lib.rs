@@ -16,7 +16,9 @@ mod constellation_webview;
 mod embedder;
 mod event_loop;
 mod logging;
-// Mercury: the macOS content-process spawn (see MERCURY.md).
+// Mercury: the macOS content-process spawn (see MERCURY.md). It uses `sandboxing` and
+// `process_manager`, so it is compiled exactly when multiprocess is.
+#[cfg(feature = "multiprocess")]
 mod mercury_sandbox;
 mod pipeline;
 #[cfg(feature = "multiprocess")]

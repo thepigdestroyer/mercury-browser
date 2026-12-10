@@ -27,6 +27,10 @@ pub trait ContentSandboxMethods: Sync + Send {
 /// A registered sandbox. Built by [`submit_content_sandbox!`](crate::submit_content_sandbox).
 pub struct ContentSandbox(pub &'static dyn ContentSandboxMethods);
 
+// The macro expands in the embedder's crate, which does not depend on `inventory` itself.
+#[doc(hidden)]
+pub use inventory as _inventory;
+
 inventory::collect!(ContentSandbox);
 
 /// The first of `entries`, or `None` when there are none.
@@ -55,7 +59,7 @@ pub fn enter_content_sandbox() -> Result<(), String> {
 #[macro_export]
 macro_rules! submit_content_sandbox {
     ($sandbox:expr) => {
-        $crate::inventory::submit! {
+        $crate::mercury::_inventory::submit! {
             $crate::ContentSandbox($sandbox)
         }
     };
