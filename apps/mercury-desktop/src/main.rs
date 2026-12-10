@@ -202,6 +202,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     if let Some(paths) = &profile.paths {
         crash_report::set_profile_root(&paths.root);
     }
+    // ML04: a panic that unwinds out of this guard ends the run, so only then is its report
+    // kept; one caught below (Mercury catches some on purpose) leaves none.
+    let _panic_report = crash_report::PanicReportGuard::new(crash_report::reports().cloned());
     // settings-ui: loaded under the profile's lock; GPU canvas and experimental features apply now.
     let settings =
         settings::SettingsHandle::start(profile.paths.as_ref().map(|p| p.root.as_path()));

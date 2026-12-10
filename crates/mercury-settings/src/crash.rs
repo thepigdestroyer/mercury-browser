@@ -11,10 +11,13 @@
 //!
 //! [`CrashReports::write`] is for contexts where allocating is safe (the panic hook);
 //! [`CrashReports::open_raw`] is for the signal handler, where it is already documented as
-//! best effort: it opens the file in place, without the atomic rename.
+//! best effort: it opens the file in place, without the atomic rename, and returns a writer that
+//! stops at [`MAX_CRASH_REPORT_BYTES`] without allocating. The oldest reports are pruned when
+//! the saved ones are listed at start-up as well as after every report written by
+//! [`CrashReports::write`], so a crash loop cannot grow the directory without limit.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read as _, Write};
 use std::path::{Path, PathBuf};
 
 use crate::atomic::write_private_atomic;
@@ -128,18 +131,34 @@ impl CrashReports {
 
     /// Opens a report for writing in place (no temporary, no rename) and writes its header.
     /// For the signal handler: the process is dying, so the file is left as it is when the
-    /// write is cut short. Best effort, like the rest of that handler.
-    pub fn open_raw(&self, now_ms: i64, pid: u32, kind: CrashKind) -> io::Result<File> {
+    /// write is cut short. Best effort, like the rest of that handler. The returned writer
+    /// stops at [`MAX_CRASH_REPORT_BYTES`] (header included) and never allocates.
+    pub fn open_raw(&self, now_ms: i64, pid: u32, kind: CrashKind) -> io::Result<RawReport> {
         self.prepare()?;
         let path = self.path_for(now_ms, pid);
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-        file.write_all(self.header(now_ms, pid, kind).as_bytes())?;
-        Ok(file)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        let header = self.header(now_ms, pid, kind);
+        file.write_all(header.as_bytes())?;
+        Ok(RawReport {
+            file,
+            remaining: MAX_CRASH_REPORT_BYTES.saturating_sub(header.len()),
+        })
     }
 
     /// The reports on disk, newest first. A file that is not a report (another name, a
     /// directory, a link, an unreadable or malformed file) is skipped, never an error.
+    ///
+    /// Prunes beyond [`MAX_CRASH_REPORTS`] first: a signal report is written after the
+    /// start-up prune, so this keeps a crash loop from growing the directory across runs.
     pub fn pending(&self) -> Vec<CrashReport> {
+        let _ = self.prune(MAX_CRASH_REPORTS);
         self.named_reports()
             .into_iter()
             .filter_map(|(time_ms, path)| {
@@ -226,6 +245,31 @@ impl CrashReports {
     }
 }
 
+/// The writer of an in-place report from [`CrashReports::open_raw`]: at most
+/// [`MAX_CRASH_REPORT_BYTES`] in all, header included. It counts down a byte budget and never
+/// allocates, so the signal handler can keep writing into it.
+pub struct RawReport {
+    file: File,
+    remaining: usize,
+}
+
+impl Write for RawReport {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            // Consume the rest without writing, so `write_all` stops instead of failing.
+            return Ok(buf.len());
+        }
+        let take = buf.len().min(self.remaining);
+        let written = self.file.write(&buf[..take])?;
+        self.remaining -= written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
 /// The time and process id in `<ms>-<pid>.txt`, or `None` for any other name.
 fn parse_report_name(name: &str) -> Option<(i64, u32)> {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
@@ -279,10 +323,21 @@ fn cut(text: &str, limit: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Makes `dir` exist and private (0700 on Unix), refusing a link or a non-directory.
+/// Makes `dir` exist and private (0700 on Unix), refusing a link or a non-directory. An
+/// existing directory is tightened if it is open to others; one this user cannot change (or
+/// that is not private to them) is an error.
 fn ensure_directory(dir: &Path) -> io::Result<()> {
     match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(metadata) if metadata.is_dir() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+                }
+            }
+            Ok(())
+        }
         Ok(_) => Err(io::Error::other(format!(
             "{} is not a directory",
             dir.display()
@@ -502,6 +557,84 @@ mod tests {
                 .unwrap()
                 .ends_with("signal 11")
         );
+    }
+
+    #[test]
+    fn the_raw_report_stops_at_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = reports(dir.path());
+        let mut file = reports.open_raw(9, 3, CrashKind::Signal).unwrap();
+        let chunk = [b'x'; 4096];
+        // More than the cap, in chunks a signal handler could write.
+        for _ in 0..(MAX_CRASH_REPORT_BYTES / chunk.len() + 2) {
+            file.write_all(&chunk).unwrap();
+        }
+        drop(file);
+
+        let path = reports.directory().join("9-3.txt");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.len() <= MAX_CRASH_REPORT_BYTES);
+        assert!(
+            text.len() >= MAX_CRASH_REPORT_BYTES - 128,
+            "cut at the cap, not far below it: {}",
+            text.len()
+        );
+        assert!(text.starts_with("Mercury Browser crash report\nkind: signal\n"));
+    }
+
+    #[test]
+    fn listing_prunes_reports_left_beyond_the_limit_by_raw_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = reports(dir.path());
+        // The signal path writes after the start-up prune: one run per crash.
+        for n in 0..(MAX_CRASH_REPORTS as i64 + 2) {
+            drop(reports.open_raw(n, 1, CrashKind::Signal).unwrap());
+        }
+
+        let pending = reports.pending();
+
+        assert_eq!(pending.len(), MAX_CRASH_REPORTS);
+        assert!(
+            !reports.directory().join("0-1.txt").exists(),
+            "the oldest goes"
+        );
+        assert!(!reports.directory().join("1-1.txt").exists());
+        assert_eq!(pending[0].time_ms(), MAX_CRASH_REPORTS as i64 + 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_raw_report_is_private_from_creation() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let reports = reports(dir.path());
+        drop(reports.open_raw(9, 3, CrashKind::Signal).unwrap());
+
+        let mode = fs::metadata(reports.directory().join("9-3.txt"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_report_directory_open_to_others_is_tightened() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let reports = reports(dir.path());
+        fs::create_dir_all(reports.directory()).unwrap();
+        fs::set_permissions(reports.directory(), fs::Permissions::from_mode(0o755)).unwrap();
+
+        reports.prepare().unwrap();
+
+        let mode = fs::metadata(reports.directory())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[cfg(unix)]

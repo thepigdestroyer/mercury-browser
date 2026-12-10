@@ -162,4 +162,4 @@ Some settings are already in the window but do nothing yet, because the feature 
 
 Your profile is `~/Library/Application Support/Mercury Browser/Default`: settings, your history, bookmarks and downloads list (`places.sqlite`), your open tabs for restoring (`session.json`), updated filter lists, cookies and site data. Saved logins are not in the profile; they are in your login keychain. The HTTP cache is in `~/Library/Caches/io.github.thepigdestroyer.mercury-browser/Default/http-cache`. Only one copy of Mercury can use a profile at a time.
 
-Crash reports are kept in the profile's `crash-reports` folder: at most ten short text files, written when Mercury crashes or panics, and never sent anywhere. The next start offers them in the bar under the toolbar, where you can read one or discard them; nothing is uploaded.
+Crash reports are kept in the profile's `crash-reports` folder: at most ten text files of at most 256 KiB each, written when Mercury crashes or panics, and never sent anywhere. The next start offers them in the bar under the toolbar, where you can read one or discard them; nothing is uploaded.

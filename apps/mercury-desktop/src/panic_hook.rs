@@ -50,13 +50,16 @@ pub(crate) fn panic_hook(info: &PanicHookInfo) {
     }
     drop(stderr);
 
-    // ML04: the report on disk, read and offered by the next start (nothing is sent).
-    crate::crash_report::write_panic(msg, info);
-
     if !should_panic_hook_suppress_termination() {
+        // ML04: the report on disk, read and offered by the next start (nothing is sent). It is
+        // only kept when the panic ends the run: the guard at the top of `main` writes it if it
+        // unwinds past, and a panic caught below (Mercury catches some on purpose) leaves none.
+        crate::crash_report::note_panic(msg, info);
         if hard_fail_in_single_process() {
             // When we are exiting due to a hard-failure mode, we trigger a segfault so that crash
             // tests detect that we crashed. If we exit normally it just looks like a non-crash exit.
+            // The signal ends the process without unwinding, so the report is written now.
+            crate::crash_report::write_pending_now();
             raise_signal_or_exit_with_error(libc::SIGSEGV);
         }
         error!("{msg}");

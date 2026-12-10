@@ -71,7 +71,7 @@ pub use appearance::{
 pub use atomic::write_private_atomic;
 pub use crash::{
     CRASH_REPORTS_DIR, CrashKind, CrashReport, CrashReports, MAX_CRASH_REPORT_BYTES,
-    MAX_CRASH_REPORTS,
+    MAX_CRASH_REPORTS, RawReport,
 };
 pub use error::SettingsError;
 pub use search::{

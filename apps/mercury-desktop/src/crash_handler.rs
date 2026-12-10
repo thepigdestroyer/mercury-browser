@@ -14,7 +14,8 @@
 //   "has overflowed its stack" message.
 // - The crash report it writes (ML04) is written with the same ordinary file and formatting
 //   code as the backtrace, so it is best effort in exactly the same way; the terminal output
-//   is printed whether or not the file can be written.
+//   is printed whether or not the file can be written. The report writer is bounded
+//   (`mercury_settings::MAX_CRASH_REPORT_BYTES`) and counts bytes without allocating.
 //
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
