@@ -34,6 +34,9 @@ import { PasswordSaveNotice } from "passwords/password-save-notice.slint";
 import { PageRequestSheet, PageRequestStyle, PageRequestView, PermissionPrompt } from "dialogs/page-requests.slint";
 // media-capture
 import { CaptureBubble, CaptureButton, CaptureTabMark, CaptureView } from "capture/capture-indicator.slint";
+// media-extras: the list of every tab playing
+import { MediaControlRow, MediaControlsButton, MediaControlsPanel } from "media/media-controls.slint";
+export { MediaControlRow } from "media/media-controls.slint";
 // controls
 import { ColorPicker, ContextMenuPopup, ContextMenuRow, PopupBackdrop, SelectPopup, SelectPopupRow } from "controls/controls.slint";
 import { PopUpBlockedIndicator } from "tabs/pop-up-blocked.slint";
@@ -227,6 +230,23 @@ export component MainWindow inherits Window {
     // strip, so it still means that tab if the strip changed since the click.
     callback toggle-tab-muted(int);
     // --- end media-session ---
+    // --- media-extras ---
+    // Every tab playing, most recently started first; empty hides the toolbar's media button.
+    in property <[MediaControlRow]> media-controls-rows;
+    // Whether the list is open. The browser closes it when the last tab stops.
+    in-out property <bool> media-controls-open: false;
+    // The panel's footer: the last video-frame save, or why nothing was saved; empty for none.
+    in property <string> media-notice;
+    // The camera and microphone a capture request will use; empty means the system default.
+    in property <string> media-camera;
+    in property <string> media-microphone;
+    // A row was clicked: switch to that tab (its id).
+    callback media-control-activated(int);
+    // The speaker on a row was clicked: mute or unmute that tab (its id).
+    callback media-control-muted(int);
+    // A camera (0) or microphone (1) field was accepted; the name, empty for the system default.
+    callback media-device-chosen(int, string);
+    // --- end media-extras ---
 
     callback navigate(string);
     callback go-back;
@@ -896,6 +916,22 @@ export component MainWindow inherits Window {
                         clicked => {
                             root.capture-anchor-x = self.absolute-position.x + self.width / 2 - web-view-area.absolute-position.x;
                             root.capture-bubble-open = !root.capture-bubble-open;
+                        }
+                    }
+                }
+
+                // media-extras: the button that lists every tab playing. Always declared (the
+                // panel below is placed from its position); it takes no room while nothing plays.
+                media-button-area := Rectangle {
+                    width: root.media-controls-rows.length > 0 ? 30px : 0px;
+                    height: 30px;
+
+                    media-button := MediaControlsButton {
+                        visible: root.media-controls-rows.length > 0;
+                        count: root.media-controls-rows.length;
+                        open: root.media-controls-open;
+                        clicked => {
+                            root.media-controls-open = !root.media-controls-open;
                         }
                     }
                 }
@@ -1605,6 +1641,33 @@ export component MainWindow inherits Window {
         }
         show-all => {
             root.downloads-show-all();
+        }
+    }
+
+    // media-extras: a click outside the list of playing tabs closes it.
+    if root.media-controls-open: TouchArea {
+        clicked => {
+            root.media-controls-open = false;
+        }
+    }
+
+    // media-extras: the list of every tab playing, under the toolbar's media button.
+    if root.media-controls-open && root.media-controls-rows.length > 0: MediaControlsPanel {
+        x: clamp(media-button.absolute-position.x + media-button.width - self.width, 8px, Math.max(8px, root.width - self.width - 8px));
+        y: media-button.absolute-position.y + media-button.height + 6px;
+        rows: root.media-controls-rows;
+        notice: root.media-notice;
+        camera: root.media-camera;
+        microphone: root.media-microphone;
+        device-chosen(kind, name) => {
+            root.media-device-chosen(kind, name);
+        }
+        activated(id) => {
+            root.media-controls-open = false;
+            root.media-control-activated(id);
+        }
+        muted(id) => {
+            root.media-control-muted(id);
         }
     }
 

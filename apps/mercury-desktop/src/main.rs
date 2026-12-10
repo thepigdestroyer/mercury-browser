@@ -311,6 +311,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &window,
         Rc::clone(&controller),
         media_session::uses_system_services(&options),
+        Rc::clone(&settings),
     );
     // pdf-viewer lane: PDFs open in the viewer; registers it with the downloads hand-off below.
     pdf::install(

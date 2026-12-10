@@ -997,6 +997,12 @@ mod tests {
         fn probe_media(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
+        fn video_action(&mut self, _action: talaria_core::VideoAction) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn save_video_frame(&mut self, _path: std::path::PathBuf) -> Result<(), Self::Error> {
+            Ok(())
+        }
         // find
         fn begin_find(&mut self, _request_id: u64) -> Result<(), Self::Error> {
             Ok(())

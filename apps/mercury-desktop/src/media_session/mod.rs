@@ -15,12 +15,15 @@ mod now_playing;
 mod probe;
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use mercury_ui::{MainWindow, TabAudioState};
-use slint::ComponentHandle;
-use talaria_core::{BrowserCommand, BrowserController, TabAudio};
+use mercury_ui::{MainWindow, MediaControlRow, TabAudioState};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use talaria_core::{
+    BrowserCommand, BrowserController, MediaOverviewEntry, TabAudio, VideoAction, VideoFrameSave,
+};
 
 pub(crate) use display_sleep::{DisplaySleepPolicy, PowerAssertions};
 
@@ -121,6 +124,20 @@ impl MediaSessionHub {
         }
         self.now_playing = NowPlayingPolicy::default();
     }
+
+    /// Every tab playing media, most recently started first, for the media controls.
+    pub(crate) fn overview(&self, controller: &BrowserController) -> Vec<MediaOverviewEntry> {
+        self.now_playing
+            .playing_order()
+            .into_iter()
+            .filter_map(|tab_id| {
+                controller
+                    .tabs()
+                    .find(|tab| tab.id() == tab_id)
+                    .and_then(|tab| tab.state().media_overview_entry(tab_id))
+            })
+            .collect()
+    }
 }
 
 /// Only read in screenshot and background runs.
@@ -150,6 +167,8 @@ fn diagnostic_commands(text: &str) -> Vec<(std::time::Duration, BrowserCommand)>
 
 struct Installed {
     hub: MediaSessionHub,
+    /// The window the media controls are shown in.
+    window: slint::Weak<MainWindow>,
     /// Read only to act on a media key (`on_remote_command`), which only macOS delivers.
     #[cfg(target_os = "macos")]
     controller: Rc<RefCell<BrowserController>>,
@@ -165,11 +184,13 @@ pub(crate) fn uses_system_services(options: &crate::cli::LaunchOptions) -> bool 
     !options.is_automated()
 }
 
-/// Sets the lane up for this run; `interactive` comes from `uses_system_services`.
+/// Sets the lane up for this run; `interactive` comes from `uses_system_services`, and
+/// `settings` holds the camera and microphone choice.
 pub(crate) fn install(
     window: &MainWindow,
     controller: Rc<RefCell<BrowserController>>,
     interactive: bool,
+    settings: Rc<crate::settings::SettingsHandle>,
 ) {
     let (center, power) = system_services(interactive);
     log::info!(
@@ -207,12 +228,14 @@ pub(crate) fn install(
     INSTALLED.with(|installed| {
         *installed.borrow_mut() = Some(Installed {
             hub: MediaSessionHub::new(center, power),
+            window: window.as_weak(),
             #[cfg(target_os = "macos")]
             controller: Rc::clone(&controller),
         });
     });
 
     let weak_window = window.as_weak();
+    let strip_controller = Rc::clone(&controller);
     // tabs-plus: the strip's audio button names its tab by id, as every other strip callback
     // does (`tab_strip::connect`), never by position: with pinned tabs and tabs that move, a
     // row's index is not the tab's id. A stale id (the tab closed while the click was on its
@@ -225,7 +248,60 @@ pub(crate) fn install(
         let Some(window) = weak_window.upgrade() else {
             return;
         };
-        toggle_mute(&window, &controller, tab_id);
+        toggle_mute(&window, &strip_controller, tab_id);
+    });
+
+    // media-extras: a row of the media controls switches to its tab...
+    let activate_controller = Rc::clone(&controller);
+    let activate_window = window.as_weak();
+    window.on_media_control_activated(move |id| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let Some(tab_id) = crate::tab_strip::id_from_ui(id) else {
+            return;
+        };
+        if activate_controller.borrow_mut().select_tab(tab_id)
+            && let Some(window) = activate_window.upgrade()
+        {
+            sync_ui(&window, &activate_controller.borrow());
+            window.window().request_redraw();
+        }
+    });
+
+    // ...and its speaker mutes or unmutes that tab.
+    let mute_controller = Rc::clone(&controller);
+    let mute_window = window.as_weak();
+    window.on_media_control_muted(move |id| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let Some(tab_id) = crate::tab_strip::id_from_ui(id) else {
+            return;
+        };
+        if let Some(window) = mute_window.upgrade() {
+            toggle_mute(&window, &mute_controller, tab_id);
+        }
+        // The list shows the new mute state once the tabs are read again.
+        crate::engine::request_pump();
+    });
+
+    // media-extras: the camera and microphone a capture request will use (ME12). There is no
+    // device list from the engine yet, so the name is typed, and empty means the system default.
+    let current = settings.settings();
+    window.set_media_camera(current.web.media_device_camera.into());
+    window.set_media_microphone(current.web.media_device_microphone.into());
+    let device_window = window.as_weak();
+    window.on_media_device_chosen(move |kind, name| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let name = name.to_string();
+        settings.update(|settings| match kind {
+            0 => settings.web.media_device_camera = name.clone(),
+            1 => settings.web.media_device_microphone = name.clone(),
+            _ => {}
+        });
+        // Read back what was kept: the store validates (trims, cuts) the name.
+        if let Some(window) = device_window.upgrade() {
+            let settings = settings.settings();
+            window.set_media_camera(settings.web.media_device_camera.into());
+            window.set_media_microphone(settings.web.media_device_microphone.into());
+        }
     });
 }
 
@@ -246,13 +322,98 @@ pub(crate) fn after_pump(
     controller: &mut BrowserController,
     engine_session: Option<talaria_core::TabId>,
 ) {
-    INSTALLED.with(|installed| {
-        if let Some(installed) = installed.borrow_mut().as_mut() {
-            installed
-                .hub
-                .update(controller, engine_session, Instant::now());
-        }
+    let sync = INSTALLED.with(|installed| {
+        let mut installed = installed.borrow_mut();
+        let installed = installed.as_mut()?;
+        installed
+            .hub
+            .update(controller, engine_session, Instant::now());
+        let window = installed.window.upgrade()?;
+        Some((
+            window,
+            installed.hub.overview(controller),
+            media_notice(controller),
+        ))
     });
+    if let Some((window, overview, notice)) = sync {
+        show_media_controls(&window, overview);
+        if window.get_media_notice() != notice {
+            window.set_media_notice(notice.into());
+        }
+    }
+}
+
+/// The media panel's footer: what the last video-frame save did, in the active tab.
+fn media_notice(controller: &BrowserController) -> String {
+    let active = controller.active_tab_id();
+    let Some(tab) = controller.tabs().find(|tab| tab.id() == active) else {
+        return String::new();
+    };
+    match tab.state().video_frame_save() {
+        Some(VideoFrameSave::Saved { path }) => format!("Saved video frame to {path}"),
+        Some(VideoFrameSave::Failed { problem }) => {
+            format!("Could not save the video frame: {problem}")
+        }
+        None => String::new(),
+    }
+}
+
+/// The rows of the media controls, and closing the panel when nothing plays any more.
+fn show_media_controls(window: &MainWindow, overview: Vec<MediaOverviewEntry>) {
+    let rows = overview
+        .into_iter()
+        .map(|entry| MediaControlRow {
+            id: crate::tab_strip::id_for_ui(entry.tab_id),
+            title: entry.title.into(),
+            site: entry.site.into(),
+            muted: entry.muted,
+            audible: entry.audible,
+        })
+        .collect::<Vec<_>>();
+    let shown = window.get_media_controls_rows();
+    let same = shown.row_count() == rows.len()
+        && shown.iter().zip(&rows).all(|(shown, row)| shown == *row);
+    if !same {
+        window.set_media_controls_rows(ModelRc::new(VecModel::from(rows)));
+    }
+    if window.get_media_controls_open() && window.get_media_controls_rows().row_count() == 0 {
+        window.set_media_controls_open(false);
+    }
+}
+
+// media-extras: what the page context menu's video rows do.
+
+/// Runs `action` on the active tab's video.
+pub(crate) fn video_action(controller: &mut BrowserController, action: VideoAction) {
+    let tab_id = controller.active_tab_id();
+    controller.queue_command_for(tab_id, BrowserCommand::VideoAction { action });
+}
+
+/// Saves the active tab's current video frame into the download folder, and says where in the
+/// media panel (the engine reports the outcome there too).
+pub(crate) fn save_video_frame(window: &MainWindow, controller: &mut BrowserController) {
+    let path = frame_path();
+    window.set_media_notice(format!("Saving video frame to {}…", path.display()).into());
+    window.set_media_controls_open(true);
+    let tab_id = controller.active_tab_id();
+    controller.queue_command_for(tab_id, BrowserCommand::SaveVideoFrame { path });
+}
+
+/// `Mercury video frame <seconds since the epoch>.png` in the download folder, numbered if that
+/// name is taken. The epoch keeps it unique and sortable without a date library.
+fn frame_path() -> PathBuf {
+    let folder = crate::downloads::download_folder();
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or(0);
+    let mut path = folder.join(format!("Mercury video frame {seconds}.png"));
+    let mut number = 2;
+    while path.exists() {
+        path = folder.join(format!("Mercury video frame {seconds} ({number}).png"));
+        number += 1;
+    }
+    path
 }
 
 /// A media key or Now Playing control; runs on the event loop.
@@ -714,7 +875,12 @@ mod tests {
                 &format!("tab{number}"),
             );
         }
-        install(&window, Rc::clone(&controller), false);
+        install(
+            &window,
+            Rc::clone(&controller),
+            false,
+            crate::settings::SettingsHandle::start(None),
+        );
         crate::tab_strip::sync(&window, &controller.borrow());
         let _queued = drain(&mut controller.borrow_mut());
         (window, controller, ids)
@@ -917,5 +1083,73 @@ mod tests {
                 (id(1), Silent, false)
             ]
         );
+    }
+
+    #[test]
+    fn the_media_controls_list_playing_tabs_and_a_row_switches_and_mutes() {
+        let (window, controller, ids) = window_with_tabs(2);
+        let id = |n: usize| crate::tab_strip::id_for_ui(ids[n]);
+        let play = |controller: &RefCell<BrowserController>, tab_id: TabId| {
+            controller.borrow_mut().handle_event(
+                tab_id,
+                BrowserEvent::MediaPlaybackChanged {
+                    state: MediaPlaybackState::Playing,
+                },
+            );
+        };
+
+        play(&controller, ids[0]);
+        after_pump(&mut controller.borrow_mut(), None);
+        let rows = window.get_media_controls_rows();
+        assert_eq!(rows.row_count(), 1);
+        let row = |index: usize| rows.row_data(index).expect("a row");
+        assert_eq!(row(0).id, id(0));
+        assert!(row(0).title.starts_with("tab0"), "{:?}", row(0));
+
+        // The second tab plays later: most recently started is listed first.
+        play(&controller, ids[1]);
+        after_pump(&mut controller.borrow_mut(), None);
+        let rows = window.get_media_controls_rows();
+        assert_eq!(rows.row_count(), 2);
+        let row = |index: usize| rows.row_data(index).expect("a row");
+        assert_eq!(row(0).id, id(1));
+        assert_eq!(row(1).id, id(0));
+
+        // A row switches to its tab.
+        window.invoke_media_control_activated(id(0));
+        assert_eq!(controller.borrow().active_tab_id(), ids[0]);
+
+        // The speaker mutes the tab it names, and the list shows it.
+        window.invoke_media_control_muted(id(1));
+        assert!(is_muted(&controller, ids[1]));
+        after_pump(&mut controller.borrow_mut(), None);
+        let rows = window.get_media_controls_rows();
+        let row = |index: usize| rows.row_data(index).expect("a row");
+        assert!(row(0).muted && !row(0).audible);
+        assert!(!row(1).muted);
+
+        // The device fields keep what the settings store accepts, and are read back.
+        window.invoke_media_device_chosen(0, "USB Camera".into());
+        assert_eq!(window.get_media_camera(), "USB Camera");
+        window.invoke_media_device_chosen(1, "  Desk Mic \u{7}".into());
+        assert_eq!(window.get_media_microphone(), "Desk Mic");
+
+        // A tab that stops leaves the list; with none left, the panel closes.
+        controller.borrow_mut().handle_event(
+            ids[0],
+            BrowserEvent::MediaPlaybackChanged {
+                state: MediaPlaybackState::Paused,
+            },
+        );
+        controller.borrow_mut().handle_event(
+            ids[1],
+            BrowserEvent::MediaPlaybackChanged {
+                state: MediaPlaybackState::Paused,
+            },
+        );
+        window.set_media_controls_open(true);
+        after_pump(&mut controller.borrow_mut(), None);
+        assert_eq!(window.get_media_controls_rows().row_count(), 0);
+        assert!(!window.get_media_controls_open());
     }
 }

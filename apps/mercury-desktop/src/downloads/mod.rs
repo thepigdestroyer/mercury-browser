@@ -20,6 +20,8 @@
 //! - `confirm_quit` before the quit sequence starts shutting down;
 //! - `handle_key` for Escape while the list or the question is open;
 //! - `shut_down` once the event loop has ended, before `profile_data::shut_down`.
+//! - `download_folder` for other code that saves a file beside the downloads (the media
+//!   panel's saved video frame).
 
 mod engine_access;
 mod format;
@@ -33,6 +35,11 @@ mod quit;
 mod request;
 mod stop;
 mod view;
+
+/// The folder new downloads (and saved video frames) go in.
+pub(crate) fn download_folder() -> PathBuf {
+    location::download_folder()
+}
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

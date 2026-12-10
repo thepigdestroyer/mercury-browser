@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// media-extras lane: the toolbar's media button and the panel that lists every tab playing.
+
+import { LineEdit } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// One playing tab in the media panel. Prepared by the browser.
+export struct MediaControlRow {
+    // The tab's id (`BrowserTab.id`), not its index in the strip.
+    id: int,
+    title: string,
+    site: string,
+    muted: bool,
+    // The tab's media can be heard: playing, not muted, and not shown to be silent.
+    audible: bool,
+}
+
+// A speaker drawn in `glyph-color`; `muted` adds the cross.
+component SpeakerGlyph inherits Rectangle {
+    in property <color> glyph-color;
+    in property <bool> muted: false;
+
+    width: 14px;
+    height: 14px;
+
+    Path {
+        y: 3px;
+        width: 5px;
+        height: 8px;
+        fill: root.glyph-color;
+        commands: "M 0 2.5 L 2 2.5 L 5 0 L 5 8 L 2 5.5 L 0 5.5 Z";
+    }
+    Path {
+        x: 4px;
+        y: 3px;
+        width: 7px;
+        height: 8px;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 1 1 C 3.5 3.5 3.5 4.5 1 7";
+    }
+    if root.muted: Path {
+        x: 6px;
+        y: 4px;
+        width: 7px;
+        height: 6px;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 0 0 L 6 6 M 6 0 L 0 6";
+    }
+}
+
+// The toolbar's media button: shown while a tab plays, opens the panel.
+export component MediaControlsButton inherits Rectangle {
+    in property <int> count;
+    in property <bool> open;
+    callback clicked;
+
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    background: touch.pressed
+        ? ChromePalette.button-pressed
+        : root.open || touch.has-hover ? ChromePalette.button-hover : transparent;
+    // a11y-base: a button that opens the list of playing tabs.
+    accessible-role: button;
+    accessible-label: root.count == 1
+        ? "Media controls: 1 tab playing"
+        : "Media controls: " + root.count + " tabs playing";
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    SpeakerGlyph {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph-color: ChromePalette.text;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Every tab that plays, most recently started first. Clicking a row switches to its tab; the
+// speaker on the row mutes or unmutes it.
+export component MediaControlsPanel inherits Rectangle {
+    in property <[MediaControlRow]> rows;
+    // The last frame save, or why nothing was saved; empty for none.
+    in property <string> notice;
+    // The camera and microphone a capture request will use; empty means the system default.
+    in property <string> camera;
+    in property <string> microphone;
+    callback activated(int);
+    callback muted(int);
+    // A device field was accepted: 0 camera, 1 microphone, and the name (empty for the system
+    // default).
+    callback device-chosen(int, string);
+
+    width: 300px;
+    height: layout.preferred-height;
+    background: ChromePalette.popup-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: ChromePalette.popup-border;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: ChromePalette.shadow;
+    // a11y-base: a list of the playing tabs; each row is an item.
+    accessible-role: list;
+    accessible-label: "Media playing";
+
+    layout := VerticalLayout {
+        padding: 4px;
+        spacing: 0px;
+
+        Text {
+            height: 24px;
+            text: "Playing";
+            font-size: 11px;
+            color: ChromePalette.text-muted;
+            vertical-alignment: center;
+            accessible-role: none; // a11y-base: the list is named already
+        }
+
+        for row[index] in root.rows: Rectangle {
+            height: 42px;
+            border-radius: 5px;
+            background: row-touch.has-hover ? ChromePalette.item-hover : transparent;
+            // a11y-base: one playing tab.
+            accessible-role: list-item;
+            accessible-label: row.title
+                + (row.site == "" ? "" : ", " + row.site)
+                + (row.muted ? " (muted)" : "");
+            accessible-enabled: true;
+            accessible-item-selectable: true;
+            accessible-item-index: index;
+            accessible-item-count: root.rows.length;
+            accessible-action-default => {
+                root.activated(row.id);
+            }
+
+            Text {
+                x: 8px;
+                y: 5px;
+                width: parent.width - 44px;
+                height: 20px;
+                text: row.title;
+                font-size: 13px;
+                color: row.muted ? ChromePalette.text-muted : ChromePalette.text;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none; // a11y-base: the item's label
+            }
+            Text {
+                x: 8px;
+                y: 23px;
+                width: parent.width - 44px;
+                height: 16px;
+                text: row.site;
+                font-size: 11px;
+                color: ChromePalette.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            row-touch := TouchArea {
+                clicked => {
+                    root.activated(row.id);
+                }
+            }
+
+            // Muting is done inside the page, which can undo it; the label says which tab.
+            mute-button := Rectangle {
+                x: parent.width - 32px;
+                y: (parent.height - self.height) / 2;
+                width: 26px;
+                height: 26px;
+                border-radius: 5px;
+                background: mute-touch.has-hover ? ChromePalette.item-hover : transparent;
+                accessible-role: button;
+                accessible-label: row.muted
+                    ? "Unmute tab: " + row.title
+                    : "Mute tab: " + row.title;
+                accessible-action-default => {
+                    root.muted(row.id);
+                }
+
+                SpeakerGlyph {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph-color: row.muted ? ChromePalette.danger : ChromePalette.text;
+                    muted: row.muted;
+                }
+
+                mute-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.muted(row.id);
+                    }
+                }
+            }
+        }
+
+        // The last frame save, or why nothing was saved.
+        if root.notice != "": Text {
+            height: 22px;
+            text: root.notice;
+            font-size: 11px;
+            color: ChromePalette.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // The devices a capture request will use. There is no device list from the engine yet:
+        // the name is typed, empty for the system default.
+        Rectangle {
+            height: 30px;
+
+            Text {
+                x: 8px;
+                width: 72px;
+                height: parent.height;
+                text: "Camera";
+                font-size: 11px;
+                color: ChromePalette.text-muted;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            LineEdit {
+                x: 80px;
+                width: parent.width - 88px;
+                height: parent.height;
+                text: root.camera;
+                placeholder-text: "System default";
+                accessible-label: "Camera";
+                accepted(text) => {
+                    root.device-chosen(0, text);
+                }
+            }
+        }
+        Rectangle {
+            height: 30px;
+
+            Text {
+                x: 8px;
+                width: 72px;
+                height: parent.height;
+                text: "Microphone";
+                font-size: 11px;
+                color: ChromePalette.text-muted;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            LineEdit {
+                x: 80px;
+                width: parent.width - 88px;
+                height: parent.height;
+                text: root.microphone;
+                placeholder-text: "System default";
+                accessible-label: "Microphone";
+                accepted(text) => {
+                    root.device-chosen(1, text);
+                }
+            }
+        }
+    }
+}
