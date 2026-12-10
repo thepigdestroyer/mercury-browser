@@ -51,6 +51,39 @@ function assertDeepEqual(actual, expected, message = "values differ") {
 
 // The subset of CSS the fake page understands: tag, #id, .class, [attr], [attr=value],
 // :nth-of-type(n) and a leading :scope, joined by descendant (space) and child (>) combinators.
+// Identifiers may carry CSS escapes (`\31 foo`) and non-ASCII characters, as the picker emits them.
+
+// Reads one CSS identifier from `text` at `start`, decoding escapes; returns its value and the
+// index after it.
+function readIdent(text, start) {
+    let value = "";
+    let index = start;
+    while (index < text.length) {
+        const character = text[index];
+        if (character === "\\") {
+            const hex = /^[0-9a-fA-F]{1,6}/.exec(text.slice(index + 1));
+            if (hex) {
+                const code = parseInt(hex[0], 16);
+                value += String.fromCodePoint(code === 0 ? 0xfffd : code);
+                index += 1 + hex[0].length;
+                if (text[index] === " ") {
+                    index++;
+                }
+            } else if (index + 1 < text.length) {
+                value += text[index + 1];
+                index += 2;
+            } else {
+                break;
+            }
+        } else if (/[\w-]/.test(character) || character.charCodeAt(0) >= 0x80) {
+            value += character;
+            index++;
+        } else {
+            break;
+        }
+    }
+    return { value, end: index };
+}
 function splitList(selector) {
     const list = [];
     let current = "";
@@ -130,17 +163,17 @@ function matchCompound(element, text, scope) {
     }
     while (rest.length > 0) {
         if (rest.startsWith("#")) {
-            const found = /^#([\w-]+)/.exec(rest);
-            if (!found || element.id !== found[1]) {
+            const found = readIdent(rest, 1);
+            if (found.value === "" || element.id !== found.value) {
                 return false;
             }
-            rest = rest.slice(found[0].length);
+            rest = rest.slice(found.end);
         } else if (rest.startsWith(".")) {
-            const found = /^\.([\w-]+)/.exec(rest);
-            if (!found || !element._classes.includes(found[1])) {
+            const found = readIdent(rest, 1);
+            if (found.value === "" || !element._classes.includes(found.value)) {
                 return false;
             }
-            rest = rest.slice(found[0].length);
+            rest = rest.slice(found.end);
         } else if (rest.startsWith("[")) {
             const end = rest.indexOf("]");
             const inside = rest.slice(1, end);

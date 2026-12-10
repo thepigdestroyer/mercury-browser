@@ -18,7 +18,6 @@
 
     var KEY = "__mercuryElementPicker";
     var MAX_DEPTH = 8;
-    var MAX_IDENT = 64;
 
     var apply = Reflect.apply;
     var charCodeAt = String.prototype.charCodeAt;
@@ -292,21 +291,35 @@
         }
     }
 
+    // A CSS identifier for `text`, losslessly: every code unit is kept when it is a valid ident
+    // character and escaped otherwise, so the selector names exactly this id or class. These are
+    // CSS.escape's rules: NUL becomes U+FFFD, controls are hex-escaped, a leading digit (or a
+    // digit right after a leading "-") is hex-escaped, a lone "-" is escaped, and code units
+    // above ASCII are kept as they are (they are valid ident characters; a surrogate pair stays
+    // one character). Nothing is truncated: the caller checks uniqueness on the whole selector.
     function escapeIdent(text) {
         var out = "";
-        var length = text.length < MAX_IDENT ? text.length : MAX_IDENT;
-        for (var index = 0; index < length; index++) {
-            var character = apply(charAt, text, [index]);
+        for (var index = 0; index < text.length; index++) {
             var code = apply(charCodeAt, text, [index]);
-            if (
-                (code >= 97 && code <= 122) ||
-                (code >= 65 && code <= 90) ||
-                (code >= 48 && code <= 57) ||
-                character === "-" ||
-                character === "_"
+            var character = apply(charAt, text, [index]);
+            var digit = code >= 48 && code <= 57;
+            var letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+            var first = index === 0;
+            var afterHyphen = index === 1 && apply(charCodeAt, text, [0]) === 45;
+            if (code === 0) {
+                out += "\ufffd";
+            } else if (
+                (code >= 1 && code <= 31) ||
+                code === 127 ||
+                (first && digit) ||
+                (afterHyphen && digit)
             ) {
+                out += "\\" + code.toString(16) + " ";
+            } else if (first && code === 45 && text.length === 1) {
+                out += "\\-";
+            } else if (code >= 128 || digit || letter || code === 45 || code === 95) {
                 out += character;
-            } else if (code < 128) {
+            } else {
                 out += "\\" + code.toString(16) + " ";
             }
         }
