@@ -3654,6 +3654,13 @@ impl Document {
                 .top_level_document_if_local()
                 .is_some_and(|top| top.origin().same_origin(&self.origin()));
         }
+        // Mercury (ENG-FG): geolocation is 'self' in frames too (EF16), like the camera and the
+        // microphone. See `mercury_page/frame.rs`.
+        if matches!(feature, PermissionName::Geolocation) &&
+            !crate::mercury_page::frame::document_permits_self_allowlist(self)
+        {
+            return false;
+        }
         true
     }
 

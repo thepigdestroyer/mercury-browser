@@ -497,6 +497,35 @@ The other three vendored crates compile without warnings.
 - **Tested by:** `cargo test --release -p servo-script --lib mercury_page`.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+## Changes: frame gates (lane ENG-FG, 9 Dec 2026)
+
+The Permissions Policy default allowlist `'self'` for geolocation and the clipboard: only the top-level
+document and documents same origin with it may use them. The decision is in `mercury_page/frame.rs`
+(new, Mercury-only, with unit tests); the upstream files carry hook lines only.
+
+### 23. Geolocation is `'self'` in frames (EF16) — `dom/document/document.rs`
+
+- **What:** `Document::allowed_to_use_feature` returns false for `PermissionName::Geolocation` in a
+  document that is not same origin with its top-level document (and in any document when the top-level
+  one is not in this process). `getCurrentPosition`, `watchPosition` and `navigator.permissions` for
+  geolocation are refused without asking, and the permission prompt is only ever shown for a frame
+  same origin with the top-level site, so its "<site> wants to know your location" is honest.
+  `allow=` on an iframe is not honoured.
+- **Upstream:** `document.rs` `allowed_to_use_feature` (about line 3614 in 0.8.0); one block after the
+  camera and microphone one.
+- **Drop when:** Servo implements Permissions Policy.
+
+### 24. The clipboard is `'self'` in frames — `dom/clipboard/clipboard.rs`
+
+- **What:** `Clipboard::ReadText` and `Clipboard::WriteText` reject with `NotAllowedError` in a
+  document that is not same origin with its top-level document (same rule and same file), before the
+  embedder is asked. This is the engine half of the frame gate that
+  `crates/talaria-core/src/clipboard.rs` (`CLIPBOARD_READ_FRAME_GATE`) names; the user's own Cut, Copy
+  and Paste (`dom/document/editing.rs`) are not affected, and neither is `execCommand`.
+- **Upstream:** `clipboard.rs` `ReadText` and `WriteText` (about lines 137 and 173 in 0.8.0); one block
+  in each.
+- **Drop when:** Servo implements the clipboard permission checks and Permissions Policy.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release
