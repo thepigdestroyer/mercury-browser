@@ -279,7 +279,11 @@ pub(super) fn update_semantics<'update>(
     if !update.is_full_rebuild() {
         update.semantics.note_changed(*dom_node);
     }
-    compute_element(node, dom_node, tree, update, false)
+    let damage = compute_element(node, dom_node, tree, update, false);
+    // Mercury: A11Y-2 EE9. A table's model (and a list item's position), applied after the walk by
+    // `tables::finish`.
+    super::tables::note(tree, *dom_node);
+    damage
 }
 
 /// The accesskit ids of the DOM nodes a relation names, and whether some were not in the tree yet.

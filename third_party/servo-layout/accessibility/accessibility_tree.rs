@@ -107,6 +107,9 @@ pub struct AccessibilityTree {
     announcement_nodes: Vec<NodeId>,
     announcer: mercury_a11y::live::Announcer,
     live_clock_start: std::time::Instant,
+    // Mercury: A11Y-2 EE9. What the table and list analysis found, by DOM node, to set after the
+    // tree walk (`tables.rs`).
+    table_nodes: FxHashMap<OpaqueNode, super::tables::TableNodeInfo>,
 }
 
 /// Changes which have occurred during the current update, and data required to process the update.
@@ -188,6 +191,7 @@ impl AccessibilityTree {
             announcement_nodes: vec![], // Mercury: A11Y-2 EE8
             announcer: mercury_a11y::live::Announcer::new(super::live::MAX_PER_SECOND), // Mercury: A11Y-2 EE8
             live_clock_start: std::time::Instant::now(), // Mercury: A11Y-2 EE8
+            table_nodes: FxHashMap::default(), // Mercury: A11Y-2 EE9
         }
     }
 
@@ -222,6 +226,22 @@ impl AccessibilityTree {
 
     pub(super) fn live_now_ms(&self) -> u64 {
         self.live_clock_start.elapsed().as_millis() as u64
+    }
+
+    // Mercury: A11Y-2 EE9. Remember what the table or list analysis found for one DOM node.
+    pub(super) fn note_table_node(
+        &mut self,
+        opaque: OpaqueNode,
+        info: super::tables::TableNodeInfo,
+    ) {
+        self.table_nodes.entry(opaque).or_default().merge(info);
+    }
+
+    // Mercury: A11Y-2 EE9. Everything remembered, for `tables::finish` to apply once.
+    pub(super) fn take_table_nodes(
+        &mut self,
+    ) -> FxHashMap<OpaqueNode, super::tables::TableNodeInfo> {
+        std::mem::take(&mut self.table_nodes)
     }
 
     /// Update this tree based on the current state of the given DOM tree, and if anything changed,

@@ -656,6 +656,44 @@ impl AccessibilityNode {
             .unwrap_or(index)
     }
 
+    // Mercury: A11Y-2 EE9. The table, row, cell and list properties `tables::finish` found.
+    pub(super) fn apply_table_info(
+        &mut self,
+        info: &super::tables::TableNodeInfo,
+    ) -> LocalAccessibilityDamage {
+        let node = &mut self.accesskit_node;
+        if let Some(value) = info.row_count {
+            node.set_row_count(value);
+        }
+        if let Some(value) = info.column_count {
+            node.set_column_count(value);
+        }
+        if let Some(value) = info.row_index {
+            node.set_row_index(value);
+        }
+        if let Some(value) = info.column_index {
+            node.set_column_index(value);
+        }
+        if let Some(value) = info.row_span {
+            node.set_row_span(value);
+        }
+        if let Some(value) = info.column_span {
+            node.set_column_span(value);
+        }
+        if let Some(value) = &info.row_index_text {
+            node.set_row_index_text(value.clone());
+        }
+        if let Some(value) = &info.column_index_text {
+            node.set_column_index_text(value.clone());
+        }
+        if let Some((position, size)) = info.list {
+            node.set_position_in_set(position);
+            node.set_size_of_set(size);
+        }
+        self.dirty_state |= DirtyState::Updated;
+        LocalAccessibilityDamage::SubtreeChanged
+    }
+
     // Mercury: A11Y-2 EE8. The AccessKit `live` property of a live region.
     pub(super) fn set_live(&mut self, live: accesskit::Live) -> LocalAccessibilityDamage {
         if self.accesskit_node.live() == Some(live) {

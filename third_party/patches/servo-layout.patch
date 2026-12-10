@@ -423,7 +423,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -558,6 +610,158 @@
+@@ -558,6 +610,196 @@
          self.accesskit_node.children()
      }
 
@@ -471,6 +471,44 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +            .copied()
 +            .or_else(|| self.text_run_dom_offsets.last().copied())
 +            .unwrap_or(index)
++    }
++
++    // Mercury: A11Y-2 EE9. The table, row, cell and list properties `tables::finish` found.
++    pub(super) fn apply_table_info(
++        &mut self,
++        info: &super::tables::TableNodeInfo,
++    ) -> LocalAccessibilityDamage {
++        let node = &mut self.accesskit_node;
++        if let Some(value) = info.row_count {
++            node.set_row_count(value);
++        }
++        if let Some(value) = info.column_count {
++            node.set_column_count(value);
++        }
++        if let Some(value) = info.row_index {
++            node.set_row_index(value);
++        }
++        if let Some(value) = info.column_index {
++            node.set_column_index(value);
++        }
++        if let Some(value) = info.row_span {
++            node.set_row_span(value);
++        }
++        if let Some(value) = info.column_span {
++            node.set_column_span(value);
++        }
++        if let Some(value) = &info.row_index_text {
++            node.set_row_index_text(value.clone());
++        }
++        if let Some(value) = &info.column_index_text {
++            node.set_column_index_text(value.clone());
++        }
++        if let Some((position, size)) = info.list {
++            node.set_position_in_set(position);
++            node.set_size_of_set(size);
++        }
++        self.dirty_state |= DirtyState::Updated;
++        LocalAccessibilityDamage::SubtreeChanged
 +    }
 +
 +    // Mercury: A11Y-2 EE8. The AccessKit `live` property of a live region.
@@ -582,7 +620,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn set_scroll_offset(
          &mut self,
          offset: LayoutVector2D,
-@@ -594,22 +798,31 @@
+@@ -594,22 +836,31 @@
          self.accesskit_node.label()
      }
 
@@ -627,7 +665,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -624,10 +837,6 @@
+@@ -624,10 +875,6 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -638,7 +676,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
          if Some(value) == self.accesskit_node.value() {
              return LocalAccessibilityDamage::empty();
-@@ -637,25 +846,40 @@
+@@ -637,25 +884,40 @@
          LocalAccessibilityDamage::TextChanged
      }
 
@@ -689,7 +727,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          self.dirty_state |= DirtyState::Updated;
          LocalAccessibilityDamage::VisibilityChanged
      }
-@@ -756,6 +980,9 @@
+@@ -756,6 +1018,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -699,7 +737,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -767,6 +994,7 @@
+@@ -767,6 +1032,7 @@
          .cloned()
  }
 
@@ -707,7 +745,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
      if let Some(dom_element) = dom_node.as_element() {
          role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-@@ -837,6 +1065,7 @@
+@@ -837,6 +1103,7 @@
      }
  }
 
@@ -715,7 +753,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
          // FIXME: only a with href!
-@@ -861,6 +1090,5 @@
+@@ -861,6 +1128,5 @@
      .collect()
  });
 
@@ -762,7 +800,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  }
 
  /// A retained, internal representation of the accessibility tree for a document.
-@@ -79,6 +97,16 @@
+@@ -79,6 +97,19 @@
      /// Debug options, copied from configuration to this `AccessibilityTree` in order
      /// to avoid having to constantly access the thread-safe global options.
      debug: DiagnosticsLogging,
@@ -776,10 +814,13 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +    announcement_nodes: Vec<NodeId>,
 +    announcer: mercury_a11y::live::Announcer,
 +    live_clock_start: std::time::Instant,
++    // Mercury: A11Y-2 EE9. What the table and list analysis found, by DOM node, to set after the
++    // tree walk (`tables.rs`).
++    table_nodes: FxHashMap<OpaqueNode, super::tables::TableNodeInfo>,
  }
 
  /// Changes which have occurred during the current update, and data required to process the update.
-@@ -101,6 +129,12 @@
+@@ -101,6 +132,12 @@
      /// Map of [`NodeId`] to the corresponding [`ServoLayoutNode`]. This is populated for nodes
      /// which have damage, including nodes which are newly added to the accessibility tree.
      dom_node_map: RefCell<FxHashMap<NodeId, ServoLayoutNode<'update>>>,
@@ -792,7 +833,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  }
 
  /// Tracks changes to a node's relation to the tree within an update.
-@@ -150,9 +184,46 @@
+@@ -150,9 +187,63 @@
              embedder_epoch,
              pending_actions: vec![],
              debug: opts::get().debug.clone(),
@@ -800,6 +841,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +            announcement_nodes: vec![], // Mercury: A11Y-2 EE8
 +            announcer: mercury_a11y::live::Announcer::new(super::live::MAX_PER_SECOND), // Mercury: A11Y-2 EE8
 +            live_clock_start: std::time::Instant::now(), // Mercury: A11Y-2 EE8
++            table_nodes: FxHashMap::default(), // Mercury: A11Y-2 EE9
          }
      }
 
@@ -836,10 +878,26 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 +        self.live_clock_start.elapsed().as_millis() as u64
 +    }
 +
++    // Mercury: A11Y-2 EE9. Remember what the table or list analysis found for one DOM node.
++    pub(super) fn note_table_node(
++        &mut self,
++        opaque: OpaqueNode,
++        info: super::tables::TableNodeInfo,
++    ) {
++        self.table_nodes.entry(opaque).or_default().merge(info);
++    }
++
++    // Mercury: A11Y-2 EE9. Everything remembered, for `tables::finish` to apply once.
++    pub(super) fn take_table_nodes(
++        &mut self,
++    ) -> FxHashMap<OpaqueNode, super::tables::TableNodeInfo> {
++        std::mem::take(&mut self.table_nodes)
++    }
++
      /// Update this tree based on the current state of the given DOM tree, and if anything changed,
      /// return an [`accesskit::TreeUpdate`] representing what changed.
      pub(crate) fn update_tree<'update>(
-@@ -168,9 +239,18 @@
+@@ -168,9 +259,18 @@
 
          self.apply_changes_from_dom_tree(&context, &mut update);
 
@@ -858,7 +916,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 
          update.finalize(
              self,
-@@ -448,7 +528,9 @@
+@@ -448,7 +548,9 @@
          node
      }
 
@@ -869,7 +927,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes.get(&id).cloned()
      }
 
-@@ -459,7 +541,11 @@
+@@ -459,7 +561,11 @@
          node.clone()
      }
 
@@ -882,7 +940,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes
              .get(&self.existing_id_for_opaque(opaque)?)
              .cloned()
-@@ -570,8 +656,7 @@
+@@ -570,8 +676,7 @@
 
      fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
          let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
@@ -892,7 +950,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
              self.id_to_opaque_node.insert(id, opaque);
              id
          });
-@@ -578,6 +663,27 @@
+@@ -578,6 +683,27 @@
          *id
      }
 
@@ -920,7 +978,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
          self.opaque_node_to_id.get(&opaque).cloned()
      }
-@@ -639,6 +745,8 @@
+@@ -639,6 +765,8 @@
 
  impl<'update> AccessibilityUpdate<'update> {
      fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
@@ -929,7 +987,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          let damage_map = dom_damage
              .iter()
              .filter_map(|(&opaque, &(_dom_node, damage))| {
-@@ -661,14 +769,27 @@
+@@ -661,14 +789,27 @@
              counters: UpdateCounters::default(),
              damage_map,
              dom_node_map: RefCell::new(dom_node_map),
@@ -957,7 +1015,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn set_tree_state_change(&mut self, node_id: NodeId, change: TreeChange) {
          let old_change = self.tree_changes.get(&node_id);
 
-@@ -749,10 +870,14 @@
+@@ -749,10 +890,14 @@
                  // If the action is on a node which has been dropped, silently drop the action.
                  continue;
              };
@@ -2218,7 +2276,7 @@ diff --git a/accessibility/semantics.rs b/accessibility/semantics.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/semantics.rs
-@@ -0,0 +1,791 @@
+@@ -0,0 +1,795 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2500,7 +2558,11 @@ new file mode 100644
 +    if !update.is_full_rebuild() {
 +        update.semantics.note_changed(*dom_node);
 +    }
-+    compute_element(node, dom_node, tree, update, false)
++    let damage = compute_element(node, dom_node, tree, update, false);
++    // Mercury: A11Y-2 EE9. A table's model (and a list item's position), applied after the walk by
++    // `tables::finish`.
++    super::tables::note(tree, *dom_node);
++    damage
 +}
 +
 +/// The accesskit ids of the DOM nodes a relation names, and whether some were not in the tree yet.
@@ -3014,18 +3076,150 @@ diff --git a/accessibility/tables.rs b/accessibility/tables.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/tables.rs
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,143 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
-+//! Mercury: A11Y-2 tables and lists. The engine side of `mercury_a11y::tables` and `lists`. Stubs until
-+//! A11Y-2 task 13.
++//! Mercury: A11Y-2 EE9. Table structure, table layout roles and list positions. The engine side of
++//! `mercury_a11y::tables` and `lists`.
++//!
++//! A table's model is computed once, on the table element, during the semantics pass (which has
++//! the DOM node): the analysis covers rows and cells whose accessibility nodes may not exist yet
++//! in this update. It is stored per `OpaqueNode` on the tree and applied after the tree walk by
++//! [`finish`], which is when every node of the table exists.
++
++use accesskit::Role;
++use a11y_dom::Node as _;
++use layout_api::LayoutNode;
 +
 +use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
++use super::dom_adapter::{AccDocument, AccNode, document_root};
++use mercury_a11y::lists::list_item_info;
++use mercury_a11y::tables::{TableKind, analyze_table};
 +
-+// stub
-+pub(super) fn finish(_tree: &mut AccessibilityTree, _update: &mut AccessibilityUpdate<'_>) {}
++/// What [`finish`] sets on one node of a table (or list).
++#[derive(Clone, Debug, Default)]
++pub(super) struct TableNodeInfo {
++    pub row_count: Option<usize>,
++    pub column_count: Option<usize>,
++    pub row_index: Option<usize>,
++    pub column_index: Option<usize>,
++    pub row_index_text: Option<String>,
++    pub column_index_text: Option<String>,
++    pub row_span: Option<usize>,
++    pub column_span: Option<usize>,
++    /// The table is a layout table: the node's role becomes the layout-table one.
++    pub layout: bool,
++    /// A list item's position in its list and the list's size.
++    pub list: Option<(usize, usize)>,
++}
++
++impl TableNodeInfo {
++    /// Fill this entry with what `other` knows (a node can be a cell and a list item).
++    pub fn merge(&mut self, other: TableNodeInfo) {
++        self.row_count = other.row_count.or(self.row_count);
++        self.column_count = other.column_count.or(self.column_count);
++        self.row_index = other.row_index.or(self.row_index);
++        self.column_index = other.column_index.or(self.column_index);
++        self.row_index_text = other.row_index_text.or(self.row_index_text.take());
++        self.column_index_text = other.column_index_text.or(self.column_index_text.take());
++        self.row_span = other.row_span.or(self.row_span);
++        self.column_span = other.column_span.or(self.column_span);
++        self.layout |= other.layout;
++        self.list = other.list.or(self.list);
++    }
++}
++
++/// Whether this element is a table (or an ARIA grid) whose model we compute.
++fn is_table(node: AccNode<'_>) -> bool {
++    node.local_name() == "table"
++        || matches!(
++            node.attr("role"),
++            Some("table") | Some("grid") | Some("treegrid")
++        )
++}
++
++/// Compute the model of `dom_node` if it is a table, and remember it for [`finish`].
++pub(super) fn note(tree: &mut AccessibilityTree, dom_node: script::layout_dom::ServoLayoutNode<'_>) {
++    let acc_node = AccNode::new(dom_node);
++    if acc_node.kind() == a11y_dom::NodeKind::Element && is_table(acc_node) {
++        let document = AccDocument::new(document_root(acc_node));
++        if let Some(analysis) = analyze_table(&document, acc_node) {
++            let layout = analysis.kind == TableKind::Layout;
++            tree.note_table_node(
++                acc_node.dom_node().opaque(),
++                TableNodeInfo {
++                    row_count: Some(analysis.row_count),
++                    column_count: Some(analysis.column_count),
++                    layout,
++                    ..Default::default()
++                },
++            );
++            for row in &analysis.rows {
++                tree.note_table_node(
++                    row.node.dom_node().opaque(),
++                    TableNodeInfo {
++                        row_index: Some(row.row_index),
++                        row_index_text: row.row_index_text.clone(),
++                        layout,
++                        ..Default::default()
++                    },
++                );
++            }
++            for (cell, info) in &analysis.cells {
++                tree.note_table_node(
++                    cell.dom_node().opaque(),
++                    TableNodeInfo {
++                        row_index: Some(info.row_index),
++                        column_index: Some(info.column_index),
++                        row_span: Some(info.row_span),
++                        column_span: Some(info.column_span),
++                        row_index_text: info.row_index_text.clone(),
++                        column_index_text: info.column_index_text.clone(),
++                        layout,
++                        ..Default::default()
++                    },
++                );
++            }
++        }
++    }
++    // A list item's position and its list's size.
++    if acc_node.kind() == a11y_dom::NodeKind::Element
++        && let Some(info) = list_item_info(&AccDocument::new(document_root(acc_node)), acc_node)
++    {
++        tree.note_table_node(
++            acc_node.dom_node().opaque(),
++            TableNodeInfo {
++                list: Some((info.position, info.size)),
++                ..Default::default()
++            },
++        );
++    }
++}
++
++/// Set everything [`note`] remembered on the nodes of this update.
++pub(super) fn finish(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) {
++    for (opaque, info) in tree.take_table_nodes() {
++        let Some(node) = tree.node_for_opaque(opaque) else {
++            continue;
++        };
++        let mut node = node.borrow_mut();
++        let mut damage = node.apply_table_info(&info);
++        if info.layout {
++            let role = match node.role() {
++                Role::Table => Role::LayoutTable,
++                Role::Row => Role::LayoutTableRow,
++                Role::Cell | Role::ColumnHeader | Role::RowHeader => Role::LayoutTableCell,
++                role => role,
++            };
++            damage.insert(node.set_role(role));
++        }
++        if !damage.is_empty() {
++            update.add(&mut node);
++        }
++    }
++}
 diff --git a/accessibility/text_runs.rs b/accessibility/text_runs.rs
 new file mode 100644
 --- /dev/null

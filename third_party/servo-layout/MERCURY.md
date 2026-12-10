@@ -248,6 +248,22 @@ tasks that fill them in are named in each entry.
   tests of `crates/talaria-servo/tests/a11y_live.rs` (they need a GL context).
 - **Drop when:** upstream builds live announcements into the accessibility tree.
 
+### Table and list structure (EE9) — `accessibility/tables.rs`, `accessibility/{accessibility_node,accessibility_tree,semantics}.rs`
+
+- **What:** the semantics pass runs `mercury_a11y::tables::analyze_table` once on each table
+  element (and `lists::list_item_info` on each element) and stores the result per DOM node on
+  the tree; `tables::finish`, after the tree walk, sets row and column counts, indices, spans,
+  index texts and list positions, and gives a layout table the `LayoutTable*` roles.
+  `AccessibilityNode::apply_table_info` is the setter.
+- **Why:** cells read as a table only with counts and indices, and a layout table reads better
+  as text (F4, D-EE9-1).
+- **Upstream:** none in 0.8.
+- **Tested by:** `crates/mercury-a11y/tests/{tables,layout_table,lists}.rs` (light) and the
+  `headless_servo_*` tests of `crates/talaria-servo/tests/a11y_tables.rs` (they need a GL context).
+  The `ListMarker` child is not built yet (`HostState::list_marker_text` has no source): noted in
+  the lane report.
+- **Drop when:** upstream builds table structure into the accessibility tree.
+
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 
 - **What:** `update_tree` calls `tables::finish(self, &mut update)`. The stub changes nothing. Filled in by A11Y-2 task 13
