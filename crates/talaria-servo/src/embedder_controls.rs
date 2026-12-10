@@ -263,7 +263,9 @@ fn control_request(control: &EmbedderControl) -> Option<ControlRequest> {
                 image_url,
             }
         }
-        EmbedderControl::InputMethod(_) | EmbedderControl::SimpleDialog(_) => return None,
+        EmbedderControl::InputMethod(_) |
+        EmbedderControl::SimpleDialog(_) |
+        EmbedderControl::Tooltip(_) => return None,
     })
 }
 

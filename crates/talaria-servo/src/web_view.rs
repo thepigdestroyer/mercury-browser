@@ -296,6 +296,7 @@ impl TalariaWebView for ServoWebView {
             .notify_input_event(InputEvent::Wheel(WheelEvent::new(
                 delta,
                 self.web_view_point(x, y),
+                Modifiers::empty(),
             )));
 
         Ok(())
