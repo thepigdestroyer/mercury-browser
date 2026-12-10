@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use js::context::JSContext;
 use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
+use script_bindings::dom::UnrootedDom;
 use script_bindings::inheritance::Castable;
 
 use crate::dom::bindings::root::DomRoot;
@@ -21,8 +22,18 @@ use crate::dom::node::Node;
 use crate::dom::selection::Selection;
 
 /// <https://w3c.github.io/editing/docs/execCommand/#indent>
+<<<<<<< ours
 // Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
 pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: Vec<DomRoot<Node>>) {
+||||||| original
+pub(crate) fn indent(cx: &mut JSContext, document: &Document, node_list: Vec<DomRoot<Node>>) {
+=======
+pub(crate) fn indent(
+    cx: &mut JSContext,
+    context_object: &Document,
+    node_list: VecDeque<DomRoot<Node>>,
+) {
+>>>>>>> theirs
     // Step 1. If node list is empty, do nothing and abort these steps.
     if node_list.is_empty() {
         return;
@@ -30,7 +41,7 @@ pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: V
 
     // Step 2. Let first node be the first member of node list.
     let first_node = node_list
-        .first()
+        .front()
         .expect("Must have a first node by now.")
         .clone();
 
@@ -47,7 +58,7 @@ pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: V
         wrap_node_list(
             cx,
             node_list,
-            |sibling| {
+            |_cx, sibling| {
                 sibling
                     .downcast::<Element>()
                     .is_some_and(|sibling| sibling.local_name() == tag)
@@ -70,7 +81,7 @@ pub(crate) fn indent(cx: &mut JSContext, context_object: &Document, node_list: V
     let new_parent = wrap_node_list(
         cx,
         node_list,
-        |sibling| {
+        |_cx, sibling| {
             sibling
                 .downcast::<Element>()
                 .is_some_and(|sibling| sibling.is_simple_indentation_element())
@@ -125,25 +136,26 @@ pub(crate) fn execute_indent_command(
     //         if node is editable and is an allowed child of "div" or "ol"
     //         and if the last member of node list (if any) is not an ancestor of node,
     //         append node to node list.
-    for node in new_range.contained_nodes(cx.no_gc()) {
-        if node.is_editable() &&
+    let mut contained_nodes = new_range.contained_nodes_rooted();
+    while let Some(node) = contained_nodes.next(cx.no_gc()) {
+        if node.is_editable(cx) &&
             (is_allowed_child(
-                NodeOrString::Node(node.clone()),
+                NodeOrString::Node(UnrootedDom::from_ref(&*node, cx.no_gc())),
                 NodeOrString::String("div".to_owned()),
             ) || is_allowed_child(
-                NodeOrString::Node(node.clone()),
+                NodeOrString::Node(UnrootedDom::from_ref(&*node, cx.no_gc())),
                 NodeOrString::String("ol".to_owned()),
             )) &&
             node_list
                 .last()
                 .is_none_or(|last| !last.is_ancestor_of(&node))
         {
-            node_list.push(node.as_rooted());
+            node_list.push(node);
         }
     }
 
     // Step 6. If the first visible member of node list is an li whose parent is an ol or ul:
-    if let Some(first_visible_member) = node_list.iter().find(|node| node.is_visible(cx.no_gc())) &&
+    if let Some(first_visible_member) = node_list.iter().find(|node| node.is_visible(cx)) &&
         first_visible_member.is::<HTMLLIElement>() &&
         let Some(parent) = first_visible_member.GetParentNode() &&
         (parent.is::<HTMLOListElement>() || parent.is::<HTMLUListElement>())
@@ -153,7 +165,7 @@ pub(crate) fn execute_indent_command(
 
         // Step 6.2. While sibling is invisible, set sibling to its previousSibling.
         while let Some(ref some_sibling) = sibling &&
-            some_sibling.is_invisible(cx.no_gc())
+            some_sibling.is_invisible(cx)
         {
             sibling = some_sibling.GetPreviousSibling();
         }
@@ -170,10 +182,10 @@ pub(crate) fn execute_indent_command(
     let mut node_list_iter = node_list.iter().peekable();
     while node_list_iter.peek().is_some() {
         // Step 7.1. Let sublist be a list of nodes, initially empty.
-        let mut sublist: Vec<DomRoot<Node>> = vec![];
+        let mut sublist: VecDeque<DomRoot<Node>> = VecDeque::new();
 
         // Step 7.2. Remove the first member of node list and append it to sublist.
-        sublist.push(
+        sublist.push_back(
             node_list_iter
                 .next()
                 .expect("Must always have a next item")
@@ -184,12 +196,12 @@ pub(crate) fn execute_indent_command(
         //           sublist, remove the first member of node list and append it to sublist.
         while node_list_iter.peek().is_some_and(|node| {
             sublist
-                .last()
+                .back()
                 .expect("Must always have last element here.")
                 .GetNextSibling()
                 .is_some_and(|next_sibling| &&next_sibling == node)
         }) {
-            sublist.push(
+            sublist.push_back(
                 node_list_iter
                     .next()
                     .expect("Must always have a next item")

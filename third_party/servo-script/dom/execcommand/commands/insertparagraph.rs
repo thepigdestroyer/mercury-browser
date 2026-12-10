@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::collections::VecDeque;
+
 use html5ever::local_name;
 use js::context::JSContext;
 use script_bindings::codegen::GenericBindings::SelectionBinding::SelectionMethods;
@@ -16,8 +18,13 @@ use crate::dom::bindings::root::DomRoot;
 use crate::dom::comment::Comment;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
+<<<<<<< ours
 // Mercury: backport of servo/servo#49818 (d1eff56d7). Drop at the bump that has it.
 use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_break_command;
+||||||| original
+=======
+use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_break_command;
+>>>>>>> theirs
 use crate::dom::execcommand::contenteditable::node::{
     NodeOrString, is_allowed_child, node_matches_local_name, split_the_parent, wrap_node_list,
 };
@@ -77,14 +84,14 @@ pub(crate) fn execute_insert_paragraph_command(
     // set container to its parent.
     while !container.is_single_line_container() &&
         let Some(parent) = container.GetParentNode() &&
-        parent.is_editable() &&
+        parent.is_editable(cx) &&
         parent.same_editing_host(&node)
     {
         container = parent;
     }
     // Step 10. If container is an editable single-line container in the same editing host as node,
     // and its local name is "p" or "div":
-    if container.is_editable() &&
+    if container.is_editable(cx) &&
         container.is_single_line_container() &&
         container.same_editing_host(&node) &&
         node_matches_local_name!(container, local_name!("p") | local_name!("div"))
@@ -97,7 +104,7 @@ pub(crate) fn execute_insert_paragraph_command(
             outer_container,
             local_name!("dd") | local_name!("dt") | local_name!("li")
         ) && let Some(parent) = outer_container.GetParentNode() &&
-            parent.is_editable()
+            parent.is_editable(cx)
         {
             outer_container = parent;
         }
@@ -110,7 +117,7 @@ pub(crate) fn execute_insert_paragraph_command(
         }
     }
     // Step 11. If container is not editable or not in the same editing host as node or is not a single-line container:
-    if !container.is_editable() ||
+    if !container.is_editable(cx) ||
         !container.same_editing_host(&node) ||
         !container.is_single_line_container()
     {
@@ -133,7 +140,7 @@ pub(crate) fn execute_insert_paragraph_command(
                         )
                     })
             }) {
-            vec![eligible_node]
+            VecDeque::from([eligible_node])
         } else {
             // Step 11.3. Let node list be a list of nodes, initially empty.
             // Step 11.5. If node list is empty:
@@ -184,7 +191,7 @@ pub(crate) fn execute_insert_paragraph_command(
                 )
             })
         {
-            node_list.push(next_of_last);
+            node_list.push_back(next_of_last);
         }
         // Step 11.7. Wrap node list, with sibling criteria returning false
         // and new parent instructions returning the result of calling createElement(tag) on the context object.
@@ -192,7 +199,7 @@ pub(crate) fn execute_insert_paragraph_command(
         container = wrap_node_list(
             cx,
             node_list,
-            |_| false,
+            |_cx, _| false,
             |cx| Some(DomRoot::upcast(document.create_element(cx, tag.str()))),
         )
         .expect("Must always be able to wrap");
@@ -420,10 +427,7 @@ pub(crate) fn execute_insert_paragraph_command(
     // Step 32. If container has no visible children,
     // call createElement("br") on the context object,
     // and append the result as the last child of container.
-    if container
-        .children()
-        .all(|child| child.is_invisible(cx.no_gc()))
-    {
+    if container.children().all(|child| child.is_invisible(cx)) {
         let br = document.create_element(cx, "br");
         if container.AppendChild(cx, br.upcast()).is_err() {
             unreachable!("Must always be able to append");
@@ -434,7 +438,7 @@ pub(crate) fn execute_insert_paragraph_command(
     // and append the result as the last child of new container.
     if new_container_node
         .children()
-        .all(|child| child.is_invisible(cx.no_gc()))
+        .all(|child| child.is_invisible(cx))
     {
         let br = document.create_element(cx, "br");
         if new_container_node.AppendChild(cx, br.upcast()).is_err() {

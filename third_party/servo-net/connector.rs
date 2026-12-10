@@ -26,7 +26,7 @@ use log::warn;
 use parking_lot::Mutex;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::client::{ClientConnection, EchStatus};
-use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use rustls::crypto::CryptoProvider;
 use rustls::{CipherSuite, ClientConfig, NamedGroup, ProtocolVersion};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use servo_config::pref;
@@ -43,10 +43,16 @@ pub const BUF_SIZE: usize = 32768;
 /// ALPN identifier for HTTP/2 (RFC 7540 §3.1).
 pub const ALPN_H2: &str = "h2";
 
+<<<<<<< ours
 // Mercury: backport of servo/servo#49981 (merge commit 552c43da1). The HTTP/2 default of 16 KiB for the
 // header list is too small for YouTube, whose responses fail with "client error (SendRequest)".
 const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
 
+||||||| original
+=======
+const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
+
+>>>>>>> theirs
 #[derive(Clone)]
 pub struct ServoHttpConnector {
     inner: HyperHttpConnector,
@@ -420,8 +426,15 @@ static CRYPTO_PROVIDER_CACHE: LazyLock<Arc<CryptoProvider>> = LazyLock::new(|| {
         // The embedder should have initialized the default crypto provider before
         // initializing servo, so this should never fail.
         .unwrap_or_else(|| {
-            warn!("Default crypto provider not initialized before first access in connector.");
-            Arc::new(aws_lc_rs::default_provider())
+            #[cfg(feature = "aws-lc-rs")]
+            {
+                warn!("Default crypto provider not initialized before first access in connector.");
+                Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+            }
+            #[cfg(not(feature = "aws-lc-rs"))]
+            {
+                panic!("Default crypto provider not initialized before first access in connector.");
+            }
         })
 });
 

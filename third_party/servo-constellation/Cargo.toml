@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-constellation"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -71,19 +71,19 @@ features = ["serde"]
 version = "0.5"
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools-traits"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.euclid]
 version = "0.22"
 
 [dependencies.fonts]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts"
 
 [dependencies.ipc-channel]
@@ -97,26 +97,26 @@ features = [
 ]
 
 [dependencies.layout_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-layout-api"
 
 [dependencies.log]
 version = "0.4.32"
 
 [dependencies.media]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-media-thread"
 
 [dependencies.net]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.parking_lot]
@@ -124,7 +124,7 @@ version = "0.12"
 features = ["serde"]
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rand]
@@ -134,70 +134,72 @@ version = "0.10"
 version = "2.1.2"
 
 [dependencies.script_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-script-traits"
 
 [dependencies.serde]
 version = "1.0.228"
 
 [dependencies.servo-background-hang-monitor]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-background-hang-monitor-api]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-bluetooth-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [dependencies.servo-canvas]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-canvas-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-constellation-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-tracing]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.storage_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-storage-traits"
 
 [dependencies.stylo]
-version = "0.23.0"
-
-[dependencies.stylo_traits]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.tracing]
 version = "0.1.44"
 optional = true
 
 [dependencies.webgpu]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webgpu"
 
 [dependencies.webgpu_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webgpu-traits"
 
 [dependencies.webxr-api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-webxr-api"
+
+[dev-dependencies.fonts]
+version = "=0.9.0"
+features = ["harfrust"]
+package = "servo-fonts"
 
 [target.'cfg(any(target_os="macos", all(not(target_os = "windows"), not(target_os = "ios"), not(target_os="android"), not(target_env="ohos"), not(target_arch="arm"), not(target_arch="aarch64"), not(target_arch="riscv32"), not(target_arch="riscv64"))))'.dependencies.gaol]
 version = "0.2.1"

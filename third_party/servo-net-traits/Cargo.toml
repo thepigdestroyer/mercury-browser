@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-net-traits"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -76,7 +76,7 @@ version = "0.5"
 version = "0.3"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.headers]
@@ -95,7 +95,7 @@ features = [
 ]
 
 [dependencies.hyper_serde]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-hyper-serde"
 
 [dependencies.ipc-channel]
@@ -105,7 +105,7 @@ version = "0.23"
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
@@ -118,7 +118,7 @@ version = "0.3.13"
 version = "0.2"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.parking_lot]
@@ -129,18 +129,18 @@ features = ["serde"]
 version = "2.3"
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rand]
 version = "0.10"
 
 [dependencies.resvg]
-version = "0.48.1"
+version = "0.50.0"
 
 [dependencies.rustc-hash]
 version = "2.1.2"
@@ -167,13 +167,13 @@ version = "0.11"
 version = "3.13"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo_arc]
 version = "0.6.0"
@@ -198,7 +198,7 @@ features = [
 version = "0.70"
 
 [dev-dependencies.servo-default-resources]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [lints.clippy]
 manual_string_new = "warn"

@@ -531,10 +531,15 @@ impl InlineFormattingContextBuilder {
                 original_offset: original_size_before,
                 selection: AtomicRefCell::new(selection),
                 needs_caret_placeholder,
+<<<<<<< ours
                 // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
                 paints_caret: info.node.text_node_paints_caret().into(),
                 // Mercury: lane txt-1 (EB7).
                 highlights: AtomicRefCell::new(highlights),
+||||||| original
+=======
+                paints_caret: info.node.text_node_paints_caret().into(),
+>>>>>>> theirs
                 offset_map: self.offset_map.clone(),
             }
             .into(),

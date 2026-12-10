@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-canvas"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -51,7 +51,7 @@ version = "0.5"
 version = "0.22"
 
 [dependencies.fonts]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts"
 
 [dependencies.futures-intrusive]
@@ -66,18 +66,18 @@ features = ["euclid"]
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.peniko]
 version = "0.6"
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.pollster]
@@ -85,33 +85,33 @@ version = "1.0"
 optional = true
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rustc-hash]
 version = "2.1.2"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-canvas-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-tracing]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.stylo]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.tracing]
 version = "0.1.44"
 optional = true
 
 [dependencies.vello]
-version = "0.11"
+version = "0.12"
 optional = true
 
 [dependencies.vello_cpu]

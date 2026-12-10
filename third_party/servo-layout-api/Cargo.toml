@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-layout-api"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -46,14 +46,14 @@ version = "0.1.14"
 version = "2.11"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.euclid]
 version = "0.22"
 
 [dependencies.fonts]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts"
 
 [dependencies.html5ever]
@@ -62,19 +62,22 @@ version = "0.40.1"
 [dependencies.libc]
 version = "0.2"
 
+[dependencies.log]
+version = "0.4.32"
+
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
 version = "0.1"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.parking_lot]
@@ -82,43 +85,43 @@ version = "0.12"
 features = ["serde"]
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rustc-hash]
 version = "2.1.2"
 
 [dependencies.script_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-script-traits"
 
 [dependencies.selectors]
-version = "0.42.0"
+version = "0.43.0"
 
 [dependencies.serde]
 version = "1.0.228"
 
 [dependencies.servo-background-hang-monitor-api]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo_arc]
 version = "0.6.0"
 
 [dependencies.stylo]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.stylo_traits]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.uuid]
 version = "1.23.3"
@@ -129,6 +132,11 @@ features = [
 
 [dependencies.webrender_api]
 version = "0.70"
+
+[dev-dependencies.fonts]
+version = "=0.9.0"
+features = ["harfrust"]
+package = "servo-fonts"
 
 [lints.clippy]
 manual_string_new = "warn"

@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-script-bindings"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = "build.rs"
 links = "script_bindings_crate"
@@ -39,7 +39,6 @@ tracing = ["dep:tracing"]
 webgl = []
 webgpu = []
 webxr = [
-    "gamepad",
     "webgl",
     "webxr-api",
 ]
@@ -63,11 +62,11 @@ version = "2.11"
 version = "0.5"
 
 [dependencies.deny_public_fields]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-deny-public-fields"
 
 [dependencies.dom_struct]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-dom-struct"
 
 [dependencies.encoding_rs]
@@ -82,8 +81,14 @@ version = "2.14.0"
 features = ["std"]
 
 [dependencies.js]
+<<<<<<< ours
 # Mercury: mozjs 0.27.0 (SpiderMonkey 153.7.0, mozjs_sys 153.7.0-0) for its security fixes, servo/servo#49907.
 version = "=0.27.0"
+||||||| original
+version = "=0.26.13"
+=======
+version = "=0.28.0"
+>>>>>>> theirs
 features = [
     "intl",
     "libz-sys",
@@ -92,7 +97,7 @@ default-features = false
 package = "mozjs"
 
 [dependencies.jstraceable_derive]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-jstraceable-derive"
 
 [dependencies.keyboard-types]
@@ -109,7 +114,7 @@ version = "0.2"
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
@@ -127,7 +132,7 @@ version = "0.14"
 features = ["macros"]
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.regex]
@@ -140,16 +145,16 @@ version = "2.1.2"
 version = "1.0.228"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-constellation-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo_arc]
 version = "0.6.0"
@@ -169,13 +174,13 @@ version = "0.28"
 features = ["derive"]
 
 [dependencies.stylo]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.stylo_atoms]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.stylo_static_prefs]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.tendril]
 version = "0.5"
@@ -189,7 +194,7 @@ optional = true
 version = "0.3.0"
 
 [dependencies.webxr-api]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webxr-api"
 

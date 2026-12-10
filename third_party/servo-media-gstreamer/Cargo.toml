@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-media-gstreamer"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -81,6 +81,7 @@ features = ["v1_18"]
 [dependencies.log]
 version = "0.4.32"
 
+<<<<<<< ours
 # Mercury: (MED-1) Mercury's Media Source Extensions backend (crates/mercury-mse) and its GStreamer
 # source element (crates/mercury-mse-gst), workspace members with no Servo dependency. See
 # `mercury_mse.rs` and the hooks in `player.rs`. The version requirements are open so that
@@ -94,39 +95,49 @@ version = ">=0.2.0"
 path = "../../crates/mercury-mse-gst"
 version = ">=0.2.0"
 
+||||||| original
+=======
+[dependencies.malloc_size_of]
+version = "=0.9.0"
+package = "servo-malloc-size-of"
+
+[dependencies.malloc_size_of_derive]
+version = "0.1"
+
+>>>>>>> theirs
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-audio]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-gstreamer-render]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-player]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-streams]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-webrtc]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.url]
 version = "2.5"
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))'.dependencies.servo-media-gstreamer-render-unix]
-version = "=0.8.0"
+version = "=0.9.0"
 features = ["gl-egl"]
 
 [target.'cfg(target_os = "android")'.dependencies.servo-media-gstreamer-render-android]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [lints.clippy]
 manual_string_new = "warn"

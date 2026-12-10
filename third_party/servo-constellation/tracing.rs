@@ -84,8 +84,13 @@ mod from_embedder {
                 Self::ForwardAccessibilityAction(..) => target!("ForwardAccessibilityAction"),
                 Self::ClearSessionHistory(..) => target!("ClearHistory"),
                 Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
+<<<<<<< ours
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
+||||||| original
+=======
+                Self::StoreCacheToDisk(..) => target!("StoreCacheToDisk"),
+>>>>>>> theirs
             }
         }
     }
@@ -125,6 +130,7 @@ mod from_script {
     impl LogTarget for servo_constellation_traits::ScriptToConstellationMessage {
         fn log_target(&self) -> &'static str {
             match self {
+                Self::ServiceWorkerStateUpdateDone(..) => target!("ServiceWorkerStateUpdateDone"),
                 Self::ServiceWorkerAlgorithm(..) => target!("ServiceWorkerAlgorithm"),
                 Self::CompleteMessagePortTransfer(..) => target!("CompleteMessagePortTransfer"),
                 Self::MessagePortTransferResult(..) => target!("MessagePortTransferResult"),
@@ -207,8 +213,15 @@ mod from_script {
                 Self::TriggerGarbageCollection => target!("TriggerGarbageCollection"),
                 Self::AcquireWakeLock(..) => target!("AcquireWakeLock"),
                 Self::ReleaseWakeLock(..) => target!("ReleaseWakeLock"),
+<<<<<<< ours
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
+||||||| original
+=======
+                Self::AddTupleToUpgradeInsecureNavigationsSet(..) => {
+                    target!("AddTupleToUpgradeInsecureNavigationsSet")
+                },
+>>>>>>> theirs
             }
         }
     }

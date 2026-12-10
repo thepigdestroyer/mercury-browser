@@ -39,6 +39,7 @@ use servo_base::generic_channel::GenericCallback;
 use servo_base::id::{
     ContainerTimingID, LCPCandidateID, MessagePortId, PipelineId, ScriptEventLoopId, WebViewId,
 };
+use servo_canvas_traits::webgl::GenericSender;
 use servo_config::prefs::PrefValue;
 use servo_url::{ImmutableOrigin, ServoUrl};
 pub use structured_data::*;
@@ -130,11 +131,17 @@ pub enum EmbedderToConstellationMessage {
     /// Inform the `Constellation` that the embedder has changed the network
     /// online state.
     SetNetworkOnlineState(bool),
+<<<<<<< ours
     // Mercury: one variant for every Mercury lane message, so a lane adds its own messages in
     // `mercury/<lane>.rs` and never in this enum (K0 engine base, R14 section 3.4).
     /// A message from Mercury to the constellation, grouped by lane. See
     /// [`MercuryEmbedderToConstellation`].
     Mercury(MercuryEmbedderToConstellation),
+||||||| original
+=======
+    /// Stores the http cache to disk and sends a message back when it is done.
+    StoreCacheToDisk(GenericSender<()>),
+>>>>>>> theirs
 }
 
 pub enum UserContentManagerAction {

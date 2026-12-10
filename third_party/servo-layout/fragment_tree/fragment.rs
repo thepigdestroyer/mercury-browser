@@ -14,11 +14,12 @@ use layout_api::BoxAreaType;
 use malloc_size_of_derive::MallocSizeOf;
 use servo_arc::Arc as ServoArc;
 use servo_base::cross_process_instant::CrossProcessInstant;
-use servo_base::id::PipelineId;
+use servo_base::id::{PipelineId, ScrollTreeNodeId};
 use servo_base::print_tree::PrintTree;
 use servo_base::text::Utf32CodeUnits;
 use servo_url::ServoUrl;
 use style::Zero;
+use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style_traits::CSSPixel;
 use webrender_api::{FontInstanceKey, ImageKey};
@@ -28,7 +29,7 @@ use crate::SharedStyle;
 use crate::cell::{ArcRefCell, RefOrAtomicRef};
 use crate::flow::inline::text_run::SharedTextRunData;
 use crate::fragment_tree::FragmentStatus;
-use crate::geom::{LogicalSides, PhysicalPoint, PhysicalRect};
+use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalPoint, PhysicalRect};
 use crate::layout_impl::LayoutThread;
 
 #[derive(Clone, MallocSizeOf)]
@@ -54,6 +55,36 @@ pub(crate) enum Fragment {
     // Mercury: `text-overflow` (hand-port of servo/servo#42394, RichardTjokroutomo). Text that the
     // end of the line cuts short; see [`ElidedTextFragment`].
     ElidedText(#[conditional_malloc_size_of] Arc<ElidedTextFragment>),
+}
+
+/// A combination of a [`Fragment`] and its logical rectangle, which is used to keep
+/// a list of fragment children in order to later convert their logical rectangle
+/// into a physical rectangle when the size of the parent fragment is known.
+pub(crate) type FragmentAndLogicalRect = WithLogicalRect<Fragment>;
+
+#[derive(Clone, MallocSizeOf)]
+pub(crate) struct WithLogicalRect<T> {
+    pub fragment: T,
+    /// The logical rectangle of the fragment relative to its parent's box. This logical rectangle
+    /// will be converted into a physical one, and the Fragment's `content_rect` will be updated
+    /// once the parent box's final size is known.
+    pub logical_rect: LogicalRect<Au>,
+}
+
+impl<T> WithLogicalRect<T> {
+    pub(crate) fn new(fragment: T, logical_rect: LogicalRect<Au>) -> Self {
+        Self {
+            fragment,
+            logical_rect,
+        }
+    }
+
+    pub(crate) fn map_fragment<U>(self, f: impl Fn(T) -> U) -> WithLogicalRect<U> {
+        WithLogicalRect {
+            fragment: f(self.fragment),
+            logical_rect: self.logical_rect,
+        }
+    }
 }
 
 #[derive(Clone, MallocSizeOf)]
@@ -212,12 +243,8 @@ impl Fragment {
     pub fn print(&self, tree: &mut PrintTree) {
         match self {
             Fragment::LayoutRoot(layout_root_fragment) => layout_root_fragment.inner().print(tree),
-            Fragment::Box(fragment) => fragment.print(tree),
-            Fragment::Float(fragment) => {
-                tree.new_level("Float".to_string());
-                fragment.print(tree);
-                tree.end_level();
-            },
+            Fragment::Box(fragment) => fragment.print(tree, "Box"),
+            Fragment::Float(fragment) => fragment.print(tree, "Float"),
             Fragment::AbsoluteOrFixedPositionedPlaceholder(_) => {
                 tree.add_item("AbsoluteOrFixedPositioned".to_string());
             },
@@ -275,6 +302,12 @@ impl Fragment {
             Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
             Fragment::Image(..) |
             Fragment::IFrame(..) => self.base().map(|base| base.rect()).unwrap_or_default(),
+        }
+    }
+
+    fn set_rect(&self, rect: PhysicalRect<Au>) {
+        if let Some(base) = self.base() {
+            base.set_rect(rect);
         }
     }
 
@@ -371,7 +404,7 @@ impl Fragment {
             rect
         } else {
             let mut rect = fragment.padding_rect();
-            rect.origin = PhysicalPoint::new(fragment.border.left, fragment.border.top);
+            rect.origin = PhysicalPoint::new(fragment.border().left, fragment.border().top);
             rect
         };
 
@@ -473,6 +506,13 @@ impl Fragment {
         self.retrieve_box_fragment()
             .is_some_and(|this_box_fragment| std::ptr::eq(&**this_box_fragment, box_fragment))
     }
+
+    pub(crate) fn spatial_tree_node(&self) -> Option<ScrollTreeNodeId> {
+        if let Fragment::Positioning(positioning_fragment) = self {
+            return positioning_fragment.spatial_tree_node.get();
+        };
+        self.retrieve_box_fragment()?.spatial_tree_node()
+    }
 }
 
 impl TextFragment {
@@ -486,12 +526,12 @@ impl TextFragment {
 
     pub fn print(&self, tree: &mut PrintTree) {
         tree.add_item(format!(
-            "Text num_glyphs={} box={:?}",
+            "Text {:?} num_glyphs={}",
+            self.base,
             self.glyphs
                 .iter()
                 .map(|shaped_text_slice| shaped_text_slice.glyph_count())
                 .sum::<usize>(),
-            self.base.rect()
         ));
     }
 
@@ -586,7 +626,7 @@ impl TextFragment {
     }
 
     fn scrollable_overflow_for_parent(&self) -> PhysicalRect<Au> {
-        let mut rect = self.base.rect();
+        let rect = self.base.rect();
         let mut hanging_advance = Au::zero();
         for slice in self.glyphs.iter().rev() {
             hanging_advance += slice.hangable_advance();
@@ -595,30 +635,47 @@ impl TextFragment {
             }
         }
 
-        // TODO: This is not correct for vertical and right-to-left writing modes.
-        rect.size.width -= hanging_advance;
+        let writing_mode = self.writing_mode();
+        let size = LogicalVec2::from_physical_size(&rect.size, writing_mode);
+        LogicalRect {
+            start_corner: LogicalVec2::zero(),
+            size: LogicalVec2 {
+                inline: size.inline - hanging_advance,
+                block: size.block,
+            },
+        }
+        .as_physical(writing_mode, size)
+        .translate(rect.origin.to_vector())
+    }
 
-        rect
+    fn writing_mode(&self) -> WritingMode {
+        let mut writing_mode = self.style().writing_mode;
+        let is_rtl = self
+            .glyphs
+            .first()
+            .is_some_and(|shaped_text| shaped_text.is_rtl());
+
+        // If the directionality of the run is different from the parent writing mode then,
+        // invert the RTL-related bits.
+        if is_rtl == writing_mode.is_bidi_ltr() {
+            writing_mode ^= WritingMode::RTL | WritingMode::INLINE_REVERSED;
+        }
+
+        writing_mode
     }
 }
 
 impl ImageFragment {
     pub fn print(&self, tree: &mut PrintTree) {
-        tree.add_item(format!(
-            "Image\
-                \nrect={:?}",
-            self.base.rect()
-        ));
+        tree.add_item(format!("Image {:?}", self.base,));
     }
 }
 
 impl IFrameFragment {
     pub fn print(&self, tree: &mut PrintTree) {
         tree.add_item(format!(
-            "IFrame\
-                \npipeline={:?} rect={:?}",
-            self.pipeline_id,
-            self.base.rect()
+            "IFrame {:?} pipeline={:?}",
+            self.base, self.pipeline_id,
         ));
     }
 }
@@ -732,5 +789,72 @@ impl CumulativeContentRectCalculation<'_> {
 impl<'a> From<&'a LayoutThread> for CumulativeContentRectCalculation<'a> {
     fn from(layout_thread: &'a LayoutThread) -> Self {
         Self::Lazy { layout_thread }
+    }
+}
+
+/// A temporary data structure to contain fragments that are meant to be
+/// children of another fragment.
+#[derive(Clone, MallocSizeOf)]
+pub(crate) enum FragmentChildren {
+    Logical(Vec<FragmentAndLogicalRect>),
+}
+
+impl Default for FragmentChildren {
+    fn default() -> Self {
+        Self::Logical(Default::default())
+    }
+}
+
+impl FragmentChildren {
+    pub(crate) fn fragments(&self) -> impl Iterator<Item = &Fragment> {
+        match self {
+            FragmentChildren::Logical(fragment_and_logical_rects) => fragment_and_logical_rects
+                .iter()
+                .map(|fragment_and_logical_rect| &fragment_and_logical_rect.fragment),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            FragmentChildren::Logical(fragment_and_logical_rects) => {
+                fragment_and_logical_rects.is_empty()
+            },
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            FragmentChildren::Logical(fragment_and_logical_rects) => {
+                fragment_and_logical_rects.len()
+            },
+        }
+    }
+
+    pub(crate) fn into_physical_fragments(
+        self,
+        writing_mode: WritingMode,
+        container_size: LogicalVec2<Au>,
+    ) -> Vec<Fragment> {
+        match self {
+            FragmentChildren::Logical(fragment_and_logical_rects) => fragment_and_logical_rects
+                .into_iter()
+                .map(|fragment_and_logical_rect| {
+                    fragment_and_logical_rect.fragment.set_rect(
+                        fragment_and_logical_rect
+                            .logical_rect
+                            .as_physical(writing_mode, container_size),
+                    );
+                    fragment_and_logical_rect.fragment
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn append(&mut self, mut other: Self) {
+        match (self, &mut other) {
+            (Self::Logical(fragments), Self::Logical(other_fragments)) => {
+                fragments.append(other_fragments)
+            },
+        }
     }
 }

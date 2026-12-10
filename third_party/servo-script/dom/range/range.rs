@@ -623,6 +623,7 @@ impl RangeMethods<crate::DomTypeHolder> for Range {
         self.set_start(no_gc, &parent, index);
         // Step 5.
         self.set_end(no_gc, &parent, index + 1);
+        self.maybe_update_document(); // owning document could have changed
         Ok(())
     }
 
@@ -638,6 +639,7 @@ impl RangeMethods<crate::DomTypeHolder> for Range {
         self.set_start(no_gc, node, 0);
         // Step 4.
         self.set_end(no_gc, node, length);
+        self.maybe_update_document(); // owning document could have changed
         Ok(())
     }
 
@@ -1067,7 +1069,13 @@ impl RangeMethods<crate::DomTypeHolder> for Range {
         };
 
         // Step 6.
-        Node::ensure_pre_insertion_validity(cx.no_gc(), node, &parent, reference_node.as_deref())?;
+        Node::ensure_pre_insertion_validity(
+            cx.no_gc(),
+            node,
+            &parent,
+            reference_node.as_deref(),
+            &[],
+        )?;
 
         // Step 7.
         let split_text;

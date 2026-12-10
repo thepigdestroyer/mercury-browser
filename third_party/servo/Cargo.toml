@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -29,6 +29,7 @@ repository = "https://github.com/servo/servo"
 resolver = "2"
 
 [features]
+aws-lc-rs = ["net/aws-lc-rs"]
 background_hang_monitor = ["servo-background-hang-monitor/sampler"]
 baked-in-resources = ["dep:servo-default-resources"]
 bluetooth = [
@@ -52,16 +53,19 @@ clipboard = [
 crown = ["script/crown"]
 debugmozjs = ["script/debugmozjs"]
 default = [
+    "aws-lc-rs",
     "bundled",
     "clipboard",
     "default_tooling",
     "js_jit",
     "multiprocess",
+    "harfrust",
 ]
 default_tooling = ["devtools"]
 default_web_features = [
     "brotli-compression-stream",
     "clipboard",
+    "geolocation",
     "subtlecrypto",
     "webgpu",
     "webgl",
@@ -80,6 +84,12 @@ gamepad = [
     "servo-constellation/gamepad",
     "embedder_traits/gamepad",
 ]
+geolocation = [
+    "dep:futures",
+    "dep:zbus",
+]
+harfbuzz = ["fonts/harfbuzz"]
+harfrust = ["fonts/harfrust"]
 jitspew = ["script/jitspew"]
 js_backtrace = ["script/js_backtrace"]
 js_jit = ["script/js_jit"]
@@ -139,7 +149,6 @@ webgpu = [
 ]
 webxr = [
     "webgl",
-    "gamepad",
     "dep:webxr",
     "dep:webxr-api",
     "paint/webxr",
@@ -169,6 +178,10 @@ name = "crash"
 path = "tests/crash.rs"
 
 [[test]]
+name = "embedder_controls"
+path = "tests/embedder_controls.rs"
+
+[[test]]
 name = "input_methods"
 path = "tests/input_methods.rs"
 
@@ -194,6 +207,10 @@ name = "performance_paint_timing"
 path = "tests/performance_paint_timing.rs"
 
 [[test]]
+name = "refresh_driver"
+path = "tests/refresh_driver.rs"
+
+[[test]]
 name = "servo"
 path = "tests/servo.rs"
 
@@ -202,12 +219,20 @@ name = "site_data_manager"
 path = "tests/site_data_manager.rs"
 
 [[test]]
+name = "tooltip"
+path = "tests/tooltip.rs"
+
+[[test]]
 name = "unminify"
 path = "tests/unminify.rs"
 
 [[test]]
 name = "user_content_manager"
 path = "tests/user_content_manager.rs"
+
+[[test]]
+name = "webgl"
+path = "tests/webgl.rs"
 
 [[test]]
 name = "webview"
@@ -228,12 +253,12 @@ package = "cookie"
 version = "0.5"
 
 [dependencies.devtools]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools"
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools-traits"
 
@@ -241,7 +266,7 @@ package = "servo-devtools-traits"
 version = "0.1"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.env_logger]
@@ -251,7 +276,7 @@ version = "0.11"
 version = "0.22"
 
 [dependencies.fonts]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts"
 
 [dependencies.http]
@@ -281,18 +306,18 @@ features = [
 ]
 
 [dependencies.layout]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-layout"
 
 [dependencies.layout_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-layout-api"
 
 [dependencies.log]
 version = "0.4.32"
 
 [dependencies.media]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-media-thread"
 
 [dependencies.mozangle]
@@ -300,19 +325,19 @@ version = "0.7"
 optional = true
 
 [dependencies.net]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.paint]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.parking_lot]
@@ -320,84 +345,84 @@ version = "0.12"
 features = ["serde"]
 
 [dependencies.profile]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile"
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rustc-hash]
 version = "2.1.2"
 
 [dependencies.script]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-script"
 
 [dependencies.script_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-script-traits"
 
 [dependencies.serde]
 version = "1.0.228"
 
 [dependencies.servo-background-hang-monitor]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-bluetooth]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [dependencies.servo-bluetooth-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [dependencies.servo-canvas-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-constellation]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-constellation-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-geometry]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-media-dummy]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-tracing]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-wakelock]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.storage]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-storage"
 
 [dependencies.storage_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-storage-traits"
 
 [dependencies.stylo]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.stylo_traits]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.surfman]
 version = "0.14.0"
@@ -414,13 +439,13 @@ optional = true
 version = "2.5"
 
 [dependencies.webgl]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 default-features = false
 package = "servo-webgl"
 
 [dependencies.webgpu]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webgpu"
 
@@ -432,7 +457,7 @@ features = ["serde"]
 version = "0.70"
 
 [dependencies.webxr-api]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webxr-api"
 
@@ -462,7 +487,7 @@ version = "1.10"
 version = "0.15"
 
 [dev-dependencies.net]
-version = "=0.8.0"
+version = "=0.9.0"
 features = ["test-util"]
 package = "servo-net"
 
@@ -484,8 +509,21 @@ version = "0.30.13"
 [target.'cfg(all(not(target_os = "windows"), not(target_os = "ios"), not(target_os = "android"), not(target_env = "ohos"), not(target_arch = "arm"), not(target_arch = "aarch64"), not(target_arch="riscv32"), not(target_arch="riscv64")))'.dependencies.gaol]
 version = "0.2.1"
 
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies.futures]
+version = "0.3"
+features = [
+    "async-await",
+    "std",
+]
+optional = true
+default-features = false
+
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies.zbus]
+version = "5.19"
+optional = true
+
 [target.'cfg(any(target_os = "android", target_env = "ohos"))'.dependencies.webxr]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webxr"
 
@@ -500,11 +538,11 @@ features = ["v1_18"]
 optional = true
 
 [target.'cfg(not(any(target_os = "android", target_env = "ohos")))'.dependencies.servo-media-gstreamer]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [target.'cfg(not(any(target_os = "android", target_env = "ohos")))'.dependencies.webxr]
-version = "=0.8.0"
+version = "=0.9.0"
 features = [
     "glwindow",
     "headless",
@@ -513,7 +551,7 @@ optional = true
 package = "servo-webxr"
 
 [target.'cfg(not(target_env = "ohos"))'.dependencies.servo-default-resources]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [target.'cfg(target_env = "ohos")'.dependencies.ohos-pasteboard]
@@ -521,10 +559,10 @@ version = "0.1.0"
 optional = true
 
 [target.'cfg(target_env = "ohos")'.dependencies.servo-media-ohos]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [target.'cfg(target_os = "windows")'.dependencies.webxr]
-version = "=0.8.0"
+version = "=0.9.0"
 features = [
     "glwindow",
     "headless",
