@@ -437,6 +437,8 @@ impl EngineState {
             web_view.refresh_page_feedback();
         }
         crate::profile_data::record_visits(&mut self.controller.borrow_mut()); // history lane
+        // site-settings: visits end when a tab leaves its site, and timed rules expire
+        crate::site_settings::upkeep(&self.controller.borrow());
         crate::downloads::take_download_offers(&self.controller); // downloads-ui lane
         let active_became_ready = !ready_before && {
             let controller = self.controller.borrow();
@@ -476,6 +478,7 @@ impl EngineState {
             crate::activation::forget_tab(*closed);
             crate::tab_snapshots::forget_tab(*closed); // tab-snapshots
             crate::page_tabs::forget_tab(*closed);
+            crate::site_settings::forget_tab(*closed); // site-settings
             crate::accessibility::tab_closed(&self.web_views, *closed); // a11y-1
         }
         self.web_views.retain(|tab_id, _| tab_ids.contains(tab_id));

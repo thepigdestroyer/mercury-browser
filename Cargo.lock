@@ -5993,6 +5993,7 @@ dependencies = [
  "mercury-proxy",
  "mercury-settings",
  "mercury-site-security",
+ "mercury-site-settings",
  "mercury-store",
  "mercury-tab-snapshots",
  "mercury-ui",

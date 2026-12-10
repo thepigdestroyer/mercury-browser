@@ -80,6 +80,8 @@ pub(crate) mod import_merge; // import-ui lane
 pub(crate) mod jobs;
 #[cfg(test)]
 mod tests;
+// site-settings-ui
+mod site_settings;
 mod worker;
 
 use std::any::Any;

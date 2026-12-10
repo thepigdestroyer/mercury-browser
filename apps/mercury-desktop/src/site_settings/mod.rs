@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+//! The browser's copy of the per-site settings model (`mercury-site-settings`), and the
+//! `PermissionDecisions` seam that lets the controller ask it instead of the session store.
+//!
+//! The model lives on the UI thread. Every change that must reach the profile database is
+//! journaled by the model and sent to the profile data service in one batch; a batch that
+//! could not be written is put back at the head of the journal.
+//!
+//! The page a decision is about is the tab's page origin. Servo 0.8 does not say which frame
+//! asked for a permission, so a frame's request is remembered under the top-level page's
+//! origin until the engine reports the frame's own origin (R14c B1).
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use mercury_site_settings::{
+    Axis, Lifetime, Origin, OriginPattern, Setting, SiteSettings, UnixMillis, Value,
+};
+use talaria_core::{PagePermission, PermissionDecision, PermissionDecisions};
+
+thread_local! {
+    /// This run's model, for the parts of the window that read it (the settings section, the
+    /// protocol-handler prompt).
+    static HANDLE: RefCell<Option<Rc<SiteSettingsHandle>>> = const { RefCell::new(None) };
+}
+
+/// This run's site settings, if they have been started.
+pub(crate) fn handle() -> Option<Rc<SiteSettingsHandle>> {
+    HANDLE.with(|current| current.borrow().clone())
+}
+
+/// Starts the model: reads the stored rows on the profile data service and applies them.
+/// Call after `profile_data::start`; the controller then takes [`SiteSettingsHandle::decisions`].
+pub(crate) fn start() -> Rc<SiteSettingsHandle> {
+    let handle = Rc::new_cyclic(|this| SiteSettingsHandle {
+        this: this.clone(),
+        model: RefCell::new(SiteSettings::new()),
+        tabs: RefCell::new(std::collections::HashMap::new()),
+        last_sweep: Cell::new(0),
+    });
+    HANDLE.with(|current| *current.borrow_mut() = Some(Rc::clone(&handle)));
+    handle.load();
+    handle
+}
+
+/// Milliseconds since the Unix epoch, by the system clock (the model never reads a clock).
+pub(crate) fn now_ms() -> UnixMillis {
+    crate::profile_data::now_ms()
+}
+
+/// One run's site settings.
+#[derive(Debug)]
+pub(crate) struct SiteSettingsHandle {
+    this: Weak<SiteSettingsHandle>,
+    model: RefCell<SiteSettings>,
+    /// The origin each tab's current document was shown for, so a visit can end when the tab
+    /// leaves it (`Lifetime::ThisVisit`).
+    tabs: RefCell<std::collections::HashMap<talaria_core::TabId, Origin>>,
+    /// When timed rules were last swept, so the check is not run on every pump.
+    last_sweep: Cell<UnixMillis>,
+}
+
+impl SiteSettingsHandle {
+    fn load(&self) {
+        let now = now_ms();
+        let Some(data) = crate::profile_data::handle() else {
+            return;
+        };
+        let this = self.this.clone();
+        data.load_site_settings(move |result| {
+            let Some(handle) = this.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(snapshot) => {
+                    let (model, report) = SiteSettings::load(snapshot, now);
+                    log::info!(
+                        "site settings: {} loaded, {} expired, {} ignored",
+                        report.loaded,
+                        report.expired,
+                        report.ignored
+                    );
+                    *handle.model.borrow_mut() = model;
+                    // Rows that ended while the browser was not running are removed from the
+                    // file; nothing else was changed by loading.
+                    handle.send_changes();
+                }
+                Err(error) => log::warn!("site settings could not be read: {error}"),
+            }
+        });
+    }
+
+    /// Changes the model and writes the change. Returns whether the model took it.
+    pub(crate) fn edit(&self, change: impl FnOnce(&mut SiteSettings)) -> bool {
+        {
+            let mut model = self.model.borrow_mut();
+            change(&mut model);
+        }
+        self.send_changes();
+        true
+    }
+
+    /// Drains the model's journal to the profile data service (or puts it back if it cannot be
+    /// written). Nothing is kept when the run has no profile.
+    fn send_changes(&self) {
+        let changes = self.model.borrow_mut().take_changes();
+        if changes.is_empty() {
+            return;
+        }
+        let Some(data) = crate::profile_data::handle() else {
+            log::debug!("site settings: no profile database in this run; the change is not kept");
+            return;
+        };
+        let this = self.this.clone();
+        let to_restore = changes.clone();
+        data.apply_site_setting_changes(changes, move |result| {
+            if let Err(error) = result {
+                log::warn!("site settings could not be saved: {error}");
+                if let Some(handle) = this.upgrade() {
+                    handle.model.borrow_mut().restore_changes(to_restore);
+                }
+            }
+        });
+    }
+
+    /// The origin of `url`, if it has one a rule can be about.
+    pub(crate) fn origin_of(&self, url: &str) -> Option<Origin> {
+        url::Url::parse(url)
+            .ok()
+            .and_then(|url| Origin::from_url(&url))
+    }
+
+    /// The decisions store the controller asks (`BrowserController::set_permission_decisions`).
+    pub(crate) fn decisions(self: &Rc<Self>) -> SitePermissionDecisions {
+        SitePermissionDecisions {
+            handle: Rc::clone(self),
+        }
+    }
+
+    /// A document of `tab` started showing `url`: a visit to the origin it left has ended.
+    pub(crate) fn note_shown(&self, tab: talaria_core::TabId, url: &str) {
+        let Some(origin) = self.origin_of(url) else {
+            self.tabs.borrow_mut().remove(&tab);
+            return;
+        };
+        let left = self.tabs.borrow_mut().insert(tab, origin.clone());
+        if let Some(left) = left.filter(|left| *left != origin) {
+            let ended = self.model.borrow_mut().end_visit(&left);
+            if ended > 0 {
+                log::debug!("site settings: {ended} temporary rule(s) ended for {left}");
+            }
+        }
+    }
+
+    /// The tab closed: a visit to its origin has ended.
+    pub(crate) fn forget_tab(&self, tab: talaria_core::TabId) {
+        if let Some(origin) = self.tabs.borrow_mut().remove(&tab) {
+            self.model.borrow_mut().end_visit(&origin);
+        }
+    }
+
+    /// Drops timed rules that have ended, at most once a minute (called on every engine pump).
+    pub(crate) fn sweep_if_due(&self) {
+        let now = now_ms();
+        if now.saturating_sub(self.last_sweep.get()) < mercury_site_settings::HOUR_MS / 60 {
+            return;
+        }
+        self.last_sweep.set(now);
+        let removed = self.model.borrow_mut().sweep(now);
+        if removed > 0 {
+            log::debug!("site settings: {removed} expired rule(s) removed");
+            self.send_changes();
+        }
+    }
+}
+
+/// Called on every engine pump: ends the visits of tabs that left their site, and forgets a
+/// closed tab's visit.
+pub(crate) fn upkeep(controller: &talaria_core::BrowserController) {
+    let Some(handle) = handle() else {
+        return;
+    };
+    for tab in controller.tabs() {
+        handle.note_shown(tab.id(), tab.state().url());
+    }
+    handle.sweep_if_due();
+}
+
+/// A tab closed: its visit to its origin has ended.
+pub(crate) fn forget_tab(tab: talaria_core::TabId) {
+    if let Some(handle) = handle() {
+        handle.forget_tab(tab);
+    }
+}
+
+/// The controller's decision store, backed by the model. It answers a permission request
+/// from the site's rules (the user's default included) and remembers the answers the user
+/// asked to keep.
+#[derive(Debug, Clone)]
+pub(crate) struct SitePermissionDecisions {
+    handle: Rc<SiteSettingsHandle>,
+}
+
+impl PermissionDecisions for SitePermissionDecisions {
+    fn decision(&self, origin: &str, permission: PagePermission) -> Option<PermissionDecision> {
+        let axis = axis_for(permission)?;
+        let origin = Origin::parse(origin).ok()?;
+        match self
+            .handle
+            .model
+            .borrow()
+            .permission(Some(&origin), axis, now_ms())
+        {
+            Setting::Allow => Some(PermissionDecision::Allow),
+            Setting::Block => Some(PermissionDecision::Block),
+            Setting::Ask => None,
+        }
+    }
+
+    /// The prompt's "Remember for this site": the answer lasts until the tab leaves the site
+    /// (`Lifetime::ThisVisit`), so it is never written to the profile.
+    fn remember(&mut self, origin: &str, permission: PagePermission, decision: PermissionDecision) {
+        let Some(axis) = axis_for(permission) else {
+            return;
+        };
+        let Ok(origin) = Origin::parse(origin) else {
+            log::debug!("site settings: not an origin, not remembered: {origin}");
+            return;
+        };
+        let value = match decision {
+            PermissionDecision::Allow => Setting::Allow,
+            PermissionDecision::Block => Setting::Block,
+        };
+        let pattern = OriginPattern::for_origin(&origin);
+        self.handle.edit(|model| {
+            if let Err(error) = model.set(
+                &pattern,
+                axis,
+                Value::Permission(value),
+                Lifetime::ThisVisit,
+                now_ms(),
+            ) {
+                log::debug!("site settings refused a remembered answer: {error}");
+            }
+        });
+    }
+
+    fn forget(&mut self, origin: &str, permission: PagePermission) {
+        let Some(axis) = axis_for(permission) else {
+            return;
+        };
+        let Ok(origin) = Origin::parse(origin) else {
+            return;
+        };
+        let pattern = OriginPattern::for_origin(&origin);
+        self.handle.edit(|model| {
+            model.remove(&pattern, axis, "");
+        });
+    }
+
+    fn decisions_for(&self, origin: &str) -> Vec<(PagePermission, PermissionDecision)> {
+        let Ok(origin) = Origin::parse(origin) else {
+            return Vec::new();
+        };
+        let mut decisions = self
+            .handle
+            .model
+            .borrow()
+            .effective_for_origin(&origin, now_ms())
+            .into_iter()
+            .filter_map(|rule| {
+                let permission = permission_for_axis(rule.axis)?;
+                let decision = match rule.value {
+                    Value::Permission(Setting::Allow) => PermissionDecision::Allow,
+                    Value::Permission(Setting::Block) => PermissionDecision::Block,
+                    _ => return None,
+                };
+                Some((permission, decision))
+            })
+            .collect::<Vec<_>>();
+        decisions.sort_by_key(|(permission, _)| permission.description());
+        decisions
+    }
+}
+
+/// The axis a permission request is about, if the model has one.
+pub(crate) fn axis_for(permission: PagePermission) -> Option<Axis> {
+    Some(match permission {
+        PagePermission::Geolocation => Axis::Location,
+        PagePermission::Notifications => Axis::Notifications,
+        PagePermission::Midi => Axis::Midi,
+        PagePermission::Camera => Axis::Camera,
+        PagePermission::Microphone => Axis::Microphone,
+        PagePermission::Bluetooth => Axis::Bluetooth,
+        PagePermission::PersistentStorage => Axis::PersistentStorage,
+        PagePermission::ScreenWakeLock => Axis::ScreenWakeLock,
+        PagePermission::Gamepad => Axis::Gamepad,
+        PagePermission::BackgroundSync => Axis::BackgroundSync,
+        PagePermission::ClipboardRead => Axis::ClipboardRead,
+        // No axis: the model has nothing to decide for these.
+        PagePermission::Push | PagePermission::Speaker | PagePermission::DeviceInfo => return None,
+    })
+}
+
+/// The permission an axis's rule is shown as in the site-information popover, if any.
+pub(crate) fn permission_for_axis(axis: Axis) -> Option<PagePermission> {
+    Some(match axis {
+        Axis::Camera => PagePermission::Camera,
+        Axis::Microphone => PagePermission::Microphone,
+        Axis::Location => PagePermission::Geolocation,
+        Axis::Notifications => PagePermission::Notifications,
+        Axis::ClipboardRead => PagePermission::ClipboardRead,
+        Axis::Midi => PagePermission::Midi,
+        Axis::Bluetooth => PagePermission::Bluetooth,
+        Axis::Gamepad => PagePermission::Gamepad,
+        Axis::BackgroundSync => PagePermission::BackgroundSync,
+        Axis::ScreenWakeLock => PagePermission::ScreenWakeLock,
+        Axis::PersistentStorage => PagePermission::PersistentStorage,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

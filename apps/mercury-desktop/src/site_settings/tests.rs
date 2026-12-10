@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+//! The seam between the controller and the site-settings model, without a window or a profile.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use mercury_site_settings::{Axis, Lifetime, OriginPattern, Setting, SiteSettings, Value};
+use talaria_core::{PagePermission, PermissionDecision, PermissionDecisions};
+
+use super::{SitePermissionDecisions, SiteSettingsHandle, axis_for, permission_for_axis};
+
+/// A handle with an empty model and no profile data service behind it.
+fn handle() -> Rc<SiteSettingsHandle> {
+    Rc::new_cyclic(|this| SiteSettingsHandle {
+        this: this.clone(),
+        model: RefCell::new(SiteSettings::new()),
+        tabs: RefCell::default(),
+        last_sweep: Cell::new(0),
+    })
+}
+
+fn decisions(handle: &Rc<SiteSettingsHandle>) -> SitePermissionDecisions {
+    handle.decisions()
+}
+
+fn set(handle: &SiteSettingsHandle, pattern: &str, axis: Axis, value: Value) {
+    let pattern = OriginPattern::parse(pattern).expect("a pattern");
+    handle.edit(|model| {
+        model
+            .set(&pattern, axis, value, Lifetime::Permanent, super::now_ms())
+            .expect("a valid rule")
+    });
+}
+
+#[test]
+fn an_ask_rule_asks_and_allow_and_block_answer() {
+    let handle = handle();
+    let decisions = decisions(&handle);
+    let origin = "https://example.com";
+
+    assert_eq!(decisions.decision(origin, PagePermission::Camera), None);
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Camera,
+        Value::Permission(Setting::Allow),
+    );
+    assert_eq!(
+        decisions.decision(origin, PagePermission::Camera),
+        Some(PermissionDecision::Allow)
+    );
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Camera,
+        Value::Permission(Setting::Block),
+    );
+    assert_eq!(
+        decisions.decision(origin, PagePermission::Camera),
+        Some(PermissionDecision::Block)
+    );
+}
+
+#[test]
+fn remember_writes_a_this_visit_rule_and_forget_removes_it() {
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+    let origin = "https://example.com";
+
+    decisions.remember(
+        origin,
+        PagePermission::PersistentStorage,
+        PermissionDecision::Allow,
+    );
+    assert_eq!(
+        decisions.decision(origin, PagePermission::PersistentStorage),
+        Some(PermissionDecision::Allow)
+    );
+    assert!(
+        handle.model.borrow_mut().take_changes().is_empty(),
+        "a temporary answer is never written to the profile"
+    );
+
+    decisions.forget(origin, PagePermission::PersistentStorage);
+    assert_eq!(
+        decisions.decision(origin, PagePermission::PersistentStorage),
+        None
+    );
+}
+
+#[test]
+fn every_promptable_permission_maps_to_an_axis_or_is_listed_as_having_none() {
+    let table = [
+        (PagePermission::Geolocation, true),
+        (PagePermission::Notifications, true),
+        (PagePermission::Push, false),
+        (PagePermission::Midi, true),
+        (PagePermission::Camera, true),
+        (PagePermission::Microphone, true),
+        (PagePermission::Speaker, false),
+        (PagePermission::DeviceInfo, false),
+        (PagePermission::BackgroundSync, true),
+        (PagePermission::Bluetooth, true),
+        (PagePermission::PersistentStorage, true),
+        (PagePermission::ScreenWakeLock, true),
+        (PagePermission::Gamepad, true),
+        (PagePermission::ClipboardRead, true),
+    ];
+    for (permission, mapped) in table {
+        assert_eq!(
+            axis_for(permission).is_some(),
+            mapped,
+            "{permission:?} should {} map to an axis",
+            if mapped { "" } else { "not" }
+        );
+        if let Some(axis) = axis_for(permission) {
+            assert_eq!(permission_for_axis(axis), Some(permission), "{axis:?}");
+        }
+    }
+}
+
+#[test]
+fn decisions_for_lists_the_effective_rules_of_an_origin() {
+    let handle = handle();
+    let decisions = decisions(&handle);
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Camera,
+        Value::Permission(Setting::Allow),
+    );
+    set(
+        &handle,
+        "https://www.example.com",
+        Axis::Microphone,
+        Value::Permission(Setting::Block),
+    );
+    set(
+        &handle,
+        "site:other.test",
+        Axis::Camera,
+        Value::Permission(Setting::Block),
+    );
+
+    assert_eq!(
+        decisions.decisions_for("https://www.example.com/any/page"),
+        vec![
+            (PagePermission::Camera, PermissionDecision::Allow),
+            (PagePermission::Microphone, PermissionDecision::Block),
+        ]
+    );
+    assert!(decisions.decisions_for("https://third.test").is_empty());
+}
+
+#[test]
+fn a_page_without_an_origin_is_never_remembered() {
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+
+    decisions.remember(
+        "not an origin",
+        PagePermission::Camera,
+        PermissionDecision::Allow,
+    );
+
+    assert!(handle.model.borrow().rules(super::now_ms()).is_empty());
+}
