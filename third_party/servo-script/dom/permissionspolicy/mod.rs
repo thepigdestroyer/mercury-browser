@@ -360,10 +360,12 @@ mod tests {
     fn permissionspolicy_a_restricted_parent_cannot_be_regranted() {
         let parent = origin("https://a.example");
         let cross = origin("https://b.example");
+        // The parent declares the child's origin, so the child-origin check
+        // passes; only the parent-origin check (§9.7 step 3) can deny.
         let parent_policy = declaration(
             PolicyFeature::Camera,
             Allowlist {
-                self_origin: Some(parent.ascii_serialization()),
+                expressions: vec!["https://b.example".to_owned()],
                 ..Allowlist::default()
             },
         );
@@ -418,6 +420,56 @@ mod tests {
             &parent,
             &container,
             &opaque
+        ));
+    }
+
+    #[test]
+    fn permissionspolicy_a_redirect_is_rechecked_against_the_final_origin() {
+        let parent_origin = origin("https://parent.example");
+        let declared_child = origin("https://frame.example");
+        let redirected = origin("https://evil.example");
+        let parent_policy = PermissionsPolicy::default();
+        let container =
+            attribute::parse_allow_attribute("camera", &parent_origin, Some(&declared_child));
+
+        let mut inherited = FxHashMap::default();
+        for feature in PolicyFeature::ALL {
+            inherited.insert(
+                *feature,
+                define_inherited_policy(
+                    *feature,
+                    &parent_policy,
+                    &parent_origin,
+                    &container,
+                    &declared_child,
+                ),
+            );
+        }
+        let mut policy_container = PolicyContainer::default();
+        policy_container.permissions_policy = PermissionsPolicy {
+            inherited,
+            frame_resolution: Some(FrameResolution {
+                parent_origin: parent_origin.ascii_serialization(),
+                parent_inherited: parent_policy.inherited.clone(),
+                parent_declared: parent_policy.declared.clone(),
+                container,
+            }),
+            ..Default::default()
+        };
+        let inherited = policy_container.permissions_policy.clone();
+        assert!(inherited.is_feature_enabled(
+            PolicyFeature::Camera,
+            Some(&declared_child),
+            allowlist_matches
+        ));
+
+        // The response is for another origin after a redirect: the `allow`
+        // attribute no longer matches, so camera must be denied.
+        apply_response_policy(&mut policy_container, &None, &redirected, &inherited);
+        assert!(!policy_container.permissions_policy.is_feature_enabled(
+            PolicyFeature::Camera,
+            Some(&redirected),
+            allowlist_matches
         ));
     }
 

@@ -68,9 +68,10 @@ window.addEventListener("message", (event) => {
 
 // The script of a frame: report its camera permission state to the parent.
 function frameScript(id) {
+  const idLiteral = JSON.stringify(id);
   return "navigator.permissions.query({ name: 'camera' }).then(" +
-    "(status) => parent.postMessage({ id: '" + id + "', state: status.state }, '*'), " +
-    "(error) => parent.postMessage({ id: '" + id + "', state: 'SKIP ' + error.name }, '*'));";
+    "(status) => parent.postMessage({ id: " + idLiteral + ", state: status.state }, '*'), " +
+    "(error) => parent.postMessage({ id: " + idLiteral + ", state: 'SKIP ' + error.name }, '*'));";
 }
 
 function addDataFrame(id, allow) {
