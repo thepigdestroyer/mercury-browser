@@ -4,11 +4,12 @@
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -34,7 +34,7 @@
+@@ -34,7 +34,8 @@
  [lib]
  name = "net_traits"
  path = "lib.rs"
 -test = false
++# Mercury: run this crate's unit tests (`make test-servo-net-traits`).
 +test = true
  doctest = false
 
