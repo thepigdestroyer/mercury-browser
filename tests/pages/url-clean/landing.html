@@ -4,7 +4,12 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>landing: id=7</title>
+<title>landing</title>
+<script>
+  // Shows the query the server received, so a run can see whether the link was cleaned:
+  // "landing: ?utm_source=x&id=7" uncleaned, "landing: ?id=7" cleaned.
+  document.title = 'landing: ' + location.search;
+</script>
 <style>
   body { font: 20px sans-serif; margin: 32px; }
 </style>
