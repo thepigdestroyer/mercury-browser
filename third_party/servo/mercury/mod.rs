@@ -36,6 +36,9 @@ use crate::Servo;
 use crate::servo_delegate::ServoDelegate;
 use crate::webview::WebView;
 
+// Mercury: the ext lane's own file (bridge and frame tree, EE24/EE31).
+mod ext;
+
 /// Deliver a Mercury lane message: to the delegate of `webview` when the web view still exists,
 /// and to the delegate of the whole `Servo` instance when the message names no web view or the web
 /// view is gone. `webview_id` is only used for the log line about a vanished web view.
@@ -47,6 +50,15 @@ pub(crate) fn deliver(
     servo_delegate: &Rc<dyn ServoDelegate>,
     message: MercuryEmbedderMsg,
 ) {
+    // Mercury: ext lane: a `Frames` reply answers the callback that asked for it, not the
+    // delegate (EE31, mercury/ext.rs).
+    let message = match message {
+        MercuryEmbedderMsg::Ext(ext) => match ext::answer_frame_request(ext) {
+            Some(ext) => MercuryEmbedderMsg::Ext(ext),
+            None => return,
+        },
+        message => message,
+    };
     match webview {
         Some(webview) => webview.delegate().notify_mercury_message(webview, message),
         None => {
@@ -54,7 +66,7 @@ pub(crate) fn deliver(
                 debug!("Mercury message {message:?} for gone web view {webview_id:?}");
             }
             servo_delegate.notify_mercury_message(message);
-        },
+        }
     }
 }
 

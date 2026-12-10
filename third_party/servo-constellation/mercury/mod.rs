@@ -28,6 +28,7 @@
 
 mod a11y;
 mod core;
+mod ext;
 mod media;
 mod page;
 mod text;
@@ -53,23 +54,27 @@ where
         match message {
             MercuryEmbedderToConstellation::Core(message) => {
                 self.handle_core_embedder_message(message);
-            },
+            }
             // One arm per lane, each separated from the next by a comment line.
             MercuryEmbedderToConstellation::A11y(message) => {
                 self.handle_a11y_embedder_message(message);
-            },
+            }
             // The media lane.
             MercuryEmbedderToConstellation::Media(message) => {
                 self.handle_media_embedder_message(message);
-            },
+            }
             // The page lane.
             MercuryEmbedderToConstellation::Page(message) => {
                 self.handle_page_embedder_message(message);
-            },
+            }
             // The text lane.
             MercuryEmbedderToConstellation::Text(message) => {
                 self.handle_text_embedder_message(message);
-            },
+            }
+            // The ext lane (ext-engine-a): the bridge and the frame tree.
+            MercuryEmbedderToConstellation::Ext(message) => {
+                self.handle_ext_embedder_message(message);
+            }
         }
     }
 
@@ -84,23 +89,27 @@ where
         match message {
             MercuryScriptToConstellation::Core(message) => {
                 self.handle_core_script_message(webview_id, source_pipeline_id, message);
-            },
+            }
             // One arm per lane, each separated from the next by a comment line.
             MercuryScriptToConstellation::A11y(message) => {
                 self.handle_a11y_script_message(webview_id, source_pipeline_id, message);
-            },
+            }
             // The media lane.
             MercuryScriptToConstellation::Media(message) => {
                 self.handle_media_script_message(webview_id, source_pipeline_id, message);
-            },
+            }
             // The page lane.
             MercuryScriptToConstellation::Page(message) => {
                 self.handle_page_script_message(webview_id, source_pipeline_id, message);
-            },
+            }
             // The text lane.
             MercuryScriptToConstellation::Text(message) => {
                 self.handle_text_script_message(webview_id, source_pipeline_id, message);
-            },
+            }
+            // The ext lane (ext-engine-a): API calls from script threads.
+            MercuryScriptToConstellation::Ext(message) => {
+                self.handle_ext_script_message(webview_id, source_pipeline_id, message);
+            }
         }
     }
 }

@@ -84,6 +84,22 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+### The ext lane's embedder API (EE24, EE31) — `mercury/ext.rs` (new), `mercury/mod.rs`, `webview.rs`, `javascript_evaluator.rs`
+
+- **What:** `WebView::frames`, `WebView::evaluate_javascript_in_frame`,
+  `WebView::dispatch_extension_event` and `WebView::answer_extension_api_call`; the private table
+  that answers `frames()` requests (in `mercury/ext.rs`, keyed by a process-unique id, so
+  `deliver` runs the callback and never the delegate); `JavaScriptEvaluator::evaluate_in_frame`
+  for the targeted evaluation. `WebView::servo()` becomes `pub(crate)` so the new file can reach
+  the `Servo`; one `mod ext;` line in `mercury/mod.rs`.
+- **Why:** R14e EE24/EE31: Mercury's shell needs to ask a web view for its frames, evaluate in one
+  frame and world, deliver events and answer bridge calls.
+- **Tested by:** `crates/talaria-servo/tests/ext_engine.rs` (ignored, needs a GL context); the
+  frame-tree and evaluation paths have not been run in a window.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

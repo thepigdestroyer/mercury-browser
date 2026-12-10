@@ -41,6 +41,20 @@ Changes made by lane net-1 (21 Nov 2026).
 - **Tested by:** compiling `servo-script`; the network policy's side is `servo-net/tests/net_policy.rs` and `cookie_policy.rs`.
 - **Drop when:** Servo gives workers the network partition key of their creator.
 
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+### The ext lane's messages (EE24, EE31) — `mercury/ext.rs` (new), `mercury/mod.rs`
+
+- **What:** `ExtScriptMsg` (an API call from a script thread, crossing the process boundary) and
+  `ExtEmbedderMsg` (the answer, an event, a frame-tree request, a targeted evaluation) are the ext lane's
+  file; `MercuryScriptToConstellation` and `MercuryEmbedderToConstellation` each get one `Ext` variant and
+  one `Debug` arm in `mercury/mod.rs`.
+- **Why:** the bridge and the frame tree need a script <-> constellation <-> embedder path of their own,
+  without editing a shared enum.
+- **Tested by:** the unit tests in `mercury/ext.rs` (the variant path only in `Debug`, serde on the
+  script message); the routing is tested in `talaria-servo`.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

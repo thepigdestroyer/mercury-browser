@@ -1,6 +1,58 @@
 # Mercury's changes to servo 0.8.0, against the crate as published on crates.io
 # (SHA-256 58a502704ce2fee976f20ee6192c575a3a77dfe844431f83cd4946da6e524985). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo.
+diff --git a/javascript_evaluator.rs b/javascript_evaluator.rs
+--- a/javascript_evaluator.rs
++++ b/javascript_evaluator.rs
+@@ -2,10 +2,14 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+-use embedder_traits::{JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId};
++use embedder_traits::{
++    EvalWorld, FrameTarget, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId,
++};
+ use rustc_hash::FxHashMap;
+ use servo_base::id::WebViewId;
+-use servo_constellation_traits::EmbedderToConstellationMessage;
++use servo_constellation_traits::{
++    EmbedderToConstellationMessage, ExtEmbedderMsg, MercuryEmbedderToConstellation,
++};
+
+ use crate::proxies::ConstellationProxy;
+
+@@ -50,6 +54,31 @@
+             .insert(evaluation_id, PendingEvaluation { callback });
+     }
+
++    // Mercury: evaluate in one frame and world (ext lane, EE31); the reply comes back through
++    // `finish_evaluation` like any other evaluation.
++    pub(crate) fn evaluate_in_frame(
++        &mut self,
++        webview_id: WebViewId,
++        target: FrameTarget,
++        world: EvalWorld,
++        script: String,
++        callback: Box<dyn FnOnce(Result<JSValue, JavaScriptEvaluationError>)>,
++    ) {
++        let evaluation_id = self.generate_id();
++        self.constellation_proxy
++            .send(EmbedderToConstellationMessage::Mercury(
++                MercuryEmbedderToConstellation::Ext(ExtEmbedderMsg::EvaluateInFrame {
++                    webview_id,
++                    target,
++                    world,
++                    evaluation_id,
++                    script,
++                }),
++            ));
++        self.pending_evaluations
++            .insert(evaluation_id, PendingEvaluation { callback });
++    }
++
+     pub(crate) fn finish_evaluation(
+         &mut self,
+         evaluation_id: JavaScriptEvaluationId,
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -36,11 +88,140 @@ diff --git a/lib.rs b/lib.rs
  pub use crate::network_manager::{CacheEntry, NetworkManager};
  #[cfg(feature = "multiprocess")]
  pub use crate::servo::run_content_process;
+diff --git a/mercury/ext.rs b/mercury/ext.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext.rs
+@@ -0,0 +1,124 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EXT-1/EXT-3, EE24 and EE31). It is the public
++// engine API of the extension bridge and the frame tree, and the private table that answers
++// `frames()` requests. Add types here only, never in a shared file.
++
++use std::cell::{Cell, RefCell};
++use std::collections::HashMap;
++
++use embedder_traits::{
++    ContextWorld, EvalWorld, ExtMessage, ExtMsg, ExtensionApiRequest, ExtensionApiResult,
++    FrameInfo, FrameTarget, JSValue, JavaScriptEvaluationError,
++};
++use servo_constellation_traits::{ExtEmbedderMsg, MercuryEmbedderToConstellation};
++
++use crate::webview::WebView;
++
++thread_local! {
++    /// The callbacks of `WebView::frames` waiting for their `ExtMsg::Frames` reply, by request id.
++    /// A thread-local table keeps it out of `ServoInner` (no upstream field) and the ids are
++    /// process-unique, so two `Servo` instances in one process cannot collide.
++    static FRAME_REQUESTS: RefCell<HashMap<u64, Box<dyn FnOnce(Vec<FrameInfo>)>>> =
++        RefCell::new(HashMap::new());
++    static NEXT_FRAME_REQUEST_ID: Cell<u64> = const { Cell::new(0) };
++}
++
++/// Answer a `Frames` reply, if `ext` is one: run the callback that asked for it and return `None`.
++/// Any other message comes back unchanged for the delegate.
++pub(crate) fn answer_frame_request(ext: ExtMsg) -> Option<ExtMsg> {
++    let ExtMessage::Frames { request_id, frames } = ext.message() else {
++        return Some(ext);
++    };
++    let (request_id, frames) = (*request_id, frames.clone());
++    let callback = FRAME_REQUESTS.with(|requests| requests.borrow_mut().remove(&request_id));
++    if let Some(callback) = callback {
++        callback(frames);
++    }
++    None
++}
++
++impl WebView {
++    /// The frame tree of this web view, top frame first; the callback runs once, on the
++    /// embedder thread (EE31).
++    pub fn frames(&self, callback: impl FnOnce(Vec<FrameInfo>) + 'static) {
++        let request_id = NEXT_FRAME_REQUEST_ID.with(|next| {
++            let id = next.get();
++            next.set(id + 1);
++            id
++        });
++        FRAME_REQUESTS.with(|requests| {
++            requests.borrow_mut().insert(request_id, Box::new(callback));
++        });
++        self.servo()
++            .send_mercury_message(MercuryEmbedderToConstellation::Ext(
++                ExtEmbedderMsg::GetFrames {
++                    webview_id: self.id(),
++                    request_id,
++                },
++            ));
++    }
++
++    /// Evaluate `script` in one frame and world of this web view; the callback gets the same
++    /// result type as `evaluate_javascript` (EE31).
++    pub fn evaluate_javascript_in_frame<T: ToString>(
++        &self,
++        target: FrameTarget,
++        world: EvalWorld,
++        script: T,
++        callback: impl FnOnce(Result<JSValue, JavaScriptEvaluationError>) + 'static,
++    ) {
++        self.servo().javascript_evaluator_mut().evaluate_in_frame(
++            self.id(),
++            target,
++            world,
++            script.to_string(),
++            Box::new(callback),
++        );
++    }
++
++    /// Deliver an event to the bridge of every matching context of this web view (no reply).
++    pub fn dispatch_extension_event(
++        &self,
++        target: FrameTarget,
++        world: ContextWorld,
++        extension_id: Option<String>,
++        name: &str,
++        payload_json: &str,
++    ) {
++        self.servo()
++            .send_mercury_message(MercuryEmbedderToConstellation::Ext(
++                ExtEmbedderMsg::DispatchEvent {
++                    webview_id: self.id(),
++                    target,
++                    world,
++                    extension_id,
++                    name: name.to_owned(),
++                    payload_json: payload_json.to_owned(),
++                },
++            ));
++    }
++
++    /// Answer a call that `ExtMsg::ApiCall` reported; an unanswered call is rejected when its
++    /// pipeline goes away.
++    pub fn answer_extension_api_call(
++        &self,
++        request: &ExtensionApiRequest,
++        result: ExtensionApiResult,
++    ) {
++        let sender = &request.sender;
++        self.servo()
++            .send_mercury_message(MercuryEmbedderToConstellation::Ext(
++                ExtEmbedderMsg::ApiResponse {
++                    webview_id: sender.webview_id,
++                    pipeline_id: sender.pipeline_id,
++                    world: sender.world,
++                    extension_id: sender.extension_id.clone(),
++                    call_id: request.call_id,
++                    result,
++                },
++            ));
++    }
++}
 diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,123 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -79,6 +260,9 @@ new file mode 100644
 +use crate::servo_delegate::ServoDelegate;
 +use crate::webview::WebView;
 +
++// Mercury: the ext lane's own file (bridge and frame tree, EE24/EE31).
++mod ext;
++
 +/// Deliver a Mercury lane message: to the delegate of `webview` when the web view still exists,
 +/// and to the delegate of the whole `Servo` instance when the message names no web view or the web
 +/// view is gone. `webview_id` is only used for the log line about a vanished web view.
@@ -90,6 +274,15 @@ new file mode 100644
 +    servo_delegate: &Rc<dyn ServoDelegate>,
 +    message: MercuryEmbedderMsg,
 +) {
++    // Mercury: ext lane: a `Frames` reply answers the callback that asked for it, not the
++    // delegate (EE31, mercury/ext.rs).
++    let message = match message {
++        MercuryEmbedderMsg::Ext(ext) => match ext::answer_frame_request(ext) {
++            Some(ext) => MercuryEmbedderMsg::Ext(ext),
++            None => return,
++        },
++        message => message,
++    };
 +    match webview {
 +        Some(webview) => webview.delegate().notify_mercury_message(webview, message),
 +        None => {
@@ -97,7 +290,7 @@ new file mode 100644
 +                debug!("Mercury message {message:?} for gone web view {webview_id:?}");
 +            }
 +            servo_delegate.notify_mercury_message(message);
-+        },
++        }
 +    }
 +}
 +
@@ -1489,7 +1682,85 @@ new file mode 100644
 diff --git a/webview.rs b/webview.rs
 --- a/webview.rs
 +++ b/webview.rs
-@@ -1025,6 +1025,29 @@
+@@ -224,7 +224,7 @@
+         match builder.create_new_webview_responder.as_mut() {
+             Some(responder) => {
+                 let _ = responder.send(Some(new_webview_details));
+-            },
++            }
+             None => {
+                 let url = builder.url.unwrap_or(
+                     Url::parse("about:blank")
+@@ -237,7 +237,7 @@
+                         url.into(),
+                         new_webview_details,
+                     ));
+-            },
++            }
+         }
+
+         webview
+@@ -251,7 +251,9 @@
+         self.0.borrow_mut()
+     }
+
+-    fn servo(&self) -> Servo {
++    // Mercury: `pub(crate)` so the ext lane's file (mercury/ext.rs) reaches the `Servo` from a
++    // `WebView` without another upstream accessor.
++    pub(crate) fn servo(&self) -> Servo {
+         self.0.borrow().servo.clone()
+     }
+
+@@ -816,7 +818,7 @@
+                     constellation_proxy,
+                     response_sent: false,
+                 })
+-            },
++            }
+             EmbedderControlRequest::ColorPicker(current_color) => {
+                 EmbedderControl::ColorPicker(ColorPicker {
+                     id: control_id,
+@@ -825,7 +827,7 @@
+                     constellation_proxy,
+                     response_sent: false,
+                 })
+-            },
++            }
+             EmbedderControlRequest::InputMethod(input_method_request) => {
+                 EmbedderControl::InputMethod(InputMethodControl {
+                     id: control_id,
+@@ -836,7 +838,7 @@
+                     multiline: input_method_request.multiline,
+                     allow_virtual_keyboard: input_method_request.allow_virtual_keyboard,
+                 })
+-            },
++            }
+             EmbedderControlRequest::ContextMenu(mut context_menu_request) => {
+                 for item in context_menu_request.items.iter_mut() {
+                     match item {
+@@ -850,7 +852,7 @@
+                             enabled,
+                             ..
+                         } => *enabled = self.can_go_forward(),
+-                        _ => {},
++                        _ => {}
+                     }
+                 }
+                 EmbedderControl::ContextMenu(ContextMenu {
+@@ -861,10 +863,10 @@
+                     constellation_proxy,
+                     response_sent: false,
+                 })
+-            },
++            }
+             EmbedderControlRequest::FilePicker { .. } => {
+                 unreachable!("This message should be routed through the FileManagerThread")
+-            },
++            }
+         };
+
+         self.delegate()
+@@ -1025,6 +1027,29 @@
      }
 
      pub(crate) fn process_accessibility_tree_update(&self, tree_update: TreeUpdate, epoch: Epoch) {
