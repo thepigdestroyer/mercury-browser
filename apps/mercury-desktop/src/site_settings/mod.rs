@@ -437,7 +437,18 @@ impl PermissionDecisions for SitePermissionDecisions {
         let Ok(origin) = Origin::parse(origin) else {
             return;
         };
-        let pattern = OriginPattern::for_origin(&origin);
+        // The rule that decides the axis may be inherited from a broader pattern
+        // (`site:example.com`, `*.example.com`, `*`), as the settings panel knows: remove
+        // that rule, not an exact-origin one that does not exist, or the row stays.
+        let deciding = self
+            .handle
+            .model
+            .borrow()
+            .effective_for_origin(&origin, now_ms())
+            .into_iter()
+            .find(|rule| rule.axis == axis && rule.qualifier.is_empty())
+            .map(|rule| rule.pattern);
+        let pattern = deciding.unwrap_or_else(|| OriginPattern::for_origin(&origin));
         self.handle.edit(|model| {
             model.remove(&pattern, axis, "");
         });

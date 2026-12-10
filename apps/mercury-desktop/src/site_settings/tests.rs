@@ -176,6 +176,80 @@ fn closing_one_of_two_tabs_keeps_the_visit_and_closing_the_last_ends_it() {
 }
 
 #[test]
+fn forget_removes_the_inherited_rule_the_popover_shows() {
+    let handle = handle();
+    let mut decisions = decisions(&handle);
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Camera,
+        Value::Permission(Setting::Allow),
+    );
+    assert_eq!(
+        decisions.decision("https://www.example.com", PagePermission::Camera),
+        Some(PermissionDecision::Allow)
+    );
+
+    decisions.forget("https://www.example.com", PagePermission::Camera);
+
+    assert_eq!(
+        decisions.decision("https://www.example.com", PagePermission::Camera),
+        None
+    );
+    assert!(handle.model.borrow().rules(super::now_ms()).is_empty());
+}
+
+#[test]
+fn stop_capture_forgets_the_inherited_camera_and_microphone_rules() {
+    use std::time::Duration;
+
+    use talaria_core::{
+        BrowserController, BrowserEvent, PageRequest, PageRequestId, PageRequestKind,
+    };
+
+    let handle = handle();
+    let mut controller = BrowserController::default();
+    controller.set_permission_decisions(Box::new(decisions(&handle)));
+    let tab = controller.active_tab_id();
+    controller.handle_event(
+        tab,
+        BrowserEvent::AddressChanged {
+            url: "https://example.com/meet".to_owned(),
+        },
+    );
+    for axis in [Axis::Camera, Axis::Microphone] {
+        set(
+            &handle,
+            "site:example.com",
+            axis,
+            Value::Permission(Setting::Allow),
+        );
+    }
+    // The camera request is answered by the inherited rule, which gives the page access.
+    controller.handle_event(
+        tab,
+        BrowserEvent::PageRequested(PageRequest {
+            id: PageRequestId::new(1),
+            url: "https://example.com/meet".to_owned(),
+            kind: PageRequestKind::Permission(PagePermission::Camera),
+            received_at: Duration::ZERO,
+        }),
+    );
+
+    assert!(controller.stop_capture(tab));
+
+    let decisions = decisions(&handle);
+    for permission in [PagePermission::Camera, PagePermission::Microphone] {
+        assert_eq!(
+            decisions.decision("https://example.com", permission),
+            None,
+            "{permission:?} is asked again"
+        );
+    }
+    assert!(handle.model.borrow().rules(super::now_ms()).is_empty());
+}
+
+#[test]
 fn every_promptable_permission_maps_to_an_axis_or_is_listed_as_having_none() {
     let table = [
         (PagePermission::Geolocation, true),
