@@ -143,8 +143,16 @@ pub(crate) fn connect_native_keyboard_input(
                     if pinch.orbit_owned()
                         || (window.get_web_view_visible() && window.get_web_view_hovered()) =>
                 {
+                    let phase = pinch_phase(*phase);
                     let tab = controller.borrow().active_tab_id();
-                    let step = pinch.step(tab, pinch_phase(*phase), *delta, orbit_pinch_enabled());
+                    if phase == PinchPhase::Started {
+                        // input-hooks: a closed tab's estimate must not outlive it. Tab ids are
+                        // monotonic, so this only bounds the map, it corrects nothing.
+                        let open: std::collections::HashSet<_> =
+                            controller.borrow().tabs().map(|tab| tab.id()).collect();
+                        pinch.retain_open(|tab| open.contains(&tab));
+                    }
+                    let step = pinch.step(tab, phase, *delta, orbit_pinch_enabled());
                     let orbit = crate::input_hooks::orbit_host();
                     if step.abandoned_orbit
                         && let Some(orbit) = &orbit
@@ -414,10 +422,9 @@ impl PinchTracker {
         }
     }
 
-    /// The tab closed.
-    #[allow(dead_code)] // input-hooks: item 3 calls it where a tab closes
-    pub(crate) fn forget(&mut self, tab: talaria_core::TabId) {
-        self.page_zoom.remove(&tab);
+    /// Drops the estimates of tabs that are no longer open (called at `Started`).
+    pub(crate) fn retain_open(&mut self, open: impl Fn(talaria_core::TabId) -> bool) {
+        self.page_zoom.retain(|tab, _| open(*tab));
     }
 
     pub(crate) fn orbit_owned(&self) -> bool {
@@ -1106,11 +1113,11 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_tab_drops_its_estimate() {
+    fn pruning_drops_the_estimates_of_tabs_that_are_no_longer_open() {
         let mut tracker = PinchTracker::default();
         tracker.forwarded(TAB_A, 0.5);
         tracker.forwarded(TAB_B, 0.5);
-        tracker.forget(TAB_A);
+        tracker.retain_open(|tab| tab == TAB_B);
         assert_eq!(tracker.estimate(TAB_A), 1.0);
         assert_eq!(tracker.estimate(TAB_B), 1.5);
     }
