@@ -48,7 +48,7 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
   `FrameResolution` (the §9.7 inputs a redirect re-resolves against) and `PermissionsPolicy` (the
   inherited per-feature state, the document's declared allowlists and the frame resolution).
   `lib.rs` declares the module. `Cargo.toml`'s `[lib] test` is `true` again, and the crate is in
-  `make vendored-tests`, so the file's unit tests run.
+  `make test-servo-net-traits` (part of `make test`), so the file's unit tests run.
 - **Why:** Permissions Policy (the `Permissions-Policy` header and the iframe `allow` attribute) must follow a
   document into its process: the policy rides in the policy container, which `LoadData` and `Request` already
   carry across the constellation's process boundary. The parsing and matching are in
