@@ -69,6 +69,12 @@ pub struct BrowserController {
     /// Hosts whose invalid certificate the user accepted this session, in the form of
     /// `certificate_exception_host` (the engine keeps the certificates).
     certificate_exceptions: BTreeSet<String>,
+    // site-data
+    /// Addresses of tabs that closed (or were the last tab), oldest first; the browser
+    /// process drains them and forgets the sites whose rule says so.
+    closed_tab_urls: Vec<String>,
+    /// The per-site data rules, as last pushed from the settings (see `set_site_data_rules`).
+    site_data_rules: crate::SiteDataRules,
     // groups-core
     /// The window's tab groups, in strip order; see `group_ops`.
     groups: GroupBook,
@@ -96,6 +102,8 @@ impl BrowserController {
             external_link_requests: Vec::new(),
             https_policy: HttpsPolicy::default(),
             certificate_exceptions: BTreeSet::new(),
+            closed_tab_urls: Vec::new(),
+            site_data_rules: crate::SiteDataRules::default(),
             groups: GroupBook::new(),
             activation_clock: 0,
         };
@@ -305,11 +313,25 @@ impl BrowserController {
 
     /// Closes a tab. The only tab is never closed; `LastTab` tells the caller to quit instead.
     pub fn close_tab(&mut self, tab_id: TabId) -> CloseTabOutcome {
+        self.close_tab_and_url(tab_id).0
+    }
+
+    /// Closes a tab and gives back the address it showed (site-data lane), so the caller can
+    /// forget the site when this was its last tab. Every close path ends here; a tab whose
+    /// address is not known yet queues nothing. The only tab is never closed: `LastTab` is
+    /// returned (and the address queued, since quitting forgets the same way), and the caller
+    /// quits instead.
+    pub fn close_tab_and_url(&mut self, tab_id: TabId) -> (CloseTabOutcome, Option<String>) {
         let Some(index) = self.tabs.iter().position(|tab| tab.id() == tab_id) else {
-            return CloseTabOutcome::NotFound;
+            return (CloseTabOutcome::NotFound, None);
         };
+        let url = self.tabs[index].state().url().to_owned();
+        let closed = (!url.is_empty()).then(|| {
+            self.closed_tab_urls.push(url.clone());
+            url
+        });
         if self.tabs.len() == 1 {
-            return CloseTabOutcome::LastTab;
+            return (CloseTabOutcome::LastTab, closed);
         }
 
         let was_active = self.active_tab_id == tab_id;
@@ -322,7 +344,24 @@ impl BrowserController {
             self.activate(replacement); // groups-core
         }
 
-        CloseTabOutcome::Closed
+        (CloseTabOutcome::Closed, closed)
+    }
+
+    /// The addresses of the tabs closed since the last call, oldest first (site-data lane).
+    pub fn take_closed_tab_urls(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.closed_tab_urls)
+    }
+
+    /// The per-site data rules, as last pushed by the browser process (site-data lane).
+    pub fn site_data_rules(&self) -> &crate::SiteDataRules {
+        &self.site_data_rules
+    }
+
+    /// Replaces the per-site data rules (site-data lane). The browser process pushes them
+    /// whenever the settings change.
+    pub fn set_site_data_rules(&mut self, keep_on_exit: Vec<String>, forget_on_close: Vec<String>) {
+        self.site_data_rules.keep_on_exit = keep_on_exit;
+        self.site_data_rules.forget_on_close = forget_on_close;
     }
 
     /// Drops what the controller keeps for a tab that has just left the strip: its history
@@ -1153,6 +1192,20 @@ impl BrowserController {
     pub fn has_certificate_exception(&self, host: &str) -> bool {
         certificate_exception_host(host)
             .is_some_and(|host| self.certificate_exceptions.contains(&host))
+    }
+
+    /// The hosts with an accepted certificate exception, sorted (site-data lane: the viewer
+    /// lists them and can remove them).
+    pub fn certificate_exceptions(&self) -> Vec<String> {
+        self.certificate_exceptions.iter().cloned().collect()
+    }
+
+    /// Removes the exception of `host` (any spelling `certificate_exception_host` reads).
+    /// Returns whether one was there. New connections are affected; an open connection keeps
+    /// its authentication until it closes.
+    pub fn remove_certificate_exception(&mut self, host: &str) -> bool {
+        certificate_exception_host(host)
+            .is_some_and(|host| self.certificate_exceptions.remove(&host))
     }
 
     /// The interstitial's "Continue to the site": the host may load over HTTP for the rest of

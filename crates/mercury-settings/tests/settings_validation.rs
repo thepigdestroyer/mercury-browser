@@ -467,7 +467,7 @@ fn repair_messages_quote_only_a_short_piece_of_the_file() {
 #[test]
 fn site_data_rules_keep_only_distinct_origins() {
     let mut settings = Settings::default();
-    settings.privacy.site_data.keep_on_exit = [
+    settings.privacy.site_data_keep_on_exit = [
         "https://keep.example",
         "https://keep.example/path",
         "not an origin",
@@ -476,7 +476,7 @@ fn site_data_rules_keep_only_distinct_origins() {
     ]
     .map(str::to_owned)
     .to_vec();
-    settings.privacy.site_data.forget_on_close = [
+    settings.privacy.site_data_forget_on_close = [
         "http://localhost:8080",
         "http://localhost:8080",
         "file:///etc/passwd",
@@ -487,18 +487,18 @@ fn site_data_rules_keep_only_distinct_origins() {
     let (validated, repairs) = settings.validated();
 
     assert_eq!(
-        validated.privacy.site_data.keep_on_exit,
+        validated.privacy.site_data_keep_on_exit,
         vec!["https://keep.example".to_owned()]
     );
     assert_eq!(
-        validated.privacy.site_data.forget_on_close,
+        validated.privacy.site_data_forget_on_close,
         vec!["http://localhost:8080".to_owned()]
     );
     assert_eq!(
         fields(&repairs),
         vec![
-            "privacy.site_data.keep_on_exit",
-            "privacy.site_data.forget_on_close"
+            "privacy.site_data_keep_on_exit",
+            "privacy.site_data_forget_on_close"
         ]
     );
     let keep = &repairs[0].reason;
@@ -509,35 +509,33 @@ fn site_data_rules_keep_only_distinct_origins() {
 #[test]
 fn site_data_rules_beyond_the_limit_are_dropped() {
     let mut settings = Settings::default();
-    settings.privacy.site_data.keep_on_exit = (0..MAX_SITE_DATA_RULES + 5)
+    settings.privacy.site_data_keep_on_exit = (0..MAX_SITE_DATA_RULES + 5)
         .map(|n| format!("https://site{n}.example"))
         .collect();
 
     let (validated, repairs) = settings.validated();
 
     assert_eq!(
-        validated.privacy.site_data.keep_on_exit.len(),
+        validated.privacy.site_data_keep_on_exit.len(),
         MAX_SITE_DATA_RULES
     );
-    assert_eq!(fields(&repairs), vec!["privacy.site_data.keep_on_exit"]);
+    assert_eq!(fields(&repairs), vec!["privacy.site_data_keep_on_exit"]);
 }
 
 #[test]
 fn an_old_file_without_site_data_rules_loads_empty() {
     let settings: Settings = serde_json::from_str(r#"{"privacy": {"https_only": true}}"#).unwrap();
 
-    assert_eq!(
-        settings.privacy.site_data,
-        mercury_settings::SiteDataRules::default()
-    );
+    assert!(settings.privacy.site_data_keep_on_exit.is_empty());
+    assert!(settings.privacy.site_data_forget_on_close.is_empty());
     assert!(settings.privacy.https_only);
 }
 
 #[test]
 fn site_data_rules_round_trip() {
     let mut settings = Settings::default();
-    settings.privacy.site_data.keep_on_exit = vec!["https://keep.example".to_owned()];
-    settings.privacy.site_data.forget_on_close = vec!["https://forget.example".to_owned()];
+    settings.privacy.site_data_keep_on_exit = vec!["https://keep.example".to_owned()];
+    settings.privacy.site_data_forget_on_close = vec!["https://forget.example".to_owned()];
 
     let text = serde_json::to_string(&settings).unwrap();
     let back: Settings = serde_json::from_str(&text).unwrap();

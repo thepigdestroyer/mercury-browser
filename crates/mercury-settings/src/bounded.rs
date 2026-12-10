@@ -35,8 +35,8 @@ pub(crate) const MAX_TREE_NODES: usize = 50_000;
 pub(crate) const CUSTOM_ENGINES: &str = "search.custom_engines";
 pub(crate) const NEVER_SAVE_ORIGINS: &str = "passwords.never_save_origins";
 // site-data
-pub(crate) const KEEP_ON_EXIT: &str = "privacy.site_data.keep_on_exit";
-pub(crate) const FORGET_ON_CLOSE: &str = "privacy.site_data.forget_on_close";
+pub(crate) const KEEP_ON_EXIT: &str = "privacy.site_data_keep_on_exit";
+pub(crate) const FORGET_ON_CLOSE: &str = "privacy.site_data_forget_on_close";
 pub(crate) const WINDOWS: &str = "windows";
 pub(crate) const TABS: &str = "windows.tabs";
 pub(crate) const GROUPS: &str = "windows.groups";

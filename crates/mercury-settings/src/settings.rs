@@ -185,8 +185,14 @@ pub struct PrivacySettings {
     /// What is cleared when the browser quits.
     pub clear_on_exit: ClearOnExit,
     // site-data
-    /// Per-site rules for cookies and site data.
-    pub site_data: SiteDataRules,
+    /// Origins kept when "Clear cookies and site data" runs at quit (and when the next start
+    /// finds that the last quit did not finish). An origin covers its host, its subdomains and
+    /// the parent domain of its host; applied by `talaria_core::SiteDataRules`.
+    #[serde(deserialize_with = "bounded::keep_on_exit")]
+    pub site_data_keep_on_exit: Vec<String>,
+    /// Origins whose data is forgotten when their last tab closes.
+    #[serde(deserialize_with = "bounded::forget_on_close")]
+    pub site_data_forget_on_close: Vec<String>,
 }
 
 impl Default for PrivacySettings {
@@ -199,26 +205,10 @@ impl Default for PrivacySettings {
             global_privacy_control: true,
             block_third_party_cookies: true,
             clear_on_exit: ClearOnExit::default(),
-            site_data: SiteDataRules::default(),
+            site_data_keep_on_exit: Vec::new(),
+            site_data_forget_on_close: Vec::new(),
         }
     }
-}
-
-// site-data
-/// Per-site rules for cookies and site data: which sites are kept when the browser clears
-/// them at quit, and which are forgotten when their last tab closes. Entries are http(s)
-/// origins in canonical form (`https://example.com`); an origin covers its host and every
-/// subdomain of it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SiteDataRules {
-    /// Kept when "Clear cookies and site data" runs at quit (and when the next start finds
-    /// that the last quit did not finish).
-    #[serde(deserialize_with = "bounded::keep_on_exit")]
-    pub keep_on_exit: Vec<String>,
-    /// Forgotten when their last tab closes.
-    #[serde(deserialize_with = "bounded::forget_on_close")]
-    pub forget_on_close: Vec<String>,
 }
 
 /// Data cleared when the browser quits. Nothing by default.
@@ -501,20 +491,20 @@ impl Settings {
 
         // site-data: the same rule for the two per-site lists
         let (kept, keep_repair) = canonical_origins_for(
-            std::mem::take(&mut self.privacy.site_data.keep_on_exit),
+            std::mem::take(&mut self.privacy.site_data_keep_on_exit),
             unread.get(bounded::KEEP_ON_EXIT),
             MAX_SITE_DATA_RULES,
             bounded::KEEP_ON_EXIT,
         );
-        self.privacy.site_data.keep_on_exit = kept;
+        self.privacy.site_data_keep_on_exit = kept;
         repairs.extend(keep_repair);
         let (forgotten, forget_repair) = canonical_origins_for(
-            std::mem::take(&mut self.privacy.site_data.forget_on_close),
+            std::mem::take(&mut self.privacy.site_data_forget_on_close),
             unread.get(bounded::FORGET_ON_CLOSE),
             MAX_SITE_DATA_RULES,
             bounded::FORGET_ON_CLOSE,
         );
-        self.privacy.site_data.forget_on_close = forgotten;
+        self.privacy.site_data_forget_on_close = forgotten;
         repairs.extend(forget_repair);
 
         if let Some(language) = &self.language

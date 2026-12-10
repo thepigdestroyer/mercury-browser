@@ -57,7 +57,9 @@ const DEFAULT_FILE: &str = r#"{
       "history": false,
       "cookies": false,
       "cache": false
-    }
+    },
+    "site_data_keep_on_exit": [],
+    "site_data_forget_on_close": []
   },
   "passwords": {
     "offer_to_save": true,
