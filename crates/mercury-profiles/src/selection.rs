@@ -69,6 +69,7 @@ mod tests {
     use super::*;
     use crate::colour::ProfileColour;
     use crate::name::ProfileName;
+    use crate::profile::{Profile, RelativeDirectory};
 
     #[test]
     fn a_profile_is_selected_by_id_or_by_name_ignoring_case() {
@@ -100,6 +101,39 @@ mod tests {
             panic!("expected an unknown profile");
         };
         assert!(available.contains("Default (default)"));
+    }
+
+    #[test]
+    fn an_ambiguous_name_is_refused_and_lists_the_ids() {
+        let first = ProfileId::parse("0123456789abcdef0123456789abcdef").expect("an id");
+        let second = ProfileId::parse("fedcba9876543210fedcba9876543210").expect("an id");
+        let entry = |id: &ProfileId, label: &str, directory: &str| Profile {
+            id: id.clone(),
+            name: ProfileName::new(label).expect("a name"),
+            colour: ProfileColour::Red,
+            directory: RelativeDirectory::new(directory).expect("a directory"),
+        };
+        // The public API refuses duplicate names; a registry can still hold them from an
+        // older or edited file, so selection must handle them.
+        let registry = Registry::for_test(
+            vec![
+                Profile::default_profile(),
+                entry(&first, "Work", "Profiles/first"),
+                entry(&second, "wORK", "Profiles/second"),
+            ],
+            ProfileId::default_profile(),
+        );
+
+        let error = select(&registry, "work").expect_err("two profiles are named Work");
+        let SelectError::Ambiguous { spec, ids } = error else {
+            panic!("expected an ambiguous profile");
+        };
+        assert_eq!(spec, "work");
+        assert!(ids.contains(first.as_str()), "{ids}");
+        assert!(ids.contains(second.as_str()), "{ids}");
+
+        // The id still selects exactly one of them.
+        assert_eq!(select(&registry, first.as_str()).expect("by id").id, first);
     }
 
     #[test]
