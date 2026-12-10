@@ -1418,6 +1418,10 @@ fn geolocation_is_asked_about_only_while_it_is_offered() {
         PagePermission::Geolocation.is_promptable(),
         GEOLOCATION_OFFERED
     );
-    // Until the same-origin frame gate is in the vendored `servo-script`, it is not.
-    assert!(!PagePermission::Geolocation.is_promptable());
+    // The same-origin frame gate is in the vendored `servo-script` (ENG-FG), so it is offered
+    // wherever Mercury has a location source.
+    assert_eq!(
+        PagePermission::Geolocation.is_promptable(),
+        cfg!(target_os = "macos")
+    );
 }

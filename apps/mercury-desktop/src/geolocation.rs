@@ -125,8 +125,13 @@ mod tests {
     }
 
     #[test]
-    fn normal_runs_keep_geolocation_off_until_the_frame_gate() {
-        assert_eq!(setup(false, None), Ok(GeolocationSetup::Off));
+    fn normal_runs_use_the_system_location_now_that_the_frame_gate_is_in_the_engine() {
+        let expected = if cfg!(target_os = "macos") {
+            GeolocationSetup::System
+        } else {
+            GeolocationSetup::Off
+        };
+        assert_eq!(setup(false, None), Ok(expected));
     }
 
     #[test]

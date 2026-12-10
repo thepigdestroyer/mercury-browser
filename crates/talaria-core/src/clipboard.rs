@@ -56,19 +56,13 @@ pub const USER_CLIPBOARD_ACTION_WINDOW: Duration = Duration::from_secs(2);
 pub const ASYNC_CLIPBOARD_OFFERED: bool = false;
 
 /// The switch for a script's clipboard reads (`navigator.clipboard.readText()`) behind the
-/// user's permission. Off until the vendored `servo-script` refuses the clipboard to a document
-/// that is not same-origin with its top-level document (the frame gate engine patch planned for
-/// geolocation, `GEOLOCATION_FRAME_GATE`, applied to `Clipboard::ReadText` too). Servo 0.8.0's
-/// request names only the web view, so without the patch a cross-origin frame (an advert) would
-/// read the clipboard under the top-level site's name, and silently for as long as a remembered
-/// "Allow" exists for that site (the core can remember a permission decision; the desktop app
-/// offers no remember choice for permission prompts today). Turn on in the change that lands
-/// the patch.
+/// user's permission. The vendored `servo-script` now refuses the clipboard to a document that
+/// is not same-origin with its top-level document for both `Clipboard::ReadText` and
+/// `Clipboard::WriteText` (the frame gate engine patch, lane ENG-FG:
+/// `third_party/servo-script/mercury_page/frame.rs`; it also gates geolocation,
+/// `GEOLOCATION_FRAME_GATE`). It stays off until the rest of this checklist holds.
 ///
 /// Before turning it on:
-/// - the vendored `servo-script` patch must refuse `Clipboard::ReadText` to any document that is
-///   not same-origin with its top-level document (same patch family as `GEOLOCATION_FRAME_GATE`
-///   in `page_request.rs`; procedure in `docs/developer-guide/vendored-patches.md`);
 /// - Servo's user Paste does a blocking `recv` of `GetClipboardText` on the page's script thread
 ///   (`fire_clipboard_event`, servo-script 0.8.0 `dom/document/editing.rs`). A Paste read that
 ///   reaches the delegate after `USER_CLIPBOARD_ACTION_WINDOW` is therefore classified as a
