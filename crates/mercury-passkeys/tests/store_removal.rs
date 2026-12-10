@@ -88,6 +88,19 @@ fn reading_a_private_key_needs_verification() {
 }
 
 #[test]
+fn removing_a_site_with_no_passkey_does_not_ask() {
+    let store = PasskeyStore::new(MemoryBackend::new());
+    let verifier = FakeVerifier::new();
+    assert_eq!(
+        store
+            .remove_for_rp("example.com", &verifier)
+            .expect("nothing to remove"),
+        0
+    );
+    assert!(verifier.requests().is_empty(), "the user is not asked");
+}
+
+#[test]
 fn a_refused_removal_of_everything_removes_nothing_and_errors() {
     let store = store_with_two_sites();
     let verifier = FakeVerifier::new();

@@ -147,20 +147,29 @@ impl<B: PasskeyBackend> PasskeyStore<B> {
     /// Removes every passkey of one relying party and returns how many were removed. A passkey that
     /// cannot be removed does not stop the others; the result is then
     /// [`PasskeyError::RemoveIncomplete`]. The user must be verified by `verifier` first, as for
-    /// [`PasskeyStore::remove`].
+    /// [`PasskeyStore::remove`]; nothing is asked when there is nothing to remove.
     pub fn remove_for_rp(
         &self,
         rp_id: &str,
         verifier: &dyn UserVerifier,
     ) -> Result<u64, PasskeyError> {
-        let listed = self.matching(rp_id, &[])?;
+        // `stored_keys`, not `matching`: a passkey whose metadata is damaged is still removed.
+        let keys: Vec<PasskeyKey> = self
+            .backend
+            .stored_keys()?
+            .into_iter()
+            .filter(|key| key.rp_id == rp_id)
+            .collect();
+        if keys.is_empty() {
+            return Ok(0);
+        }
         require_verified_user(
             verifier,
             VerificationPurpose::DeletePasskeys {
-                count: Some(listed.len()),
+                count: Some(keys.len()),
             },
         )?;
-        self.remove_listed(listed)
+        self.remove_keys(keys)
     }
 
     /// Removes every passkey this application stored and returns how many were removed; same rules
@@ -174,10 +183,6 @@ impl<B: PasskeyBackend> PasskeyStore<B> {
             },
         )?;
         self.remove_keys(keys)
-    }
-
-    fn remove_listed(&self, listed: Vec<PasskeySummary>) -> Result<u64, PasskeyError> {
-        self.remove_keys(listed.into_iter().map(|summary| summary.key).collect())
     }
 
     fn remove_keys(&self, keys: Vec<PasskeyKey>) -> Result<u64, PasskeyError> {

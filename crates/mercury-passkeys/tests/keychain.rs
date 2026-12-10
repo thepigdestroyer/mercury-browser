@@ -567,6 +567,29 @@ mod keychain_only {
     }
 
     #[test]
+    fn remove_for_rp_deletes_a_passkey_with_damaged_metadata() {
+        let (guard, backend) = temp_keychain();
+        let handle = guard.handle();
+        let damaged = key("damaged.example", &id(7));
+        add_foreign_item(
+            &handle,
+            KEYCHAIN_SERVICE,
+            &account_of(&damaged),
+            Some("not json"),
+        );
+        let store = PasskeyStore::new(backend);
+        assert!(store.all().expect("all").is_empty());
+
+        assert_eq!(
+            store
+                .remove_for_rp("damaged.example", &FakeVerifier::new())
+                .expect("remove for rp"),
+            1
+        );
+        assert!(attributes(&handle).is_empty());
+    }
+
+    #[test]
     fn an_item_with_a_corrupt_comment_is_skipped_by_list_and_reported_by_get_and_set_counter() {
         let (guard, backend) = temp_keychain();
         let broken = key("broken.example", &id(1));
