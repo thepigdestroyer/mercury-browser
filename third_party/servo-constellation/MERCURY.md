@@ -46,9 +46,9 @@ Changes made by lane url-clean (26 Nov 2026).
 
 ### The rewrite of a pending navigation — `mercury/core.rs`
 
-- **What:** `handle_core_embedder_message` handles `CoreEmbedderMsg::RewriteNavigation` with `rewrite_pending_navigation`, which replaces the URL of the navigation in `pending_approval_navigations` only when the pure predicate `may_rewrite` allows it: a top-level `GET`, both addresses `http(s)`, the address changed. Anything else leaves the navigation as it was.
+- **What:** `handle_core_embedder_message` handles `CoreEmbedderMsg::RewriteNavigation` with `rewrite_pending_navigation`, which replaces the URL of the navigation in `pending_approval_navigations` only when the pure predicate `may_rewrite` allows it: a top-level `GET`, both addresses `http(s)`, no https-to-http downgrade, no credentials in the new address, the address changed. Anything else leaves the navigation as it was. `AllowNavigationRequest` (`embedder.rs`) also carries the navigation's method and whether its pipeline is the web view's top-level one, so the embedder can decide before it cleans (Mercury's `talaria-servo` hook).
 - **Why:** url-clean removes tracking and unwraps bounce links before the navigation loads, without a second navigation.
-- **Tested by:** the `may_rewrite` unit tests in `mercury/core.rs`. Cargo refuses `-p servo-constellation` from the Mercury workspace, so run them through the lane's note (see Changes above); the engine test is the end-to-end proof.
+- **Tested by:** the `may_rewrite` unit tests in `mercury/core.rs`, run with `cargo test --release -p servo-constellation --lib` (also part of `make vendored-tests`). The engine test `crates/talaria-servo/tests/url_clean_engine.rs` is the end-to-end proof (ignored: needs a GL context).
 - **Drop when:** Servo offers a request-rewrite answer upstream.
 
 ## Removing this directory

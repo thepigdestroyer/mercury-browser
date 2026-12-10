@@ -878,11 +878,15 @@ impl ServoInner {
                 webview_id,
                 pipeline_id,
                 servo_url,
+                method,
+                is_top_level,
             ) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     let request = NavigationRequest {
                         url: servo_url.into_url(),
                         pipeline_id,
+                        method,
+                        is_top_level,
                         constellation_proxy: self.constellation_proxy.clone(),
                         response_sent: false,
                     };

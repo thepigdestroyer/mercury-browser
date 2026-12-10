@@ -36,8 +36,10 @@ pub enum ConstellationToEmbedderMsg {
     ),
     /// Whether or not to allow script to open a new tab/browser
     AllowOpeningWebView(WebViewId, GenericSender<Option<NewWebViewDetails>>),
-    /// Whether or not to allow a pipeline to load a url.
-    AllowNavigationRequest(WebViewId, PipelineId, ServoUrl),
+    /// Whether or not to allow a pipeline to load a url. The method and whether the pipeline is
+    /// the web view's top-level one travel with it, so the embedder can tell a navigation it may
+    /// clean from a `POST` or a frame (Mercury: url-clean).
+    AllowNavigationRequest(WebViewId, PipelineId, ServoUrl, String, bool),
     /// The history state has changed.
     HistoryChanged(WebViewId, Vec<ServoUrl>, usize),
     /// A pipeline exited, whether cleanly or because its content process died.

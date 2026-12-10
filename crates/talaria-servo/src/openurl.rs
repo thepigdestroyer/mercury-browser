@@ -34,7 +34,14 @@ pub(crate) fn judge_navigation(
     };
     match navigation_verdict(page.as_ref(), &request.url) {
         NavigationVerdict::Allow => {
-            match rewrite(&request.url) {
+            // url-clean: only a top-level GET is cleaned. A POST keeps its body, and a frame
+            // must not use up the tab's loop guard or log a rewrite the engine refuses.
+            let rewritten = if may_clean(&request.method, request.is_top_level) {
+                rewrite(&request.url)
+            } else {
+                None
+            };
+            match rewritten {
                 Some(url) => request.allow_rewritten(url),
                 None => request.allow(),
             }
@@ -87,6 +94,13 @@ pub(crate) fn judge_navigation(
     }
 }
 
+/// Whether link cleaning may touch a navigation: only a top-level `GET`. The method and the
+/// frame check are already in the engine's pending navigation (`may_rewrite` in
+/// `servo-constellation`), but the guard and the log happen here, before the engine sees it.
+fn may_clean(method: &str, is_top_level: bool) -> bool {
+    method == "GET" && is_top_level
+}
+
 /// Refuses `load` if it fetches a local file into a frame or as a resource of a page that is not
 /// one (see `refuses_local_file_load`); otherwise gives it back. `page` is the tab's top-level
 /// page; `None` for loads without a web view, which are refused too.
@@ -134,6 +148,14 @@ fn forbidden_response(url: Url) -> WebResourceResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_top_level_get_may_be_cleaned() {
+        assert!(may_clean("GET", true));
+        assert!(!may_clean("POST", true), "a form with a body keeps it");
+        assert!(!may_clean("GET", false), "a frame does not move the page");
+        assert!(!may_clean("POST", false));
+    }
 
     #[test]
     fn refused_loads_are_forbidden_plain_text() {

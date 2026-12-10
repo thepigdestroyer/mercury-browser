@@ -35,6 +35,10 @@ use crate::{RegisterOrUnregister, Servo, WebView, WebViewBuilder};
 /// asynchronously. If not handled, the request will automatically be allowed.
 pub struct NavigationRequest {
     pub url: Url,
+    // Mercury: url-clean. The navigation's method and whether it is the web view's top-level
+    // document; only a top-level GET is link-cleaned.
+    pub method: String,
+    pub is_top_level: bool,
     pub(crate) pipeline_id: PipelineId,
     pub(crate) constellation_proxy: ConstellationProxy,
     pub(crate) response_sent: bool,

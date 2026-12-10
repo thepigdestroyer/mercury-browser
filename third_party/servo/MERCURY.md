@@ -88,9 +88,9 @@ Changes made by lane url-clean (26 Nov 2026).
 
 ### Allowing a navigation to a rewritten address — `webview_delegate.rs`
 
-- **What:** `NavigationRequest::allow_rewritten(self, url: Url)`. It sends `CoreEmbedderMsg::RewriteNavigation` and then the allow response on the same channel, so the constellation applies the rewrite before it approves the navigation.
+- **What:** `NavigationRequest::allow_rewritten(self, url: Url)`. It sends `CoreEmbedderMsg::RewriteNavigation` and then the allow response on the same channel, so the constellation applies the rewrite before it approves the navigation. `NavigationRequest` also carries the navigation's `method` and `is_top_level`, sent with `AllowNavigationRequest`, so the embedder only cleans a top-level GET.
 - **Why:** the embedder's answer to `request_navigation` can change the address, not only allow or deny it.
-- **Tested by:** the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs`. No unit test here (cargo refuses `-p servo`).
+- **Tested by:** the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs` (a POST form, a frame, a script navigation, a typed address). No unit test here (cargo refuses `-p servo`).
 - **Drop when:** Servo offers a request-rewrite answer upstream.
 
 ## Removing this directory
