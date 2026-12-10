@@ -121,9 +121,9 @@ Mercury passes key presses, modifier keys, repeats and input-method composition 
 
 ## Containers
 
-A container is a separate cookie and storage jar inside one window: a tab in one container does not share cookies, site storage or sign-ins with a tab in another. Each container has a name, a colour and an icon; a tab shows its container's colour, and the address bar shows the icon and name when the tab is not in the default container. Four containers ship: Personal (the default, which holds everything you are signed in to today), Work, Shopping and Banking. Only Personal is reserved; the others can be renamed, restyled or deleted. A site rule (`example.com` or `*.example.com`, mapped to a container) can send a site you open into its container, and a tab can be reopened in another container (its web view is rebuilt; its history is kept).
+A container is a separate cookie and storage jar inside one window: a tab in one container does not share cookies, site storage or sign-ins with a tab in another. Each container has a name, a colour and an icon; a tab shows its container's colour, and the address bar shows the icon and name when the tab is not in the default container. Four containers ship: Personal (the default, which holds everything you are signed in to today), Work, Shopping and Banking. Only Personal is reserved; the others can be renamed, restyled or deleted.
 
-In this preview the container model is in the code but the picker, the tab colour, the Settings page and the per-tab storage partitions are not; every tab runs in the default container.
+In this preview the container model is in the code but the picker, the tab colour, the Settings page and the per-tab storage partitions are not; every tab runs in the default container. Site rules that send a site you open into a container, and reopening a tab in another container (its web view rebuilt, its history kept), are not in the model either; both are planned.
 
 ## Workspaces
 
