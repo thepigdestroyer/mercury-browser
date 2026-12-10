@@ -230,22 +230,57 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
 }
 
-/// Where the end-of-central-directory record starts in `tail`, if one is there: the last
-/// signature whose comment length reaches exactly to the end.
-fn end_of_directory(tail: &[u8]) -> Option<usize> {
+/// Every end-of-central-directory record in `tail` that zip could consider, from the end
+/// backwards. zip accepts a record whose comment ends at or before the end of the file (some
+/// writers leave garbage after it), so the same relaxed test is used here.
+fn end_of_directory_candidates(tail: &[u8]) -> impl Iterator<Item = usize> + '_ {
     let signature = END_OF_DIRECTORY_SIGNATURE.to_le_bytes();
-    (0..=tail.len().checked_sub(END_OF_DIRECTORY_LEN)?)
-        .rev()
-        .find(|&at| {
-            tail[at..at + 4] == signature
-                && at + END_OF_DIRECTORY_LEN + usize::from(u16_at(tail, at + 20)) == tail.len()
-        })
+    let last = tail.len().saturating_sub(END_OF_DIRECTORY_LEN);
+    (0..=last).rev().filter(move |&at| {
+        tail.len() >= END_OF_DIRECTORY_LEN
+            && tail[at..at + 4] == signature
+            && at + END_OF_DIRECTORY_LEN + usize::from(u16_at(tail, at + 20)) <= tail.len()
+    })
 }
 
-/// Checks, before `ZipArchive` is built, that the archive declares at most `max_entries` and
-/// that its central directory lies inside the file. Both numbers come from the archive's own
-/// end record (the ZIP64 one when the classic fields are saturated), so neither is trusted.
+/// Checks, before `ZipArchive` is built, that every end record in the search window declares
+/// at most `max_entries` and that its central directory lies inside the file. The numbers come
+/// from the archive's own records (the ZIP64 one when the classic fields are saturated), so
+/// none of them is trusted.
 fn check_directory(
+    file: &mut std::fs::File,
+    path: &Path,
+    len: u64,
+    max_entries: usize,
+) -> Result<(), ImportError> {
+    // The same window zip searches: the end record, its signature and the comment limit.
+    let tail_len = len.min((END_OF_DIRECTORY_LEN + 4 + (1 << 16)) as u64);
+    let mut tail = vec![0u8; tail_len as usize];
+    file.seek(SeekFrom::Start(len - tail_len))
+        .and_then(|_| file.read_exact(&mut tail))
+        .map_err(|error| ImportError::io(path, error))?;
+    let mut found = false;
+    // Every candidate, not only the last one: zip walks them backwards and falls back to an
+    // earlier record when a later one's directory does not parse, so a fake record in a
+    // comment must not hide a real one that declares a huge count.
+    for at in end_of_directory_candidates(&tail) {
+        found = true;
+        check_end_record(&tail, at, file, path, len, max_entries)?;
+    }
+    if !found {
+        return Err(ImportError::Malformed(format!(
+            "{}: no end-of-central-directory record",
+            file_name(path)
+        )));
+    }
+    Ok(())
+}
+
+/// Checks one end record: its entry count (from the ZIP64 record too) and that its central
+/// directory lies inside the file.
+fn check_end_record(
+    tail: &[u8],
+    at: usize,
     file: &mut std::fs::File,
     path: &Path,
     len: u64,
@@ -253,16 +288,9 @@ fn check_directory(
 ) -> Result<(), ImportError> {
     let malformed =
         |detail: String| ImportError::Malformed(format!("{}: {detail}", file_name(path)));
-    let tail_len = len.min((END_OF_DIRECTORY_LEN + usize::from(u16::MAX)) as u64);
-    let mut tail = vec![0u8; tail_len as usize];
-    file.seek(SeekFrom::Start(len - tail_len))
-        .and_then(|_| file.read_exact(&mut tail))
-        .map_err(|error| ImportError::io(path, error))?;
-    let at = end_of_directory(&tail)
-        .ok_or_else(|| malformed("no end-of-central-directory record".to_owned()))?;
-    let mut entries = u64::from(u16_at(&tail, at + 10));
-    let mut directory_size = u64::from(u32_at(&tail, at + 12));
-    let mut directory_offset = u64::from(u32_at(&tail, at + 16));
+    let mut entries = u64::from(u16_at(tail, at + 10));
+    let mut directory_size = u64::from(u32_at(tail, at + 12));
+    let mut directory_offset = u64::from(u32_at(tail, at + 16));
     if entries == u64::from(u16::MAX)
         || directory_size == u64::from(u32::MAX)
         || directory_offset == u64::from(u32::MAX)
@@ -272,10 +300,18 @@ fn check_directory(
         let locator = at
             .checked_sub(20)
             .ok_or_else(|| malformed("no ZIP64 locator".to_owned()))?;
-        if u32_at(&tail, locator) != ZIP64_LOCATOR_SIGNATURE {
+        if u32_at(tail, locator) != ZIP64_LOCATOR_SIGNATURE {
             return Err(malformed("no ZIP64 locator".to_owned()));
         }
-        let record_at = u64_at(&tail, locator + 8);
+        let record_at = u64_at(tail, locator + 8);
+        if record_at
+            .checked_add(ZIP64_END_OF_DIRECTORY_LEN as u64)
+            .is_none_or(|end| end > len)
+        {
+            return Err(malformed(
+                "the ZIP64 end record runs past the end of the file".to_owned(),
+            ));
+        }
         let mut record = [0u8; ZIP64_END_OF_DIRECTORY_LEN];
         file.seek(SeekFrom::Start(record_at))
             .and_then(|_| file.read_exact(&mut record))
@@ -650,6 +686,46 @@ mod tests {
             bytes[end + 8..end + 12].copy_from_slice(&[200, 0, 200, 0]);
         });
         let error = read_bytes_with(&bytes, tight_limits()).unwrap_err();
+        assert!(
+            matches!(error, ImportError::Malformed(ref message) if message.contains("200 entries, more than 2")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_fake_end_record_in_a_comment_does_not_hide_the_real_entry_count() {
+        // A real 200-entry archive whose end record is followed by a comment holding a fake
+        // end record that claims one entry and a directory extent inside the file. zip walks
+        // end records backwards and falls back past one whose directory does not parse, so
+        // checking only the last record would hand the real 200-entry one to zip.
+        let entries: Vec<(String, Vec<u8>)> = (0..200)
+            .map(|index| (format!("file{index}.json"), b"{}".to_vec()))
+            .collect();
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice()))
+            .collect();
+        let mut bytes = archive(&refs);
+        let real = bytes.len() - END_OF_DIRECTORY_LEN;
+        // The fake record is the real record's comment, so it reaches the end of the file.
+        bytes[real + 20..real + 22].copy_from_slice(&(END_OF_DIRECTORY_LEN as u16).to_le_bytes());
+        let fake_at = bytes.len();
+        let mut fake = [0u8; END_OF_DIRECTORY_LEN];
+        fake[0..4].copy_from_slice(&END_OF_DIRECTORY_SIGNATURE.to_le_bytes());
+        fake[8..10].copy_from_slice(&1u16.to_le_bytes());
+        fake[10..12].copy_from_slice(&1u16.to_le_bytes());
+        // An extent inside the file, but no central-directory header at its offset, so zip
+        // rejects the fake and falls back to the real record.
+        fake[12..16].copy_from_slice(&1u32.to_le_bytes());
+        fake[16..20].copy_from_slice(&u32::try_from(fake_at - 1).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&fake);
+
+        let limits = Limits {
+            archive: 1 << 20,
+            entries: 2,
+            ..tight_limits()
+        };
+        let error = read_bytes_with(&bytes, limits).unwrap_err();
         assert!(
             matches!(error, ImportError::Malformed(ref message) if message.contains("200 entries, more than 2")),
             "{error}"
