@@ -47,13 +47,35 @@ fn ip_addresses_are_refused() {
         "127.0.0.1",
         "192.168.1.1",
         "0",
+        "0x",
         "0x7f.0.0.1",
+        "a.0x",
         "::1",
         "[::1]",
         "2001:db8::1",
     ] {
         assert!(validate_rp_id(rp_id).is_err(), "{rp_id:?} must be refused");
     }
+}
+
+#[test]
+fn a_single_label_rp_id_is_refused_except_localhost() {
+    for rp_id in ["com", "example", "co", "bank", "0x"] {
+        assert!(validate_rp_id(rp_id).is_err(), "{rp_id:?} must be refused");
+    }
+    assert!(validate_rp_id("localhost").is_ok());
+    assert!(validate_rp_id("example.com").is_ok());
+}
+
+// The stopgap: without the Public Suffix List a two-label id can still be a registry suffix, so
+// the engine's CRED-1 check is the real fix. A single-label suffix is refused here already.
+#[test]
+fn a_public_suffix_is_refused_where_this_crate_can_recognise_it() {
+    assert!(validate_origin("https://bank.com", "com").is_err());
+    assert!(validate_rp_id("com").is_err());
+    // Still accepted, and must stay the engine's job: `co.uk` is a public suffix.
+    assert!(validate_rp_id("co.uk").is_ok());
+    assert!(validate_origin("https://bank.co.uk", "co.uk").is_ok());
 }
 
 #[test]

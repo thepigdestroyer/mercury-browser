@@ -347,7 +347,13 @@ fn is_separator(character: char) -> bool {
 ///
 /// A host name of lower-case ASCII letters, digits, `-`, `_` and `.`: each label 1 to 63 bytes
 /// with no `-` at either edge, the whole id at most [`MAX_RP_ID_BYTES`]. An IP address is refused,
-/// including the numeric forms a browser would read as one (`0x7f.0.0.1`, `0`).
+/// including the numeric forms a browser would read as one (`0x7f.0.0.1`, `0`, `0x`).
+///
+/// A single-label id is refused except `localhost`. Without the Public Suffix List this crate
+/// cannot tell a real registry suffix (`com`, `co.uk`) from a private one, so it accepts no bare
+/// top-level name: `https://bank.com` with `rp_id` `com` is refused. `co.uk` is still accepted -
+/// only the engine's CRED-1 public suffix check can refuse it (see the CRED-1 checklist in
+/// `docs/developer-guide/passkeys.md`).
 pub fn validate_rp_id(rp_id: &str) -> Result<(), PasskeyError> {
     let well_formed = !rp_id.is_empty()
         && rp_id.len() <= MAX_RP_ID_BYTES
@@ -359,6 +365,7 @@ pub fn validate_rp_id(rp_id: &str) -> Result<(), PasskeyError> {
                 || byte == b'.'
         })
         && rp_id.split('.').all(is_valid_label)
+        && (rp_id.contains('.') || rp_id == "localhost")
         && !ends_in_a_number(rp_id);
     if well_formed {
         Ok(())
@@ -425,8 +432,10 @@ fn is_valid_label(label: &str) -> bool {
 fn ends_in_a_number(rp_id: &str) -> bool {
     let last = rp_id.rsplit('.').next().unwrap_or_default();
     let decimal = !last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit());
+    // `0x` alone is the number zero to a URL parser (an empty hexadecimal part), so it is refused
+    // like `0`.
     let hexadecimal = last
         .strip_prefix("0x")
-        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        .is_some_and(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
     decimal || hexadecimal
 }
