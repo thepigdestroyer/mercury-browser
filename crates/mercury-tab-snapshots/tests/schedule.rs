@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use mercury_tab_snapshots::schedule::{
     CaptureReason, CaptureRequest, CaptureScheduler, FAILURE_BACKOFF, IN_FLIGHT_TIMEOUT,
-    MAX_CONSECUTIVE_FAILURES, MIN_REPEAT_GAP, PERIODIC_INTERVAL, Skip,
+    MAX_CONSECUTIVE_FAILURES, MIN_REPEAT_GAP, MIN_VISIBLE_TIME, PERIODIC_INTERVAL, Skip,
 };
 
 type Tab = u32;
@@ -561,12 +561,14 @@ fn rapid_switching_captures_a_tab_at_most_once_a_second() {
     let mut now = ms(0);
     let mut current = 0;
     quiet_frame(&mut scheduler, tabs[current], now);
-    // 100 switches, A to B to A..., each tab active for 100 ms and presenting a frame (11 s in
-    // all, so the 30 s periodic capture never gets involved). Each tab is left after 100 ms, which
-    // is under MIN_VISIBLE_TIME (400 ms), so a leaving capture is refused as too young: lead
-    // decision (polish-1 Task 6, option 1), the timeline stays and the expectation is TooYoung.
-    for _ in 0..100 {
-        now += ms(100);
+    // 40 switches, A to B to A..., each tab active for just over MIN_VISIBLE_TIME and presenting
+    // a frame. The visit is long enough that the too-young rule never fires, but a tab comes back
+    // less than a second after its last capture, so the one-second rule is reached and refuses
+    // every second visit: the captures it allows are the ones checked below. 40 switches take
+    // 18.4 s, under the 30 s periodic interval, so the periodic capture never gets involved.
+    let visit = MIN_VISIBLE_TIME + ms(50);
+    for _ in 0..40 {
+        now += visit;
         match scheduler.tab_leaving(tabs[current], SIZE, now) {
             Ok(request) => {
                 assert_eq!(request.key(), tabs[current]);
@@ -582,14 +584,20 @@ fn rapid_switching_captures_a_tab_at_most_once_a_second() {
         quiet_frame(&mut scheduler, tabs[current], now);
     }
 
-    // Every leaving capture here is under MIN_VISIBLE_TIME, so none is taken (lead decision,
-    // polish-1 Task 6, option 1). The one-second rule is never reached, so only the too-young
-    // refusal is counted.
-    assert_eq!(too_young, 100, "every 100 ms visit is too young");
-    assert_eq!(too_soon, 0);
+    // Every visit is over MIN_VISIBLE_TIME, so the too-young rule never fires...
+    assert_eq!(too_young, 0, "every visit is over MIN_VISIBLE_TIME");
+    // ...and the one-second rule does: a tab's second visit comes under a second after its last
+    // capture and is refused. Without this the test could pass while the rule was gone.
+    assert!(too_soon > 0, "the one-second rule was never reached");
+    let elapsed = now;
     for (tab, times) in tabs.iter().zip(&captured_at) {
-        assert!(times.is_empty(), "tab {tab} was captured {times:?}");
-        assert!(times.len() <= 12, "tab {tab} was captured {times:?}");
+        assert!(!times.is_empty(), "tab {tab} was never captured");
+        // At most one capture per second of the run, plus the first one.
+        assert!(
+            times.len() as u64 <= elapsed.as_secs() + 1,
+            "tab {tab} was captured {} times in {elapsed:?}",
+            times.len()
+        );
         for pair in times.windows(2) {
             assert!(
                 pair[1] - pair[0] >= MIN_REPEAT_GAP,
