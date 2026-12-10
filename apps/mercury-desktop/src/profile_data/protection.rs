@@ -79,20 +79,26 @@ impl ProfileData {
         );
     }
 
-    /// Adds the tally's changes and prunes the days too old to show. No reply: called on a timer.
-    pub(crate) fn flush_protection_tally(&self, deltas: Vec<TallyDelta>) {
-        if deltas.is_empty() {
-            return;
-        }
-        self.submit(None, "saving the protections tally", move |db, now| {
-            for delta in deltas {
+    /// Adds the tally's changes and prunes the days too old to show. The reply says whether the
+    /// write happened, so a caller can keep the changes for the next flush when it failed.
+    pub(crate) fn flush_protection_tally(
+        &self,
+        deltas: Vec<TallyDelta>,
+        reply: impl FnOnce(Result<(), ProfileDataError>) + 'static,
+    ) {
+        self.request(
+            None,
+            move |db, now| {
+                for delta in deltas {
+                    db.store()
+                        .add_protection_tally(delta.day, delta.category.id(), delta.delta)?;
+                }
                 db.store()
-                    .add_protection_tally(delta.day, delta.category.id(), delta.delta)?;
-            }
-            db.store()
-                .prune_protection_tally(WeeklyTally::day_of(now) - (TALLY_DAYS_KEPT - 1))?;
-            Ok(())
-        });
+                    .prune_protection_tally(WeeklyTally::day_of(now) - (TALLY_DAYS_KEPT - 1))?;
+                Ok(())
+            },
+            reply,
+        );
     }
 
     /// Removes every exception, tally and bounce record (the "reset protections" action).

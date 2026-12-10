@@ -76,6 +76,34 @@ impl WeeklyTally {
         view
     }
 
+    /// Adds `other`'s counts and unflushed changes to this tally. Used when the profile's tally
+    /// arrives after blocks have already been counted: replacing the tally would drop them.
+    pub fn merge(&mut self, other: &WeeklyTally) {
+        for (day, counts) in &other.days {
+            let into = self.days.entry(*day).or_insert([0; Category::COUNT]);
+            for (slot, &n) in into.iter_mut().zip(counts) {
+                add(slot, n);
+            }
+        }
+        for (&(day, category), &delta) in &other.dirty {
+            add(self.dirty.entry((day, category)).or_insert(0), delta);
+        }
+    }
+
+    /// Puts changes the store refused back, for the next flush. The day counts already hold
+    /// them, so only the unflushed set is touched; a day a reset cleared takes nothing back.
+    pub fn requeue(&mut self, deltas: impl IntoIterator<Item = TallyDelta>) {
+        for delta in deltas {
+            if !self.days.contains_key(&delta.day) {
+                continue;
+            }
+            add(
+                self.dirty.entry((delta.day, delta.category)).or_insert(0),
+                delta.delta,
+            );
+        }
+    }
+
     /// Drops the days older than [`TALLY_DAYS_KEPT`] before `now_ms`.
     pub fn prune(&mut self, now_ms: i64) {
         let oldest = Self::day_of(now_ms) - (TALLY_DAYS_KEPT - 1);

@@ -264,19 +264,29 @@ pub(crate) fn connect(
     apply_cookie_exceptions();
 }
 
-/// Writes the week's tally changes to the profile.
+/// Writes the week's tally changes to the profile. A failed write puts them back for the next
+/// flush instead of losing them.
 fn flush_tally() {
-    let Some(deltas) = protections().map(|handle| handle.take_tally_deltas()) else {
+    let Some(handle) = protections() else {
         return;
     };
+    let deltas = handle.take_tally_deltas();
     if deltas.is_empty() {
         return;
     }
-    if let Some(data) = crate::profile_data::handle() {
-        data.flush_protection_tally(deltas);
-    } else {
+    let Some(data) = crate::profile_data::handle() else {
         log::debug!("protections: no profile, the week's tally is kept in memory only");
-    }
+        return;
+    };
+    let retry = deltas.clone();
+    data.flush_protection_tally(deltas, move |result| {
+        if let Err(error) = result {
+            log::warn!(
+                "protections: could not save the week's tally, kept for the next flush: {error}"
+            );
+            handle.requeue_tally_deltas(retry);
+        }
+    });
 }
 
 /// The engine's protections state, once it exists.

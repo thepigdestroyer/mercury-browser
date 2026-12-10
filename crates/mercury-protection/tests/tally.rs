@@ -130,6 +130,40 @@ fn from_rows_then_week_equals_the_original() {
 }
 
 #[test]
+fn merge_keeps_what_was_counted_before_the_stored_tally_arrived() {
+    let mut tally = WeeklyTally::default();
+    ads(&mut tally, T0, 2); // counted while the profile read was still queued
+    let stored = WeeklyTally::from_rows([(WeeklyTally::day_of(T0), Category::AdsAndTrackers, 5)]);
+
+    tally.merge(&stored);
+
+    assert_eq!(tally.week(T0).total, 7, "the stored days and the new blocks");
+    let deltas = tally.take_dirty();
+    assert_eq!(deltas.len(), 1);
+    assert_eq!(deltas[0].delta, 2, "only the blocks made this run are flushed");
+}
+
+#[test]
+fn requeue_keeps_a_failed_flush_for_the_next_one() {
+    let mut tally = WeeklyTally::default();
+    ads(&mut tally, T0, 3);
+    let deltas = tally.take_dirty();
+    assert!(tally.take_dirty().is_empty());
+
+    tally.requeue(deltas);
+
+    let again = tally.take_dirty();
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].delta, 3);
+    assert_eq!(tally.week(T0).total, 3, "the day was never doubled");
+
+    // A reset drops the day: a late failure must not bring its counts back.
+    tally.clear();
+    tally.requeue(again);
+    assert!(tally.take_dirty().is_empty());
+}
+
+#[test]
 fn clear_empties_the_tally() {
     let mut tally = WeeklyTally::default();
     ads(&mut tally, T0, 3);

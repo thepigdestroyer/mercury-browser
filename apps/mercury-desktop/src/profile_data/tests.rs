@@ -2008,8 +2008,12 @@ fn the_protection_tally_adds_across_flushes() {
         category: mercury_protection::Category::AdsAndTrackers,
         delta: 2,
     };
-    harness.data.flush_protection_tally(vec![delta()]);
-    harness.data.flush_protection_tally(vec![delta()]);
+    harness
+        .data
+        .flush_protection_tally(vec![delta()], |result| result.expect("a write"));
+    harness
+        .data
+        .flush_protection_tally(vec![delta()], |result| result.expect("a write"));
     harness.sync();
 
     let stored = harness
@@ -2031,11 +2035,14 @@ fn clearing_the_protection_data_empties_the_tables() {
         .unwrap();
     harness
         .data
-        .flush_protection_tally(vec![mercury_protection::TallyDelta {
-            day: mercury_protection::WeeklyTally::day_of(NOW),
-            category: mercury_protection::Category::LocalNetwork,
-            delta: 1,
-        }]);
+        .flush_protection_tally(
+            vec![mercury_protection::TallyDelta {
+                day: mercury_protection::WeeklyTally::day_of(NOW),
+                category: mercury_protection::Category::LocalNetwork,
+                delta: 1,
+            }],
+            |_| {},
+        );
     harness.sync();
 
     harness
@@ -2054,5 +2061,22 @@ fn protection_requests_after_shutdown_are_unavailable() {
     let harness = Harness::new();
     harness.stop();
     let result = harness.ask(|data, reply| data.load_protections(reply));
+    assert!(matches!(result, Err(ProfileDataError::Unavailable(_))));
+}
+
+#[test]
+fn a_tally_flush_after_shutdown_answers_unavailable() {
+    let harness = Harness::new();
+    harness.stop();
+    let result = harness.ask(|data, reply| {
+        data.flush_protection_tally(
+            vec![mercury_protection::TallyDelta {
+                day: 0,
+                category: mercury_protection::Category::AdsAndTrackers,
+                delta: 1,
+            }],
+            reply,
+        );
+    });
     assert!(matches!(result, Err(ProfileDataError::Unavailable(_))));
 }
