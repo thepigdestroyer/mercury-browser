@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! The relying party id rules of `validate_rp_id`: what a passkey may be bound to.
 
-use mercury_passkeys::{validate_origin, validate_rp_id};
+use mercury_passkeys::{
+    AssertRequest, COSE_ES256, CreateRequest, RelyingParty, ResidentKey, UserEntity,
+    UserVerification, validate_origin, validate_rp_id,
+};
 
 fn label(length: usize) -> String {
     "a".repeat(length)
@@ -203,4 +206,84 @@ fn origin_binding_also_applies_the_rp_id_rules() {
     assert!(validate_origin("https://example.com", "Example.com").is_err());
     assert!(validate_origin("https://example.com", "").is_err());
     assert!(validate_origin("https://example.com", "1.2.3.4").is_err());
+}
+
+fn create_request(origin: &str, rp_id: &str) -> CreateRequest {
+    CreateRequest {
+        origin: origin.to_owned(),
+        rp: RelyingParty {
+            id: rp_id.to_owned(),
+            name: None,
+        },
+        user: UserEntity {
+            id: b"user-1".to_vec(),
+            name: "alice".to_owned(),
+            display_name: "Alice".to_owned(),
+        },
+        client_data_hash: [1; 32],
+        algorithms: vec![COSE_ES256],
+        exclude: Vec::new(),
+        resident_key: ResidentKey::Required,
+        user_verification: UserVerification::Preferred,
+        timeout_ms: None,
+    }
+}
+
+fn assert_request(origin: &str, rp_id: &str) -> AssertRequest {
+    AssertRequest {
+        origin: origin.to_owned(),
+        rp_id: rp_id.to_owned(),
+        client_data_hash: [2; 32],
+        allow: Vec::new(),
+        user_verification: UserVerification::Preferred,
+        timeout_ms: None,
+    }
+}
+
+#[test]
+fn create_request_checks_the_origin_against_the_rp_id() {
+    assert!(
+        create_request("https://login.example.com", "example.com")
+            .validate_origin()
+            .is_ok()
+    );
+    assert!(
+        create_request("https://evil.example", "bank.example")
+            .validate_origin()
+            .is_err()
+    );
+    assert!(
+        create_request("https://bank.com", "com")
+            .validate_origin()
+            .is_err()
+    );
+    assert!(
+        create_request(r"https://evil.com\.example.com", "example.com")
+            .validate_origin()
+            .is_err()
+    );
+}
+
+#[test]
+fn assert_request_checks_the_origin_against_the_rp_id() {
+    assert!(
+        assert_request("https://login.example.com", "example.com")
+            .validate_origin()
+            .is_ok()
+    );
+    assert!(
+        assert_request("https://bank.example.evil.example", "bank.example")
+            .validate_origin()
+            .is_err()
+    );
+    assert!(
+        assert_request("https://evil.com", "com")
+            .validate_origin()
+            .is_err()
+    );
+    assert!(
+        assert_request(r"https://evil.com\.example.com", "example.com")
+            .validate_origin()
+            .is_err()
+    );
 }
