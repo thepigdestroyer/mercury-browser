@@ -476,6 +476,19 @@ pub trait PeerObserver: Send + Sync {
 /// GStreamer type appears in it. A backend owns the engine's threads; the methods may block
 /// on them, and every asynchronous result arrives through the [`PeerObserver`] the backend
 /// was constructed with.
+///
+/// **Ownership and teardown.** The backend owns its engine threads and the observer
+/// references it and its threads hold. [`close`](PeerBackend::close) stops the engine and
+/// *waits*: when it returns, the engine threads have stopped, no observer call is running,
+/// and no observer call will follow - the backend drops the notifications it had not
+/// delivered yet. Dropping the backend without calling `close` does the same cleanup:
+/// it stops and joins the threads, releases every observer reference (so a `Weak` to the
+/// observer is dead afterwards), and makes no observer call once the drop has begun.
+/// The observer may itself own the peer connection (a DOM observer does), so a backend
+/// must never keep an observer reference in a cycle that outlives the engine.
+///
+/// `PeerBackend` is `Send` because it is created and used on the script thread; the
+/// [`PeerObserver`] is `Send + Sync` because the engine threads share it.
 pub trait PeerBackend: Send {
     // Configuration and negotiation.
 
@@ -587,6 +600,7 @@ pub trait PeerBackend: Send {
 
     // Teardown.
 
-    /// `close`. No event after it.
+    /// `close`. Stops the engine and waits for it (see the trait's ownership notes): no
+    /// observer call runs after it returns, and undelivered notifications are dropped.
     fn close(&mut self);
 }

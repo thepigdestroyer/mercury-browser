@@ -48,6 +48,18 @@ impl ChannelState {
     }
 }
 
+/// Stands in for a released observer: a closed peer has nothing left to tell.
+struct SilentObserver;
+
+impl PeerObserver for SilentObserver {
+    fn on_negotiation_needed(&self) {}
+    fn on_ice_candidate(&self, _candidate: IceCandidateInit) {}
+    fn on_track(&self, _track: ReceivedTrack) {}
+    fn on_data_channel(&self, _channel: DataChannelId) {}
+}
+
+static SILENT_OBSERVER: SilentObserver = SilentObserver;
+
 struct FakeDataChannel {
     info: DataChannelInfo,
     state: ChannelState,
@@ -76,7 +88,9 @@ struct FakeSender {
 
 /// An in-memory [`PeerBackend`] for tests.
 pub struct FakePeerBackend {
-    observer: Arc<dyn PeerObserver>,
+    /// `None` once the peer is closed: the observer is released then, and no
+    /// notification can reach it.
+    observer: Option<Arc<dyn PeerObserver>>,
     configuration: RtcConfiguration,
     local_description: Option<SessionDescription>,
     remote_description: Option<SessionDescription>,
@@ -98,7 +112,7 @@ pub struct FakePeerBackend {
 impl FakePeerBackend {
     pub fn new(observer: Arc<dyn PeerObserver>) -> Self {
         FakePeerBackend {
-            observer,
+            observer: Some(observer),
             configuration: RtcConfiguration::default(),
             local_description: None,
             remote_description: None,
@@ -202,7 +216,7 @@ impl FakePeerBackend {
                 TransceiverId(index)
             }
         };
-        self.observer.on_track(ReceivedTrack {
+        self.observer().on_track(ReceivedTrack {
             transceiver,
             track,
             streams,
@@ -230,7 +244,7 @@ impl FakePeerBackend {
                 received: Vec::new(),
             },
         );
-        self.observer.on_data_channel(id);
+        self.observer().on_data_channel(id);
         id
     }
 
@@ -244,7 +258,7 @@ impl FakePeerBackend {
         if let Some(fake) = self.data_channels.get_mut(&channel) {
             fake.received.push(length);
         }
-        self.observer
+        self.observer()
             .on_data_channel_event(channel, PeerDataChannelEvent::Message(message));
     }
 
@@ -261,30 +275,34 @@ impl FakePeerBackend {
         Ok(())
     }
 
+    fn observer(&self) -> &dyn PeerObserver {
+        self.observer.as_deref().unwrap_or(&SILENT_OBSERVER)
+    }
+
     fn set_signaling_state(&mut self, state: SignalingState) {
         if self.signaling_state != state {
             self.signaling_state = state;
-            self.observer.on_signaling_state_change(state);
+            self.observer().on_signaling_state_change(state);
         }
     }
 
     fn set_ice_connection_state(&mut self, state: IceConnectionState) {
         if self.ice_connection_state != state {
             self.ice_connection_state = state;
-            self.observer.on_ice_connection_state_change(state);
+            self.observer().on_ice_connection_state_change(state);
         }
     }
 
     fn set_connection_state(&mut self, state: PeerConnectionState) {
         if self.connection_state != state {
             self.connection_state = state;
-            self.observer.on_connection_state_change(state);
+            self.observer().on_connection_state_change(state);
         }
     }
 
     fn negotiation_needed(&self) {
         if self.signaling_state == SignalingState::Stable {
-            self.observer.on_negotiation_needed();
+            self.observer().on_negotiation_needed();
         }
     }
 
@@ -305,7 +323,7 @@ impl FakePeerBackend {
             if let Some(channel) = self.data_channels.get_mut(&id) {
                 channel.state = ChannelState::Open;
             }
-            self.observer
+            self.observer()
                 .on_data_channel_event(id, PeerDataChannelEvent::Open);
         }
     }
@@ -315,7 +333,7 @@ impl FakePeerBackend {
             return;
         }
         self.gathering_state = GatheringState::Gathering;
-        self.observer
+        self.observer()
             .on_ice_gathering_state_change(GatheringState::Gathering);
 
         let has_stun = self.configuration.ice_servers.iter().any(|server| {
@@ -348,7 +366,7 @@ impl FakePeerBackend {
             );
         }
         for candidate in candidates {
-            self.observer.on_ice_candidate(IceCandidateInit {
+            self.observer().on_ice_candidate(IceCandidateInit {
                 candidate,
                 sdp_mid: Some("0".to_owned()),
                 sdp_mline_index: Some(0),
@@ -357,7 +375,7 @@ impl FakePeerBackend {
         }
 
         self.gathering_state = GatheringState::Complete;
-        self.observer
+        self.observer()
             .on_ice_gathering_state_change(GatheringState::Complete);
     }
 
@@ -497,9 +515,9 @@ impl PeerBackend for FakePeerBackend {
     fn restart_ice(&mut self) -> Result<(), PeerError> {
         self.ensure_open()?;
         self.gathering_state = GatheringState::New;
-        self.observer
+        self.observer()
             .on_ice_gathering_state_change(GatheringState::New);
-        self.observer.on_negotiation_needed();
+        self.observer().on_negotiation_needed();
         Ok(())
     }
 
@@ -642,7 +660,7 @@ impl PeerBackend for FakePeerBackend {
         };
         if fake.state != ChannelState::Closed {
             fake.state = ChannelState::Closed;
-            self.observer
+            self.observer()
                 .on_data_channel_event(channel, PeerDataChannelEvent::Closed);
         }
         Ok(())
@@ -666,7 +684,7 @@ impl PeerBackend for FakePeerBackend {
         }
         self.packets_sent += 1;
         self.bytes_sent += length as u64;
-        self.observer
+        self.observer()
             .on_data_channel_event(channel, PeerDataChannelEvent::Message(message));
         Ok(())
     }
@@ -771,12 +789,13 @@ impl PeerBackend for FakePeerBackend {
             return;
         }
         self.closed = true;
-        self.set_signaling_state(SignalingState::Closed);
+        self.signaling_state = SignalingState::Closed;
         self.gathering_state = GatheringState::Complete;
-        self.observer
-            .on_ice_gathering_state_change(GatheringState::Complete);
-        self.set_ice_connection_state(IceConnectionState::Closed);
-        self.set_connection_state(PeerConnectionState::Closed);
+        self.ice_connection_state = IceConnectionState::Closed;
+        self.connection_state = PeerConnectionState::Closed;
+        // The contract's hard stop: the observer is released, so nothing can call it
+        // after close returns.
+        self.observer = None;
     }
 }
 

@@ -22,8 +22,8 @@ fn peer() -> (FakePeerBackend, Arc<RecordingObserver>) {
 
 #[test]
 fn the_trait_is_object_safe() {
-    let (peer, observer) = peer();
-    let mut peer: Box<dyn PeerBackend> = Box::new(peer);
+    let observer = Arc::new(RecordingObserver::default());
+    let mut peer: Box<dyn PeerBackend> = Box::new(FakePeerBackend::new(observer));
     assert_eq!(peer.signaling_state(), SignalingState::Stable);
 
     let transceiver = peer
@@ -33,13 +33,6 @@ fn the_trait_is_object_safe() {
 
     peer.close();
     assert_eq!(peer.connection_state(), PeerConnectionState::Closed);
-    assert_eq!(
-        observer.count(|event| matches!(
-            event,
-            FakeEvent::ConnectionState(PeerConnectionState::Closed)
-        )),
-        1
-    );
 }
 
 #[test]
@@ -387,4 +380,37 @@ fn a_closed_peer_refuses_everything() {
             .is_err()
     );
     assert!(peer.get_stats(None).is_err());
+}
+
+#[test]
+fn close_is_silent_and_releases_the_observer() {
+    let observer = Arc::new(RecordingObserver::default());
+    let weak = Arc::downgrade(&observer);
+    let mut peer = FakePeerBackend::new(observer);
+
+    peer.add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+        .expect("a transceiver");
+    peer.close();
+
+    assert_eq!(peer.connection_state(), PeerConnectionState::Closed);
+    assert!(
+        weak.upgrade().is_none(),
+        "close must release the backend's observer reference"
+    );
+}
+
+#[test]
+fn dropping_without_close_releases_the_observer() {
+    let observer = Arc::new(RecordingObserver::default());
+    let weak = Arc::downgrade(&observer);
+    let mut peer = FakePeerBackend::new(observer);
+    peer.add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+        .expect("a transceiver");
+
+    drop(peer);
+
+    assert!(
+        weak.upgrade().is_none(),
+        "dropping must release the backend's observer reference"
+    );
 }
