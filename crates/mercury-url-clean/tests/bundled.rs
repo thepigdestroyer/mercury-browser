@@ -92,6 +92,21 @@ fn copy_only_parameters_are_removed_only_when_copying() {
 }
 
 #[test]
+fn the_google_linker_is_only_removed_when_copying() {
+    let sign_in = url("https://accounts.google.com/signin?_gl=1*abc&id=7");
+    let navigated = Cleaner::bundled().clean(&sign_in, Purpose::Navigate, Options::ALL);
+    assert_eq!(
+        navigated.url, sign_in,
+        "a sign-in keeps the cross-domain linker"
+    );
+    let copied = Cleaner::bundled().clean(&sign_in, Purpose::Copy, Options::ALL);
+    assert_eq!(
+        copied.url.as_str(),
+        "https://accounts.google.com/signin?id=7"
+    );
+}
+
+#[test]
 fn switches_off_leave_that_kind_alone() {
     let text = url("https://news.example/a?utm_source=x&id=7");
     let no_strip = Cleaner::bundled().clean(

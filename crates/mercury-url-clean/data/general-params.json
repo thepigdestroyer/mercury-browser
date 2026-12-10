@@ -30,7 +30,6 @@
       "trk",
       "trkid",
       "_ga",
-      "_gl",
       {
         "name": "mc_cid",
         "requires": "mc_eid"
