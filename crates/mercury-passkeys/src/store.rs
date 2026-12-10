@@ -107,10 +107,7 @@ impl<B: PasskeyBackend> PasskeyStore<B> {
         key: &PasskeyKey,
         verifier: &dyn UserVerifier,
     ) -> Result<Option<PasskeyRecord>, PasskeyError> {
-        require_verified_user(
-            verifier,
-            VerificationPurpose::ExportPasskeys { count: 1 },
-        )?;
+        require_verified_user(verifier, VerificationPurpose::ExportPasskeys { count: 1 })?;
         self.backend.get(key)
     }
 
@@ -308,8 +305,9 @@ pub(crate) fn validate_rp_name(name: Option<&str>) -> Result<(), PasskeyError> {
 /// paragraph separator, or a format character (bidi overrides and isolates, zero-width joiners and
 /// the like).
 fn has_unsafe_display_character(text: &str) -> bool {
-    text.chars()
-        .any(|character| character.is_control() || is_format_character(character) || is_separator(character))
+    text.chars().any(|character| {
+        character.is_control() || is_format_character(character) || is_separator(character)
+    })
 }
 
 /// Unicode general category Cf (format), by range, so no Unicode table is needed.
@@ -396,15 +394,17 @@ pub fn validate_origin(origin: &str, rp_id: &str) -> Result<(), PasskeyError> {
     }
     let host = match authority.rsplit_once(':') {
         Some((host, port))
-            if !host.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+            if !host.contains(':')
+                && !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit()) =>
         {
             host
         }
         _ => authority.as_str(),
     };
     let local = host == "localhost" || host.ends_with(".localhost");
-    let secure = scheme.eq_ignore_ascii_case("https")
-        || (scheme.eq_ignore_ascii_case("http") && local);
+    let secure =
+        scheme.eq_ignore_ascii_case("https") || (scheme.eq_ignore_ascii_case("http") && local);
     if !secure || host.is_empty() {
         return Err(refused());
     }
