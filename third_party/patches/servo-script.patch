@@ -12703,7 +12703,7 @@ diff --git a/mercury_page/identity.rs b/mercury_page/identity.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/identity.rs
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,149 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12711,10 +12711,28 @@ new file mode 100644
 +// Mercury: the page lane's document identity. Read after the window proxy is set up (H4).
 +
 +use embedder_traits::{EmbedderMsg, MAX_ORIGIN_BYTES, MercuryEmbedderMsg, PageMsg, RequesterInfo};
-+use servo_url::ImmutableOrigin;
-+use servo_url::origin::DomainComparable;
++use servo_url::{ImmutableOrigin, ServoUrl};
 +
 +use crate::dom::document::Document;
++
++/// The top-level origin to report: the top-level document's when this script thread has it,
++/// else the last entry of the internal ancestor origin objects list (the top-level browsing
++/// context's origin, known even when it lives in another script thread), else the top-level
++/// creation URL's origin.
++///
++/// This mirrors `Document::determine_the_network_partition_key` (`document.rs`). The window
++/// proxy's `top().document()` must not be used instead: it resolves only the currently active
++/// document, which the commit path updates after H4, so it names the previous document for an
++/// existing browsing context and is `None` for a cross-origin (cross-thread) ancestor.
++fn pick_top_level_origin(
++    local_top_level: Option<ImmutableOrigin>,
++    ancestor_origins: Option<&[ImmutableOrigin]>,
++    top_level_creation_url: Option<&ServoUrl>,
++) -> Option<ImmutableOrigin> {
++    local_top_level
++        .or_else(|| ancestor_origins.and_then(|ancestors| ancestors.last().cloned()))
++        .or_else(|| top_level_creation_url.map(|url| url.origin()))
++}
 +
 +/// The ASCII serialisation of `origin`, or `"null"` when it is opaque or longer than
 +/// [`MAX_ORIGIN_BYTES`].
@@ -12730,11 +12748,18 @@ new file mode 100644
 +pub(crate) fn requester_info(document: &Document) -> RequesterInfo {
 +    let window = document.window();
 +    let window_proxy = window.window_proxy();
-+    let top_level_origin = window_proxy
-+        .top()
-+        .document()
-+        .map(|top| origin_string(&top.origin().immutable()))
-+        .unwrap_or_else(|| "null".to_owned());
++    let local_top_level = window
++        .top_level_document_if_local()
++        .map(|top_level| top_level.origin().immutable().clone());
++    let ancestor_origins = document.internal_ancestor_origin_objects_list();
++    let top_level_creation_url = window.as_global_scope().top_level_creation_url();
++    let top_level_origin = pick_top_level_origin(
++        local_top_level,
++        ancestor_origins.as_deref(),
++        top_level_creation_url.as_ref(),
++    )
++    .map(|origin| origin_string(&origin))
++    .unwrap_or_else(|| "null".to_owned());
 +
 +    RequesterInfo {
 +        pipeline_id: document.window().pipeline_id(),
@@ -12784,6 +12809,48 @@ new file mode 100644
 +        let host = "a".repeat(3 * 1024);
 +        let origin = origin_of(&format!("https://{host}.example/"));
 +        assert_eq!(origin_string(&origin), "null");
++    }
++
++    #[test]
++    fn top_level_origin_is_null_without_a_local_top_or_ancestors() {
++        assert_eq!(pick_top_level_origin(None, None, None), None);
++    }
++
++    #[test]
++    fn cross_thread_ancestor_falls_back_to_the_ancestor_origins() {
++        // A nested frame whose top-level context lives in another script thread: no local
++        // top-level document, but the ancestor list ends with the top-level origin.
++        let parent = origin_of("https://parent.example/");
++        let top = origin_of("https://top.example/");
++        let ancestors = [parent, top.clone()];
++        assert_eq!(
++            pick_top_level_origin(None, Some(&ancestors), None),
++            Some(top)
++        );
++    }
++
++    #[test]
++    fn cross_thread_ancestor_falls_back_to_the_creation_url_last() {
++        // The ancestor list is filled while the document is parsed, which is after H4: the
++        // top-level creation URL is the last resort, as in `document.rs`.
++        let top = ServoUrl::parse("https://top.example/start").unwrap();
++        assert_eq!(
++            pick_top_level_origin(None, None, Some(&top)),
++            Some(origin_of("https://top.example/"))
++        );
++    }
++
++    #[test]
++    fn existing_browsing_context_prefers_its_current_top_document() {
++        // An existing browsing context reports the top document this thread has now, never the
++        // stale origin the ancestor list or the creation URL was built from.
++        let stale = origin_of("https://previous.example/");
++        let current = origin_of("https://current.example/");
++        let creation = ServoUrl::parse("https://creation.example/").unwrap();
++        assert_eq!(
++            pick_top_level_origin(Some(current.clone()), Some(&[stale]), Some(&creation)),
++            Some(current)
++        );
 +    }
 +}
 diff --git a/mercury_page/mod.rs b/mercury_page/mod.rs
@@ -13285,7 +13352,7 @@ diff --git a/mercury_page/unload.rs b/mercury_page/unload.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/unload.rs
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,41 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -13309,7 +13376,9 @@ new file mode 100644
 +
 +/// Answer the unload question `request_id` of `pipeline_id`. The answer is `UnloadChecked`, sent
 +/// to the constellation, with `allowed` set from the `beforeunload` check. A pipeline that has
-+/// gone is warned about and ignored: the constellation times the question out at 30 s.
++/// gone is warned about and ignored: the constellation answers the question itself, as allowed,
++/// when it times out after 30 s or when the pipeline exits, and as denied when the question could
++/// not be delivered.
 +pub(crate) fn handle(cx: &mut JSContext, pipeline_id: PipelineId, request_id: u64) {
 +    let Some(document) = ScriptThread::find_document(pipeline_id) else {
 +        warn!("page lane: unload check {request_id} for a pipeline that is gone");

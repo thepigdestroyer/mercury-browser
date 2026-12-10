@@ -17,7 +17,18 @@ diff --git a/constellation.rs b/constellation.rs
  use std::borrow::ToOwned;
  use std::cell::{Cell, OnceCell, RefCell};
  use std::collections::hash_map::Entry;
-@@ -533,6 +539,10 @@
+@@ -493,10 +499,6 @@
+     /// Pipeline ID of the active media session.
+     active_media_session: Option<PipelineId>,
+
+-    /// Aggregate screen wake lock count across all webviews. The provider is notified
+-    /// only when this transitions 0→1 (acquire) or N→0 (release).
+-    screen_wake_lock_count: u32,
+-
+     /// Provider for OS-level screen wake lock acquisition and release.
+     wake_lock_provider: Box<dyn WakeLockDelegate>,
+
+@@ -533,6 +535,10 @@
 
      /// Whether Servo is online or not. This is controlled by the embedder.
      online: bool,
@@ -28,7 +39,15 @@ diff --git a/constellation.rs b/constellation.rs
  }
 
  /// State needed to construct a constellation.
-@@ -764,6 +774,8 @@
+@@ -749,7 +755,6 @@
+                     active_keyboard_modifiers: Modifiers::empty(),
+                     hard_fail,
+                     active_media_session: None,
+-                    screen_wake_lock_count: 0,
+                     wake_lock_provider: state.wake_lock_provider,
+                     #[cfg(feature = "multiprocess")]
+                     broken_image_icon_data: broken_image_icon_data.clone(),
+@@ -764,6 +769,8 @@
                      user_contents_for_manager_id: Default::default(),
                      // Servo is online by default.
                      online: true,
@@ -37,7 +56,7 @@ diff --git a/constellation.rs b/constellation.rs
                  };
 
                  constellation.run();
-@@ -1480,6 +1492,10 @@
+@@ -1480,6 +1487,10 @@
              EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                  self.handle_set_network_online_state(online);
              },
@@ -48,25 +67,33 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -2057,6 +2073,7 @@
+@@ -2055,26 +2066,16 @@
+                     let _ = event_loop.send(ScriptThreadMessage::TriggerGarbageCollection);
+                 }
              },
-             ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
-                 WakeLockType::Screen => {
-+                    self.mercury_wake_lock_acquire(source_pipeline_id);
-                     self.screen_wake_lock_count += 1;
-                     if self.screen_wake_lock_count == 1 &&
-                         let Err(e) = self.wake_lock_provider.acquire(type_)
-@@ -2067,6 +2084,7 @@
+-            ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
+-                WakeLockType::Screen => {
+-                    self.screen_wake_lock_count += 1;
+-                    if self.screen_wake_lock_count == 1 &&
+-                        let Err(e) = self.wake_lock_provider.acquire(type_)
+-                    {
+-                        warn!("Failed to acquire screen wake lock: {e}");
+-                    }
+-                },
++            ScriptToConstellationMessage::AcquireWakeLock(WakeLockType::Screen) => {
++                self.mercury_wake_lock_acquire(source_pipeline_id);
              },
-             ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
-                 WakeLockType::Screen => {
-+                    self.mercury_wake_lock_release(source_pipeline_id);
-                     self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-                     if self.screen_wake_lock_count == 0 &&
-                         let Err(e) = self.wake_lock_provider.release(type_)
-@@ -2075,6 +2093,10 @@
-                     }
-                 },
+-            ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
+-                WakeLockType::Screen => {
+-                    self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
+-                    if self.screen_wake_lock_count == 0 &&
+-                        let Err(e) = self.wake_lock_provider.release(type_)
+-                    {
+-                        warn!("Failed to release screen wake lock: {e}");
+-                    }
+-                },
++            ScriptToConstellationMessage::ReleaseWakeLock(WakeLockType::Screen) => {
++                self.mercury_wake_lock_release(source_pipeline_id);
              },
 +            // Mercury: every lane message goes through one arm (mercury/mod.rs).
 +            ScriptToConstellationMessage::Mercury(message) => {
@@ -75,15 +102,16 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -2977,6 +2999,7 @@
+@@ -2977,6 +2978,8 @@
 
      fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
          debug!("{}: Exited", pipeline_id);
 +        self.mercury_wake_lock_pipeline_gone(pipeline_id);
++        self.mercury_page_pipeline_gone(pipeline_id);
          self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
 
          let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
-@@ -3268,6 +3291,8 @@
+@@ -3268,6 +3271,8 @@
              ScriptThreadMessage::SetAccessibilityActive(pipeline_id, active, epoch),
              "Set accessibility active after closure",
          );
@@ -92,7 +120,7 @@ diff --git a/constellation.rs b/constellation.rs
      }
 
      fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
-@@ -3277,8 +3302,11 @@
+@@ -3277,8 +3282,11 @@
              .copied()
              .find(|&pipeline_id| TreeId::from(pipeline_id) == action_request.target_tree)
          else {
@@ -105,7 +133,7 @@ diff --git a/constellation.rs b/constellation.rs
              );
              return;
          };
-@@ -3703,6 +3731,7 @@
+@@ -3703,6 +3711,7 @@
              opener_webview_id,
              opener_pipeline_id,
              response_sender,
@@ -113,7 +141,7 @@ diff --git a/constellation.rs b/constellation.rs
          } = load_info;
 
          let Some(browsing_context_group) =
-@@ -3718,6 +3747,7 @@
+@@ -3718,6 +3727,7 @@
              let _ = response_sender.send(None);
              return;
          };
@@ -121,7 +149,7 @@ diff --git a/constellation.rs b/constellation.rs
          self.constellation_to_embedder_proxy
              .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                  opener_webview_id,
-@@ -4169,6 +4199,7 @@
+@@ -4169,6 +4179,7 @@
                          pending.target_snapshot_params,
                      );
                  } else {
@@ -129,7 +157,7 @@ diff --git a/constellation.rs b/constellation.rs
                      if let Some((sender, id)) = &self.webdriver_load_status_sender &&
                          pipeline_id == *id
                      {
-@@ -6104,6 +6135,10 @@
+@@ -6104,6 +6115,10 @@
              return warn!("Tried closing unknown pipeline: {pipeline_id:?}");
          };
 
@@ -140,7 +168,7 @@ diff --git a/constellation.rs b/constellation.rs
          if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
              browsing_context.pipelines.remove(&pipeline_id);
          }
-@@ -6247,6 +6282,9 @@
+@@ -6247,6 +6262,9 @@
              return;
          };
          if webview.active_top_level_pipeline_id == Some(new_pipeline_id) {
@@ -150,7 +178,7 @@ diff --git a/constellation.rs b/constellation.rs
              return;
          }
 
-@@ -6282,6 +6320,9 @@
+@@ -6282,6 +6300,9 @@
              ),
              "Set accessibility active after closure",
          );
@@ -656,7 +684,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,575 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -664,9 +692,10 @@ new file mode 100644
 +// Mercury: this file belongs to the page lane. Implement handlers here only.
 +
 +use std::cell::RefCell;
-+use std::collections::HashMap;
++use std::time::{Duration, Instant};
 +
-+use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockType};
++use content_security_policy::sandboxing_directive::SandboxingFlagSet;
++use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockDelegate, WakeLockType};
 +use layout_api::ScriptThreadFactory;
 +use log::warn;
 +use script_traits::{
@@ -674,8 +703,9 @@ new file mode 100644
 +};
 +use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
 +use servo_constellation_traits::{
-+    LoadData, NavigationHistoryBehavior, PageEmbedderMsg, PageScriptMsg,
-+    ServiceWorkerManagerFactory, TargetSnapshotParams, WakeLockLedger, apply_scripts_policy,
++    LoadData, MercuryScriptToConstellation, NavigationHistoryBehavior, PageEmbedderMsg,
++    PageScriptMsg, ServiceWorkerManagerFactory, TargetSnapshotParams, UNLOAD_TIMEOUT,
++    UnloadTracker, WakeLockLedger, apply_scripts_policy,
 +};
 +
 +use crate::constellation::{Constellation, ExitPipelineMode};
@@ -685,10 +715,72 @@ new file mode 100644
 +const MAX_PENDING_UNLOADS: usize = 64;
 +
 +thread_local! {
-+    /// The pipeline that each open unload question (by request id) was asked of.
-+    static PENDING_UNLOADS: RefCell<HashMap<u64, PipelineId>> = RefCell::new(HashMap::new());
++    /// The unload questions waiting for a page's answer, with their deadlines.
++    static UNLOAD_QUESTIONS: RefCell<UnloadTracker> = RefCell::new(UnloadTracker::default());
 +    /// The screen wake locks held by each pipeline.
 +    static WAKE_LOCKS: RefCell<WakeLockLedger> = RefCell::new(WakeLockLedger::default());
++    /// The start of the unload deadlines' clock.
++    static UNLOAD_CLOCK: Instant = Instant::now();
++}
++
++/// The time since this thread's unload clock started.
++fn unload_now() -> Duration {
++    UNLOAD_CLOCK.with(Instant::elapsed)
++}
++
++/// Acquires the screen wake lock of `pipeline_id` when it is the first lock of all pipelines and
++/// the pipeline is still alive. A late acquire from a pipeline that has exited is ignored: no
++/// message will ever release it again.
++fn acquire_screen_wake_lock(
++    ledger: &mut WakeLockLedger,
++    provider: &dyn WakeLockDelegate,
++    pipeline_id: PipelineId,
++    pipeline_alive: bool,
++) {
++    if !pipeline_alive {
++        return warn!("{pipeline_id}: screen wake lock acquired after the pipeline exited");
++    }
++    if ledger.acquire(pipeline_id)
++        && let Err(error) = provider.acquire(WakeLockType::Screen)
++    {
++        warn!("Failed to acquire screen wake lock: {error}");
++    }
++}
++
++/// Releases one screen wake lock of `pipeline_id`, releasing the provider on the last lock.
++fn release_screen_wake_lock(
++    ledger: &mut WakeLockLedger,
++    provider: &dyn WakeLockDelegate,
++    pipeline_id: PipelineId,
++) {
++    if ledger.release(pipeline_id)
++        && let Err(error) = provider.release(WakeLockType::Screen)
++    {
++        warn!("Failed to release screen wake lock: {error}");
++    }
++}
++
++/// Drops every screen wake lock of an exited pipeline, releasing the provider if it held any.
++fn release_screen_wake_locks_of_pipeline(
++    ledger: &mut WakeLockLedger,
++    provider: &dyn WakeLockDelegate,
++    pipeline_id: PipelineId,
++) {
++    if ledger.pipeline_gone(pipeline_id)
++        && let Err(error) = provider.release(WakeLockType::Screen)
++    {
++        warn!("Failed to release screen wake lock: {error}");
++    }
++}
++
++/// The sandboxing flags of a policy load of a target that already carries `existing`: the policy
++/// owns the scripts flag, so that one is decided again instead of only added.
++fn policy_sandboxing_flags(
++    mut existing: SandboxingFlagSet,
++    scripts_allowed: bool,
++) -> SandboxingFlagSet {
++    existing.remove(SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG);
++    apply_scripts_policy(existing, scripts_allowed)
 +}
 +
 +impl<STF, SWF> Constellation<STF, SWF>
@@ -707,7 +799,10 @@ new file mode 100644
 +            } => self.handle_page_permit_unload(webview_id, request_id),
 +            PageEmbedderMsg::ReloadBypassingCache(webview_id) => {
 +                let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
-+                    return warn!("{}: ReloadBypassingCache for unknown browsing context", webview_id);
++                    return warn!(
++                        "{}: ReloadBypassingCache for unknown browsing context",
++                        webview_id
++                    );
 +                };
 +                self.send_page_thread_message(
 +                    pipeline_id,
@@ -724,8 +819,6 @@ new file mode 100644
 +                if !url_request.headers.is_empty() {
 +                    load_data.headers.extend(url_request.headers);
 +                }
-+                // The policy goes in both places: the creation flags of the new document and the
-+                // target snapshot flags of the navigation (spec D2).
 +                load_data.creation_sandboxing_flag_set =
 +                    apply_scripts_policy(load_data.creation_sandboxing_flag_set, scripts_allowed);
 +                let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
@@ -734,11 +827,16 @@ new file mode 100644
 +                        webview_id
 +                    );
 +                };
++                // Keep the sandbox flags the target context already carries (its document's
++                // creation flags); the policy decides the scripts flag again. `LoadUrl` starts
++                // from an empty snapshot only because it has no policy to apply.
++                let existing_flags = self
++                    .pipelines
++                    .get(&pipeline_id)
++                    .map(|pipeline| pipeline.load_data.creation_sandboxing_flag_set)
++                    .unwrap_or_else(SandboxingFlagSet::empty);
 +                let target_snapshot_params = TargetSnapshotParams {
-+                    sandboxing_flags: apply_scripts_policy(
-+                        TargetSnapshotParams::default().sandboxing_flags,
-+                        scripts_allowed,
-+                    ),
++                    sandboxing_flags: policy_sandboxing_flags(existing_flags, scripts_allowed),
 +                    ..TargetSnapshotParams::default()
 +                };
 +                self.load_url(
@@ -769,26 +867,30 @@ new file mode 100644
 +                request_id,
 +                allowed,
 +            } => {
-+                let asked_of =
-+                    PENDING_UNLOADS.with(|pending| pending.borrow_mut().remove(&request_id));
-+                if asked_of != Some(source_pipeline_id) {
++                let Some(webview_id) = UNLOAD_QUESTIONS.with(|questions| {
++                    questions
++                        .borrow_mut()
++                        .finish(request_id, source_pipeline_id)
++                }) else {
 +                    return warn!("{}: UnloadChecked for unknown request", source_pipeline_id);
-+                }
-+                let Some(webview_id) = self
-+                    .pipelines
-+                    .get(&source_pipeline_id)
-+                    .map(|p| p.webview_id)
-+                else {
++                };
++                self.answer_unload(webview_id, request_id, allowed);
++            }
++            PageScriptMsg::UnloadTimeout { request_id } => {
++                // Sent by this constellation's own timer over the script channel. The question
++                // may already be answered, or its pipeline may have exited since.
++                let Some(webview_id) = UNLOAD_QUESTIONS.with(|questions| {
++                    questions
++                        .borrow_mut()
++                        .finish(request_id, source_pipeline_id)
++                }) else {
 +                    return;
 +                };
-+                self.constellation_to_embedder_proxy
-+                    .send(ConstellationToEmbedderMsg::Mercury(
-+                        Some(webview_id),
-+                        MercuryEmbedderMsg::Page(PageMsg::UnloadPermission {
-+                            request_id,
-+                            allowed,
-+                        }),
-+                    ));
++                warn!(
++                    "{}: unload question {request_id} timed out",
++                    source_pipeline_id
++                );
++                self.answer_unload(webview_id, request_id, true);
 +            }
 +        }
 +    }
@@ -804,34 +906,46 @@ new file mode 100644
 +
 +    /// Count a screen wake lock of `pipeline_id`.
 +    pub(crate) fn mercury_wake_lock_acquire(&mut self, pipeline_id: PipelineId) {
-+        let was_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().acquire(pipeline_id));
-+        if was_idle {
-+            self.screen_wake_lock_count += 1;
-+            if let Err(error) = self.wake_lock_provider.acquire(WakeLockType::Screen) {
-+                warn!("Failed to acquire screen wake lock: {error}");
-+            }
-+        }
++        let pipeline_alive = self.pipelines.contains_key(&pipeline_id);
++        WAKE_LOCKS.with(|ledger| {
++            acquire_screen_wake_lock(
++                &mut ledger.borrow_mut(),
++                &*self.wake_lock_provider,
++                pipeline_id,
++                pipeline_alive,
++            );
++        });
 +    }
 +
 +    /// Count the release of a screen wake lock of `pipeline_id`.
 +    pub(crate) fn mercury_wake_lock_release(&mut self, pipeline_id: PipelineId) {
-+        let now_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().release(pipeline_id));
-+        if now_idle {
-+            self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-+            if let Err(error) = self.wake_lock_provider.release(WakeLockType::Screen) {
-+                warn!("Failed to release screen wake lock: {error}");
-+            }
-+        }
++        WAKE_LOCKS.with(|ledger| {
++            release_screen_wake_lock(
++                &mut ledger.borrow_mut(),
++                &*self.wake_lock_provider,
++                pipeline_id,
++            );
++        });
 +    }
 +
 +    /// Drop the wake locks of an exited pipeline; the display sleeps when none are left.
 +    pub(crate) fn mercury_wake_lock_pipeline_gone(&mut self, pipeline_id: PipelineId) {
-+        let now_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().pipeline_gone(pipeline_id));
-+        if now_idle {
-+            self.screen_wake_lock_count = 0;
-+            if let Err(error) = self.wake_lock_provider.release(WakeLockType::Screen) {
-+                warn!("Failed to release screen wake lock: {error}");
-+            }
++        WAKE_LOCKS.with(|ledger| {
++            release_screen_wake_locks_of_pipeline(
++                &mut ledger.borrow_mut(),
++                &*self.wake_lock_provider,
++                pipeline_id,
++            );
++        });
++    }
++
++    /// Answer the unload questions of an exited pipeline: a page that is gone cannot object.
++    pub(crate) fn mercury_page_pipeline_gone(&mut self, pipeline_id: PipelineId) {
++        let gone =
++            UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().pipeline_gone(pipeline_id));
++        for (request_id, webview_id) in gone {
++            warn!("{pipeline_id}: unload question {request_id} dropped with its pipeline");
++            self.answer_unload(webview_id, request_id, true);
 +        }
 +    }
 +
@@ -896,12 +1010,30 @@ new file mode 100644
 +        let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
 +            return warn!("{}: PermitUnload for unknown browsing context", webview_id);
 +        };
-+        let full = PENDING_UNLOADS.with(|pending| pending.borrow().len() >= MAX_PENDING_UNLOADS);
++        // A page that never answers must not use up the cap forever.
++        self.expire_unload_questions();
++        let full =
++            UNLOAD_QUESTIONS.with(|questions| questions.borrow().len() >= MAX_PENDING_UNLOADS);
 +        if full {
-+            return warn!("{}: too many unload questions open", webview_id);
++            warn!("{}: too many unload questions open", webview_id);
++            self.answer_unload(webview_id, request_id, false);
++            return;
 +        }
-+        PENDING_UNLOADS.with(|pending| pending.borrow_mut().insert(request_id, pipeline_id));
-+        self.send_page_thread_message(
++        let now = unload_now();
++        let started = UNLOAD_QUESTIONS.with(|questions| {
++            questions
++                .borrow_mut()
++                .begin(webview_id, request_id, pipeline_id, now)
++        });
++        if !started {
++            // The same question is already waiting; its answer is still to come.
++            warn!(
++                "{}: unload question {request_id} is already open",
++                webview_id
++            );
++            return;
++        }
++        let sent = self.send_page_thread_message(
 +            pipeline_id,
 +            PageThreadMsg::PermitUnload {
 +                pipeline_id,
@@ -909,6 +1041,71 @@ new file mode 100644
 +            },
 +            "PermitUnload",
 +        );
++        if !sent {
++            UNLOAD_QUESTIONS.with(|questions| {
++                questions.borrow_mut().finish(request_id, pipeline_id);
++            });
++            self.answer_unload(webview_id, request_id, false);
++            return;
++        }
++        self.schedule_unload_timeout(webview_id, pipeline_id, request_id);
++    }
++
++    /// Answers the unload questions asked more than [`UNLOAD_TIMEOUT`] ago: a page that does not
++    /// answer in time is allowed to unload, so the embedder never waits forever.
++    fn expire_unload_questions(&mut self) {
++        let now = unload_now();
++        let expired = UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().expired(now));
++        for (request_id, webview_id, pipeline_id) in expired {
++            warn!("{pipeline_id}: unload question {request_id} timed out");
++            self.answer_unload(webview_id, request_id, true);
++        }
++    }
++
++    /// Wakes the constellation after [`UNLOAD_TIMEOUT`] for question `request_id` if the page has
++    /// not answered by then. The wake-up goes over the script channel, which the event loop
++    /// already listens on, so no new channel or thread joins the constellation.
++    fn schedule_unload_timeout(
++        &self,
++        webview_id: WebViewId,
++        pipeline_id: PipelineId,
++        request_id: u64,
++    ) {
++        let script_sender = self.script_sender.clone();
++        let spawned = std::thread::Builder::new()
++            .name("UnloadTimeout".to_owned())
++            .spawn(move || {
++                std::thread::sleep(UNLOAD_TIMEOUT);
++                let _ = script_sender.send((
++                    webview_id,
++                    pipeline_id,
++                    servo_constellation_traits::ScriptToConstellationMessage::Mercury(
++                        MercuryScriptToConstellation::Page(PageScriptMsg::UnloadTimeout {
++                            request_id,
++                        }),
++                    ),
++                ));
++            });
++        if let Err(error) = spawned {
++            warn!("Could not start the unload timer: {error}");
++            let unanswered = UNLOAD_QUESTIONS
++                .with(|questions| questions.borrow_mut().finish(request_id, pipeline_id));
++            if unanswered.is_some() {
++                self.answer_unload(webview_id, request_id, true);
++            }
++        }
++    }
++
++    /// Tells the embedder the answer to unload question `request_id` of `webview_id`.
++    fn answer_unload(&self, webview_id: WebViewId, request_id: u64, allowed: bool) {
++        self.constellation_to_embedder_proxy
++            .send(ConstellationToEmbedderMsg::Mercury(
++                Some(webview_id),
++                MercuryEmbedderMsg::Page(PageMsg::UnloadPermission {
++                    request_id,
++                    allowed,
++                }),
++            ));
 +    }
 +
 +    fn handle_page_allow_navigation(&mut self, pipeline_id: PipelineId, scripts_allowed: bool) {
@@ -940,19 +1137,127 @@ new file mode 100644
 +            .map(|ctx| ctx.pipeline_id)
 +    }
 +
++    /// Sends a message to the script thread of `pipeline_id`. Returns whether it was sent.
 +    fn send_page_thread_message(
 +        &self,
 +        pipeline_id: PipelineId,
 +        message: PageThreadMsg,
 +        name: &str,
-+    ) {
-+        if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
-+            let _ = pipeline.event_loop.send(ScriptThreadMessage::Mercury(
-+                MercuryScriptThreadMsg::Page(message),
-+            ));
-+        } else {
++    ) -> bool {
++        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
 +            warn!("{}: {} for unknown pipeline", pipeline_id, name);
++            return false;
++        };
++        if let Err(error) =
++            pipeline
++                .event_loop
++                .send(ScriptThreadMessage::Mercury(MercuryScriptThreadMsg::Page(
++                    message,
++                )))
++        {
++            warn!("{}: could not send {}: {}", pipeline_id, name, error);
++            return false;
 +        }
++        true
++    }
++}
++
++impl<STF, SWF> Drop for Constellation<STF, SWF> {
++    fn drop(&mut self) {
++        // The page lane's bookkeeping is per thread. A later `Constellation` on this thread must
++        // not inherit a stale wake-lock ledger or another browser's unload questions.
++        UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().clear());
++        WAKE_LOCKS.with(|ledger| *ledger.borrow_mut() = WakeLockLedger::default());
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::sync::atomic::{AtomicUsize, Ordering};
++
++    use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
++
++    use super::*;
++
++    fn pipelines<const N: usize>() -> [PipelineId; N] {
++        PipelineNamespace::install(PipelineNamespaceId(3));
++        std::array::from_fn(|_| PipelineId::new())
++    }
++
++    #[derive(Default)]
++    struct FakeWakeLock {
++        acquires: AtomicUsize,
++        releases: AtomicUsize,
++    }
++
++    impl WakeLockDelegate for FakeWakeLock {
++        fn acquire(&self, _type: WakeLockType) -> Result<(), Box<dyn std::error::Error>> {
++            self.acquires.fetch_add(1, Ordering::SeqCst);
++            Ok(())
++        }
++
++        fn release(&self, _type: WakeLockType) -> Result<(), Box<dyn std::error::Error>> {
++            self.releases.fetch_add(1, Ordering::SeqCst);
++            Ok(())
++        }
++    }
++
++    #[test]
++    fn the_final_release_calls_the_provider_once() {
++        let provider = FakeWakeLock::default();
++        let mut ledger = WakeLockLedger::default();
++        let [a, b] = pipelines();
++
++        acquire_screen_wake_lock(&mut ledger, &provider, a, true);
++        acquire_screen_wake_lock(&mut ledger, &provider, b, true);
++        assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
++
++        release_screen_wake_lock(&mut ledger, &provider, a);
++        assert_eq!(provider.releases.load(Ordering::SeqCst), 0);
++        release_screen_wake_lock(&mut ledger, &provider, b);
++        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
++        // A stale release does not release the provider again.
++        release_screen_wake_lock(&mut ledger, &provider, b);
++        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
++        assert_eq!(ledger.total(), 0);
++    }
++
++    #[test]
++    fn a_late_acquire_after_the_pipeline_exited_is_ignored() {
++        let provider = FakeWakeLock::default();
++        let mut ledger = WakeLockLedger::default();
++        let [a] = pipelines();
++
++        acquire_screen_wake_lock(&mut ledger, &provider, a, true);
++        release_screen_wake_locks_of_pipeline(&mut ledger, &provider, a);
++        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
++
++        // The pipeline-exit message was handled before its queued acquire arrived.
++        acquire_screen_wake_lock(&mut ledger, &provider, a, false);
++        assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
++        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
++        assert_eq!(ledger.total(), 0);
++    }
++
++    #[test]
++    fn policy_load_keeps_existing_sandbox_flags_and_redecides_scripts() {
++        let existing = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG
++            | SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG;
++
++        // Turning scripts back on clears the policy's own flag but keeps the others.
++        let allowed = policy_sandboxing_flags(existing, true);
++        assert_eq!(
++            allowed,
++            SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG
++        );
++
++        // Blocking scripts adds the flag to whatever the target already had.
++        let blocked = policy_sandboxing_flags(existing, false);
++        assert_eq!(blocked, existing);
++        assert_eq!(
++            policy_sandboxing_flags(SandboxingFlagSet::empty(), false),
++            SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG
++        );
 +    }
 +}
 diff --git a/mercury/text.rs b/mercury/text.rs
