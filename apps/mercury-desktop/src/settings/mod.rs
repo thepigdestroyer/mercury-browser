@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use mercury_protection::ProtectionSettings; // protections-ui
 use mercury_settings::{
     AppearanceSettings, PrivacySettings, Repair, SearchEngine, Settings, SettingsError,
     SettingsStore, StartupBehavior, Theme,
@@ -428,6 +429,22 @@ pub(crate) fn filter_lists_changed() {
     }
 }
 
+// protections-ui
+/// The protection settings changed: the settings window shows them again.
+pub(crate) fn protections_changed() {
+    if let Some(handle) = HANDLE.with(|current| current.borrow().upgrade()) {
+        window::refresh(&handle);
+    }
+}
+
+// protections-ui
+/// Opens the settings window on the Privacy and security section (the shield's "Settings…").
+pub(crate) fn show_privacy() {
+    if let Some(handle) = HANDLE.with(|current| current.borrow().upgrade()) {
+        window::show_privacy(&handle);
+    }
+}
+
 /// The system appearance changed: under "Follow the system" the settings window follows it.
 pub(crate) fn system_theme_changed() {
     // After Slint has handled the same event, so that the browser window reports the new scheme.
@@ -474,7 +491,7 @@ pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -
         block_ads_and_trackers: current.privacy.block_ads_and_trackers,
         clear_on_exit: apply::exit_clearing(&current.privacy.clear_on_exit),
         // net: both settings decide the engine's network policy at start (EC5, EC25).
-        net_policy: net_policy_setup(&current.privacy),
+        net_policy: net_policy_setup(&current.privacy, &current.protection),
         ..options
     }
 }
@@ -483,10 +500,11 @@ pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -
 /// read here only (the header and `navigator.globalPrivacyControl` come from one value, so a later change
 /// of the setting applies at the next start); third-party cookie blocking is also set live, in
 /// `apply_everywhere`.
-fn net_policy_setup(privacy: &PrivacySettings) -> NetPolicySetup {
+fn net_policy_setup(privacy: &PrivacySettings, protection: &ProtectionSettings) -> NetPolicySetup {
     NetPolicySetup {
         block_third_party_cookies: privacy.block_third_party_cookies,
-        global_privacy_control: privacy.global_privacy_control,
+        // protections-ui: the protection block's GPC is the one value both outputs read.
+        global_privacy_control: protection.gpc,
     }
 }
 
@@ -1141,9 +1159,13 @@ pub(crate) mod tests {
     #[test]
     fn the_network_policy_takes_both_privacy_settings() {
         let mut privacy = PrivacySettings::default();
-        assert_eq!(net_policy_setup(&privacy), NetPolicySetup::default());
+        let mut protection = ProtectionSettings::default();
         assert_eq!(
-            net_policy_setup(&privacy),
+            net_policy_setup(&privacy, &protection),
+            NetPolicySetup::default()
+        );
+        assert_eq!(
+            net_policy_setup(&privacy, &protection),
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: true,
@@ -1152,7 +1174,7 @@ pub(crate) mod tests {
 
         privacy.block_third_party_cookies = false;
         assert_eq!(
-            net_policy_setup(&privacy),
+            net_policy_setup(&privacy, &protection),
             NetPolicySetup {
                 block_third_party_cookies: false,
                 global_privacy_control: true,
@@ -1160,9 +1182,9 @@ pub(crate) mod tests {
         );
 
         privacy.block_third_party_cookies = true;
-        privacy.global_privacy_control = false;
+        protection.gpc = false;
         assert_eq!(
-            net_policy_setup(&privacy),
+            net_policy_setup(&privacy, &protection),
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: false,
@@ -1181,7 +1203,7 @@ pub(crate) mod tests {
 
         handle.update(|settings| {
             settings.privacy.block_third_party_cookies = false;
-            settings.privacy.global_privacy_control = false;
+            settings.protection.gpc = false;
         });
         let options = with_privacy(RuntimeOptions::default(), &handle);
         assert_eq!(

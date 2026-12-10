@@ -78,6 +78,8 @@ mod history;
 pub(crate) mod import;
 pub(crate) mod import_merge; // import-ui lane
 pub(crate) mod jobs;
+// protections-ui: the protection exceptions and the weekly tally in the profile database.
+pub(crate) mod protection;
 #[cfg(test)]
 mod tests;
 mod worker;

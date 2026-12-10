@@ -1961,3 +1961,98 @@ fn clearing_the_list_names_the_partial_files_of_every_interrupted_record() {
             .is_empty()
     );
 }
+
+// Protections (protections-ui): the exceptions and the tally in the profile database.
+
+fn protection_exception(site: &str) -> mercury_protection::SiteException {
+    mercury_protection::SiteException {
+        site: mercury_protection::Site::from_key(site).unwrap(),
+        shields_down: true,
+        level: Some(mercury_protection::ProtectionLevel::Strict),
+        overrides: mercury_protection::Overrides::default(),
+        updated_at_ms: NOW,
+    }
+}
+
+#[test]
+fn a_saved_protection_exception_is_loaded_back() {
+    let harness = Harness::new();
+    let exception = protection_exception("example.com");
+    harness
+        .ask(|data, reply| data.save_protection_exception(exception.clone(), reply))
+        .unwrap();
+
+    let stored = harness
+        .ask(|data, reply| data.load_protections(reply))
+        .unwrap();
+
+    assert_eq!(stored.exceptions.get(&exception.site), Some(&exception));
+
+    // Deleting removes it.
+    let removed = harness
+        .ask(|data, reply| data.delete_protection_exception("example.com".to_owned(), reply))
+        .unwrap();
+    assert!(removed);
+    let stored = harness
+        .ask(|data, reply| data.load_protections(reply))
+        .unwrap();
+    assert!(stored.exceptions.is_empty());
+}
+
+#[test]
+fn the_protection_tally_adds_across_flushes() {
+    let harness = Harness::new();
+    let day = mercury_protection::WeeklyTally::day_of(NOW);
+    let delta = || mercury_protection::TallyDelta {
+        day,
+        category: mercury_protection::Category::AdsAndTrackers,
+        delta: 2,
+    };
+    harness.data.flush_protection_tally(vec![delta()]);
+    harness.data.flush_protection_tally(vec![delta()]);
+    harness.sync();
+
+    let stored = harness
+        .ask(|data, reply| data.load_protections(reply))
+        .unwrap();
+    let week = stored.tally.week(NOW);
+    assert_eq!(week.total, 4);
+    assert_eq!(
+        week.by_category[mercury_protection::Category::AdsAndTrackers.index()],
+        4
+    );
+}
+
+#[test]
+fn clearing_the_protection_data_empties_the_tables() {
+    let harness = Harness::new();
+    harness
+        .ask(|data, reply| data.save_protection_exception(protection_exception("a.example"), reply))
+        .unwrap();
+    harness
+        .data
+        .flush_protection_tally(vec![mercury_protection::TallyDelta {
+            day: mercury_protection::WeeklyTally::day_of(NOW),
+            category: mercury_protection::Category::LocalNetwork,
+            delta: 1,
+        }]);
+    harness.sync();
+
+    harness
+        .ask(|data, reply| data.clear_protection_data(reply))
+        .unwrap();
+
+    let stored = harness
+        .ask(|data, reply| data.load_protections(reply))
+        .unwrap();
+    assert!(stored.exceptions.is_empty());
+    assert_eq!(stored.tally.week(NOW).total, 0);
+}
+
+#[test]
+fn protection_requests_after_shutdown_are_unavailable() {
+    let harness = Harness::new();
+    harness.stop();
+    let result = harness.ask(|data, reply| data.load_protections(reply));
+    assert!(matches!(result, Err(ProfileDataError::Unavailable(_))));
+}

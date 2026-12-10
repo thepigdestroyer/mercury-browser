@@ -60,6 +60,7 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>) {
             connect(&window, Rc::downgrade(handle));
             crate::passwords::connect_settings_window(&window); // passwords-ui
             super::groups_panel::connect(&window, Rc::downgrade(handle)); // settings-ui
+            crate::protections::settings::connect(&window, Rc::downgrade(handle)); // protections-ui
             fill_text_fields(&window, &handle.settings());
             *slot.window.borrow_mut() = Some(window);
         }
@@ -73,6 +74,15 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>) {
         && let Err(error) = window.show()
     {
         log::error!("could not show the settings window: {error}");
+    }
+}
+
+/// Opens the window on the Privacy and security section (protections-ui: the shield's
+/// "Settings…" button).
+pub(crate) fn show_privacy(handle: &Rc<SettingsHandle>) {
+    show(handle);
+    if let Some(window) = handle.window.window.borrow().as_ref() {
+        window.set_section(mercury_ui::settings_sections::section::PRIVACY);
     }
 }
 
@@ -141,6 +151,7 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
     // blocklists
     window.set_update_filter_lists(settings.privacy.update_filter_lists);
     crate::filter_lists::fill_settings_window(window);
+    crate::protections::settings::fill(window, settings); // protections-ui
     window.set_block_popups(settings.privacy.block_popups);
     window.set_https_only(settings.privacy.https_only);
     window.set_clear_history_on_exit(settings.privacy.clear_on_exit.history);

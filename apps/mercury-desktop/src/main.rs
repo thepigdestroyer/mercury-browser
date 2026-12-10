@@ -73,6 +73,8 @@ mod platform_macos;
 mod post_run;
 mod profile;
 mod profile_data;
+// protections-ui: the shield panel, the per-site exceptions and the Settings Privacy block.
+mod protections;
 mod quit;
 mod rendering;
 mod screen_metrics;
@@ -197,6 +199,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     // settings-ui: loaded under the profile's lock; GPU canvas and experimental features apply now.
     let settings =
         settings::SettingsHandle::start(profile.paths.as_ref().map(|p| p.root.as_path()));
+    // protections-ui: the old privacy switches become the protection settings, once, before
+    // the engine reads GPC.
+    protections::migrate_legacy(&settings);
     let options = settings::launch_options(options, &settings);
     // passwords-ui: the login keychain only for a normal run of the default profile.
     passwords::start(options.is_automated(), options.profile_dir.is_none());
@@ -256,8 +261,12 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     }
     // blocklists: builds the content blocker's engine off the UI thread and updates the lists.
     filter_lists::start(&options, &profile, &settings);
+    // protections-ui: the exceptions and the tally from the profile, and the engine's handle.
+    protections::start(&window, &settings, &controller);
     // settings-ui
     settings::connect(&settings, &window, &controller);
+    // protections-ui: the shield's callbacks and the protection settings' subscription.
+    protections::connect(&window, &settings, &controller);
     // openurl
     openurl::attach(&window, Rc::clone(&controller), options.is_automated());
     let handoff = openurl::listen_for_second_launches(&profile);

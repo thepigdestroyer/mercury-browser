@@ -110,6 +110,7 @@ pub(crate) fn sync_ui(window: &MainWindow, controller: &BrowserController) {
     crate::page_requests::sync_page_request(window, controller); // dialogs
     crate::media_capture::sync_capture(window, controller); // media-capture
     crate::site_security::sync_window(window, controller); // site-security
+    crate::protections::sync_window(window, controller); // protections-ui
     // controls
     crate::controls::sync(window, controller);
     // session: every change the window shows may need saving (before the menus read it)
