@@ -6122,6 +6122,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "url",
+ "zeroize",
  "zip",
 ]
 

@@ -21,34 +21,38 @@ use html5ever::tokenizer::{
 
 use crate::model::{ImportError, ImportedNode, MAX_TREE_DEPTH, keep_importable};
 
+/// The most nodes one bookmark file may produce. A heavy real file has a few thousand; this
+/// keeps a hostile 512 MiB file of repeated anchors from filling memory.
+pub(crate) const MAX_BOOKMARK_NODES: usize = 100_000;
+
 /// Parses a Netscape bookmark file. Tolerant: real exports are not well-formed HTML.
 ///
 /// Folders marked `PERSONAL_TOOLBAR_FOLDER="true"` become toolbar folders; `ADD_DATE` (seconds)
 /// becomes milliseconds; bookmarks without `HREF` or with an address that cannot be imported are
 /// left out, and the addresses kept are normalised. Text that has neither the Netscape doctype
-/// nor a list is refused as [`ImportError::Malformed`].
+/// nor a list is refused as [`ImportError::Malformed`]. At most [`MAX_BOOKMARK_NODES`] nodes are
+/// kept.
 pub fn parse_netscape_bookmarks(html: &str) -> Result<Vec<ImportedNode>, ImportError> {
-    let events = tokenize(html);
-    let looks_like_bookmarks = events.iter().any(|event| match event {
-        Event::Doctype(name) => name.eq_ignore_ascii_case("netscape-bookmark-file-1"),
-        Event::Start(start) => is_list(&start.name),
-        _ => false,
-    });
-    if !looks_like_bookmarks {
+    parse_netscape_bookmarks_bounded(html, MAX_BOOKMARK_NODES)
+}
+
+/// [`parse_netscape_bookmarks`] with the node cap named by the caller, for tests.
+pub(crate) fn parse_netscape_bookmarks_bounded(
+    html: &str,
+    max_nodes: usize,
+) -> Result<Vec<ImportedNode>, ImportError> {
+    let state = tokenize(html, max_nodes);
+    if !state.looks_like_bookmarks {
         return Err(ImportError::Malformed(
             "not a Netscape bookmark file: no bookmark doctype and no list".into(),
         ));
     }
-    let mut builder = Builder::default();
-    for event in events {
-        builder.event(event);
-    }
-    Ok(keep_importable(builder.finish(), "bookmarks.html", 0))
+    Ok(keep_importable(state.builder.finish(), "bookmarks.html", 0))
 }
 
 /// What the parser needs of the tokenizer's output.
 enum Event {
-    Doctype(String),
+    Doctype,
     Start(StartTag),
     End(String),
     Text(String),
@@ -69,34 +73,46 @@ impl StartTag {
     }
 }
 
-#[derive(Default)]
+/// The parser as tokens arrive: the builder fills as the tokenizer reads, instead of every
+/// event being collected first.
+struct ParseState {
+    builder: Builder,
+    looks_like_bookmarks: bool,
+}
+
 struct Sink {
-    events: RefCell<Vec<Event>>,
+    state: RefCell<ParseState>,
 }
 
 impl TokenSink for Sink {
     type Handle = ();
 
     fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<()> {
+        let mut state = self.state.borrow_mut();
         let event = match token {
-            Token::DoctypeToken(doctype) => Event::Doctype(
-                doctype
+            Token::DoctypeToken(doctype) => {
+                let name = doctype
                     .name
                     .map(|name| name.to_string())
-                    .unwrap_or_default(),
-            ),
+                    .unwrap_or_default();
+                state.looks_like_bookmarks |= name.eq_ignore_ascii_case("netscape-bookmark-file-1");
+                Event::Doctype
+            }
             Token::TagToken(Tag {
                 kind: TagKind::StartTag,
                 name,
                 attrs,
                 ..
-            }) => Event::Start(StartTag {
-                name: name.to_string(),
-                attrs: attrs
-                    .into_iter()
-                    .map(|attr| (attr.name.local.to_string(), attr.value.to_string()))
-                    .collect(),
-            }),
+            }) => {
+                state.looks_like_bookmarks |= is_list(&name);
+                Event::Start(StartTag {
+                    name: name.to_string(),
+                    attrs: attrs
+                        .into_iter()
+                        .map(|attr| (attr.name.local.to_string(), attr.value.to_string()))
+                        .collect(),
+                })
+            }
             Token::TagToken(Tag {
                 kind: TagKind::EndTag,
                 name,
@@ -105,19 +121,25 @@ impl TokenSink for Sink {
             Token::CharacterTokens(text) => Event::Text(text.to_string()),
             _ => return TokenSinkResult::Continue,
         };
-        self.events.borrow_mut().push(event);
+        state.builder.event(event);
         TokenSinkResult::Continue
     }
 }
 
-fn tokenize(html: &str) -> Vec<Event> {
-    let tokenizer = Tokenizer::new(Sink::default(), TokenizerOpts::default());
+fn tokenize(html: &str, max_nodes: usize) -> ParseState {
+    let sink = Sink {
+        state: RefCell::new(ParseState {
+            builder: Builder::new(max_nodes),
+            looks_like_bookmarks: false,
+        }),
+    };
+    let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
     input.push_back(StrTendril::from_slice(html));
     // Without a tree builder no token asks the tokenizer to pause, so one feed reads it all.
     let _ = tokenizer.feed(&input);
     tokenizer.end();
-    tokenizer.sink.events.take()
+    tokenizer.sink.state.into_inner()
 }
 
 fn is_list(name: &str) -> bool {
@@ -178,10 +200,13 @@ struct Builder {
     titled: Option<Titled>,
     /// A folder heading that is complete and waits for the list holding its contents.
     awaiting_list: Option<FolderHead>,
+    /// The most nodes the tree may hold, and how many it holds so far.
+    max_nodes: usize,
+    nodes: usize,
 }
 
-impl Default for Builder {
-    fn default() -> Self {
+impl Builder {
+    fn new(max_nodes: usize) -> Self {
         Builder {
             stack: vec![Frame {
                 head: None,
@@ -190,11 +215,19 @@ impl Default for Builder {
             }],
             titled: None,
             awaiting_list: None,
+            max_nodes,
+            nodes: 0,
         }
     }
-}
 
-impl Builder {
+    /// Adds `node` to the open folder unless the cap is reached.
+    fn push_node(&mut self, node: ImportedNode) {
+        if self.nodes < self.max_nodes {
+            self.nodes += 1;
+            self.current().children.push(node);
+        }
+    }
+
     fn event(&mut self, event: Event) {
         match event {
             Event::Text(text) => match &mut self.titled {
@@ -202,7 +235,7 @@ impl Builder {
                 Some(Titled::Bookmark { title, .. }) => title.push_str(&text),
                 None => {}
             },
-            Event::Doctype(_) => {}
+            Event::Doctype => {}
             // Any tag ends a title: titles hold text only, and files leave `</A>` and `</H3>`
             // out.
             Event::Start(start) => {
@@ -240,7 +273,7 @@ impl Builder {
             }
             "hr" => {
                 self.flush_awaiting();
-                self.current().children.push(ImportedNode::Separator);
+                self.push_node(ImportedNode::Separator);
             }
             name if is_list(name) => match self.awaiting_list.take() {
                 // The outermost frame is not a folder, so the stack holds at most
@@ -272,7 +305,7 @@ impl Builder {
                 url: Some(url),
                 added_at_ms,
                 title,
-            }) => self.current().children.push(ImportedNode::Bookmark {
+            }) => self.push_node(ImportedNode::Bookmark {
                 title: title.trim().to_owned(),
                 url,
                 added_at_ms,
@@ -285,7 +318,7 @@ impl Builder {
     /// A heading followed by something other than a list is an empty folder.
     fn flush_awaiting(&mut self) {
         if let Some(head) = self.awaiting_list.take() {
-            self.current().children.push(head.into_node(Vec::new()));
+            self.push_node(head.into_node(Vec::new()));
         }
     }
 
@@ -304,7 +337,7 @@ impl Builder {
             .pop()
             .expect("only called above the outermost frame");
         if let Some(head) = frame.head {
-            self.current().children.push(head.into_node(frame.children));
+            self.push_node(head.into_node(frame.children));
         }
     }
 
@@ -447,5 +480,25 @@ fn escape(text: &str, out: &mut String) {
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_with_more_nodes_than_the_cap_keeps_only_the_cap() {
+        let mut html = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n");
+        for index in 0..10 {
+            writeln!(
+                html,
+                "<DT><A HREF=\"https://example.com/{index}\">b{index}</A>"
+            )
+            .unwrap();
+        }
+        html.push_str("</DL><p>");
+
+        assert_eq!(parse_netscape_bookmarks_bounded(&html, 3).unwrap().len(), 3);
     }
 }

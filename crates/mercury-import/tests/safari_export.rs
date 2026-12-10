@@ -104,9 +104,23 @@ fn an_en_us_export_is_read() {
             },
         ]
     );
-    assert_eq!(export.passwords_csv.as_deref(), Some(PASSWORDS));
+    assert_eq!(
+        export.passwords_csv.as_ref().map(|csv| csv.as_str()),
+        Some(PASSWORDS)
+    );
     assert_eq!(export.extensions, vec!["Great App".to_owned()]);
     assert_eq!(export.payment_cards, 1);
+}
+
+#[test]
+fn debug_output_names_no_password() {
+    let export = read_zip(&[("Passwords.csv", PASSWORDS.as_bytes())]).unwrap();
+
+    let shown = format!("{export:?}");
+
+    assert!(!shown.contains("secret"), "{shown}");
+    assert!(!shown.contains("longer"), "{shown}");
+    assert!(shown.contains("<redacted"), "{shown}");
 }
 
 #[test]

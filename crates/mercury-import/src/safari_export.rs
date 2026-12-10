@@ -25,16 +25,17 @@
 //! Nothing is written to disk: the archive is read in place, entry by entry, with declared
 //! and read sizes bounded so that a hostile or damaged ZIP cannot exhaust memory.
 
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::model::{
     ImportError, ImportedNode, ImportedVisit, MAX_IMPORTED_VISITS, MAX_TITLE_CHARS, MAX_URL_BYTES,
     ReadContext, importable_url,
 };
-use crate::netscape::parse_netscape_bookmarks;
+use crate::netscape::{MAX_BOOKMARK_NODES, parse_netscape_bookmarks_bounded};
 use crate::snapshot::file_name;
 
 /// The most an exported archive file may weigh. A full export of a heavy user (history of
@@ -53,18 +54,39 @@ const MAX_EXTENSION_NAME_CHARS: usize = 200;
 const CANCEL_CHECK_ROWS: usize = 4096;
 
 /// Everything Safari's export offers, in Mercury's neutral values.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// Deliberately neither `Clone` nor `Debug` by derivation: the password CSV is wiped when the
+/// value is dropped ([`Zeroizing`]) and is redacted in the hand-written [`Debug`].
+#[derive(Default)]
 pub struct SafariExport {
     pub bookmarks: Vec<ImportedNode>,
     /// Newest first, at most the caller's limit (and [`MAX_IMPORTED_VISITS`]).
     pub history: Vec<ImportedVisit>,
     /// The `Passwords.csv` text as exported, so `mercury-passwords` can parse it. Nothing in
     /// this crate stores or logs a password.
-    pub passwords_csv: Option<String>,
+    pub passwords_csv: Option<Zeroizing<String>>,
     /// Display names of the exported Safari extensions. Extensions cannot be imported.
     pub extensions: Vec<String>,
     /// How many payment cards the export holds. Cards are not imported yet.
     pub payment_cards: usize,
+}
+
+impl std::fmt::Debug for SafariExport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SafariExport")
+            .field("bookmarks", &self.bookmarks.len())
+            .field("history", &self.history.len())
+            .field(
+                "passwords_csv",
+                &self.passwords_csv.as_ref().map(|csv| {
+                    format_args!("<redacted, {} chars>", csv.chars().count()).to_string()
+                }),
+            )
+            .field("extensions", &self.extensions)
+            .field("payment_cards", &self.payment_cards)
+            .finish()
+    }
 }
 
 /// Reads the Safari export at `path`. `limit` caps the history visits returned; `context`
@@ -84,6 +106,7 @@ struct Limits {
     entry: u64,
     total: u64,
     entries: usize,
+    bookmarks: usize,
 }
 
 impl Default for Limits {
@@ -93,6 +116,7 @@ impl Default for Limits {
             entry: MAX_ENTRY_BYTES,
             total: MAX_TOTAL_UNCOMPRESSED,
             entries: MAX_ENTRIES,
+            bookmarks: MAX_BOOKMARK_NODES,
         }
     }
 }
@@ -115,16 +139,18 @@ fn read_with_limits(
             limit: limits.archive,
         });
     }
-    let file = std::fs::File::open(path).map_err(|error| ImportError::io(path, error))?;
+    let mut file = std::fs::File::open(path).map_err(|error| ImportError::io(path, error))?;
+    // The entry count and the central directory are read from the archive's own end record
+    // first: `ZipArchive::new` preallocates for the count it declares, before any entry can be
+    // checked, so a crafted record could ask for gigabytes.
+    check_directory(&mut file, path, metadata.len(), limits.entries)?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| ImportError::io(path, error))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|error| zip_error(path, error))?;
-    if archive.len() > limits.entries {
-        return Err(ImportError::Malformed(format!(
-            "{}: {} entries, more than {}",
-            file_name(path),
-            archive.len(),
-            limits.entries
-        )));
-    }
+    debug_assert!(
+        archive.len() <= limits.entries,
+        "the end record was checked"
+    );
 
     let mut export = SafariExport::default();
     let mut total: u64 = 0;
@@ -169,7 +195,8 @@ fn read_with_limits(
         }
         total += bytes.len() as u64;
 
-        recognised |= read_entry(&name, &bytes, &mut export, limit, context)?;
+        let bookmark_room = limits.bookmarks.saturating_sub(export.bookmarks.len());
+        recognised |= read_entry(&name, &bytes, &mut export, limit, bookmark_room, context)?;
     }
     if !recognised {
         return Err(ImportError::Malformed(format!(
@@ -181,6 +208,101 @@ fn read_with_limits(
     // whole list and cut it once more.
     newest_first(&mut export.history, limit.min(MAX_IMPORTED_VISITS));
     Ok(export)
+}
+
+const END_OF_DIRECTORY_SIGNATURE: u32 = 0x0605_4b50;
+const ZIP64_END_OF_DIRECTORY_SIGNATURE: u32 = 0x0606_4b50;
+const ZIP64_LOCATOR_SIGNATURE: u32 = 0x0706_4b50;
+/// The end-of-central-directory record without its comment.
+const END_OF_DIRECTORY_LEN: usize = 22;
+/// The fixed part of the ZIP64 end-of-central-directory record (the locator is 20 bytes).
+const ZIP64_END_OF_DIRECTORY_LEN: usize = 56;
+
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
+}
+
+/// Where the end-of-central-directory record starts in `tail`, if one is there: the last
+/// signature whose comment length reaches exactly to the end.
+fn end_of_directory(tail: &[u8]) -> Option<usize> {
+    let signature = END_OF_DIRECTORY_SIGNATURE.to_le_bytes();
+    (0..=tail.len().checked_sub(END_OF_DIRECTORY_LEN)?)
+        .rev()
+        .find(|&at| {
+            tail[at..at + 4] == signature
+                && at + END_OF_DIRECTORY_LEN + usize::from(u16_at(tail, at + 20)) == tail.len()
+        })
+}
+
+/// Checks, before `ZipArchive` is built, that the archive declares at most `max_entries` and
+/// that its central directory lies inside the file. Both numbers come from the archive's own
+/// end record (the ZIP64 one when the classic fields are saturated), so neither is trusted.
+fn check_directory(
+    file: &mut std::fs::File,
+    path: &Path,
+    len: u64,
+    max_entries: usize,
+) -> Result<(), ImportError> {
+    let malformed =
+        |detail: String| ImportError::Malformed(format!("{}: {detail}", file_name(path)));
+    let tail_len = len.min((END_OF_DIRECTORY_LEN + usize::from(u16::MAX)) as u64);
+    let mut tail = vec![0u8; tail_len as usize];
+    file.seek(SeekFrom::Start(len - tail_len))
+        .and_then(|_| file.read_exact(&mut tail))
+        .map_err(|error| ImportError::io(path, error))?;
+    let at = end_of_directory(&tail)
+        .ok_or_else(|| malformed("no end-of-central-directory record".to_owned()))?;
+    let mut entries = u64::from(u16_at(&tail, at + 10));
+    let mut directory_size = u64::from(u32_at(&tail, at + 12));
+    let mut directory_offset = u64::from(u32_at(&tail, at + 16));
+    if entries == u64::from(u16::MAX)
+        || directory_size == u64::from(u32::MAX)
+        || directory_offset == u64::from(u32::MAX)
+    {
+        // The real values are in the ZIP64 record, whose locator sits just before the end
+        // record.
+        let locator = at
+            .checked_sub(20)
+            .ok_or_else(|| malformed("no ZIP64 locator".to_owned()))?;
+        if u32_at(&tail, locator) != ZIP64_LOCATOR_SIGNATURE {
+            return Err(malformed("no ZIP64 locator".to_owned()));
+        }
+        let record_at = u64_at(&tail, locator + 8);
+        let mut record = [0u8; ZIP64_END_OF_DIRECTORY_LEN];
+        file.seek(SeekFrom::Start(record_at))
+            .and_then(|_| file.read_exact(&mut record))
+            .map_err(|error| ImportError::io(path, error))?;
+        if u32_at(&record, 0) != ZIP64_END_OF_DIRECTORY_SIGNATURE {
+            return Err(malformed(
+                "no ZIP64 end-of-central-directory record".to_owned(),
+            ));
+        }
+        entries = u64_at(&record, 32);
+        directory_size = u64_at(&record, 40);
+        directory_offset = u64_at(&record, 48);
+    }
+    if entries > max_entries as u64 {
+        return Err(malformed(format!(
+            "{entries} entries, more than {max_entries}"
+        )));
+    }
+    if directory_offset
+        .checked_add(directory_size)
+        .is_none_or(|end| end > len)
+    {
+        return Err(malformed(
+            "the central directory runs past the end of the file".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn zip_error(path: &Path, error: zip::result::ZipError) -> ImportError {
@@ -213,19 +335,27 @@ fn read_entry(
     bytes: &[u8],
     export: &mut SafariExport,
     limit: usize,
+    bookmark_room: usize,
     context: &ReadContext,
 ) -> Result<bool, ImportError> {
     let lower = base_name(name).to_ascii_lowercase();
     if lower.ends_with(".html") || lower.ends_with(".htm") {
+        if bookmark_room == 0 {
+            return Ok(true);
+        }
         let html = std::str::from_utf8(bytes).map_err(|_| malformed(name, "not UTF-8 text"))?;
-        export.bookmarks.extend(parse_netscape_bookmarks(html)?);
+        export
+            .bookmarks
+            .extend(parse_netscape_bookmarks_bounded(html, bookmark_room)?);
         return Ok(true);
     }
     if lower.ends_with(".csv") {
         let text =
             String::from_utf8(bytes.to_vec()).map_err(|_| malformed(name, "not UTF-8 text"))?;
         if export.passwords_csv.is_none() {
-            export.passwords_csv = Some(text);
+            export.passwords_csv = Some(Zeroizing::new(text));
+        } else {
+            log::debug!("{name}: another CSV file; only the first is taken as passwords");
         }
         return Ok(true);
     }
@@ -239,6 +369,9 @@ fn read_entry(
             export
                 .history
                 .extend(read_history(&value, name, limit, context)?);
+            // Trimmed after every file, not only at the end: the global cap bounds what the
+            // merged list holds, however many history files the archive has.
+            newest_first(&mut export.history, limit.min(MAX_IMPORTED_VISITS));
             Ok(true)
         }
         Some(Kind::Extensions) => {
@@ -404,9 +537,13 @@ mod tests {
     }
 
     fn read_with(entries: &[(&str, &[u8])], limits: Limits) -> Result<SafariExport, ImportError> {
+        read_bytes_with(&archive(entries), limits)
+    }
+
+    fn read_bytes_with(bytes: &[u8], limits: Limits) -> Result<SafariExport, ImportError> {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("export.zip");
-        std::fs::write(&path, archive(entries)).unwrap();
+        std::fs::write(&path, bytes).unwrap();
         let context = ReadContext::new(root.path().join("copies"));
         read_with_limits(&path, 100, &context, limits)
     }
@@ -417,7 +554,19 @@ mod tests {
             entry: 64,
             total: 128,
             entries: 2,
+            bookmarks: 4,
         }
+    }
+
+    fn bookmarks_html(count: usize, name: &str) -> String {
+        let mut html = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n");
+        for index in 0..count {
+            html.push_str(&format!(
+                "<DT><A HREF=\"https://example.com/{name}/{index}\">b{index}</A>\n"
+            ));
+        }
+        html.push_str("</DL><p>");
+        html
     }
 
     #[test]
@@ -464,5 +613,89 @@ mod tests {
             read_with(&[("a.json", b"{}"), ("b.json", b"{}")], limits),
             Err(ImportError::Malformed(_))
         ));
+    }
+
+    /// A one-entry archive with its end record patched, so the declared values no longer
+    /// match what the archive holds (what a hostile archive does on purpose).
+    fn patched(patch: impl FnOnce(&mut Vec<u8>, usize)) -> Vec<u8> {
+        let mut bytes = archive(&[("History.json", b"{}")]);
+        let end = bytes.len() - END_OF_DIRECTORY_LEN;
+        patch(&mut bytes, end);
+        bytes
+    }
+
+    #[test]
+    fn bookmarks_from_several_files_share_one_cap() {
+        let first = bookmarks_html(3, "a");
+        let second = bookmarks_html(3, "b");
+        let limits = Limits {
+            archive: 65_536,
+            entry: 4096,
+            total: 8192,
+            entries: 4,
+            bookmarks: 4,
+        };
+        let export = read_with(
+            &[("a.html", first.as_bytes()), ("b.html", second.as_bytes())],
+            limits,
+        )
+        .unwrap();
+        assert_eq!(export.bookmarks.len(), 4);
+    }
+
+    #[test]
+    fn a_crafted_entry_count_is_refused_before_the_archive_is_parsed() {
+        let bytes = patched(|bytes, end| {
+            // Entries on this disk, then the total: both say 200.
+            bytes[end + 8..end + 12].copy_from_slice(&[200, 0, 200, 0]);
+        });
+        let error = read_bytes_with(&bytes, tight_limits()).unwrap_err();
+        assert!(
+            matches!(error, ImportError::Malformed(ref message) if message.contains("200 entries, more than 2")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_crafted_zip64_entry_count_is_refused_before_the_archive_is_parsed() {
+        let mut bytes = archive(&[("History.json", b"{}")]);
+        let mut end = bytes.split_off(bytes.len() - END_OF_DIRECTORY_LEN);
+        let directory_size = u64::from(u32_at(&end, 12));
+        let directory_offset = u64::from(u32_at(&end, 16));
+        let record_at = bytes.len() as u64;
+        let mut record = [0u8; ZIP64_END_OF_DIRECTORY_LEN];
+        record[0..4].copy_from_slice(&ZIP64_END_OF_DIRECTORY_SIGNATURE.to_le_bytes());
+        record[4..12].copy_from_slice(&44u64.to_le_bytes());
+        record[32..40].copy_from_slice(&50_000_000u64.to_le_bytes());
+        record[40..48].copy_from_slice(&directory_size.to_le_bytes());
+        record[48..56].copy_from_slice(&directory_offset.to_le_bytes());
+        bytes.extend_from_slice(&record);
+        let mut locator = [0u8; 20];
+        locator[0..4].copy_from_slice(&ZIP64_LOCATOR_SIGNATURE.to_le_bytes());
+        locator[8..16].copy_from_slice(&record_at.to_le_bytes());
+        locator[16..20].copy_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&locator);
+        // The classic record saturates its fields when the ZIP64 record holds the values.
+        end[8..20].fill(0xFF);
+        bytes.extend_from_slice(&end);
+
+        let error = read_bytes_with(&bytes, tight_limits()).unwrap_err();
+        assert!(
+            matches!(error, ImportError::Malformed(ref message) if message.contains("50000000 entries")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_central_directory_past_the_file_end_is_refused() {
+        let bytes = patched(|bytes, end| {
+            let len = u32::try_from(bytes.len()).unwrap();
+            bytes[end + 16..end + 20].copy_from_slice(&len.to_le_bytes());
+        });
+        let error = read_bytes_with(&bytes, tight_limits()).unwrap_err();
+        assert!(
+            matches!(error, ImportError::Malformed(ref message) if message.contains("central directory")),
+            "{error}"
+        );
     }
 }
