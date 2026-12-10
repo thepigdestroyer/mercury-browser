@@ -2107,7 +2107,7 @@ diff --git a/mercury_hsts.rs b/mercury_hsts.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_hsts.rs
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,155 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: a preloaded HSTS entry that is itself a public suffix covers its subdomains (FU-5). This is a
@@ -2132,6 +2132,9 @@ new file mode 100644
 +/// (`id % 2 == 1 || domain == host`) is just the parity check here. The ids in the FST map are
 +/// `2 * rank + include_subdomains`, so an odd id means the entry covers subdomains.
 +pub(crate) fn is_listed_above(map: &fst::Map<Vec<u8>>, base_domain: &str) -> bool {
++    // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so strip it: a fully-qualified host
++    // must find its public-suffix ancestors like any other.
++    let base_domain = base_domain.strip_suffix('.').unwrap_or(base_domain);
 +    let mut ancestor = base_domain.split_once('.').map(|(_, parent)| parent);
 +    while let Some(domain) = ancestor {
 +        if map.get(domain).is_some_and(|id| id % 2 == 1) {
@@ -2145,8 +2148,6 @@ new file mode 100644
 +#[cfg(test)]
 +mod tests {
 +    use net::hsts::HstsPreloadList;
-+
-+    use super::*;
 +
 +    /// A preload list from `(host, include_subdomains)` pairs, built with the shipped id scheme
 +    /// (`2 * rank + flag`, written in key order) so the parity rule reads it as Servo does.
@@ -2190,6 +2191,23 @@ new file mode 100644
 +        let not_listed = preload(&[("appspot.com", false)]);
 +        assert!(not_listed.is_host_secure("appspot.com"));
 +        assert!(!not_listed.is_host_secure("foo.appspot.com"));
++    }
++
++    #[test]
++    fn a_trailing_dot_host_still_finds_its_public_suffix_ancestor() {
++        // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so the walk must strip it or a
++        // fully-qualified host like `example.dev.` never reaches the `dev` entry.
++        let listed = preload(&[("dev", true)]);
++        assert!(listed.is_host_secure("example.dev."), "one label below");
++        assert!(listed.is_host_secure("a.b.dev."), "two labels below");
++    }
++
++    #[test]
++    fn an_entry_two_levels_above_the_registrable_domain_covers_too() {
++        // `a.b.example.co.uk` has the registrable domain `example.co.uk`, so the walk must visit
++        // `co.uk` and then `uk`. An implementation that stops after one ancestor stops at `co.uk`.
++        let listed = preload(&[("uk", true)]);
++        assert!(listed.is_host_secure("a.b.example.co.uk"));
 +    }
 +
 +    #[test]
