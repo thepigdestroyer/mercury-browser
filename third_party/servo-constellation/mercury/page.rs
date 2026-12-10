@@ -475,6 +475,15 @@ where
     }
 }
 
+impl<STF, SWF> Drop for Constellation<STF, SWF> {
+    fn drop(&mut self) {
+        // The page lane's bookkeeping is per thread. A later `Constellation` on this thread must
+        // not inherit a stale wake-lock ledger or another browser's unload questions.
+        UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().clear());
+        WAKE_LOCKS.with(|ledger| *ledger.borrow_mut() = WakeLockLedger::default());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
