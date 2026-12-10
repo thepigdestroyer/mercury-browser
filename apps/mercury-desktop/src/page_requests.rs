@@ -145,6 +145,8 @@ pub(crate) fn sync_page_request(window: &MainWindow, controller: &BrowserControl
     });
     let view = pending
         .map(|pending| sign_in_view(&pending))
+        // devtools: a client waiting to connect is asked when no page dialog is shown.
+        .or_else(crate::devtools::connection_prompt)
         .unwrap_or_default();
     if window.get_page_request() != view {
         window.set_page_request(view);
@@ -162,6 +164,16 @@ pub(crate) fn connect_page_request_callbacks(
             return;
         };
         let id = PageRequestId::new(id);
+        // devtools: the connection prompt is the browser's, not a tab's; its answer goes to the
+        // engine's devtools handle. No input protection: the prompt follows a connection, not a
+        // page's action.
+        if crate::devtools::answer(id, accepted) {
+            if let Some(window) = weak_window.upgrade() {
+                sync_ui(&window, &controller.borrow());
+                window.window().request_redraw();
+            }
+            return;
+        }
         let tab_id = controller.borrow().active_tab_id();
         let pending = controller.borrow().pending_page_request(tab_id);
         let Some(pending) = pending.filter(|pending| pending.id() == id) else {

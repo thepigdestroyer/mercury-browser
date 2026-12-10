@@ -131,6 +131,8 @@ pub(crate) fn sync(controller: &BrowserController) {
         can_view_source: crate::view_source::can_view_source(controller),
         can_set_site_images: crate::site_images::can_set_site_images(controller),
         active_site_blocks_images: crate::site_images::active_site_blocks_images(controller),
+        // devtools
+        remote_debugging: crate::settings::remote_debugging(),
     };
     STATE.with(|menu_state| {
         if *menu_state.snapshot.borrow() != snapshot {
@@ -230,6 +232,14 @@ fn run_command(
                 window.window().request_redraw();
             }
         }
+        // devtools: the setting applies at the next start, so the pair swaps at once and the
+        // menu says which state it is in.
+        MenuCommand::RemoteDebugging { enable } => {
+            crate::settings::set_remote_debugging(enable);
+            sync_ui(window, &controller.borrow());
+            window.window().request_redraw();
+        }
+        MenuCommand::ClearConsole => crate::console::clear_shown(),
     }
 }
 

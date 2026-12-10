@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The JavaScript console: the lines the active tab's page wrote with `console.*` or as an
+// uncaught error, oldest first. A window of its own, opened from the Develop menu.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { ListView } from "std-widgets.slint";
+
+export enum ConsoleLevel {
+    log,
+    debug,
+    info,
+    warn,
+    error,
+    trace,
+    dir,
+    table,
+}
+
+export struct ConsoleRow {
+    level: ConsoleLevel,
+    text: string,
+}
+
+// The short tag in front of a line.
+component ConsoleLine inherits Rectangle {
+    in property <ConsoleRow> entry;
+
+    pure function level-name() -> string {
+        root.entry.level == ConsoleLevel.error ? "ERROR"
+        : root.entry.level == ConsoleLevel.warn ? "WARN"
+        : root.entry.level == ConsoleLevel.info ? "INFO"
+        : root.entry.level == ConsoleLevel.debug ? "DEBUG"
+        : root.entry.level == ConsoleLevel.trace ? "TRACE"
+        : root.entry.level == ConsoleLevel.dir ? "DIR"
+        : root.entry.level == ConsoleLevel.table ? "TABLE"
+        : "LOG"
+    }
+
+    pure function level-colour() -> color {
+        root.entry.level == ConsoleLevel.error ? ChromePalette.danger
+        : root.entry.level == ConsoleLevel.warn ? ChromePalette.accent
+        : root.entry.level == ConsoleLevel.debug || root.entry.level == ConsoleLevel.trace ? ChromePalette.text-muted
+        : ChromePalette.text-secondary
+    }
+
+    height: Math.max(20px, message.preferred-height + 4px);
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+
+        Text {
+            width: 48px;
+            text: root.level-name();
+            color: root.level-colour();
+            font-family: "Menlo";
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: top;
+            // a11y-base: the line's text is read with its tag; the tag alone is repeated noise.
+            accessible-role: none;
+        }
+
+        message := Text {
+            horizontal-stretch: 1;
+            text: root.entry.text;
+            color: ChromePalette.text;
+            font-family: "Menlo";
+            font-size: 12px;
+            wrap: word-wrap;
+            // a11y-base: the line reads as its message; the tag is a part of it.
+            accessible-description: root.level-name();
+        }
+    }
+}
+
+export component ConsoleWindow inherits Window {
+    // The tab whose page's lines are shown.
+    in property <string> tab-title;
+    // How many of `rows` are errors.
+    in property <int> error-count;
+    in property <[ConsoleRow]> rows;
+    callback clear-requested();
+    callback close-requested();
+
+    title: "JavaScript Console";
+    width: 640px;
+    height: 420px;
+    background: ChromePalette.window-background;
+    forward-focus: key-scope;
+
+    // Keeps Slint from installing its default macOS menu bar when this window becomes active
+    // (see `about-window.slint`).
+    MenuBar {
+        visible: false;
+        Menu { }
+    }
+
+    key-scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: root.tab-title;
+                    color: ChromePalette.text;
+                    font-size: 13px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+
+                Text {
+                    text: root.error-count == 1 ? "1 error" : root.error-count + " errors";
+                    color: ChromePalette.danger;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    visible: root.error-count > 0;
+                }
+
+                clear-button := Rectangle {
+                    height: 24px;
+                    min-width: 56px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: ChromePalette.field-border;
+                    background: clear-touch.pressed
+                        ? ChromePalette.button-pressed
+                        : clear-touch.has-hover ? ChromePalette.button-hover : ChromePalette.field-background;
+                    accessible-role: button;
+                    accessible-label: "Clear console";
+                    accessible-action-default => {
+                        root.clear-requested();
+                    }
+
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height;
+                        text: "Clear";
+                        color: ChromePalette.text;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    clear-touch := TouchArea {
+                        clicked => {
+                            root.clear-requested();
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: ChromePalette.separator;
+            }
+
+            if root.rows.length == 0: Text {
+                text: "No messages. Lines from console.log() and uncaught errors appear here.";
+                color: ChromePalette.text-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            lines := ListView {
+                vertical-stretch: 1;
+                accessible-role: list;
+                accessible-label: "Console messages";
+
+                for row in root.rows: ConsoleLine {
+                    entry: row;
+                }
+            }
+        }
+    }
+}

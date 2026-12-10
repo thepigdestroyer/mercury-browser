@@ -37,6 +37,14 @@ pub(crate) enum MenuCommand {
     SiteImages {
         block: bool,
     },
+    // devtools
+    /// Develop ▸ "Enable Remote Debugging" (`enable`) or "Disable Remote Debugging": the
+    /// developer setting, which the engine reads at its next start.
+    RemoteDebugging {
+        enable: bool,
+    },
+    /// Develop ▸ "Clear Console": empties the active tab's console lines.
+    ClearConsole,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -590,6 +598,30 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 TabList,
             ],
         },
+        // devtools: remote debugging (one row enabled at a time, like Pin/Unpin Tab) and the
+        // page's JavaScript console.
+        Menu {
+            title: "Develop",
+            items: vec![
+                action(
+                    "Enable Remote Debugging",
+                    None,
+                    RemoteDebugging { enable: true },
+                ),
+                action(
+                    "Disable Remote Debugging",
+                    None,
+                    RemoteDebugging { enable: false },
+                ),
+                Separator,
+                action(
+                    "Show JavaScript Console",
+                    key('j', OPTION_CMD),
+                    Shortcut(A::ShowConsole),
+                ),
+                action("Clear Console", None, ClearConsole),
+            ],
+        },
         Menu {
             title: "Help",
             items: vec![action(
@@ -618,6 +650,8 @@ pub(crate) const fn is_available(command: MenuCommand) -> bool {
         TabStrip(_) => true,
         // sh-pages
         SiteImages { .. } => true,
+        // devtools
+        RemoteDebugging { .. } | ClearConsole => true,
     }
 }
 
@@ -675,6 +709,9 @@ pub(crate) struct MenuSnapshot {
     pub(crate) can_set_site_images: bool,
     /// Images are off for the active tab's site (`site_images::active_site_blocks_images`).
     pub(crate) active_site_blocks_images: bool,
+    // devtools
+    /// The developer setting is on (it applies at the engine's next start).
+    pub(crate) remote_debugging: bool,
 }
 
 pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: EditTarget) -> bool {
@@ -705,6 +742,9 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
         SiteImages { block: false } => {
             snapshot.can_set_site_images && snapshot.active_site_blocks_images
         }
+        // devtools: one of the pair, by the setting (which applies at the next start)
+        RemoteDebugging { enable: true } => !snapshot.remote_debugging,
+        RemoteDebugging { enable: false } => snapshot.remote_debugging,
         Edit(command) => match edit {
             EditTarget::AddressBar => true,
             EditTarget::Page => {
@@ -1036,6 +1076,7 @@ mod tests {
                 "History",
                 "Bookmarks",
                 "Window",
+                "Develop",
                 "Help"
             ]
         );
@@ -1632,5 +1673,90 @@ mod tests {
             ..web
         };
         assert_eq!(enabled(&blocked), (false, true));
+    }
+
+    // devtools
+    fn develop_menu_actions() -> Vec<(&'static str, Option<KeyEquivalent>, MenuCommand)> {
+        let develop = menu_bar()
+            .into_iter()
+            .find(|menu| menu.title == "Develop")
+            .expect("a Develop menu");
+        develop
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Action {
+                    title,
+                    key,
+                    command,
+                } => Some((title, key, command)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // devtools
+    #[test]
+    fn the_develop_menu_has_the_remote_debugging_pair_and_the_console() {
+        let enable = MenuCommand::RemoteDebugging { enable: true };
+        let disable = MenuCommand::RemoteDebugging { enable: false };
+        assert_eq!(
+            develop_menu_actions(),
+            vec![
+                ("Enable Remote Debugging", None, enable),
+                ("Disable Remote Debugging", None, disable),
+                (
+                    "Show JavaScript Console",
+                    Some(KeyEquivalent::new('j', OPTION_CMD)),
+                    MenuCommand::Shortcut(ShortcutAction::ShowConsole),
+                ),
+                ("Clear Console", None, MenuCommand::ClearConsole),
+            ]
+        );
+        // Chrome's key: ⌥⌘J on macOS (the window runs it, the menu shows it).
+        let console = MenuCommand::Shortcut(ShortcutAction::ShowConsole);
+        assert_eq!(KeyEquivalent::new('j', OPTION_CMD).mac_label(), "⌥⌘J");
+        assert_eq!(shortcut_label(console, Platform::MacOs), "⌥⌘J");
+        assert_eq!(
+            item_for_key(&Key::Character("j".into()), OPTION_CMD, 1),
+            Some(console)
+        );
+        assert_eq!(item_for_key(&Key::Character("j".into()), CMD, 1), None);
+    }
+
+    // devtools
+    #[test]
+    fn one_remote_debugging_row_is_enabled_at_a_time() {
+        let enabled = |snapshot: &MenuSnapshot| {
+            (
+                is_enabled(
+                    MenuCommand::RemoteDebugging { enable: true },
+                    snapshot,
+                    EditTarget::None,
+                ),
+                is_enabled(
+                    MenuCommand::RemoteDebugging { enable: false },
+                    snapshot,
+                    EditTarget::None,
+                ),
+            )
+        };
+        // Off: only Enable.
+        assert_eq!(enabled(&MenuSnapshot::default()), (true, false));
+        // On (the setting): only Disable.
+        assert_eq!(
+            enabled(&MenuSnapshot {
+                remote_debugging: true,
+                ..MenuSnapshot::default()
+            }),
+            (false, true)
+        );
+        // Clearing the console is always possible.
+        assert!(is_available(MenuCommand::ClearConsole));
+        assert!(is_enabled(
+            MenuCommand::ClearConsole,
+            &MenuSnapshot::default(),
+            EditTarget::None
+        ));
     }
 }

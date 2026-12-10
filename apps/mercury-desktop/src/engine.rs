@@ -110,10 +110,13 @@ pub(crate) fn connect_servo_runtime(
             .upgrade()
             .is_some_and(|window| window.get_address_has_focus())
     });
+    let runtime = ServoRuntime::new(event_loop_waker, runtime_options);
+    // devtools: the connection prompt and the server's notice read the runtime's handle.
+    crate::devtools::set_handle(runtime.devtools());
     let engine = Rc::new(Engine {
         window: window.as_weak(),
         state: RefCell::new(Some(EngineState {
-            runtime: Some(ServoRuntime::new(event_loop_waker, runtime_options)),
+            runtime: Some(runtime),
             controller,
             web_view_focused,
             rendering_context: None,
@@ -378,6 +381,12 @@ impl EngineState {
             window.set_content_message("The OpenGL viewport has invalid dimensions.".into());
             return;
         };
+        // about: the GPU the page is drawn with, for the About window (MJ06).
+        let adapter = device.adapter_info();
+        crate::about::set_gpu_line(crate::about::gpu_line(
+            &adapter.name,
+            &format!("{:?}", adapter.backend),
+        ));
 
         let context = match BrowserRenderingContext::new(viewport_size, device, queue) {
             Ok(context) => context,
@@ -428,6 +437,8 @@ impl EngineState {
         );
         self.web_view_created |= adoption.web_views_added;
         let mut state_changed = adoption.ui_changed;
+        // devtools: the server started or a client waits for the connection prompt.
+        state_changed |= crate::devtools::poll(self.controller.borrow().active_tab_id());
         for receiver in self.event_receivers.values() {
             state_changed |= apply_pending_browser_events(&self.controller, receiver);
         }
@@ -476,6 +487,7 @@ impl EngineState {
             crate::activation::forget_tab(*closed);
             crate::tab_snapshots::forget_tab(*closed); // tab-snapshots
             crate::page_tabs::forget_tab(*closed);
+            crate::console::forget_tab(*closed); // devtools: its console lines go
             crate::accessibility::tab_closed(&self.web_views, *closed); // a11y-1
         }
         self.web_views.retain(|tab_id, _| tab_ids.contains(tab_id));
@@ -799,7 +811,15 @@ pub(crate) fn apply_pending_browser_events(
         }
         let was_engine_ready = is_engine_ready(&controller, tab_id);
         crate::passwords::observe_event(&mut controller, tab_id, &event); // passwords-ui
-        state_changed |= controller.handle_event(tab_id, event);
+        // devtools: a page's console line is kept by the console window, not the tab.
+        let console_line = match &event {
+            BrowserEvent::ConsoleMessage { level, message } => {
+                crate::console::record(tab_id, *level, message.clone());
+                true
+            }
+            _ => false,
+        };
+        state_changed |= controller.handle_event(tab_id, event) || console_line;
         if !was_engine_ready && is_engine_ready(&controller, tab_id) {
             log::info!("tab {} is ready for commands", tab_id.value());
         }

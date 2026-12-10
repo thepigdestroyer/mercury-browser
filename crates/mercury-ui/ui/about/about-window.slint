@@ -41,6 +41,8 @@ export component AboutWindow inherits Window {
     in property <string> engine-line;
     // Empty when the GStreamer version was not recorded at build time.
     in property <string> media-line;
+    // The GPU the page is drawn with, such as "Apple M3 Pro (Metal)"; empty until known.
+    in property <string> gpu-line;
     in property <string> copyright-line;
     // The licence terms in one line. Empty for none.
     in property <string> licence-line;
@@ -136,6 +138,13 @@ export component AboutWindow inherits Window {
 
             if root.media-line != "": Text {
                 text: root.media-line;
+                color: ChromePalette.text-secondary;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+
+            if root.gpu-line != "": Text {
+                text: root.gpu-line;
                 color: ChromePalette.text-secondary;
                 font-size: 12px;
                 horizontal-alignment: center;

@@ -259,6 +259,8 @@ impl EndOfRun for Steps {
     fn release_window(&mut self) {
         // menus: drops the About window and the menus' handle on the controller.
         crate::menus::release();
+        // devtools: drops the console window and its lines.
+        crate::console::release();
         // bookmarks lane: drops the bookmarks manager window and the bar's state.
         crate::bookmarks::release();
         // pdf-viewer: stops the open PDFs' helpers and deletes their private copies, so a normal

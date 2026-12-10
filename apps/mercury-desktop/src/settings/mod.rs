@@ -466,8 +466,8 @@ where
 }
 
 /// The engine's options with the privacy settings it needs before it starts: content blocking
-/// and what to clear (also cleared at start, in case the last quit did not get to it), and the
-/// network policy (third-party cookies, Global Privacy Control).
+/// and what to clear (also cleared at start, in case the last quit did not get to it), the
+/// network policy (third-party cookies, Global Privacy Control), and remote debugging.
 pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -> RuntimeOptions {
     let current = settings.settings.borrow();
     RuntimeOptions {
@@ -475,8 +475,30 @@ pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -
         clear_on_exit: apply::exit_clearing(&current.privacy.clear_on_exit),
         // net: both settings decide the engine's network policy at start (EC5, EC25).
         net_policy: net_policy_setup(&current.privacy),
+        // devtools: the remote-debugging server is read at start (the Develop menu says so).
+        remote_debugging: current.developer.remote_debugging,
         ..options
     }
+}
+
+/// Whether remote debugging is on in the settings (the Develop menu shows one of its pair).
+pub(crate) fn remote_debugging() -> bool {
+    HANDLE.with(|current| {
+        current
+            .borrow()
+            .upgrade()
+            .is_some_and(|handle| handle.settings.borrow().developer.remote_debugging)
+    })
+}
+
+/// Turns remote debugging on or off (the Develop menu). It applies at the next start, like
+/// Global Privacy Control: the engine reads it when it starts.
+pub(crate) fn set_remote_debugging(enable: bool) {
+    HANDLE.with(|current| {
+        if let Some(handle) = current.borrow().upgrade() {
+            handle.update(|settings| settings.developer.remote_debugging = enable);
+        }
+    });
 }
 
 /// What the engine's network policy takes from the privacy settings at start. Global Privacy Control is
