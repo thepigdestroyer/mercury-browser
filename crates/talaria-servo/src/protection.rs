@@ -217,6 +217,11 @@ impl ProtectionsHandle {
         self.state.tally.borrow_mut().take_dirty()
     }
 
+    /// Drops every tab's blocked counts (the "reset protections" action).
+    pub fn clear_counters(&self) {
+        self.state.counters.borrow_mut().clear();
+    }
+
     /// The current time the tally counts by (the system's, or a test's).
     pub fn now_ms(&self) -> i64 {
         self.state.now_ms()

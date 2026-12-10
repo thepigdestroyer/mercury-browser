@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use mercury_protection::{
     Category, CompatList, ExceptionList, MAX_EXCEPTIONS, Overrides, ProtectionSettings, Setting,
-    Site, SiteException, WeekView, WeeklyTally,
+    Site, SiteException, WeekView,
 };
 use mercury_ui::{MainWindow, ShieldsView};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -53,6 +53,10 @@ struct State {
     week_total: u64,
     /// The tally flush timer, kept alive while the run lasts.
     timer: Option<Timer>,
+    /// The main window and its controller, for changes that must refresh the shield at once
+    /// (a reset) instead of at the next UI sync.
+    window: Option<slint::Weak<MainWindow>>,
+    controller: Option<Rc<RefCell<BrowserController>>>,
 }
 
 thread_local! {
@@ -139,6 +143,11 @@ pub(crate) fn connect(
     settings: &Rc<SettingsHandle>,
     controller: &Rc<RefCell<BrowserController>>,
 ) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.window = Some(window.as_weak());
+        state.controller = Some(Rc::clone(controller));
+    });
     // The settings file is the source of the global level and switches: every change is pushed
     // into the engine before the next request, as the settings lane does for its switches.
     let settings_weak = Rc::downgrade(settings);
@@ -474,29 +483,44 @@ pub(crate) fn sync_window(window: &MainWindow, controller: &BrowserController) {
 }
 
 /// Removes every exception and the blocked counts (the "Reset all protections…" action): the
-/// profile's protection tables, the engine's copies, and the panel.
+/// profile's protection tables, the engine's copies, the shield and the settings window.
 fn reset_data() {
-    let Some(data) = crate::profile_data::handle() else {
-        log::info!("protections: no profile, nothing to reset");
-        return;
-    };
-    data.clear_protection_data(|result| {
-        if let Err(error) = result {
-            log::warn!("protections: could not reset the protection data: {error}");
-        }
-    });
+    if let Some(data) = crate::profile_data::handle() {
+        data.clear_protection_data(|result| {
+            if let Err(error) = result {
+                log::warn!("protections: could not reset the protection data: {error}");
+            }
+        });
+    } else {
+        log::info!("protections: no profile, the in-memory protections are still reset");
+    }
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.exceptions = ExceptionList::default();
         state.last_view = None;
+        state.week_total = 0;
     });
     push_exceptions();
     apply_cookie_exceptions();
     if let Some(handle) = protections() {
         handle.clear_tally();
+        handle.clear_counters();
     }
+    // The settings window shows the week line from `week_total`; the panel is rebuilt now, not
+    // at the next sync, so the page count goes to zero with it.
     crate::settings::protections_changed();
-    // The panel is rebuilt the next time it is opened (its request forces a sync).
+    sync_active_window();
+}
+
+/// Rebuilds the shield of the active tab now, when the window is connected.
+fn sync_active_window() {
+    let (window, controller) = STATE.with(|state| {
+        let state = state.borrow();
+        (state.window.clone(), state.controller.clone())
+    });
+    if let (Some(window), Some(controller)) = (window, controller) {
+        force_sync(&window, &controller);
+    }
 }
 
 /// The week's total, for the settings window.
