@@ -20,7 +20,7 @@ use common::sinks::{Colour, classify};
 use mercury_mse::{MediaSourceBackend, SourceBufferId};
 use mercury_mse_testkit::{ChunkPlan, SegmentedStream};
 
-const LIMIT: Duration = Duration::from_secs(30);
+const LIMIT: Duration = common::budget(30);
 const SEC: u64 = 1_000_000_000;
 
 fn options(shape: Shape, sync: bool) -> Options {
@@ -236,7 +236,7 @@ fn seeks_in_buffer(shape: Shape) {
         (SEC / 2, Colour::Red),
         (7_900_000_000, Colour::Blue),
     ] {
-        let outcome = seek_and_measure(&rig, target, true, Duration::from_secs(10));
+        let outcome = seek_and_measure(&rig, target, true, common::budget(10));
         eprintln!(
             "C06 {shape:?} seek to {} ms: {outcome:?}",
             target / 1_000_000
@@ -354,7 +354,7 @@ fn c07_seek_to_an_unbuffered_range_holds_then_resumes() {
         };
         let started = appended.saturating_duration_since(rig.t0);
         rig.wait_until(
-            Duration::from_secs(10),
+            common::budget(10),
             "the first frame after the append",
             |rig| {
                 let stats = rig.video_stats();
@@ -416,13 +416,13 @@ fn c07_seek_with_only_an_init_segment_then_append() {
         // the player repeats is then accepted.
         let flushes = rig.video_stats().lock().unwrap().flushes;
         rig.wait_until(
-            Duration::from_secs(10),
+            common::budget(10),
             "the pipeline to accept the seek",
             |rig| rig.seek(2 * SEC, true),
         );
         let accepted = rig.elapsed();
         rig.wait_until(
-            Duration::from_secs(10),
+            common::budget(10),
             "the first frame after the seek",
             |rig| {
                 let stats = rig.video_stats();
@@ -474,7 +474,7 @@ fn c07_seek_to_or_past_the_duration_ends_the_stream() {
             let before = rig.bus_log.lock().unwrap().eos;
             let frames = rig.video_stats().lock().unwrap().count();
             assert!(rig.seek(target, true));
-            rig.wait_until(Duration::from_secs(5), "the end of the stream", |rig| {
+            rig.wait_until(common::budget(5), "the end of the stream", |rig| {
                 rig.bus_log.lock().unwrap().eos > before
             });
             let after = rig.video_stats().lock().unwrap().count();
@@ -486,11 +486,9 @@ fn c07_seek_to_or_past_the_duration_ends_the_stream() {
             assert!(after - frames <= 1, "a seek past the data shows no frames");
             // Back to the beginning for the next case.
             assert!(rig.seek(0, true));
-            rig.wait_until(
-                Duration::from_secs(10),
-                "a frame after the seek back",
-                |rig| rig.video_stats().lock().unwrap().count() > after,
-            );
+            rig.wait_until(common::budget(10), "a frame after the seek back", |rig| {
+                rig.video_stats().lock().unwrap().count() > after
+            });
         }
     });
 }
@@ -711,7 +709,7 @@ fn c15_dash_loop_on_a_tiled_stream_does_not_stall() {
                 source.end_of_stream();
             })
         };
-        rig.wait_eos(Duration::from_secs(120));
+        rig.wait_eos(common::budget(120));
         appended.join().unwrap();
         let stats = rig.video_stats();
         let stats = stats.lock().unwrap();
@@ -803,7 +801,7 @@ fn c08_seeks_across_a_rendition_switch_follow_the_caps() {
             .into_iter()
             .enumerate()
         {
-            let outcome = seek_and_measure(&rig, target, true, Duration::from_secs(10));
+            let outcome = seek_and_measure(&rig, target, true, common::budget(10));
             let caps = width_after_flush(&rig, flush).expect("a frame after the flush");
             eprintln!(
                 "C08 seek to {} s: {:?} {caps}",
