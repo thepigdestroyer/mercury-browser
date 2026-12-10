@@ -3,6 +3,7 @@
 // A permission prompt hanging from the address bar: "<site> wants to …" with Block and Allow.
 // The page stays visible and usable beneath it.
 
+import { ComboBox } from "std-widgets.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { PageRequestView, RequestButton, RequestCheckBox } from "page-request-parts.slint";
 
@@ -15,8 +16,11 @@ export component PermissionPrompt inherits Rectangle {
     callback answered(/* id */ int, /* accepted */ bool, /* checked */ bool);
     // media-capture: the choice starts unticked for every request.
     property <bool> checked: false;
+    // site-settings: how long a remembered answer lasts (0: until the site is left).
+    in-out property <int> remember-index: 0;
     changed request => {
         root.checked = false;
+        root.remember-index = 0;
     }
 
     function answer(accepted: bool) {
@@ -91,6 +95,13 @@ export component PermissionPrompt inherits Rectangle {
                 if root.request.choice-label != "": RequestCheckBox {
                     label: root.request.choice-label;
                     checked <=> root.checked;
+                }
+
+                // site-settings: how long the remembered answer lasts.
+                if root.request.choice-label != "" && root.checked: ComboBox {
+                    model: ["Until I leave this site", "For 1 hour", "For 24 hours", "Always"];
+                    current-index <=> root.remember-index;
+                    accessible-label: "Remember for";
                 }
 
                 HorizontalLayout {

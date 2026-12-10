@@ -447,6 +447,7 @@ pub(crate) fn run_shortcut(
                 }
             }
             sync_ui(window, &controller.borrow());
+            crate::site_settings::record_active_zoom(&controller.borrow()); // site-settings
         }
         ShortcutAction::Quit => {
             // downloads-ui lane: asks first while downloads are running.

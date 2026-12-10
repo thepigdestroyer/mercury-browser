@@ -167,3 +167,38 @@ fn a_page_without_an_origin_is_never_remembered() {
 
     assert!(handle.model.borrow().rules(super::now_ms()).is_empty());
 }
+
+#[test]
+fn a_sites_rules_give_the_zoom_sound_and_autoplay_of_a_page() {
+    let handle = handle();
+    let url = "https://example.com/article";
+
+    // Nothing set: the browser's own settings decide.
+    assert_eq!(handle.zoom_for(url), None);
+    assert!(!handle.mutes(url));
+    assert_eq!(handle.autoplay_for(url), None);
+
+    set(&handle, "site:example.com", Axis::Zoom, Value::Zoom(125));
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Sound,
+        Value::Permission(Setting::Block),
+    );
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Autoplay,
+        Value::Autoplay(mercury_site_settings::AutoplayPolicy::Block),
+    );
+
+    assert_eq!(handle.zoom_for(url), Some(125));
+    assert!(handle.mutes(url));
+    assert_eq!(
+        handle.autoplay_for(url),
+        Some(mercury_site_settings::AutoplayPolicy::Block)
+    );
+    // Another site keeps the browser's settings.
+    assert_eq!(handle.zoom_for("https://other.test/"), None);
+    assert!(!handle.mutes("https://other.test/"));
+}

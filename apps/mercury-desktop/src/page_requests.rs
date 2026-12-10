@@ -212,6 +212,27 @@ pub(crate) fn connect_page_request_callbacks(
             }
             None => reply_for(pending.kind(), accepted, &text, &password, checked),
         };
+        // site-settings: a permission answer can be kept for a chosen lifetime. The first
+        // choice (the visit) goes through the controller's decision store; the longer ones are
+        // written here, as rules of the site.
+        let remember = checked
+            && matches!(pending.kind(), PageRequestKind::Permission(_))
+            && pending.origin().key().is_some();
+        let lifetime = if remember {
+            weak_window
+                .upgrade()
+                .map_or(0, |window| window.get_permission_remember_index())
+        } else {
+            0
+        };
+        if remember && lifetime > 0 {
+            crate::site_settings::remember_permission(&pending, accepted, lifetime);
+        }
+        let reply = if remember && lifetime == 0 {
+            reply.remembering_for_site()
+        } else {
+            reply
+        };
         // passwords-ui: the save choice ticked (only shown where saving is offered); saved once
         // the sign-in has worked.
         if accepted
@@ -365,6 +386,9 @@ pub(crate) fn reply_for(
     }
 }
 
+// site-settings
+const REMEMBER_FOR_SITE: &str = "Remember for this site";
+
 const BLOCK_DIALOGS_CHOICE: &str = "Don't allow this page to show more dialogs";
 const BLOCK_LEAVE_PROMPTS_CHOICE: &str = "Don't allow this page to ask again";
 const CREDENTIALS_REJECTED: &str = "The user name or password was not accepted.";
@@ -477,6 +501,13 @@ pub(crate) fn page_request_view(
             heading: format!("{site} wants to {}", permission.description()).into(),
             accept_label: "Allow".into(),
             decline_label: "Block".into(),
+            // site-settings: a page with an origin can have its answer kept.
+            choice_label: if pending.origin().key().is_some() {
+                REMEMBER_FOR_SITE
+            } else {
+                ""
+            }
+            .into(),
             ..PageRequestView::default()
         },
         // openurl
@@ -623,6 +654,27 @@ mod tests {
     }
 
     #[test]
+    fn a_permission_prompt_offers_to_remember_only_for_a_page_with_an_origin() {
+        let keyed = page_request_view(
+            &pending(
+                "https://example.com/a",
+                PageRequestKind::Permission(PagePermission::PersistentStorage),
+            ),
+            None,
+        );
+        assert_eq!(keyed.choice_label, "Remember for this site");
+
+        let opaque = page_request_view(
+            &pending(
+                "file:///tmp/a.html",
+                PageRequestKind::Permission(PagePermission::PersistentStorage),
+            ),
+            None,
+        );
+        assert_eq!(opaque.choice_label, "");
+    }
+
+    #[test]
     fn a_protocol_handler_request_names_the_page_and_the_scheme() {
         let view = page_request_view(
             &pending(
@@ -719,7 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn a_permission_prompt_reads_as_a_sentence_and_offers_nothing_to_remember() {
+    fn a_permission_prompt_reads_as_a_sentence_and_offers_to_remember_the_site() {
         let view = page_request_view(
             &pending(
                 "http://127.0.0.1:8123/",
@@ -735,8 +787,9 @@ mod tests {
         );
         assert_eq!(view.accept_label, "Allow");
         assert_eq!(view.decline_label, "Block");
-        // The asking frame is unknown, so nothing is offered to remember.
-        assert_eq!(view.choice_label, "");
+        // Kept for the page's origin: Servo 0.8 does not say which frame asked, so a frame's
+        // request is remembered under the top-level page until the engine reports its origin.
+        assert_eq!(view.choice_label, "Remember for this site");
     }
 
     // openurl

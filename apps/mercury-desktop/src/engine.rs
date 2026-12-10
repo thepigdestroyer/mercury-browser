@@ -439,7 +439,7 @@ impl EngineState {
         crate::profile_data::record_visits(&mut self.controller.borrow_mut()); // history lane
         // site-settings: visits end when a tab leaves its site, timed rules expire, and a web
         // app's protocol-handler request is answered
-        crate::site_settings::upkeep(&self.controller.borrow());
+        crate::site_settings::upkeep(&mut self.controller.borrow_mut());
         crate::site_settings::protocol_handlers::answer_pending(&self.controller);
         crate::downloads::take_download_offers(&self.controller); // downloads-ui lane
         let active_became_ready = !ready_before && {

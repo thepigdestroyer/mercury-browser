@@ -156,17 +156,76 @@ impl SiteSettingsHandle {
     }
 
     /// A document of `tab` started showing `url`: a visit to the origin it left has ended.
-    pub(crate) fn note_shown(&self, tab: talaria_core::TabId, url: &str) {
+    /// Returns whether the tab's site changed.
+    pub(crate) fn note_shown(&self, tab: talaria_core::TabId, url: &str) -> bool {
         let Some(origin) = self.origin_of(url) else {
             self.tabs.borrow_mut().remove(&tab);
-            return;
+            return false;
         };
         let left = self.tabs.borrow_mut().insert(tab, origin.clone());
-        if let Some(left) = left.filter(|left| *left != origin) {
-            let ended = self.model.borrow_mut().end_visit(&left);
-            if ended > 0 {
-                log::debug!("site settings: {ended} temporary rule(s) ended for {left}");
-            }
+        let Some(left) = left else {
+            return true;
+        };
+        if left == origin {
+            return false;
+        }
+        let ended = self.model.borrow_mut().end_visit(&left);
+        if ended > 0 {
+            log::debug!("site settings: {ended} temporary rule(s) ended for {left}");
+        }
+        true
+    }
+
+    /// The value a site's rules give an axis, when a rule decides it (the built-in default is
+    /// left to the browser's own settings).
+    fn rule_value(&self, url: &str, axis: Axis) -> Option<Value> {
+        let origin = self.origin_of(url)?;
+        let resolved = self.model.borrow().resolve(Some(&origin), axis, now_ms());
+        match resolved.source {
+            mercury_site_settings::Source::Rule(_) => Some(resolved.value),
+            mercury_site_settings::Source::Builtin => None,
+        }
+    }
+
+    /// The zoom a site's rule asks for (`Zoom` axis), if it has one.
+    pub(crate) fn zoom_for(&self, url: &str) -> Option<u16> {
+        match self.rule_value(url, Axis::Zoom)? {
+            Value::Zoom(percent) => Some(percent),
+            _ => None,
+        }
+    }
+
+    /// Whether a site's rule says its sound is blocked (`Sound` axis set to Block).
+    pub(crate) fn mutes(&self, url: &str) -> bool {
+        matches!(
+            self.rule_value(url, Axis::Sound),
+            Some(Value::Permission(Setting::Block))
+        )
+    }
+
+    /// The autoplay policy a site's rule gives, if it has one.
+    pub(crate) fn autoplay_for(&self, url: &str) -> Option<mercury_site_settings::AutoplayPolicy> {
+        match self.rule_value(url, Axis::Autoplay)? {
+            Value::Autoplay(policy) => Some(policy),
+            _ => None,
+        }
+    }
+
+    /// Applies the active page's zoom, sound and autoplay rules to the browser.
+    fn apply_rules_to_active(&self, controller: &mut talaria_core::BrowserController, url: &str) {
+        if let Some(zoom) = self.zoom_for(url)
+            && controller.active_state().zoom_percent() != zoom
+        {
+            controller.set_active_zoom_percent(zoom);
+        }
+        if self.mutes(url) {
+            controller.queue_command(talaria_core::BrowserCommand::SetAudioMuted { muted: true });
+        }
+        if let Some(policy) = self.autoplay_for(url) {
+            log::debug!(
+                "site settings: autoplay on {url} is {policy:?}; the engine applies it once its \
+                 autoplay patch lands"
+            );
         }
     }
 
@@ -192,11 +251,12 @@ impl SiteSettingsHandle {
     }
 }
 
-/// Called on every engine pump: ends the visits of tabs that left their site, and forgets a
-/// closed tab's visit.
-pub(crate) fn upkeep(controller: &talaria_core::BrowserController) {
-    let active = controller.active_state().url().to_owned();
-    let origin = url::Url::parse(&active)
+/// Called on every engine pump: ends the visits of tabs that left their site, applies the
+/// active page's rules when it changes, and drops expired ones.
+pub(crate) fn upkeep(controller: &mut talaria_core::BrowserController) {
+    let active_url = controller.active_state().url().to_owned();
+    let active_tab = controller.active_tab_id();
+    let origin = url::Url::parse(&active_url)
         .ok()
         .and_then(|url| Origin::from_url(&url))
         .map(|origin| origin.to_string());
@@ -204,10 +264,43 @@ pub(crate) fn upkeep(controller: &talaria_core::BrowserController) {
     let Some(handle) = handle() else {
         return;
     };
-    for tab in controller.tabs() {
-        handle.note_shown(tab.id(), tab.state().url());
+    let tabs: Vec<(talaria_core::TabId, String)> = controller
+        .tabs()
+        .map(|tab| (tab.id(), tab.state().url().to_owned()))
+        .collect();
+    let mut active_changed = false;
+    for (tab_id, url) in tabs {
+        let changed = handle.note_shown(tab_id, &url);
+        active_changed |= changed && tab_id == active_tab;
+    }
+    if active_changed {
+        handle.apply_rules_to_active(controller, &active_url);
     }
     handle.sweep_if_due();
+}
+
+/// The user zoomed the active page: its site keeps that zoom (MD04).
+pub(crate) fn record_active_zoom(controller: &talaria_core::BrowserController) {
+    let Some(handle) = handle() else {
+        return;
+    };
+    let state = controller.active_state();
+    let Some(origin) = handle.origin_of(state.url()) else {
+        return;
+    };
+    let percent = state.zoom_percent();
+    let pattern = OriginPattern::for_origin(&origin);
+    handle.edit(|model| {
+        if let Err(error) = model.set(
+            &pattern,
+            Axis::Zoom,
+            Value::Zoom(percent),
+            Lifetime::Permanent,
+            now_ms(),
+        ) {
+            log::debug!("site settings refused the zoom: {error}");
+        }
+    });
 }
 
 /// A tab closed: its visit to its origin has ended.
@@ -346,3 +439,47 @@ pub(crate) fn permission_for_axis(axis: Axis) -> Option<PagePermission> {
 
 #[cfg(test)]
 mod tests;
+
+/// The answer the permission prompt asks to keep for a chosen lifetime: 1 an hour, 2 a day,
+/// 3 always. 0 (until the visit ends) goes through the controller's decision store instead
+/// (`PermissionDecisions::remember`).
+pub(crate) fn remember_permission(
+    pending: &talaria_core::PendingPageRequest,
+    accepted: bool,
+    lifetime: i32,
+) {
+    let Some(handle) = handle() else {
+        return;
+    };
+    let talaria_core::PageRequestKind::Permission(permission) = pending.kind() else {
+        return;
+    };
+    let Some(axis) = axis_for(*permission) else {
+        return;
+    };
+    let Some(origin) = pending
+        .origin()
+        .key()
+        .and_then(|key| Origin::parse(key).ok())
+    else {
+        return;
+    };
+    let now = now_ms();
+    let lifetime = match lifetime {
+        1 => Lifetime::for_duration(now, mercury_site_settings::HOUR_MS),
+        2 => Lifetime::for_duration(now, mercury_site_settings::DAY_MS),
+        3 => Lifetime::Permanent,
+        _ => return,
+    };
+    let value = Value::Permission(if accepted {
+        Setting::Allow
+    } else {
+        Setting::Block
+    });
+    let pattern = OriginPattern::for_origin(&origin);
+    handle.edit(|model| {
+        if let Err(error) = model.set(&pattern, axis, value, lifetime, now) {
+            log::debug!("site settings refused a remembered answer: {error}");
+        }
+    });
+}

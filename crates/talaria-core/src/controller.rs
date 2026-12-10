@@ -264,6 +264,12 @@ impl BrowserController {
         self.set_active_zoom(self.default_zoom_percent);
     }
 
+    /// Sets the active tab's zoom, as the zoom shortcuts do. A per-site rule (site settings)
+    /// restores it the next time the site is shown.
+    pub fn set_active_zoom_percent(&mut self, percent: u16) {
+        self.set_active_zoom(percent);
+    }
+
     /// The colour scheme pages should see; the engine gives it to every new web view.
     pub const fn color_scheme(&self) -> ColorScheme {
         self.color_scheme

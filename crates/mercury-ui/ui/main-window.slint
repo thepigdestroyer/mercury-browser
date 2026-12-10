@@ -597,6 +597,8 @@ export component MainWindow inherits Window {
     callback site-https-exception-remove();
     // site-settings: "Settings for this website…" was clicked.
     callback open-site-settings();
+    // site-settings: how long a remembered permission answer lasts (the prompt's choice).
+    in-out property <int> permission-remember-index: 0;
     callback https-only-go-back();
     callback https-only-continue();
     public function show-site-info() {
@@ -1372,6 +1374,7 @@ export component MainWindow inherits Window {
             // dialogs
             if root.page-request.style == PageRequestStyle.permission: PermissionPrompt {
                 request: root.page-request;
+                remember-index <=> root.permission-remember-index; // site-settings
                 // site-security: the address field's left edge, where the site-information icon sits
                 anchor-x: address-input.absolute-position.x - address-input.x - web-view-area.absolute-position.x;
                 answered(id, accepted, checked) => {
