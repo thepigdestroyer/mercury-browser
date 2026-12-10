@@ -75,16 +75,18 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  use std::fmt::Debug;
  use std::sync::LazyLock;
 
-@@ -16,7 +17,7 @@
+@@ -14,9 +15,8 @@
+     ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage, BoxAreaType, LayoutElement, LayoutNode,
+     LayoutNodeType, SUPPORTED_ARIA_ROLES,
  };
- use log::trace;
+-use log::trace;
  use num_traits::ToPrimitive;
 -use rustc_hash::{FxHashMap, FxHashSet};
 +use rustc_hash::FxHashMap;
  use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
  use servo_base::print_tree::PrintTree;
  use servo_config::pref;
-@@ -26,6 +27,8 @@
+@@ -26,6 +26,8 @@
  use webrender_api::units::LayoutVector2D;
 
  use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate, TreeChange};
@@ -93,10 +95,15 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  use crate::ArcRefCell;
  use crate::accessibility::AccessibilityContext;
  use crate::cell::WeakRefCell;
-@@ -100,6 +103,14 @@
+@@ -100,6 +102,19 @@
      scroll_offset: Option<LayoutVector2D>,
      /// Any dirty state for the current update.
      dirty_state: DirtyState,
++    // Mercury: A11Y-2 EE6-B. The `TextRun` children built from layout (one per line-box fragment, or
++    // more when split at AccessKit's 255-character limit). They are synthetic: no DOM node is behind
++    // them, so they are owned here and reconciled by `text_runs::update_children`, not by the DOM
++    // child diff. Empty for every node that is not a text node or a text control.
++    text_run_children: Vec<ArcRefCell<AccessibilityNode>>,
 +    // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
 +    // do (`aria-hidden`, `inert`, `visibility: hidden`); two flags, so that one does not clear the other.
 +    layout_hidden: bool,
@@ -108,17 +115,18 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  }
 
  impl AccessibilityNode {
-@@ -116,6 +127,9 @@
+@@ -116,6 +131,10 @@
              opaque_node: None,
              scroll_offset: None,
              dirty_state: DirtyState::empty(),
++            text_run_children: vec![], // Mercury: A11Y-2 EE6-B
 +            layout_hidden: false,   // Mercury: a11y-1 item 4
 +            semantic_hidden: false, // Mercury: a11y-1 item 4
 +            id_signature: None,     // Mercury: a11y-1 item 4
          }
      }
 
-@@ -142,7 +156,7 @@
+@@ -142,13 +161,26 @@
          let mut local_damage = LocalAccessibilityDamage::empty();
 
          let dom_node = update.take_dom_node(&self.id);
@@ -127,9 +135,9 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          let mut children_changed = false;
 
          if let Some(dom_node) = dom_node {
-@@ -149,6 +163,19 @@
              local_damage.insert(self.update_properties_and_children_from_dom_node(
-                 &ref_self, &dom_node, damage, tree, update,
+-                &ref_self, &dom_node, damage, tree, update,
++                &ref_self, &dom_node, damage, hidden, context, tree, update,
              ));
 +            // Mercury: a11y-1 item 4: a node that is no longer hidden by its semantics has no bounds
 +            // yet (they are not computed in a hidden subtree), nor have its descendants: treat it as
@@ -147,16 +155,18 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
              local_damage
                  .insert(self.update_node_from_layout(&dom_node, damage, hidden, context, update));
 
-@@ -232,7 +259,7 @@
+@@ -232,7 +264,9 @@
          &mut self,
          ref_self: &ArcRefCell<Self>,
          dom_node: &ServoLayoutNode<'update>,
 -        dom_damage: AccessibilityDamage,
 +        mut dom_damage: AccessibilityDamage, // Mercury: a11y-1 item 4: `mut`
++        hidden: bool, // Mercury: A11Y-2 EE6-B: an ancestor is hidden: no text runs below it
++        context: &AccessibilityContext, // Mercury: A11Y-2 EE6-B: the fragment tree for text runs
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
-@@ -254,7 +281,14 @@
+@@ -254,14 +288,22 @@
          update.counters.nodes_updated_from_dom += 1;
 
          if dom_damage.intersects(AccessibilityDamage::Node) {
@@ -172,19 +182,130 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
 
          if dom_damage.intersects(AccessibilityDamage::Children | AccessibilityDamage::Layout) {
-@@ -276,7 +310,10 @@
+             // If this node has damage from layout, this ensures that all of its children have
+             // their corresponding DOM nodes in `update`.
+-            local_damage
+-                .insert(self.update_children_from_dom_node(ref_self, dom_node, tree, update));
++            local_damage.insert(
++                self.update_children_from_dom_node(ref_self, dom_node, hidden, context, tree, update),
++            );
+         }
+
+         local_damage
+@@ -273,10 +315,18 @@
+         &mut self,
+         ref_self: &ArcRefCell<AccessibilityNode>,
+         dom_node: &ServoLayoutNode<'update>,
++        hidden: bool, // Mercury: A11Y-2 EE6-B: an ancestor is hidden: no text runs below it
++        context: &AccessibilityContext, // Mercury: A11Y-2 EE6-B: the fragment tree for text runs
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
 -        let mut remaining_dom_children = dom_node.flat_tree_children().peekable();
++        let mut local_damage = LocalAccessibilityDamage::empty();
 +        // Mercury: a11y-1 item 4: an `<iframe>` has no children here: its node is a graft.
-+        // Mercury: A11Y-2 EE6: text runs are children of a label; stub until A11Y-2 task 10.
-+        super::text_runs::update_children(self, dom_node, tree, update);
++        // Mercury: A11Y-2 EE6-B: the text runs are detached first, so the DOM child diff below
++        // never treats them as removed DOM children (they have no opaque node).
++        self.detach_text_run_children();
++        let weak_self = ref_self.downgrade();
 +        let mut remaining_dom_children = dom_adapter::flat_children(dom_node).peekable();
          let mut old_child_ids = self.child_ids().iter().peekable();
 
          // Iterate over existing children and DOM children while they match. No action is necessary
-@@ -345,12 +382,21 @@
+@@ -295,67 +345,83 @@
+             }
+         }
+
+-        // If we iterated over all the DOM children without finding any changes, we're done.
+-        if old_child_ids.peek().is_none() && remaining_dom_children.peek().is_none() {
+-            return LocalAccessibilityDamage::empty();
+-        }
++        // If we iterated over all the DOM children without finding any changes, the DOM child list
++        // is done; the text runs below are still reconciled (layout may have moved them).
++        if old_child_ids.peek().is_some() || remaining_dom_children.peek().is_some() {
++            // Remove all child nodes after the first `unchanged_count`.
++            self.child_nodes.truncate(unchanged_count);
++            let mut new_child_ids = Vec::from(self.child_ids());
++            for removed_child_id in new_child_ids.split_off(unchanged_count) {
++                update.set_tree_state_change(removed_child_id, TreeChange::Removed);
++            }
+
+-        // Remove all child nodes after the first `unchanged_count`.
+-        self.child_nodes.truncate(unchanged_count);
+-        let mut new_child_ids = Vec::from(self.child_ids());
+-        for removed_child_id in new_child_ids.split_off(unchanged_count) {
+-            update.set_tree_state_change(removed_child_id, TreeChange::Removed);
+-        }
++            // Then, (re-)add all the remaining DOM children. Note that this means that some children
++            // may end up being "Moved" even though they haven't changed parents, and may even be in the
++            // same position as previously.
++            for dom_child in remaining_dom_children {
++                let (child_id, child_ref) = tree.get_or_create_node(&dom_child, update);
++                // TODO(#47162): Since we need to update bounds for all nodes, we need to ensure every
++                // AccessibilityNode has a corresponding DOM node available to be retrieved from the
++                // AccessibilityUpdate. Once we no longer update bounds on all nodes, we won't need to
++                // add all nodes like this.
++                update.insert_dom_node(child_id, dom_child);
+
+-        // Then, (re-)add all the remaining DOM children. Note that this means that some children
+-        // may end up being "Moved" even though they haven't changed parents, and may even be in the
+-        // same position as previously.
+-        let weak_self = ref_self.downgrade();
+-        for dom_child in remaining_dom_children {
+-            let (child_id, child_ref) = tree.get_or_create_node(&dom_child, update);
+-            // TODO(#47162): Since we need to update bounds for all nodes, we need to ensure every
+-            // AccessibilityNode has a corresponding DOM node available to be retrieved from the
+-            // AccessibilityUpdate. Once we no longer update bounds on all nodes, we won't need to
+-            // add all nodes like this.
+-            update.insert_dom_node(child_id, dom_child);
++                // Update self.child_nodes in place.
++                self.child_nodes.push(child_ref.clone());
++                new_child_ids.push(child_id);
+
+-            // Update self.child_nodes in place.
+-            self.child_nodes.push(child_ref.clone());
+-            new_child_ids.push(child_id);
++                let mut child = child_ref.borrow_mut();
++                child.parent_node = Some(weak_self.clone());
+
+-            let mut child = child_ref.borrow_mut();
+-            child.parent_node = Some(weak_self.clone());
++                if update.is_new(&child_id) {
++                    self.dirty_state |= DirtyState::DescendantHasDamage;
++                } else {
++                    update.set_tree_state_change(child_id, TreeChange::PendingMove);
++                }
+
+-            if update.is_new(&child_id) {
+-                self.dirty_state |= DirtyState::DescendantHasDamage;
+-            } else {
+-                update.set_tree_state_change(child_id, TreeChange::PendingMove);
++                self.dirty_state
++                    .propagate_descendant_has_damage(child.dirty_state);
+             }
+
+-            self.dirty_state
+-                .propagate_descendant_has_damage(child.dirty_state);
++            // We can't update the AccessKit node's `children` in place, so we build up the full list
++            // and then set it here.
++            self.accesskit_node.set_children(new_child_ids);
++            self.dirty_state |= DirtyState::Updated;
++
++            local_damage.insert(LocalAccessibilityDamage::SubtreeChanged);
+         }
+
+-        // We can't update the AccessKit node's `children` in place, so we build up the full list
+-        // and then set it here.
+-        self.accesskit_node.set_children(new_child_ids);
+-        self.dirty_state |= DirtyState::Updated;
++        // Mercury: A11Y-2 EE6-B. After the DOM child diff (which drops the previous runs from the
++        // child list): build the text runs from layout and re-append the ones that did not change.
++        local_damage.insert(super::text_runs::update_children(
++            self, dom_node, hidden, context, tree, update, weak_self,
++        ));
+
+-        LocalAccessibilityDamage::SubtreeChanged
++        local_damage
      }
 
      /// Update this node's properties from its corresponding DOM node.
@@ -202,14 +323,24 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
 +        // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
 +        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
-+        // Mercury: A11Y-2 EE6: stub until A11Y-2 task 10 (`text_value` returns None now).
-+        if let Some(text) = super::text_runs::text_value(dom_node) {
-+            local_damage.insert(self.set_value(&text));
-+        }
++        // Mercury: A11Y-2 EE6-B. A text node's value is layout's rendered text (whitespace
++        // collapsed, `text-transform` applied), the same text its runs carry; not the raw DOM text
++        // (upstream did that, and #49870 replaces it with `rendered_text()`). A text node with
++        // nothing rendered keeps no value and no runs.
          if dom_node.type_id() == Some(LayoutNodeType::Text) {
-             let text_content = dom_node.text_content();
-             trace!("node text content = {text_content:?}");
-@@ -371,6 +417,8 @@
+-            let text_content = dom_node.text_content();
+-            trace!("node text content = {text_content:?}");
+-            // FIXME: this should take into account editing selection units (grapheme clusters?)
+-            local_damage.insert(self.set_value(&text_content));
++            if let Some(text) = super::text_runs::text_value(dom_node)
++                && !text.is_empty()
++            {
++                local_damage.insert(self.set_value(&text));
++            }
+         }
+
+         local_damage
+@@ -371,6 +437,8 @@
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
          let mut local_damage = LocalAccessibilityDamage::empty();
@@ -218,7 +349,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 
          // Don't update bounds on nodes in hidden subtrees.
          if hidden || !layout_damage.intersects(AccessibilityDamage::Layout) {
-@@ -439,52 +487,22 @@
+@@ -439,52 +507,22 @@
          local_damage: LocalAccessibilityDamage,
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
@@ -278,7 +409,61 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -594,22 +612,31 @@
+@@ -558,6 +596,53 @@
+         self.accesskit_node.children()
+     }
+
++    // Mercury: A11Y-2 EE6-B. Detach the synthetic text-run children from the child list (the DOM
++    // children stay) before the DOM child diff, so the diff never sees them; the runs themselves
++    // stay in `text_run_children` for the text-run reconciliation that follows it.
++    pub(super) fn detach_text_run_children(&mut self) {
++        if self.text_run_children.is_empty() {
++            return;
++        }
++        let old_ids: rustc_hash::FxHashSet<NodeId> = self
++            .text_run_children
++            .iter()
++            .map(|node| node.borrow().id())
++            .collect();
++        self.child_nodes
++            .retain(|child| !old_ids.contains(&child.borrow().id()));
++        let ids: Vec<NodeId> = self.child_nodes.iter().map(|child| child.borrow().id()).collect();
++        self.accesskit_node.set_children(ids);
++    }
++
++    // Mercury: A11Y-2 EE6-B. The text runs the node had before the current reconciliation.
++    pub(super) fn text_run_children(&self) -> &[ArcRefCell<AccessibilityNode>] {
++        &self.text_run_children
++    }
++
++    // Mercury: A11Y-2 EE6-B. Append the synthetic text-run children after the DOM children, in the
++    // order AccessKit reads them, and give each the parent pointer the tree's integrity check
++    // expects.
++    pub(super) fn append_text_run_children(
++        &mut self,
++        runs: Vec<ArcRefCell<AccessibilityNode>>,
++        parent: WeakRefCell<AccessibilityNode>,
++    ) {
++        if runs.is_empty() && self.text_run_children.is_empty() {
++            return;
++        }
++        for run in &runs {
++            run.borrow_mut().parent_node = Some(parent.clone());
++        }
++        let mut ids: Vec<NodeId> = self.child_ids().to_vec();
++        for run in &runs {
++            ids.push(run.borrow().id());
++        }
++        self.child_nodes.extend(runs.iter().cloned());
++        self.accesskit_node.set_children(ids);
++        self.text_run_children = runs;
++        self.dirty_state |= DirtyState::Updated;
++    }
++
+     pub(super) fn set_scroll_offset(
+         &mut self,
+         offset: LayoutVector2D,
+@@ -594,22 +679,31 @@
          self.accesskit_node.label()
      }
 
@@ -323,7 +508,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -624,10 +651,6 @@
+@@ -624,10 +718,6 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -334,7 +519,12 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
          if Some(value) == self.accesskit_node.value() {
              return LocalAccessibilityDamage::empty();
-@@ -641,21 +664,36 @@
+@@ -637,25 +727,40 @@
+         LocalAccessibilityDamage::TextChanged
+     }
+
+-    fn is_hidden(&self) -> bool {
++    pub(super) fn is_hidden(&self) -> bool {
          self.accesskit_node.is_hidden()
      }
 
@@ -380,7 +570,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          self.dirty_state |= DirtyState::Updated;
          LocalAccessibilityDamage::VisibilityChanged
      }
-@@ -756,6 +794,9 @@
+@@ -756,6 +861,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -390,7 +580,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -767,6 +808,7 @@
+@@ -767,6 +875,7 @@
          .cloned()
  }
 
@@ -398,7 +588,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
      if let Some(dom_element) = dom_node.as_element() {
          role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-@@ -837,6 +879,7 @@
+@@ -837,6 +946,7 @@
      }
  }
 
@@ -406,7 +596,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
          // FIXME: only a with href!
-@@ -861,6 +904,5 @@
+@@ -861,6 +971,5 @@
      .collect()
  });
 
@@ -418,7 +608,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_tree.rs
 --- a/accessibility/accessibility_tree.rs
 +++ b/accessibility/accessibility_tree.rs
-@@ -24,6 +24,9 @@
+@@ -24,9 +24,20 @@
  use webrender_api::units::LayoutVector2D;
 
  use super::accessibility_node::{AccessibilityNode, DirtyState};
@@ -428,7 +618,32 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  use crate::ArcRefCell;
  use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap};
 
-@@ -79,6 +82,10 @@
++// Mercury: A11Y-2 EE6-B. The one id counter of the process (it was a `static` inside
++// `get_or_create_id_for_opaque`): DOM nodes and synthetic text runs share it, so no two nodes of a
++// tree ever have the same id.
++fn next_node_id() -> NodeId {
++    static LAST_ID: AtomicU64 = AtomicU64::new(0);
++    LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into()
++}
++
+ #[derive(Debug, Default)]
+ pub struct UpdateCounters {
+     pub nodes_updated_from_dom: u32,
+@@ -33,6 +44,13 @@
+     pub nodes_updated_from_tree: u32,
+     pub nodes_updated_bounds: u32,
+     pub nodes_in_tree_update: u32,
++    // Mercury: A11Y-2 EE6-B. Text-run cost (D-EE6-4): graphemes that got positions and widths,
++    // runs whose metrics were dropped past the cap, runs dropped past the per-node cap, and line
++    // fragments whose glyph advances did not line up with their characters.
++    pub text_run_graphemes: usize,
++    pub text_run_metrics_dropped: u32,
++    pub text_runs_dropped: u32,
++    pub text_run_advances_mismatched: u32,
+ }
+
+ /// A retained, internal representation of the accessibility tree for a document.
+@@ -79,6 +97,10 @@
      /// Debug options, copied from configuration to this `AccessibilityTree` in order
      /// to avoid having to constantly access the thread-safe global options.
      debug: DiagnosticsLogging,
@@ -439,17 +654,20 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
  }
 
  /// Changes which have occurred during the current update, and data required to process the update.
-@@ -101,6 +108,9 @@
+@@ -101,6 +123,12 @@
      /// Map of [`NodeId`] to the corresponding [`ServoLayoutNode`]. This is populated for nodes
      /// which have damage, including nodes which are newly added to the accessibility tree.
      dom_node_map: RefCell<FxHashMap<NodeId, ServoLayoutNode<'update>>>,
 +    /// Mercury: a11y-1 item 4: the id index of the document, the nodes whose recomputation may change
 +    /// other nodes and the like; see `semantics.rs`.
 +    pub(super) semantics: SemanticsCache<'update>,
++    /// Mercury: A11Y-2 EE6-B: the fragment tree walk of this update, done once when the first text
++    /// run needs it (`accessibility/text_runs.rs`).
++    pub(super) text_fragments: Option<super::text_runs::TextFragments>,
  }
 
  /// Tracks changes to a node's relation to the tree within an update.
-@@ -150,9 +160,20 @@
+@@ -150,9 +178,20 @@
              embedder_epoch,
              pending_actions: vec![],
              debug: opts::get().debug.clone(),
@@ -470,7 +688,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      /// Update this tree based on the current state of the given DOM tree, and if anything changed,
      /// return an [`accesskit::TreeUpdate`] representing what changed.
      pub(crate) fn update_tree<'update>(
-@@ -168,9 +189,18 @@
+@@ -168,9 +207,18 @@
 
          self.apply_changes_from_dom_tree(&context, &mut update);
 
@@ -489,7 +707,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
 
          update.finalize(
              self,
-@@ -459,7 +489,11 @@
+@@ -459,7 +507,11 @@
          node.clone()
      }
 
@@ -502,7 +720,45 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes
              .get(&self.existing_id_for_opaque(opaque)?)
              .cloned()
-@@ -639,6 +673,8 @@
+@@ -570,8 +622,7 @@
+
+     fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
+         let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
+-            static LAST_ID: AtomicU64 = AtomicU64::new(0);
+-            let id = LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into();
++            let id = next_node_id();
+             self.id_to_opaque_node.insert(id, opaque);
+             id
+         });
+@@ -578,6 +629,27 @@
+         *id
+     }
+
++    // Mercury: A11Y-2 EE6-B. A node with no DOM node behind it (a text run): its id comes from the
++    // same process-wide counter, and it is in `nodes` so that the update can carry it and the
++    // integrity check finds it reachable from its owner.
++    pub(super) fn create_synthetic_node(
++        &mut self,
++        update: &mut AccessibilityUpdate,
++    ) -> (NodeId, ArcRefCell<AccessibilityNode>) {
++        let id = next_node_id();
++        let node = ArcRefCell::new(AccessibilityNode::new(id));
++        update.set_tree_state_change(id, TreeChange::New);
++        self.nodes.insert(id, node.clone());
++        (id, node)
++    }
++
++    // Mercury: A11Y-2 EE6-B. A text run that is replaced. It has no opaque node, so it is not a
++    // `TreeChange::Removed` (the removed-node integrity check is about DOM nodes); it is simply gone
++    // from the map, and its owner no longer lists it as a child.
++    pub(super) fn remove_synthetic_node(&mut self, id: NodeId) {
++        self.nodes.remove(&id);
++    }
++
+     pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
+         self.opaque_node_to_id.get(&opaque).cloned()
+     }
+@@ -639,6 +711,8 @@
 
  impl<'update> AccessibilityUpdate<'update> {
      fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
@@ -511,11 +767,12 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          let damage_map = dom_damage
              .iter()
              .filter_map(|(&opaque, &(_dom_node, damage))| {
-@@ -661,9 +697,16 @@
+@@ -661,9 +735,17 @@
              counters: UpdateCounters::default(),
              damage_map,
              dom_node_map: RefCell::new(dom_node_map),
 +            semantics: SemanticsCache::default(), // Mercury: a11y-1 item 4
++            text_fragments: None,                // Mercury: A11Y-2 EE6-B
          }
      }
 
@@ -547,7 +804,7 @@ diff --git a/accessibility/dom_adapter.rs b/accessibility/dom_adapter.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/dom_adapter.rs
-@@ -0,0 +1,904 @@
+@@ -0,0 +1,949 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1099,6 +1356,51 @@ new file mode 100644
 +    editor.is_element().then(|| own_text(&editor))
 +}
 +
++/// Mercury: A11Y-2 EE6-B. Whether this element is an `<input>` or a `<textarea>`: a text control
++/// (a password too: it must still drop stale runs when it becomes one).
++pub(super) fn is_text_control(node: &ServoLayoutNode<'_>) -> bool {
++    node.as_html_element().is_some_and(|element| {
++        *element.local_name() == local_name!("input") ||
++            *element.local_name() == local_name!("textarea")
++    })
++}
++
++/// Mercury: A11Y-2 EE6-B. The text nodes of a text control's user-agent widget, flattened (the
++/// widget's wrapper elements are not named), or none for a password (D7) or a non-text control.
++/// `widget_text` reads the same nodes for the control's value; the text-run walk builds the
++/// control's `TextRun` children from their fragments.
++pub(super) fn text_control_text_nodes(host: ServoLayoutNode<'_>) -> Vec<ServoLayoutNode<'_>> {
++    let Some(element) = host.as_element() else {
++        return Vec::new();
++    };
++    let name: &str = element.local_name();
++    if name != "input" && name != "textarea" {
++        return Vec::new();
++    }
++    if name == "input" {
++        let type_ = input_type_of(&element);
++        if type_ == "password" || !is_text_entry(name, &type_) {
++            return Vec::new();
++        }
++    }
++    let Some(first) = host.flat_tree_children().next() else {
++        return Vec::new();
++    };
++    if first.is_text_node() {
++        return vec![first];
++    }
++    let Some(editor) = first.flat_tree_children().next() else {
++        return Vec::new();
++    };
++    if !editor.is_element() {
++        return Vec::new();
++    }
++    editor
++        .flat_tree_children()
++        .filter(|child| child.is_text_node())
++        .collect()
++}
++
 +/// The label of an `<option>`: its `label` attribute, else its text with whitespace collapsed.
 +fn option_label(option: &ServoLayoutNode<'_>) -> String {
 +    if let Some(element) = option.as_element() &&
@@ -1556,7 +1858,7 @@ diff --git a/accessibility/semantics.rs b/accessibility/semantics.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/semantics.rs
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,784 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1815,7 +2117,15 @@ new file mode 100644
 +        if !update.is_full_rebuild() {
 +            update.semantics.note_changed(*dom_node);
 +        }
-+        return node.set_role(Role::TextRun);
++        // Mercury: A11Y-2 EE6-B (D-EE6-1): a text node is a Label with the text as its value, not a
++        // bare TextRun (F1: the platform's common filter drops a bare TextRun). The value and the
++        // TextRun children are set from layout (`accessibility_node.rs`, `text_runs.rs`). A text
++        // node layout renders nothing for (whitespace only, #49870) is no Label at all.
++        return if super::text_runs::text_value(dom_node).is_some_and(|text| !text.is_empty()) {
++            node.set_role(Role::Label)
++        } else {
++            node.set_role(Role::GenericContainer)
++        };
 +    }
 +    if !dom_node.is_element() {
 +        return node.set_role(Role::GenericContainer);
@@ -2353,30 +2663,367 @@ diff --git a/accessibility/text_runs.rs b/accessibility/text_runs.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/text_runs.rs
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,361 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
-+//! Mercury: A11Y-2 text runs. The engine side of `mercury_a11y::text`. Stubs until A11Y-2 task 10.
++//! Mercury: A11Y-2 EE6-B. Text runs for the accessibility tree: one walk of the fragment tree per
++//! update collects the `Fragment::Text` rectangles of every laid-out text run, and each text node
++//! (and text control) turns its fragments into `TextRun` children of its `Label`.
++//!
++//! A text node is `Role::Label` whose value is its rendered text (D-EE6-1); its children are the
++//! runs, one per line-box fragment (or more, when a fragment is split at 255 characters). AccessKit
++//! exposes no platform text without `TextRun` descendants of a `Label` (a11y-2 finding F1), so the
++//! runs carry the text, the per-grapheme character lengths, the word starts and, within the caps of
++//! D-EE6-4, the per-grapheme positions and widths.
++//!
++//! Advances come from the glyph walk of the fragment (a glyph may cover several characters: its
++//! advance is spread evenly over them; a word separator also gets the fragment's justification
++//! adjustment). Rendered text and DOM offsets come from `SharedTextRunData`: its `text_content` is
++//! the inline formatting context's transformed text and `map_transformed_offset_to_dom_offset`
++//! maps a character offset there back to the originating DOM text node.
 +
++use std::ops::Range;
++use std::sync::Arc;
++
++use accesskit::{Role, TextDirection};
++use app_units::Au;
++use layout_api::LayoutNode;
++use rustc_hash::FxHashMap;
 +use script::layout_dom::ServoLayoutNode;
++use servo_base::text::{AssumeUnder4GB, RangeAny, Utf32CodeUnits};
++use style::dom::NodeInfo;
 +
-+use super::accessibility_node::AccessibilityNode;
++use super::accessibility_node::{AccessibilityNode, DirtyState, LocalAccessibilityDamage};
 +use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
++use super::{AccessibilityContext, dom_adapter};
++use crate::cell::WeakRefCell;
++use crate::dom::NodeExt;
++use crate::fragment_tree::Fragment;
++use crate::flow::inline::text_run::SharedTextRunData;
 +
-+// stub
-+pub(super) fn update_children(
-+    _node: &mut AccessibilityNode,
-+    _dom_node: &ServoLayoutNode<'_>,
-+    _tree: &mut AccessibilityTree,
-+    _update: &mut AccessibilityUpdate<'_>,
-+) {
++/// Every text fragment of one update's fragment tree, by the text run it came from.
++pub(super) type TextFragments = FxHashMap<*const SharedTextRunData, Vec<TextFragmentInfo>>;
++
++/// One line-box fragment of a text run, in the coordinates [`crate::accessibility`] uses.
++#[derive(Clone, Debug, PartialEq)]
++pub(super) struct TextFragmentInfo {
++    /// The fragment's rectangle in document space (CSS pixels).
++    pub rect: accesskit::Rect,
++    /// The characters of the fragment within its text run's transformed text.
++    pub character_range: Range<usize>,
++    /// One advance per character of `character_range` (justification included).
++    pub advances: Vec<f32>,
++    /// Whether the fragment's text runs right to left.
++    pub rtl: bool,
 +}
 +
-+// stub
-+pub(super) fn text_value(_dom_node: &ServoLayoutNode<'_>) -> Option<String> {
-+    None
++/// Every text fragment of the fragment tree, by the text run it came from.
++fn collect_text_fragments(context: &AccessibilityContext) -> TextFragments {
++    let mut fragments: TextFragments = FxHashMap::default();
++    let Some(fragment_tree) = context.layout_thread.fragment_tree() else {
++        return fragments;
++    };
++    let _ = fragment_tree.find(|fragment, _level, parent_content_rect| -> Option<()> {
++        let Fragment::Text(text) = fragment else {
++            return None;
++        };
++        // The overflow marker (the ellipsis) belongs to no text node.
++        if text.base.is_anonymous() || text.run_data.text_content.get().is_none() {
++            return None;
++        }
++        let rect = text
++            .base
++            .rect()
++            .translate(parent_content_rect.origin.to_vector());
++        let rect = accesskit::Rect::new(
++            rect.min_x().to_f32_px() as f64,
++            rect.min_y().to_f32_px() as f64,
++            rect.max_x().to_f32_px() as f64,
++            rect.max_y().to_f32_px() as f64,
++        );
++        let character_range = text
++            .run_data
++            .map_dom_range_to_transformed_range(RangeAny::new(
++                Some(text.character_range_in_dom_node.start),
++                Some(text.character_range_in_dom_node.end),
++            ));
++        let character_range =
++            character_range.start.0 as usize..character_range.end.0 as usize;
++        let advances = advances_for_fragment(&text.glyphs, text.justification_adjustment);
++        let rtl = is_rtl_text(&fragment_text(&text.run_data, &character_range));
++        fragments
++            .entry(Arc::as_ptr(&text.run_data))
++            .or_default()
++            .push(TextFragmentInfo {
++                rect,
++                character_range,
++                advances,
++                rtl,
++            });
++        None
++    });
++    for fragments in fragments.values_mut() {
++        // Document order of the lines: top to bottom, then left to right.
++        fragments.sort_by(|a, b| {
++            (a.rect.y0, a.rect.x0)
++                .partial_cmp(&(b.rect.y0, b.rect.x0))
++                .unwrap_or(std::cmp::Ordering::Equal)
++        });
++    }
++    fragments
++}
++
++/// One advance per character from a glyph walk, as `(character_count, advance, is_word_separator)`
++/// per glyph: a glyph's advance is spread evenly over the characters it covers, and a word
++/// separator also gets the justification adjustment. A glyph that covers no character (several
++/// glyphs for one character) contributes nothing.
++fn advances_from_glyphs(
++    glyphs: impl Iterator<Item = (usize, f32, bool)>,
++    justification_adjustment: f32,
++) -> Vec<f32> {
++    let mut advances = Vec::new();
++    for (count, advance, is_word_separator) in glyphs {
++        if count == 0 {
++            continue;
++        }
++        let advance = advance + if is_word_separator {
++            justification_adjustment
++        } else {
++            0.0
++        };
++        let share = advance / count as f32;
++        advances.extend(std::iter::repeat_n(share, count));
++    }
++    advances
++}
++
++/// One advance per character of the fragment's glyphs.
++fn advances_for_fragment(
++    glyphs: &[Arc<fonts::ShapedTextSlice>],
++    justification_adjustment: Au,
++) -> Vec<f32> {
++    advances_from_glyphs(
++        glyphs
++            .iter()
++            .flat_map(|slice| slice.glyphs())
++            .map(|glyph| {
++                (
++                    glyph.character_count().0 as usize,
++                    glyph.advance().to_f32_px(),
++                    glyph.char_is_word_separator(),
++                )
++            }),
++        justification_adjustment.to_f32_px(),
++    )
++}
++
++/// The rendered text of a fragment range, from the text run's transformed text.
++fn fragment_text(run_data: &SharedTextRunData, character_range: &Range<usize>) -> String {
++    let Some(text_content) = run_data.text_content.get() else {
++        return String::new();
++    };
++    let range_in_ifc = run_data.character_range_in_ifc_text.start.0 as usize
++        + character_range.start
++        ..run_data.character_range_in_ifc_text.start.0 as usize + character_range.end;
++    let start = Utf32CodeUnits(range_in_ifc.start as u32)
++        .to_utf8_code_units_in(AssumeUnder4GB, text_content)
++        .0 as usize;
++    let end = Utf32CodeUnits(range_in_ifc.end as u32)
++        .to_utf8_code_units_in(AssumeUnder4GB, text_content)
++        .0 as usize;
++    text_content.get(start..end).unwrap_or_default().to_string()
++}
++
++/// Whether the first strong character of the text is right to left (Hebrew, Arabic, Syriac,
++/// Thaana, N'Ko, and their presentation forms): the direction of the fragment's text.
++fn is_rtl_text(text: &str) -> bool {
++    text.chars()
++        .find(|character| character.is_alphabetic())
++        .is_some_and(|character| {
++            matches!(
++                character as u32,
++                0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
++            )
++        })
++}
++
++/// The text of a text node as layout rendered it (whitespace collapsed, `text-transform`
++/// applied), or `None` when it has no rendered text at all.
++pub(super) fn text_value(dom_node: &ServoLayoutNode<'_>) -> Option<String> {
++    dom_node
++        .layout_data()?
++        .rendered_text(RangeAny::full())
++}
++
++/// Reconcile a node's `TextRun` children with what layout has for it now.
++///
++/// For a text node the runs are its fragments; for a text control they are the fragments of its
++/// user-agent widget's text nodes, flattened onto the control (the widget's wrapper elements are
++/// not in the tree, a11y-1 M1, and a password has no widget text at all, D7). Nothing is done for
++/// any other node. Unchanged runs keep their nodes, so an unchanged line sends no update.
++pub(super) fn update_children(
++    node: &mut AccessibilityNode,
++    dom_node: &ServoLayoutNode<'_>,
++    hidden: bool,
++    context: &AccessibilityContext,
++    tree: &mut AccessibilityTree,
++    update: &mut AccessibilityUpdate<'_>,
++    parent: WeakRefCell<AccessibilityNode>,
++) -> LocalAccessibilityDamage {
++    // Only text nodes and text controls own text runs. A text control that stopped being one
++    // (an input that became a password, say) still reconciles, which drops its old runs.
++    let is_text = dom_node.is_text_node();
++    if !is_text && !dom_adapter::is_text_control(dom_node) {
++        return LocalAccessibilityDamage::empty();
++    }
++    let run_data: Vec<Arc<SharedTextRunData>> = if is_text {
++        dom_node.text_run_data().into_iter().collect()
++    } else {
++        dom_adapter::text_control_text_nodes(*dom_node)
++            .into_iter()
++            .filter_map(|text| text.text_run_data())
++            .collect()
++    };
++    // A hidden node (layout or `aria-hidden`, its own or an ancestor's) gets no runs; neither
++    // does one while the kill switch is off.
++    if hidden || node.is_hidden() || !mercury_a11y::features::FEATURES.text_runs {
++        return replace_runs(node, Vec::new(), tree, update, parent);
++    }
++
++    // One fragment tree walk per update that needs text (the update caches it).
++    let fragments = match update.text_fragments.take() {
++        Some(fragments) => fragments,
++        None => collect_text_fragments(context),
++    };
++    let mut desired = Vec::new();
++    for run_data in &run_data {
++        let Some(lines) = fragments.get(&Arc::as_ptr(run_data)) else {
++            continue;
++        };
++        for line in lines {
++            let text = fragment_text(run_data, &line.character_range);
++            if text.is_empty() {
++                continue;
++            }
++            let dom_offsets: Vec<usize> = (line.character_range.start..=line.character_range.end)
++                .map(|offset| {
++                    run_data
++                        .map_transformed_offset_to_dom_offset(Utf32CodeUnits(offset as u32))
++                        .0 as usize
++                })
++                .collect();
++            let line_input = mercury_a11y::text::LineInput {
++                text: &text,
++                advances: &line.advances,
++                dom_offsets: &dom_offsets,
++                direction: if line.rtl {
++                    mercury_a11y::text::Direction::RightToLeft
++                } else {
++                    mercury_a11y::text::Direction::LeftToRight
++                },
++                ends_with_hard_break: text.ends_with('\n'),
++            };
++            let build = mercury_a11y::text::build_runs(&line_input);
++            if build.advances_mismatched {
++                update.counters.text_run_advances_mismatched += 1;
++            }
++            for run in build.runs {
++                if desired.len() >= mercury_a11y::text::MAX_RUNS_PER_TEXT_NODE {
++                    update.counters.text_runs_dropped += 1;
++                    continue;
++                }
++                let mut accesskit_node = accesskit::Node::new(Role::TextRun);
++                accesskit_node.set_value(run.text.clone());
++                accesskit_node.set_bounds(line.rect);
++                accesskit_node.set_character_lengths(run.character_lengths.clone());
++                accesskit_node.set_word_starts(run.word_starts.clone());
++                accesskit_node.set_text_direction(match run.direction {
++                    mercury_a11y::text::Direction::LeftToRight => TextDirection::LeftToRight,
++                    mercury_a11y::text::Direction::RightToLeft => TextDirection::RightToLeft,
++                    _ => TextDirection::LeftToRight,
++                });
++                let metric_graphemes = run.character_lengths.len();
++                if update.counters.text_run_graphemes + metric_graphemes
++                    <= mercury_a11y::text::MAX_METRIC_GRAPHEMES_PER_UPDATE
++                    && let (Some(positions), Some(widths)) = (run.positions, run.widths)
++                {
++                    update.counters.text_run_graphemes += metric_graphemes;
++                    accesskit_node.set_character_positions(positions);
++                    accesskit_node.set_character_widths(widths);
++                } else {
++                    update.counters.text_run_metrics_dropped += 1;
++                }
++                desired.push(accesskit_node);
++            }
++        }
++    }
++    update.text_fragments = Some(fragments);
++    replace_runs(node, desired, tree, update, parent)
++}
++
++/// Make the node's `TextRun` children exactly `desired`, reusing the nodes of runs that did not
++/// change. Returned damage says whether the children changed.
++fn replace_runs(
++    node: &mut AccessibilityNode,
++    desired: Vec<accesskit::Node>,
++    tree: &mut AccessibilityTree,
++    update: &mut AccessibilityUpdate<'_>,
++    parent: WeakRefCell<AccessibilityNode>,
++) -> LocalAccessibilityDamage {
++    let old: Vec<_> = node.text_run_children().to_vec();
++    if old.len() == desired.len()
++        && old
++            .iter()
++            .zip(&desired)
++            .all(|(old, desired)| old.borrow().accesskit_node() == desired)
++    {
++        node.append_text_run_children(old, parent);
++        return LocalAccessibilityDamage::empty();
++    }
++    for old in old {
++        tree.remove_synthetic_node(old.borrow().id());
++    }
++    let mut runs = Vec::with_capacity(desired.len());
++    for accesskit_node in desired {
++        let (_, run) = tree.create_synthetic_node(update);
++        {
++            let mut run = run.borrow_mut();
++            run.replace_accesskit_node(accesskit_node);
++            run.add_dirty_state(DirtyState::Updated);
++            update.add(&mut run);
++        }
++        runs.push(run);
++    }
++    node.append_text_run_children(runs, parent);
++    LocalAccessibilityDamage::SubtreeChanged
++}
++
++#[cfg(test)]
++mod tests {
++    use super::advances_from_glyphs;
++
++    #[test]
++    fn a_three_character_ligature_spreads_evenly() {
++        let advances = advances_from_glyphs([(3, 9.0, false)].into_iter(), 0.0);
++        assert_eq!(advances, [3.0, 3.0, 3.0]);
++    }
++
++    #[test]
++    fn justification_is_added_per_word_separator() {
++        let advances = advances_from_glyphs(
++            [(1, 4.0, false), (1, 4.0, true), (2, 8.0, false)].into_iter(),
++            2.0,
++        );
++        assert_eq!(advances, [4.0, 6.0, 4.0, 4.0]);
++    }
++
++    #[test]
++    fn a_glyph_covering_no_character_contributes_nothing() {
++        let advances = advances_from_glyphs([(0, 5.0, false), (1, 5.0, false)].into_iter(), 0.0);
++        assert_eq!(advances, [5.0]);
++    }
 +}
 diff --git a/context.rs b/context.rs
 --- a/context.rs
@@ -5150,16 +5797,18 @@ diff --git a/display_list/stacking_context.rs b/display_list/stacking_context.rs
 diff --git a/dom.rs b/dom.rs
 --- a/dom.rs
 +++ b/dom.rs
-@@ -3,6 +3,8 @@
+@@ -3,6 +3,10 @@
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
  use std::marker::PhantomData;
 +// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 +use std::sync::atomic::Ordering;
++// Mercury: A11Y-2 EE6-B.
++use std::sync::Arc;
 
  use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
  use layout_api::{
-@@ -9,6 +11,8 @@
+@@ -9,6 +13,8 @@
      GenericLayoutDataTrait, LayoutDataTrait, LayoutElement, LayoutElementType, LayoutNode,
      LayoutNodeType as ScriptLayoutNodeType, NodeRenderingType, SVGElementData,
  };
@@ -5168,7 +5817,16 @@ diff --git a/dom.rs b/dom.rs
  use malloc_size_of_derive::MallocSizeOf;
  use script::layout_dom::ServoLayoutNode;
  use servo_arc::Arc as ServoArc;
-@@ -396,7 +400,11 @@
+@@ -24,7 +30,7 @@
+ use crate::context::LayoutContext;
+ use crate::dom_traversal::{Contents, NodeAndStyleInfo};
+ use crate::flexbox::FlexLevelBox;
+-use crate::flow::inline::text_run::TextRun;
++use crate::flow::inline::text_run::{SharedTextRunData, TextRun};
+ use crate::flow::inline::{
+     InlineFormattingContext, InlineItem, SharedInlineStyles, WeakInlineItem,
+ };
+@@ -396,7 +402,11 @@
          self
      }
 
@@ -5181,7 +5839,7 @@ diff --git a/dom.rs b/dom.rs
          let inner = self.0.borrow();
          // When `::first-letter` is used, one DOM text node can generate multiple text runs
          // so there isn’t a single place to set the new range
-@@ -409,6 +417,32 @@
+@@ -409,6 +419,11 @@
          }
          if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
              *text_run.borrow().run_data.selection.borrow_mut() = new_range;
@@ -5190,12 +5848,13 @@ diff --git a/dom.rs b/dom.rs
 +                .run_data
 +                .paints_caret
 +                .store(new_paints_caret, Ordering::Relaxed);
-+            true
-+        } else {
-+            false
-+        }
-+    }
-+
+             true
+         } else {
+             false
+@@ -415,6 +430,27 @@
+         }
+     }
+
 +    // Mercury: lane txt-1 (EB7). Beside `set_text_run_selection`, which is unchanged.
 +    fn set_text_run_highlights(&self, highlights: TextHighlights) -> bool {
 +        let inner = self.0.borrow();
@@ -5211,9 +5870,42 @@ diff --git a/dom.rs b/dom.rs
 +        }
 +        if let Some(LayoutBox::Text(text_run)) = &*inner.self_box.borrow() {
 +            *text_run.borrow().run_data.highlights.borrow_mut() = highlights;
-             true
-         } else {
-             false
++            true
++        } else {
++            false
++        }
++    }
++
+     fn set_element_selection(&self, selected: bool) -> bool {
+         let inner = self.0.borrow();
+         let inner_box = inner.self_box.borrow();
+@@ -498,6 +534,9 @@
+     fn is_html_br_element(&self) -> bool;
+     /// Return true if the element is an HTML `<wbr>` element.
+     fn is_html_wbr_element(&self) -> bool;
++    /// Mercury: A11Y-2 EE6-B. The shared data of this text node's text run (its transformed text
++    /// and offset map), for the accessibility text-run walk (`accessibility/text_runs.rs`).
++    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>>;
+     /// Returns the relevant data wrapping into respective struct and its size in pixels.
+     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)>;
+     fn as_canvas(&self) -> Option<(CanvasInfo, PhysicalSize<f64>)>;
+@@ -582,6 +621,16 @@
+             .is_some_and(|element| element.local_name() == &local_name!("wbr"))
+     }
+
++    // Mercury: A11Y-2 EE6-B.
++    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>> {
++        let inner = self.inner_layout_data()?;
++        let self_box = inner.self_box.borrow();
++        match self_box.as_ref()? {
++            LayoutBox::Text(text_run) => Some(text_run.borrow().run_data.clone()),
++            _ => None,
++        }
++    }
++
+     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)> {
+         let (resource, metadata) = self.image_data()?;
+         let width = metadata.map(|metadata| metadata.width).unwrap_or_default();
 diff --git a/dom_traversal.rs b/dom_traversal.rs
 --- a/dom_traversal.rs
 +++ b/dom_traversal.rs
@@ -6742,6 +7434,19 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let mut layout_roots = Vec::new();
          let damage = {
              let box_tree = &mut *box_tree;
+@@ -1801,6 +1823,12 @@
+         );
+         self.need_containing_block_calculation.set(false)
+     }
++
++    // Mercury: A11Y-2 EE6-B. The fragment tree, for the accessibility text-run walk
++    // (`accessibility/text_runs.rs`): one walk per accessibility update that needs text.
++    pub(crate) fn fragment_tree(&self) -> Option<Rc<crate::fragment_tree::FragmentTree>> {
++        self.fragment_tree.borrow().clone()
++    }
+ }
+
+ fn to_accessibility_damage_map<'dom>(
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs

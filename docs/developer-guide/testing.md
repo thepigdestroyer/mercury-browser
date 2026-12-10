@@ -130,7 +130,7 @@ cargo test --release -p mercury-a11y
 - `tests/snapshot.rs` and `tests/snapshots/*.txt` pin the text format of a tree (`mercury_a11y::snapshot::dump`) and a golden of a hand-built page with iframes; bless with `MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-a11y --test snapshot`.
 - `crates/mercury-ui/tests/a11y_page_node.rs` checks that exactly one `main` node labelled "Page content" exists in every state of the main window.
 
-The tests that start a real headless Servo and read a live page's tree (`crates/talaria-servo/tests/a11y_pages.rs`, `a11y_actions.rs`, `a11y_frames.rs`, pages in `tests/pages/a11y/`) are named `headless_servo_<what>` and are `#[ignore]`d: they need a GL context, so `make test` skips them. Run them where Servo can render, one thread at a time:
+The tests that start a real headless Servo and read a live page's tree (`crates/talaria-servo/tests/a11y_pages.rs`, `a11y_actions.rs`, `a11y_frames.rs`, `a11y_text.rs`, pages in `tests/pages/a11y/`) are named `headless_servo_<what>` and are `#[ignore]`d: they need a GL context, so `make test` skips them. Run them where Servo can render, one thread at a time:
 
 ```bash
 make test-a11y-pages

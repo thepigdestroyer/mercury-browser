@@ -341,14 +341,14 @@ fn name_prohibition_is_the_accname_list() {
 }
 
 #[test]
-fn a_text_node_is_a_text_run_and_has_no_aria_role() {
+fn a_text_node_is_a_label_and_has_no_aria_role() {
     let dom = TestDom::from_html("<p>hello <b>world</b></p>");
     let texts: Vec<_> = self_and_descendants(dom.root())
         .filter(|node| node.kind() == NodeKind::Text)
         .collect();
     assert_eq!(texts.len(), 2);
     for text in texts {
-        assert_eq!(roles::role(&dom, text), Role::TextRun);
+        assert_eq!(roles::role(&dom, text), Role::Label);
         assert_eq!(aria_role(&dom, text), None);
     }
 }

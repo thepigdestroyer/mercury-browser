@@ -15,7 +15,6 @@ use layout_api::{
     ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage, BoxAreaType, LayoutElement, LayoutNode,
     LayoutNodeType, SUPPORTED_ARIA_ROLES,
 };
-use log::trace;
 use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
@@ -103,6 +102,11 @@ pub(super) struct AccessibilityNode {
     scroll_offset: Option<LayoutVector2D>,
     /// Any dirty state for the current update.
     dirty_state: DirtyState,
+    // Mercury: A11Y-2 EE6-B. The `TextRun` children built from layout (one per line-box fragment, or
+    // more when split at AccessKit's 255-character limit). They are synthetic: no DOM node is behind
+    // them, so they are owned here and reconciled by `text_runs::update_children`, not by the DOM
+    // child diff. Empty for every node that is not a text node or a text control.
+    text_run_children: Vec<ArcRefCell<AccessibilityNode>>,
     // Mercury: a11y-1 item 4: a node is hidden when layout hides it (`display: none`) or its semantics
     // do (`aria-hidden`, `inert`, `visibility: hidden`); two flags, so that one does not clear the other.
     layout_hidden: bool,
@@ -127,6 +131,7 @@ impl AccessibilityNode {
             opaque_node: None,
             scroll_offset: None,
             dirty_state: DirtyState::empty(),
+            text_run_children: vec![], // Mercury: A11Y-2 EE6-B
             layout_hidden: false,   // Mercury: a11y-1 item 4
             semantic_hidden: false, // Mercury: a11y-1 item 4
             id_signature: None,     // Mercury: a11y-1 item 4
@@ -161,7 +166,7 @@ impl AccessibilityNode {
 
         if let Some(dom_node) = dom_node {
             local_damage.insert(self.update_properties_and_children_from_dom_node(
-                &ref_self, &dom_node, damage, tree, update,
+                &ref_self, &dom_node, damage, hidden, context, tree, update,
             ));
             // Mercury: a11y-1 item 4: a node that is no longer hidden by its semantics has no bounds
             // yet (they are not computed in a hidden subtree), nor have its descendants: treat it as
@@ -260,6 +265,8 @@ impl AccessibilityNode {
         ref_self: &ArcRefCell<Self>,
         dom_node: &ServoLayoutNode<'update>,
         mut dom_damage: AccessibilityDamage, // Mercury: a11y-1 item 4: `mut`
+        hidden: bool, // Mercury: A11Y-2 EE6-B: an ancestor is hidden: no text runs below it
+        context: &AccessibilityContext, // Mercury: A11Y-2 EE6-B: the fragment tree for text runs
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate<'update>,
     ) -> LocalAccessibilityDamage {
@@ -294,8 +301,9 @@ impl AccessibilityNode {
         if dom_damage.intersects(AccessibilityDamage::Children | AccessibilityDamage::Layout) {
             // If this node has damage from layout, this ensures that all of its children have
             // their corresponding DOM nodes in `update`.
-            local_damage
-                .insert(self.update_children_from_dom_node(ref_self, dom_node, tree, update));
+            local_damage.insert(
+                self.update_children_from_dom_node(ref_self, dom_node, hidden, context, tree, update),
+            );
         }
 
         local_damage
@@ -307,12 +315,17 @@ impl AccessibilityNode {
         &mut self,
         ref_self: &ArcRefCell<AccessibilityNode>,
         dom_node: &ServoLayoutNode<'update>,
+        hidden: bool, // Mercury: A11Y-2 EE6-B: an ancestor is hidden: no text runs below it
+        context: &AccessibilityContext, // Mercury: A11Y-2 EE6-B: the fragment tree for text runs
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate<'update>,
     ) -> LocalAccessibilityDamage {
+        let mut local_damage = LocalAccessibilityDamage::empty();
         // Mercury: a11y-1 item 4: an `<iframe>` has no children here: its node is a graft.
-        // Mercury: A11Y-2 EE6: text runs are children of a label; stub until A11Y-2 task 10.
-        super::text_runs::update_children(self, dom_node, tree, update);
+        // Mercury: A11Y-2 EE6-B: the text runs are detached first, so the DOM child diff below
+        // never treats them as removed DOM children (they have no opaque node).
+        self.detach_text_run_children();
+        let weak_self = ref_self.downgrade();
         let mut remaining_dom_children = dom_adapter::flat_children(dom_node).peekable();
         let mut old_child_ids = self.child_ids().iter().peekable();
 
@@ -332,53 +345,59 @@ impl AccessibilityNode {
             }
         }
 
-        // If we iterated over all the DOM children without finding any changes, we're done.
-        if old_child_ids.peek().is_none() && remaining_dom_children.peek().is_none() {
-            return LocalAccessibilityDamage::empty();
-        }
-
-        // Remove all child nodes after the first `unchanged_count`.
-        self.child_nodes.truncate(unchanged_count);
-        let mut new_child_ids = Vec::from(self.child_ids());
-        for removed_child_id in new_child_ids.split_off(unchanged_count) {
-            update.set_tree_state_change(removed_child_id, TreeChange::Removed);
-        }
-
-        // Then, (re-)add all the remaining DOM children. Note that this means that some children
-        // may end up being "Moved" even though they haven't changed parents, and may even be in the
-        // same position as previously.
-        let weak_self = ref_self.downgrade();
-        for dom_child in remaining_dom_children {
-            let (child_id, child_ref) = tree.get_or_create_node(&dom_child, update);
-            // TODO(#47162): Since we need to update bounds for all nodes, we need to ensure every
-            // AccessibilityNode has a corresponding DOM node available to be retrieved from the
-            // AccessibilityUpdate. Once we no longer update bounds on all nodes, we won't need to
-            // add all nodes like this.
-            update.insert_dom_node(child_id, dom_child);
-
-            // Update self.child_nodes in place.
-            self.child_nodes.push(child_ref.clone());
-            new_child_ids.push(child_id);
-
-            let mut child = child_ref.borrow_mut();
-            child.parent_node = Some(weak_self.clone());
-
-            if update.is_new(&child_id) {
-                self.dirty_state |= DirtyState::DescendantHasDamage;
-            } else {
-                update.set_tree_state_change(child_id, TreeChange::PendingMove);
+        // If we iterated over all the DOM children without finding any changes, the DOM child list
+        // is done; the text runs below are still reconciled (layout may have moved them).
+        if old_child_ids.peek().is_some() || remaining_dom_children.peek().is_some() {
+            // Remove all child nodes after the first `unchanged_count`.
+            self.child_nodes.truncate(unchanged_count);
+            let mut new_child_ids = Vec::from(self.child_ids());
+            for removed_child_id in new_child_ids.split_off(unchanged_count) {
+                update.set_tree_state_change(removed_child_id, TreeChange::Removed);
             }
 
-            self.dirty_state
-                .propagate_descendant_has_damage(child.dirty_state);
+            // Then, (re-)add all the remaining DOM children. Note that this means that some children
+            // may end up being "Moved" even though they haven't changed parents, and may even be in the
+            // same position as previously.
+            for dom_child in remaining_dom_children {
+                let (child_id, child_ref) = tree.get_or_create_node(&dom_child, update);
+                // TODO(#47162): Since we need to update bounds for all nodes, we need to ensure every
+                // AccessibilityNode has a corresponding DOM node available to be retrieved from the
+                // AccessibilityUpdate. Once we no longer update bounds on all nodes, we won't need to
+                // add all nodes like this.
+                update.insert_dom_node(child_id, dom_child);
+
+                // Update self.child_nodes in place.
+                self.child_nodes.push(child_ref.clone());
+                new_child_ids.push(child_id);
+
+                let mut child = child_ref.borrow_mut();
+                child.parent_node = Some(weak_self.clone());
+
+                if update.is_new(&child_id) {
+                    self.dirty_state |= DirtyState::DescendantHasDamage;
+                } else {
+                    update.set_tree_state_change(child_id, TreeChange::PendingMove);
+                }
+
+                self.dirty_state
+                    .propagate_descendant_has_damage(child.dirty_state);
+            }
+
+            // We can't update the AccessKit node's `children` in place, so we build up the full list
+            // and then set it here.
+            self.accesskit_node.set_children(new_child_ids);
+            self.dirty_state |= DirtyState::Updated;
+
+            local_damage.insert(LocalAccessibilityDamage::SubtreeChanged);
         }
 
-        // We can't update the AccessKit node's `children` in place, so we build up the full list
-        // and then set it here.
-        self.accesskit_node.set_children(new_child_ids);
-        self.dirty_state |= DirtyState::Updated;
+        // Mercury: A11Y-2 EE6-B. After the DOM child diff (which drops the previous runs from the
+        // child list): build the text runs from layout and re-append the ones that did not change.
+        local_damage.insert(super::text_runs::update_children(
+            self, dom_node, hidden, context, tree, update, weak_self,
+        ));
 
-        LocalAccessibilityDamage::SubtreeChanged
+        local_damage
     }
 
     /// Update this node's properties from its corresponding DOM node.
@@ -393,15 +412,16 @@ impl AccessibilityNode {
         // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
         // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
         local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
-        // Mercury: A11Y-2 EE6: stub until A11Y-2 task 10 (`text_value` returns None now).
-        if let Some(text) = super::text_runs::text_value(dom_node) {
-            local_damage.insert(self.set_value(&text));
-        }
+        // Mercury: A11Y-2 EE6-B. A text node's value is layout's rendered text (whitespace
+        // collapsed, `text-transform` applied), the same text its runs carry; not the raw DOM text
+        // (upstream did that, and #49870 replaces it with `rendered_text()`). A text node with
+        // nothing rendered keeps no value and no runs.
         if dom_node.type_id() == Some(LayoutNodeType::Text) {
-            let text_content = dom_node.text_content();
-            trace!("node text content = {text_content:?}");
-            // FIXME: this should take into account editing selection units (grapheme clusters?)
-            local_damage.insert(self.set_value(&text_content));
+            if let Some(text) = super::text_runs::text_value(dom_node)
+                && !text.is_empty()
+            {
+                local_damage.insert(self.set_value(&text));
+            }
         }
 
         local_damage
@@ -576,6 +596,53 @@ impl AccessibilityNode {
         self.accesskit_node.children()
     }
 
+    // Mercury: A11Y-2 EE6-B. Detach the synthetic text-run children from the child list (the DOM
+    // children stay) before the DOM child diff, so the diff never sees them; the runs themselves
+    // stay in `text_run_children` for the text-run reconciliation that follows it.
+    pub(super) fn detach_text_run_children(&mut self) {
+        if self.text_run_children.is_empty() {
+            return;
+        }
+        let old_ids: rustc_hash::FxHashSet<NodeId> = self
+            .text_run_children
+            .iter()
+            .map(|node| node.borrow().id())
+            .collect();
+        self.child_nodes
+            .retain(|child| !old_ids.contains(&child.borrow().id()));
+        let ids: Vec<NodeId> = self.child_nodes.iter().map(|child| child.borrow().id()).collect();
+        self.accesskit_node.set_children(ids);
+    }
+
+    // Mercury: A11Y-2 EE6-B. The text runs the node had before the current reconciliation.
+    pub(super) fn text_run_children(&self) -> &[ArcRefCell<AccessibilityNode>] {
+        &self.text_run_children
+    }
+
+    // Mercury: A11Y-2 EE6-B. Append the synthetic text-run children after the DOM children, in the
+    // order AccessKit reads them, and give each the parent pointer the tree's integrity check
+    // expects.
+    pub(super) fn append_text_run_children(
+        &mut self,
+        runs: Vec<ArcRefCell<AccessibilityNode>>,
+        parent: WeakRefCell<AccessibilityNode>,
+    ) {
+        if runs.is_empty() && self.text_run_children.is_empty() {
+            return;
+        }
+        for run in &runs {
+            run.borrow_mut().parent_node = Some(parent.clone());
+        }
+        let mut ids: Vec<NodeId> = self.child_ids().to_vec();
+        for run in &runs {
+            ids.push(run.borrow().id());
+        }
+        self.child_nodes.extend(runs.iter().cloned());
+        self.accesskit_node.set_children(ids);
+        self.text_run_children = runs;
+        self.dirty_state |= DirtyState::Updated;
+    }
+
     pub(super) fn set_scroll_offset(
         &mut self,
         offset: LayoutVector2D,
@@ -660,7 +727,7 @@ impl AccessibilityNode {
         LocalAccessibilityDamage::TextChanged
     }
 
-    fn is_hidden(&self) -> bool {
+    pub(super) fn is_hidden(&self) -> bool {
         self.accesskit_node.is_hidden()
     }
 

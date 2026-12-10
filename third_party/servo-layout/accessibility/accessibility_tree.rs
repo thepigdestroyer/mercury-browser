@@ -30,12 +30,27 @@ use super::{dom_adapter, semantics};
 use crate::ArcRefCell;
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap};
 
+// Mercury: A11Y-2 EE6-B. The one id counter of the process (it was a `static` inside
+// `get_or_create_id_for_opaque`): DOM nodes and synthetic text runs share it, so no two nodes of a
+// tree ever have the same id.
+fn next_node_id() -> NodeId {
+    static LAST_ID: AtomicU64 = AtomicU64::new(0);
+    LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into()
+}
+
 #[derive(Debug, Default)]
 pub struct UpdateCounters {
     pub nodes_updated_from_dom: u32,
     pub nodes_updated_from_tree: u32,
     pub nodes_updated_bounds: u32,
     pub nodes_in_tree_update: u32,
+    // Mercury: A11Y-2 EE6-B. Text-run cost (D-EE6-4): graphemes that got positions and widths,
+    // runs whose metrics were dropped past the cap, runs dropped past the per-node cap, and line
+    // fragments whose glyph advances did not line up with their characters.
+    pub text_run_graphemes: usize,
+    pub text_run_metrics_dropped: u32,
+    pub text_runs_dropped: u32,
+    pub text_run_advances_mismatched: u32,
 }
 
 /// A retained, internal representation of the accessibility tree for a document.
@@ -111,6 +126,9 @@ pub(super) struct AccessibilityUpdate<'update> {
     /// Mercury: a11y-1 item 4: the id index of the document, the nodes whose recomputation may change
     /// other nodes and the like; see `semantics.rs`.
     pub(super) semantics: SemanticsCache<'update>,
+    /// Mercury: A11Y-2 EE6-B: the fragment tree walk of this update, done once when the first text
+    /// run needs it (`accessibility/text_runs.rs`).
+    pub(super) text_fragments: Option<super::text_runs::TextFragments>,
 }
 
 /// Tracks changes to a node's relation to the tree within an update.
@@ -604,12 +622,32 @@ impl AccessibilityTree {
 
     fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
         let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
-            static LAST_ID: AtomicU64 = AtomicU64::new(0);
-            let id = LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into();
+            let id = next_node_id();
             self.id_to_opaque_node.insert(id, opaque);
             id
         });
         *id
+    }
+
+    // Mercury: A11Y-2 EE6-B. A node with no DOM node behind it (a text run): its id comes from the
+    // same process-wide counter, and it is in `nodes` so that the update can carry it and the
+    // integrity check finds it reachable from its owner.
+    pub(super) fn create_synthetic_node(
+        &mut self,
+        update: &mut AccessibilityUpdate,
+    ) -> (NodeId, ArcRefCell<AccessibilityNode>) {
+        let id = next_node_id();
+        let node = ArcRefCell::new(AccessibilityNode::new(id));
+        update.set_tree_state_change(id, TreeChange::New);
+        self.nodes.insert(id, node.clone());
+        (id, node)
+    }
+
+    // Mercury: A11Y-2 EE6-B. A text run that is replaced. It has no opaque node, so it is not a
+    // `TreeChange::Removed` (the removed-node integrity check is about DOM nodes); it is simply gone
+    // from the map, and its owner no longer lists it as a child.
+    pub(super) fn remove_synthetic_node(&mut self, id: NodeId) {
+        self.nodes.remove(&id);
     }
 
     pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
@@ -698,6 +736,7 @@ impl<'update> AccessibilityUpdate<'update> {
             damage_map,
             dom_node_map: RefCell::new(dom_node_map),
             semantics: SemanticsCache::default(), // Mercury: a11y-1 item 4
+            text_fragments: None,                // Mercury: A11Y-2 EE6-B
         }
     }
 

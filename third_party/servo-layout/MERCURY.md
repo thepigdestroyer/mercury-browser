@@ -197,6 +197,32 @@ tasks that fill them in are named in each entry.
 - **Tested by:** `cargo check`; the engine tests with task 12.
 - **Drop when:** as above.
 
+### Text runs for the accessibility tree (EE6-B) — `accessibility/text_runs.rs`, `accessibility/{accessibility_node,accessibility_tree,dom_adapter,semantics}.rs`, `dom.rs`, `layout_impl.rs`
+
+- **What:** `text_runs.rs` walks the fragment tree once per accessibility update that needs text
+  (`FragmentTree::find`; `layout_impl.rs` gains a `fragment_tree()` accessor) and collects every
+  `Fragment::Text` rectangle, its character range and its per-character advances (a glyph's advance
+  spread over the characters it covers, plus the justification adjustment on word separators),
+  keyed by `Arc::as_ptr(&run_data)` (`dom.rs` `NodeExt::text_run_data`). A text node becomes a
+  `Label` (D-EE6-1, `semantics.rs`) whose value is layout's rendered text; its `TextRun` children
+  come from `mercury_a11y::text::build_runs` (one per line fragment, split at AccessKit's 255
+  characters, capped per D-EE6-4 with counters in `UpdateCounters`). `accessibility_node.rs` owns
+  the synthetic run children (`text_run_children`, reconciled after the DOM child diff) and threads
+  the `AccessibilityContext` into `update_children_from_dom_node`. A text control gets its
+  widget's text runs flattened onto it (`dom_adapter::text_control_text_nodes`); a password gets
+  none (D7). `accessibility_tree.rs` shares one node-id counter and creates and drops the
+  synthetic nodes.
+- **Why:** AccessKit's platform adapters expose no text without `TextRun` descendants of a `Label`
+  (a11y-2 finding F1), and a screen reader needs geometry, character lengths and word starts to
+  read, navigate and select text.
+- **Upstream:** `accessibility/accessibility_node.rs` `update_properties_from_dom_node` (the raw
+  text-node value), `update_children_from_dom_node`; open servo#47164 (text fragments) and #49870
+  (rendered text of hidden whitespace).
+- **Tested by:** `crates/mercury-a11y` tests (light); `headless_servo_*` tests in
+  `crates/talaria-servo/tests/a11y_text.rs` with `tests/pages/a11y/text-runs-*.html` and
+  `text-controls.html` (they need a GL context).
+- **Drop when:** upstream servo#47164 (and its text-run follow-ups) land.
+
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 
 - **What:** `update_tree` calls `tables::finish(self, &mut update)`. The stub changes nothing. Filled in by A11Y-2 task 13
@@ -206,7 +232,6 @@ tasks that fill them in are named in each entry.
 - **Drop when:** as above.
 
 ## Removing this directory
-
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
 `third_party/vendor.toml`, `third_party/patches/servo-layout.patch` and this directory
 once Mercury no longer needs to change the crate.

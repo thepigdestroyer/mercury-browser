@@ -93,7 +93,9 @@ fn live_nodes_carry_a_label_for_atspi() {
         tree_id: tree(1),
         focus: NodeId(0),
     };
-    let passed = bridge.update_from(A, announcement).expect("the active tab's update passes");
+    let passed = bridge
+        .update_from(A, announcement)
+        .expect("the active tab's update passes");
     let (_, node) = &passed.nodes[0];
     assert_eq!(node.label(), Some("Saved"));
     assert_eq!(node.role(), Role::Alert);
