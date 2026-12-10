@@ -127,9 +127,9 @@ In this preview the container model is in the code but the picker, the tab colou
 
 ## Workspaces
 
-A workspace ("space") is a named set of tabs inside one window, with its own icon and its own tab strip and groups. Switching workspace swaps the strip in place; the other workspaces' pages keep running, and each remembers its own active tab. Essentials are pinned sites shown in every workspace of the window, with an editable home address. A window can hold several workspaces, and named saved sessions keep a whole set of windows, workspaces and tabs (at most twenty, each with a unique name).
+A workspace ("space") is a named set of tabs inside one window, with its own icon and its own tab strip. Switching workspace swaps the strip in place; the other workspaces' pages keep running, and each remembers its own active tab. Essentials are pinned sites shown in every workspace of the window, with an editable home address. A window can hold up to 64 workspaces.
 
-In this preview the workspace model and its mapping to the saved session are in the code; the workspace switcher (⌃1 to ⌃9), the Essentials row and the saved-sessions list are not in the interface yet.
+In this preview the workspace model and its mapping to the saved session are in the code; the workspace switcher (⌃1 to ⌃9) and the Essentials row are not in the interface yet. Tab groups belong to the window, not to a workspace, and there are no named saved sessions.
 
 ## Split view, glance and panels
 
