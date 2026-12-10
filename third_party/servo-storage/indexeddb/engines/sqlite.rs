@@ -12,8 +12,8 @@ use sea_query_rusqlite::RusqliteBinder;
 use servo_base::threadpool::ThreadPool;
 use storage_traits::indexeddb::{
     AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
-    BackendError, CreateObjectResult, IndexedDBIndex, IndexedDBKeyRange, IndexedDBKeyType,
-    IndexedDBRecord, IndexedDBTxnMode, KeyPath, PutItemResult, UniqueIndexKeys,
+    BackendError, CreateObjectResult, IndexBackfillEntry, IndexKeys, IndexedDBIndex,
+    IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord, IndexedDBTxnMode, KeyPath, PutItemResult,
 };
 
 use crate::indexeddb::IndexedDBDescription;
@@ -26,8 +26,8 @@ mod encoding;
 mod object_data_model;
 mod object_store_index_model;
 mod object_store_model;
-// Mercury: the rows of unique indexes (net-1 review, finding 3).
-mod unique_index_rows;
+// Mercury: the rows of the indexes (net-1 review, finding 3; all indexes since STO-1b).
+mod index_rows;
 
 fn range_to_query(range: IndexedDBKeyRange) -> Condition {
     // Special case for optimization
@@ -243,8 +243,9 @@ impl SqliteEngine {
         value: Vec<u8>,
         should_overwrite: bool,
         key_generator_current_number: Option<i64>,
-        // Mercury: the record's keys in each unique index of the store (net-1 review, finding 3).
-        unique_index_keys: &[UniqueIndexKeys],
+        // Mercury: the record's keys in each index of the store (net-1 review, finding 3; all indexes
+        // since STO-1b).
+        index_keys: &[IndexKeys],
     ) -> Result<PutItemResult, Error> {
         let no_overwrite = !should_overwrite;
         let serialized_key: Vec<u8> = encoding::serialize(&key);
@@ -278,8 +279,8 @@ impl SqliteEngine {
                 params![next_key_generator_current_number, store.id],
             )?;
         }
-        // Mercury: the rows of the unique indexes; a second record with the same key fails here.
-        unique_index_rows::replace_rows(connection, store.id, &serialized_key, unique_index_keys)?;
+        // Mercury: the rows of the indexes; a second record with the same unique key fails here.
+        index_rows::replace_rows(connection, store.id, &serialized_key, index_keys)?;
         Ok(PutItemResult::Key(key))
     }
 
@@ -288,10 +289,10 @@ impl SqliteEngine {
         store: object_store_model::Model,
         key_range: IndexedDBKeyRange,
     ) -> Result<(), Error> {
-        // Mercury: the rows of the unique indexes go with their records (net-1 review, finding 3).
-        if unique_index_rows::store_has_unique_index(connection, store.id)? {
+        // Mercury: the rows of the indexes go with their records (net-1 review, finding 3).
+        if index_rows::store_has_index(connection, store.id)? {
             let keys = Self::get_all_keys(connection, store.clone(), key_range.clone(), None)?;
-            unique_index_rows::remove_rows_of_records(connection, store.id, &keys)?;
+            index_rows::remove_rows_of_records(connection, store.id, &keys)?;
         }
         let query = range_to_query(key_range);
         let (sql, values) = sea_query::Query::delete()
@@ -303,9 +304,9 @@ impl SqliteEngine {
     }
 
     fn clear(connection: &Connection, store: object_store_model::Model) -> Result<(), Error> {
-        // Mercury: the rows of the unique indexes go with their records (net-1 review, finding 3).
-        if unique_index_rows::store_has_unique_index(connection, store.id)? {
-            unique_index_rows::remove_rows_of_store(connection, store.id)?;
+        // Mercury: the rows of the indexes go with their records (net-1 review, finding 3).
+        if index_rows::store_has_index(connection, store.id)? {
+            index_rows::remove_rows_of_store(connection, store.id)?;
         }
         connection.execute(
             "DELETE FROM object_data WHERE object_store_id = ?",
@@ -455,8 +456,8 @@ impl SqliteEngine {
             |row| Ok(object_store_model::Model::try_from(row).unwrap()),
         )?;
 
-        // Mercury: the rows of a unique index go with it (net-1 review, finding 3).
-        unique_index_rows::remove_rows_of_index(connection, object_store.id, &index_name)?;
+        // Mercury: the rows of an index go with it (net-1 review, finding 3).
+        index_rows::remove_rows_of_index(connection, object_store.id, &index_name)?;
         // Delete the index if it exists
         let _ = connection.execute(
             "DELETE FROM object_store_index WHERE name = ? AND object_store_id = ?",
@@ -571,7 +572,7 @@ impl KvsEngine for SqliteEngine {
                         value,
                         should_overwrite,
                         key_generator_current_number,
-                        unique_index_keys,
+                        index_keys,
                     }) => {
                         let (key, key_generator_current_number) = match key {
                             Some(key) => (key, key_generator_current_number),
@@ -603,14 +604,14 @@ impl KvsEngine for SqliteEngine {
                             },
                         };
                         let _ = callback.send(
-                            unique_index_rows::put_item_atomically(
+                            index_rows::put_item_atomically(
                                 &connection,
                                 object_store,
                                 key,
                                 value,
                                 should_overwrite,
                                 key_generator_current_number,
-                                &unique_index_keys,
+                                &index_keys,
                             )
                             .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
@@ -693,6 +694,41 @@ impl KvsEngine for SqliteEngine {
                                 .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
                         );
                     },
+                    // Mercury: index-backed queries (STO-1b).
+                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
+                        callback,
+                        index_name,
+                        key_range,
+                        count,
+                        needs_values,
+                    }) => {
+                        let _ = callback.send(
+                            index_rows::get_records(
+                                &connection,
+                                object_store.id,
+                                &index_name,
+                                key_range,
+                                count,
+                                needs_values,
+                            )
+                            .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
+                        );
+                    },
+                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
+                        callback,
+                        index_name,
+                        key_range,
+                    }) => {
+                        let _ = callback.send(
+                            index_rows::count_records(
+                                &connection,
+                                object_store.id,
+                                &index_name,
+                                key_range,
+                            )
+                            .map_err(|e| BackendError::DbErr(format!("{:?}", e))),
+                        );
+                    },
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::GetKey {
                         callback,
                         key_range,
@@ -740,6 +776,21 @@ impl KvsEngine for SqliteEngine {
                             &request.store_name,
                             &index_name,
                             &new_name
+                        ) {
+                            let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
+                        }
+                    },
+                    // Mercury: the rows of an index created on a store that already has records (STO-1b).
+                    AsyncOperation::Schema(AsyncSchemaOperation::BackfillIndex {
+                        callback,
+                        index_name,
+                        entries,
+                    }) => {
+                        if let Err(error) = index_rows::backfill(
+                            &connection,
+                            object_store.id,
+                            &index_name,
+                            &entries,
                         ) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
@@ -1244,7 +1295,7 @@ mod tests {
                             value: vec![1, 2, 3],
                             should_overwrite: false,
                             key_generator_current_number: None,
-                            unique_index_keys: vec![],
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1255,7 +1306,7 @@ mod tests {
                             value: vec![4, 5, 6],
                             should_overwrite: false,
                             key_generator_current_number: None,
-                            unique_index_keys: vec![],
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1269,7 +1320,7 @@ mod tests {
                             value: vec![7, 8, 9],
                             should_overwrite: false,
                             key_generator_current_number: None,
-                            unique_index_keys: vec![],
+                            index_keys: vec![],
                         }),
                     },
                     // Try to put a duplicate key without overwrite
@@ -1281,7 +1332,7 @@ mod tests {
                             value: vec![10, 11, 12],
                             should_overwrite: false,
                             key_generator_current_number: None,
-                            unique_index_keys: vec![],
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
@@ -1292,7 +1343,7 @@ mod tests {
                             value: vec![13, 14, 15],
                             should_overwrite: true,
                             key_generator_current_number: None,
-                            unique_index_keys: vec![],
+                            index_keys: vec![],
                         }),
                     },
                     KvsOperation {
