@@ -15,6 +15,7 @@
 
 pub mod actions;
 pub mod bridge;
+pub mod caret;
 pub mod golden;
 pub mod graft;
 pub mod host;
