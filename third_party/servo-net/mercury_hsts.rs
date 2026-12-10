@@ -39,8 +39,6 @@ pub(crate) fn is_listed_above(map: &fst::Map<Vec<u8>>, base_domain: &str) -> boo
 mod tests {
     use net::hsts::HstsPreloadList;
 
-    use super::*;
-
     /// A preload list from `(host, include_subdomains)` pairs, built with the shipped id scheme
     /// (`2 * rank + flag`, written in key order) so the parity rule reads it as Servo does.
     fn preload(entries: &[(&str, bool)]) -> HstsPreloadList {
