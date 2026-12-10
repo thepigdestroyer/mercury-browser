@@ -2433,6 +2433,9 @@ impl Document {
             return;
         }
 
+        // Mercury: the page lane releases the page's wake locks when it unloads (EB33).
+        crate::mercury_page::wakelock::release_all(cx, &self.window);
+
         // TODO: Step 1, increase the event loop's termination nesting level by 1.
         // Step 2
         self.incr_ignore_opens_during_unload_counter();
@@ -5375,6 +5378,10 @@ impl Document {
         }
         // Step 2 Set document's visibility state to visibilityState.
         self.visibility_state.set(visibility_state);
+        if visibility_state == DocumentVisibilityState::Hidden {
+            // Mercury: the page lane releases the page's wake locks when it hides (EB33).
+            crate::mercury_page::wakelock::release_all(cx, &self.window);
+        }
         // Step 3 Queue a new VisibilityStateEntry whose visibility state is visibilityState and whose timestamp is
         // the current high resolution time given document's relevant global object.
         let entry = VisibilityStateEntry::new(

@@ -49,6 +49,11 @@ impl WakeLockSentinel {
 
 // Mercury: the sentinel's release (H22), wired to the constellation's ReleaseWakeLock.
 impl WakeLockSentinel {
+    /// Whether this sentinel was already released.
+    pub(crate) fn is_released(&self) -> bool {
+        self.released.get()
+    }
+
     /// Releases the lock once: sends `ReleaseWakeLock` and fires `release`. A second call only
     /// resolves its promise.
     pub(crate) fn release_lock(&self, cx: &mut JSContext) {

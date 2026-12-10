@@ -11,6 +11,7 @@ pub(crate) mod reload;
 pub(crate) mod response;
 pub(crate) mod stop;
 pub(crate) mod unload;
+pub(crate) mod wakelock;
 
 use js::context::JSContext;
 use net_traits::Metadata;
@@ -37,8 +38,6 @@ pub(crate) fn handle_thread_message(cx: &mut JSContext, message: MercuryScriptTh
 /// Called once a document is committed to its window: announces the document's identity to the
 /// embedder always, and its main-document response when it is the top-level document.
 pub(crate) fn document_committed(window: &Window, metadata: Option<&Metadata>) {
-    use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
-
     let document = window.Document();
     identity::announce(&document);
     if window.is_top_level() {

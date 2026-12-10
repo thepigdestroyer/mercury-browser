@@ -1156,7 +1156,17 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              let (chan, port) = generic_channel::channel().expect("Failed to create IPC channel!");
              let msg = EmbedderMsg::AllowUnload(self.webview_id(), chan);
              self.send_to_embedder(msg);
-@@ -2531,6 +2547,8 @@
+@@ -2417,6 +2433,9 @@
+             return;
+         }
+
++        // Mercury: the page lane releases the page's wake locks when it unloads (EB33).
++        crate::mercury_page::wakelock::release_all(cx, &self.window);
++
+         // TODO: Step 1, increase the event loop's termination nesting level by 1.
+         // Step 2
+         self.incr_ignore_opens_during_unload_counter();
+@@ -2531,6 +2550,8 @@
      }
 
      /// Step 9 of <https://html.spec.whatwg.org/multipage/#the-end>
@@ -1165,7 +1175,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      fn queue_document_completion(&self, cx: &mut JSContext) {
          // The initial about:blank document passes through
          // https://html.spec.whatwg.org/multipage/#creating-a-new-browsing-context
-@@ -3429,6 +3447,8 @@
+@@ -3429,6 +3450,8 @@
          }
 
          let (reflow_phases, statistics) = self.window().reflow(cx, ReflowGoal::UpdateTheRendering);
@@ -1174,7 +1184,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let phases = phases.union(reflow_phases);
 
          self.window().paint_api().update_epoch(
-@@ -3605,7 +3625,7 @@
+@@ -3605,7 +3628,7 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
@@ -1183,7 +1193,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3641,19 @@
+@@ -3621,6 +3644,19 @@
          // Step 4. Return false.
          // TODO: All features are currently enabled for `Document`s because we do not
          // implement the Permissions Policy specification.
@@ -1203,7 +1213,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          true
      }
 
-@@ -4333,6 +4366,8 @@
+@@ -4333,6 +4369,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1212,7 +1222,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5168,8 @@
+@@ -5133,6 +5171,8 @@
              .collect()
      }
 
@@ -1221,7 +1231,18 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6830,18 @@
+@@ -5338,6 +5378,10 @@
+         }
+         // Step 2 Set document's visibility state to visibilityState.
+         self.visibility_state.set(visibility_state);
++        if visibility_state == DocumentVisibilityState::Hidden {
++            // Mercury: the page lane releases the page's wake locks when it hides (EB33).
++            crate::mercury_page::wakelock::release_all(cx, &self.window);
++        }
+         // Step 3 Queue a new VisibilityStateEntry whose visibility state is visibilityState and whose timestamp is
+         // the current high resolution time given document's relevant global object.
+         let entry = VisibilityStateEntry::new(
+@@ -6793,11 +6837,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1241,7 +1262,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6866,18 @@
+@@ -6822,11 +6873,18 @@
              vec![]
          };
 
@@ -11160,7 +11181,43 @@ diff --git a/dom/url/url.rs b/dom/url/url.rs
 diff --git a/dom/wakelock/wakelock.rs b/dom/wakelock/wakelock.rs
 --- a/dom/wakelock/wakelock.rs
 +++ b/dom/wakelock/wakelock.rs
-@@ -85,8 +85,10 @@
+@@ -2,7 +2,7 @@
+  * License, v. 2.0. If a copy of the MPL was not distributed with this
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+-use std::cell::Cell;
++use std::cell::{Cell, RefCell};
+
+ use dom_struct::dom_struct;
+ use embedder_traits::{AllowOrDeny, EmbedderMsg};
+@@ -19,7 +19,7 @@
+ use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+ use crate::dom::bindings::error::Error;
+ use crate::dom::bindings::reflector::DomGlobal;
+-use crate::dom::bindings::root::DomRoot;
++use crate::dom::bindings::root::{Dom, DomRoot};
+ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::promise::{Promise, RootedPromise};
+ use crate::dom::wakelock::wakelocksentinel::WakeLockSentinel;
+@@ -30,6 +30,9 @@
+ pub(crate) struct WakeLock {
+     reflector_: Reflector,
+     type_: Cell<WakeLockType>,
++    // Mercury: the sentinels handed out and not released yet, so that hiding or
++    // unloading the document can release them all (EB33).
++    sentinels: RefCell<Vec<Dom<WakeLockSentinel>>>,
+ }
+
+ impl WakeLock {
+@@ -37,6 +40,7 @@
+         Self {
+             reflector_: Reflector::new(),
+             type_: Cell::new(WakeLockType::Screen),
++            sentinels: RefCell::new(Vec::new()),
+         }
+     }
+
+@@ -85,8 +89,10 @@
          let task_manager = global.task_manager();
          let task_source = task_manager.dom_manipulation_task_source();
          let callback = callback_promise(&promise, self, task_source);
@@ -11171,6 +11228,46 @@ diff --git a/dom/wakelock/wakelock.rs b/dom/wakelock/wakelock.rs
              embedder_traits::PermissionFeature::ScreenWakeLock(self.type_.get().convert()),
              callback,
          ));
+@@ -116,6 +122,7 @@
+                 );
+
+                 let sentinel = WakeLockSentinel::new(cx, &global, self.type_.get());
++                self.track(&sentinel);
+                 promise.resolve_native(cx, &sentinel);
+             },
+         }
+@@ -122,6 +129,31 @@
+     }
+ }
+
++// Mercury: releasing every lock of the document (EB33), called when it hides or unloads.
++impl WakeLock {
++    /// The most sentinels remembered for one document. A page holding more than this keeps its
++    /// locks in the engine's per-pipeline ledger anyway; the oldest is forgotten here.
++    const MAX_SENTINELS: usize = 64;
++
++    /// Remembers a new sentinel, forgetting the ones already released.
++    fn track(&self, sentinel: &DomRoot<WakeLockSentinel>) {
++        let mut sentinels = self.sentinels.borrow_mut();
++        sentinels.retain(|held| !held.is_released());
++        if sentinels.len() >= Self::MAX_SENTINELS {
++            sentinels.remove(0);
++        }
++        sentinels.push(Dom::from_ref(sentinel));
++    }
++
++    /// Releases every sentinel this document still holds.
++    pub(crate) fn release_all(&self, cx: &mut JSContext) {
++        let sentinels: Vec<Dom<WakeLockSentinel>> = self.sentinels.borrow_mut().drain(..).collect();
++        for sentinel in sentinels {
++            sentinel.release_lock(cx);
++        }
++    }
++}
++
+ impl Convert<embedder_traits::WakeLockType> for WakeLockType {
+     fn convert(self) -> embedder_traits::WakeLockType {
+         match self {
 diff --git a/dom/wakelock/wakelocksentinel.rs b/dom/wakelock/wakelocksentinel.rs
 --- a/dom/wakelock/wakelocksentinel.rs
 +++ b/dom/wakelock/wakelocksentinel.rs
@@ -11196,12 +11293,17 @@ diff --git a/dom/wakelock/wakelocksentinel.rs b/dom/wakelock/wakelocksentinel.rs
 
  /// <https://w3c.github.io/screen-wake-lock/#the-wakelocksentinel-interface>
  #[dom_struct]
-@@ -40,6 +47,27 @@
+@@ -40,6 +47,32 @@
      }
  }
 
 +// Mercury: the sentinel's release (H22), wired to the constellation's ReleaseWakeLock.
 +impl WakeLockSentinel {
++    /// Whether this sentinel was already released.
++    pub(crate) fn is_released(&self) -> bool {
++        self.released.get()
++    }
++
 +    /// Releases the lock once: sends `ReleaseWakeLock` and fires `release`. A second call only
 +    /// resolves its promise.
 +    pub(crate) fn release_lock(&self, cx: &mut JSContext) {
@@ -11224,7 +11326,7 @@ diff --git a/dom/wakelock/wakelocksentinel.rs b/dom/wakelock/wakelocksentinel.rs
  impl WakeLockSentinelMethods<crate::DomTypeHolder> for WakeLockSentinel {
      /// <https://w3c.github.io/screen-wake-lock/#dom-wakelocksentinel-released>
      fn Released(&self) -> bool {
-@@ -50,4 +78,14 @@
+@@ -50,4 +83,14 @@
      fn Type(&self) -> WakeLockType {
          self.type_
      }
@@ -12603,24 +12705,17 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -3717,7 +3723,6 @@
-         self.documents
-             .borrow_mut()
-             .insert(incomplete.pipeline_id, &document);
--
-         // Step 10. Set window's associated Document to document.
-         window.init_document(&document);
-
-@@ -3767,6 +3772,8 @@
+@@ -3767,6 +3773,9 @@
              window_proxy.stop_delaying_load_events_mode();
          }
          window.init_window_proxy(&window_proxy);
-+        // Mercury: the page lane's identity and main-document response (H4).
++        // Mercury: the page lane's identity and main-document response (H4). Here the browsing
++        // context id and the parent chain exist, so the identity can name them.
 +        crate::mercury_page::document_committed(&window, Some(metadata));
 
          if let Some(parent_pipeline) = parent_info {
              if iframe_in_this_script_thread {
-@@ -4170,7 +4177,8 @@
+@@ -4170,7 +4179,8 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -12630,7 +12725,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4318,17 @@
+@@ -4310,6 +4320,17 @@
          }
      }
 
@@ -12648,7 +12743,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4351,8 @@
+@@ -4332,7 +4353,8 @@
                  metadata.final_url.clone(),
              ));
 
@@ -12790,7 +12885,7 @@ diff --git a/mercury_page/mod.rs b/mercury_page/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/mod.rs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,48 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12804,22 +12899,32 @@ new file mode 100644
 +pub(crate) mod response;
 +pub(crate) mod stop;
 +pub(crate) mod unload;
++pub(crate) mod wakelock;
 +
 +use js::context::JSContext;
-+use log::warn;
 +use net_traits::Metadata;
-+use script_traits::MercuryScriptThreadMsg;
++use script_traits::{MercuryScriptThreadMsg, PageThreadMsg};
 +
 +use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 +use crate::dom::window::Window;
 +
-+/// Handle a message from the constellation that belongs to the page lane. Stub: warns only.
-+pub(crate) fn handle_thread_message(_cx: &mut JSContext, message: MercuryScriptThreadMsg) {
-+    warn!("page lane: {message:?} not handled yet");
++/// Handle a message from the constellation that belongs to the page lane.
++pub(crate) fn handle_thread_message(cx: &mut JSContext, message: MercuryScriptThreadMsg) {
++    match message {
++        MercuryScriptThreadMsg::Page(message) => match message {
++            PageThreadMsg::PermitUnload {
++                pipeline_id,
++                request_id,
++            } => unload::handle(cx, pipeline_id, request_id),
++            PageThreadMsg::StopLoading(pipeline_id) => stop::handle(cx, pipeline_id),
++            PageThreadMsg::ReloadBypassingCache(pipeline_id) => reload::handle(cx, pipeline_id),
++            PageThreadMsg::NavigationRefused(pipeline_id) => refused::handle(cx, pipeline_id),
++        },
++    }
 +}
 +
-+/// Called once a document is committed to its window: announces the document's identity to
-+/// the embedder always, and its main-document response when it is the top-level document.
++/// Called once a document is committed to its window: announces the document's identity to the
++/// embedder always, and its main-document response when it is the top-level document.
 +pub(crate) fn document_committed(window: &Window, metadata: Option<&Metadata>) {
 +    let document = window.Document();
 +    identity::announce(&document);
@@ -12833,7 +12938,7 @@ diff --git a/mercury_page/open.rs b/mercury_page/open.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_page/open.rs
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,124 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12856,7 +12961,8 @@ new file mode 100644
 +    CONTEXT.with(|context| context.set(Some(hints)));
 +}
 +
-+/// Records that a link was followed, from the modifier keys. Stub: does nothing.
++/// Records that a link was followed, from the modifier keys. The activation is read here, before
++/// the navigation can consume it.
 +pub(crate) fn capture_link(window: &Window, modifier_new_tab: bool) {
 +    let disposition = if modifier_new_tab {
 +        OpenDisposition::BackgroundTab
@@ -12879,7 +12985,8 @@ new file mode 100644
 +    });
 +}
 +
-+/// Records the features of a `window.open`.
++/// Records the features of a `window.open`. Both the activation and the features are read here,
++/// at the entry point, before `open` consumes the activation.
 +pub(crate) fn capture_window_open(window: &Window, features: &str) {
 +    set(OpenHints {
 +        user_activation: window.has_transient_activation(),
@@ -13324,6 +13431,29 @@ new file mode 100644
 +                allowed,
 +            }),
 +        ));
++}
+diff --git a/mercury_page/wakelock.rs b/mercury_page/wakelock.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_page/wakelock.rs
+@@ -0,0 +1,18 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the page lane's wake-lock release on hide and unload (EB33). The sentinels are kept
++// by the document's `WakeLock`, so they are traced with the rest of the DOM.
++
++use js::context::JSContext;
++
++use crate::dom::bindings::codegen::Bindings::NavigatorBinding::Navigator_Binding::NavigatorMethods;
++use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
++use crate::dom::window::Window;
++
++/// Releases every screen wake lock the document of `window` still holds. Called when the
++/// document becomes hidden and when it unloads.
++pub(crate) fn release_all(cx: &mut JSContext, window: &Window) {
++    window.Navigator(cx).WakeLock(cx).release_all(cx);
 +}
 diff --git a/messaging.rs b/messaging.rs
 --- a/messaging.rs

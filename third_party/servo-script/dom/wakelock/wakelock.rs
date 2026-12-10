@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use dom_struct::dom_struct;
 use embedder_traits::{AllowOrDeny, EmbedderMsg};
@@ -19,7 +19,7 @@ use crate::dom::bindings::codegen::Bindings::WakeLockBinding::{WakeLockMethods, 
 use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::reflector::DomGlobal;
-use crate::dom::bindings::root::DomRoot;
+use crate::dom::bindings::root::{Dom, DomRoot};
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise};
 use crate::dom::wakelock::wakelocksentinel::WakeLockSentinel;
@@ -30,6 +30,9 @@ use crate::routed_promise::{RoutedPromiseListener, callback_promise};
 pub(crate) struct WakeLock {
     reflector_: Reflector,
     type_: Cell<WakeLockType>,
+    // Mercury: the sentinels handed out and not released yet, so that hiding or
+    // unloading the document can release them all (EB33).
+    sentinels: RefCell<Vec<Dom<WakeLockSentinel>>>,
 }
 
 impl WakeLock {
@@ -37,6 +40,7 @@ impl WakeLock {
         Self {
             reflector_: Reflector::new(),
             type_: Cell::new(WakeLockType::Screen),
+            sentinels: RefCell::new(Vec::new()),
         }
     }
 
@@ -118,8 +122,34 @@ impl RoutedPromiseListener<crate::DomTypeHolder, AllowOrDeny> for WakeLock {
                 );
 
                 let sentinel = WakeLockSentinel::new(cx, &global, self.type_.get());
+                self.track(&sentinel);
                 promise.resolve_native(cx, &sentinel);
             },
+        }
+    }
+}
+
+// Mercury: releasing every lock of the document (EB33), called when it hides or unloads.
+impl WakeLock {
+    /// The most sentinels remembered for one document. A page holding more than this keeps its
+    /// locks in the engine's per-pipeline ledger anyway; the oldest is forgotten here.
+    const MAX_SENTINELS: usize = 64;
+
+    /// Remembers a new sentinel, forgetting the ones already released.
+    fn track(&self, sentinel: &DomRoot<WakeLockSentinel>) {
+        let mut sentinels = self.sentinels.borrow_mut();
+        sentinels.retain(|held| !held.is_released());
+        if sentinels.len() >= Self::MAX_SENTINELS {
+            sentinels.remove(0);
+        }
+        sentinels.push(Dom::from_ref(sentinel));
+    }
+
+    /// Releases every sentinel this document still holds.
+    pub(crate) fn release_all(&self, cx: &mut JSContext) {
+        let sentinels: Vec<Dom<WakeLockSentinel>> = self.sentinels.borrow_mut().drain(..).collect();
+        for sentinel in sentinels {
+            sentinel.release_lock(cx);
         }
     }
 }
