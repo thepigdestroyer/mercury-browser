@@ -41,7 +41,8 @@ pub struct Settings {
     pub startup: StartupBehavior,
     /// The pages start-up opens, in order, when the session is not restored and the command
     /// line names none ([`MAX_STARTUP_PAGES`] at most; each an http, https, file or about URL).
-    /// Empty keeps the start-up choice's own page.
+    /// Empty keeps the start-up choice's own page; an empty entry is not a page and is dropped
+    /// by [`validated`](Self::validated).
     ///
     /// `Deserialize` keeps at most [`MAX_STARTUP_PAGES`] and skips the rest unread, for any
     /// caller.
@@ -412,8 +413,9 @@ impl Settings {
     /// default sequence if none is left; an empty one stays empty); "never save" entries are put
     /// through [`canonical_origin`], those it refuses and duplicates are dropped, and the list
     /// is cut at [`MAX_NEVER_SAVE_ORIGINS`]; a language that [`is_plausible_language_tag`]
-    /// refuses becomes `None`; start-up pages that [`homepage_url`] refuses and duplicates are
-    /// dropped and the list is cut at [`MAX_STARTUP_PAGES`]; the new tab page's custom URL goes
+    /// refuses becomes `None`; start-up pages that are empty or [`homepage_url`] refuses, and
+    /// duplicates, are dropped and the list is cut at [`MAX_STARTUP_PAGES`]; the new tab page's
+    /// custom URL goes
     /// through [`homepage_url`], its background colour is `#rrggbb` in lower case or empty, and
     /// its picture path must be absolute, UTF-8 and within [`MAX_PATH_BYTES`]. Each list gives
     /// at most one repair, with counts, and so does each appearance field. Validating the result
@@ -711,9 +713,9 @@ fn canonical_origins(entries: Vec<String>, unread: u64) -> (Vec<String>, Option<
     (origins, repair)
 }
 
-/// The start-up page list with every entry in the form [`homepage_url`] returns, duplicates
-/// removed and the length capped at [`MAX_STARTUP_PAGES`], and at most one repair describing
-/// what changed.
+/// The start-up page list with every entry in the form [`homepage_url`] returns, empty entries
+/// dropped (they would open a blank tab and suppress the home page), duplicates removed and the
+/// length capped at [`MAX_STARTUP_PAGES`], and at most one repair describing what changed.
 fn canonical_startup_pages(pages: Vec<String>, unread: u64) -> (Vec<String>, Option<Repair>) {
     let mut kept: Vec<String> = Vec::new();
     let mut refused = 0_u64;
@@ -723,7 +725,9 @@ fn canonical_startup_pages(pages: Vec<String>, unread: u64) -> (Vec<String>, Opt
     let mut over_limit = unread;
 
     for page in pages {
-        let Some(canonical) = homepage_url(&page) else {
+        // An empty entry is not a page: keeping it would open a blank tab and, because the
+        // list is not empty, keep the home page from opening at all.
+        let Some(canonical) = homepage_url(&page).filter(|canonical| !canonical.is_empty()) else {
             refused += 1;
             first_refused.get_or_insert_with(|| quoted(&page));
             continue;
@@ -745,7 +749,7 @@ fn canonical_startup_pages(pages: Vec<String>, unread: u64) -> (Vec<String>, Opt
     let mut parts = Vec::new();
     if refused > 0 {
         parts.push(format!(
-            "dropped {refused} not an http, https, file or about URL (the first: {})",
+            "dropped {refused} empty or not an http, https, file or about URL (the first: {})",
             first_refused.unwrap_or_default()
         ));
     }

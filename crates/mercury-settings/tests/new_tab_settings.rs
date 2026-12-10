@@ -111,6 +111,19 @@ fn a_start_up_list_longer_than_the_limit_is_bounded_at_decode() {
 }
 
 #[test]
+fn an_empty_start_up_page_is_dropped_so_it_cannot_open_a_blank_tab() {
+    let (settings, repairs) = ok(load_text(
+        r#"{"startup_pages": ["", "https://a.test/", ""]}"#,
+    ));
+    assert_eq!(settings.startup_pages, ["https://a.test/"]);
+    let repair = repairs
+        .iter()
+        .find(|repair| repair.field == "startup_pages")
+        .expect("a counted repair");
+    assert!(repair.reason.contains("dropped 2"), "{}", repair.reason);
+}
+
+#[test]
 fn only_a_hex_colour_is_kept() {
     assert_eq!(background_colour(""), Some(String::new()));
     assert_eq!(background_colour("#AABBCC"), Some("#aabbcc".to_owned()));

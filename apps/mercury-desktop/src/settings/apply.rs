@@ -98,7 +98,14 @@ pub(crate) fn start_up_addresses(settings: &Settings, command_line_urls: &[Strin
     if settings.startup == StartupBehavior::RestoreSession {
         return Vec::new();
     }
-    settings.startup_pages.clone()
+    // A hand-edited empty entry opens nothing, so it must not count as a page either: with one
+    // in the list the home page would be suppressed and no tab would open.
+    settings
+        .startup_pages
+        .iter()
+        .filter(|page| !page.is_empty())
+        .cloned()
+        .collect()
 }
 
 /// Everything the controller takes from the settings. Safe to repeat: it changes only what
@@ -377,6 +384,15 @@ mod tests {
         settings.startup = StartupBehavior::Homepage;
         settings.homepage = "https://home.test/".to_owned();
         assert_eq!(start_up_address(&settings, &[]), None);
+
+        // An empty entry opens nothing, so it must not count as a page and suppress the home
+        // page while opening no tab at all.
+        settings.startup_pages = vec![String::new()];
+        assert_eq!(start_up_addresses(&settings, &[]), Vec::<String>::new());
+        assert_eq!(
+            start_up_address(&settings, &[]).as_deref(),
+            Some("https://home.test/")
+        );
     }
 
     #[test]
