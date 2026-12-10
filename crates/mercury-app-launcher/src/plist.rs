@@ -105,6 +105,10 @@ fn key(plist: &mut String, name: &str, value: &str) {
 }
 
 /// Escapes text for an XML text node or attribute.
+///
+/// Characters XML 1.0 cannot represent at all (most C0 controls, U+FFFE, U+FFFF) are dropped:
+/// escaping cannot make them legal, and a plist containing them is rejected whole by
+/// `plutil`/LaunchServices. Manifest names are untrusted and may contain them.
 pub fn escape_xml(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
@@ -114,10 +118,22 @@ pub fn escape_xml(text: &str) -> String {
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
             '\'' => escaped.push_str("&apos;"),
+            character if !is_xml_character(character) => {}
             character => escaped.push(character),
         }
     }
     escaped
+}
+
+/// Whether `character` may appear in an XML 1.0 document (the `Char` production).
+fn is_xml_character(character: char) -> bool {
+    matches!(
+        character,
+        '\u{9}' | '\u{A}' | '\u{D}'
+            | '\u{20}'..='\u{D7FF}'
+            | '\u{E000}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{10FFFF}'
+    )
 }
 
 #[cfg(test)]
@@ -159,6 +175,19 @@ mod tests {
         assert!(plist.contains("Mercury &lt;A &amp; B&gt; &quot;quoted&quot;"));
         assert!(!plist.contains("Mercury <A"));
         assert_eq!(escape_xml("a'b"), "a&apos;b");
+    }
+
+    #[test]
+    fn control_characters_are_dropped_so_the_plist_stays_valid() {
+        assert_eq!(escape_xml("a\u{1}b\u{0}c"), "abc");
+        assert_eq!(escape_xml("keep\ttab\nand newline"), "keep\ttab\nand newline");
+        assert_eq!(escape_xml("a\u{FFFE}b\u{FFFF}c"), "abc");
+
+        let mut info = info();
+        info.name = "Mercury\u{1}Work".to_owned();
+        let plist = info.to_plist();
+        assert!(!plist.contains('\u{1}'));
+        assert!(plist.contains("<string>MercuryWork</string>"));
     }
 
     #[test]
