@@ -184,21 +184,23 @@ fn is_local_name(domain: &str) -> bool {
     if WILDCARD_DNS_SUFFIXES.iter().any(|suffix| under(suffix)) {
         return true;
     }
-    ["localhost", "local", "internal", "lan", "home.arpa", "intranet"]
-        .iter()
-        .any(|suffix| under(suffix))
+    [
+        "localhost",
+        "local",
+        "internal",
+        "lan",
+        "home.arpa",
+        "intranet",
+    ]
+    .iter()
+    .any(|suffix| under(suffix))
 }
 
 /// The IPv4 address the first four labels spell, if they spell one (`192.168.1.1.example.com`).
 fn leading_ipv4(domain: &str) -> Option<Ipv4Addr> {
     let mut labels = domain.split('.');
     let mut octet = || labels.next()?.parse::<u8>().ok();
-    Some(Ipv4Addr::new(
-        octet()?,
-        octet()?,
-        octet()?,
-        octet()?,
-    ))
+    Some(Ipv4Addr::new(octet()?, octet()?, octet()?, octet()?))
 }
 
 fn is_local_v4(address: Ipv4Addr) -> bool {

@@ -292,10 +292,13 @@ fn pattern_base(include: &str) -> String {
 /// expressions are simple (literals, `.`, `.*`, `[..]`, `?`), so a small walk is enough; the
 /// test checks that the result really matches before using it.
 fn path_for(source: &str, capture: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
     let mut out = String::new();
-    let mut chars = source.chars().peekable();
+    let mut index = 0;
     let mut group = 0;
-    while let Some(c) = chars.next() {
+    while index < chars.len() {
+        let c = chars[index];
+        index += 1;
         match c {
             '^' | '$' => {}
             '(' => {
@@ -304,7 +307,9 @@ fn path_for(source: &str, capture: &str) -> String {
                     out.push_str(capture);
                     // Skip this group's expression entirely: it is what `capture` stands for.
                     let mut depth = 1;
-                    while let Some(c) = chars.next() {
+                    while index < chars.len() {
+                        let c = chars[index];
+                        index += 1;
                         match c {
                             '(' => depth += 1,
                             ')' => {
@@ -322,7 +327,9 @@ fn path_for(source: &str, capture: &str) -> String {
             ')' => {}
             '[' => {
                 let mut class = String::new();
-                for c in chars.by_ref() {
+                while index < chars.len() {
+                    let c = chars[index];
+                    index += 1;
                     if c == ']' {
                         break;
                     }
@@ -332,8 +339,8 @@ fn path_for(source: &str, capture: &str) -> String {
             }
             '.' => {
                 out.push('x');
-                if chars.peek() == Some(&'*') {
-                    chars.next();
+                if chars.get(index) == Some(&'*') {
+                    index += 1;
                 }
             }
             '?' => {
@@ -341,7 +348,12 @@ fn path_for(source: &str, capture: &str) -> String {
                 // (a plain path) matching.
                 out.pop();
             }
-            '\\' => out.extend(chars.next()),
+            '\\' => {
+                if let Some(next) = chars.get(index) {
+                    out.push(*next);
+                    index += 1;
+                }
+            }
             _ => out.push(c),
         }
     }
@@ -378,16 +390,17 @@ fn every_debounce_entry_unwraps_a_url_built_from_its_pattern() {
                 let path = path_for(param, &encoded(planted));
                 let expression = regex::Regex::new(param).expect("a bundled expression");
                 assert!(expression.is_match(&path), "{param} does not match {path}");
-                (format!("{}{path}", pattern_base(include)), planted.to_owned())
+                (
+                    format!("{}{path}", pattern_base(include)),
+                    planted.to_owned(),
+                )
             }
             "regex-path-template" => {
                 let capture = "dQw4w9WgXcQ";
                 let path = path_for(param, capture);
                 let expression = regex::Regex::new(param).expect("a bundled expression");
                 assert!(expression.is_match(&path), "{param} does not match {path}");
-                let template = entry["redirect_url_template"]
-                    .as_str()
-                    .expect("a template");
+                let template = entry["redirect_url_template"].as_str().expect("a template");
                 (
                     format!("{}{path}", pattern_base(include)),
                     template.replace("$1", capture),
