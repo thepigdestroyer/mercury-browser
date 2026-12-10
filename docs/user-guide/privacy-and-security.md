@@ -60,6 +60,12 @@ On macOS, a page that asks to use your **camera** or **microphone** gets a promp
 
 Every other permission a page can ask for is refused without a prompt, because Mercury doesn't support the feature behind it yet: location, notifications and push messages, speakers and media device lists, MIDI, Bluetooth, game controllers, background sync and keeping the screen on. Location stays off until a Servo patch lets Mercury refuse requests from other sites' frames: Servo 0.8 doesn't say which frame asked. Pages get at the clipboard only through your own Cut, Copy and Paste: `navigator.clipboard` is off (see [Clipboard](#clipboard)).
 
+## Notifications
+
+A page can show a notification only after you allow it. When it does, the notification appears as a toast at the bottom right of the page area, with the site's name, the title, the body and a close button; it never takes the keyboard. At most three are shown at once, each goes away after six seconds unless the page asked to keep it until you close it, and a new notification with the same tag from the same site replaces the old one. Title and body are cut to a fixed length.
+
+In this preview the toast policy and the notifier seam are in the code; pages are still refused notification permission, so no toast appears in a normal run, and system notifications through macOS's notification centre are not there yet.
+
 ## Site security
 
 The icon before the address says how the page was loaded:
@@ -96,6 +102,8 @@ What **Continue anyway** accepts is narrow:
 - **No HSTS from that name.** Many devices with their own certificate (routers, network storage) ask browsers to use only secure connections for their name. Mercury does not remember such a request from a name you continued on, for as long as Mercury runs, because that connection was trusted only on your say-so (RFC 6797, section 8.1). It also ignores the name's request on a later connection with a valid certificate in the same session, and learns it in the next one. So the name is not locked, and after a restart you can continue again. Other sites are not affected.
 
 Continue only for devices you control. An exception means Mercury trusts whoever holds that certificate's key when you visit that name.
+
+One risk remains even with that narrow scope. For the rest of the session, Servo's connection layer treats the certificate you accepted as valid for any host that presents it, not only for the name you accepted it for. An attacker on your local network, on public Wi-Fi for example, can serve a self-signed certificate for a local name and persuade you to continue: another site on that network that presents the same certificate then loads under a padlock. Continue only for a device you control, and restart Mercury after browsing on a network you do not trust. Binding an accepted certificate to the name you accepted it for is required before any public release.
 
 ## Images on one site
 
@@ -135,6 +143,20 @@ In **Settings → Privacy and security → When Mercury Browser quits, clear** y
 
 They are cleared when Mercury quits, or at the next start if Mercury did not quit normally (for history, only if the quit had begun). The **Clear browsing data…** button (also in the **History** menu) clears now: choose a time range and what to clear. Cookies, site data and cached files are always cleared for all time, because the engine cannot clear them by date. Bookmarks, downloaded files and the saved tabs are kept.
 
+## Spotlight indexing
+
+Mercury can put your bookmarks and the most relevant history pages into Spotlight, so you find them from Spotlight and open them in a Mercury tab. It is off by default; one setting, **Include browsing history and bookmarks in Spotlight**, turns it on. Only `http` and `https` addresses are indexed, never an address with a user name or password, never a private window or a temporary profile. Each profile has its own index and domain, so two profiles never see or delete each other's items. A new visit, a title change or a deleted history entry, site or bookmark is mirrored, and turning the setting off deletes everything Mercury indexed for that profile.
+
+In this preview the model that decides what is indexed and how the index changes is in the code; the setting and the macOS indexing code are not in the interface yet.
+
+## Private windows
+
+**File → New Private Window** (⇧⌘N) opens a window that runs in its own temporary profile: cookies, site data, cache and the download list live only while it is open and are deleted when it closes, and the pages you visit are not added to your history. It reads a copy of your settings, so your search engine, blocking and HTTPS-only choices still apply; changes made inside it die with the window. It has a fixed violet look, the same in light and dark mode, so it is never mistaken for a normal window. Bookmarks, history suggestions, saved logins and site settings are not available in it.
+
+A private window hides what is kept on this computer, not your activity from your network, your internet provider or the sites you visit, and it is not Tor. Downloads and files you upload are saved outside the private profile.
+
+In this preview the private mode rules, the fixed palette, the `--private` option and the second-process launch are in place; the Dock menu entry is not yet.
+
 ## Outside services
 
 Mercury sends nothing to any server of its own: no crash reports, no usage statistics, no update checks for the app, no search suggestions. The requests are the ones you cause (the pages you open, and your search engine when you search from the address bar) and the filter-list updates: with **Update filter lists automatically** on, Mercury asks easylist.to and GitHub (raw.githubusercontent.com) for newer versions of the filter lists, as described under [Content blocking](#content-blocking). Turn that setting off and Mercury contacts them only when you press **Update now**. **Help** opens this documentation site in a tab.
@@ -151,6 +173,25 @@ Mercury keeps saved logins in your login keychain. Open **Settings > Passwords**
 - Saving what you type into a page's own sign-in form is not available yet: it needs a later version of the web engine.
 - An exported file holds every password in clear text and is readable only by you. Delete it once you no longer need it, and do not open it in a spreadsheet.
 - Runs with `--profile-dir`, `--screenshot` or `--background` keep logins only until Mercury quits and never use the keychain.
+
+## Passkeys
+
+A passkey is a sign-in credential a site creates for your account in place of a password: the site keeps the public half, and Mercury (or a USB security key) keeps the private half and signs in for you after you approve. Mercury's own manager keeps passkeys in your login keychain on this Mac, one Keychain item each, and not in iCloud Keychain: Mercury has no Apple platform passkeys. Approving a passkey is meant to mean Touch ID or your Mac's login password, the same check as for a saved password; that prompt is not built yet.
+
+- **Creating one:** a site offers to create a passkey; Mercury makes one with its built-in authenticator or on a plugged-in security key. It creates ES256 passkeys only, so a site that accepts only another algorithm gets a "not supported" error. A passkey a site says already exists is refused instead of being overwritten, and a second passkey for the same account does not replace the first.
+- **Using one:** the site's sign-in prompt asks for a passkey; Mercury lists the ones it holds for that site, or asks you to choose one when several match, and signs in after your approval. A USB security key asks for its touch (and PIN) instead.
+- **Removing one:** passkeys can be listed and removed per site, or all at once, and the removal needs the same approval. Removing one here does not remove the site's copy of the account: do that on the site as well.
+- **Limits:** there is no sync, so a passkey exists only on this Mac (and in whatever backup of your keychain you keep). Import and export use the FIDO Credential Exchange Format, and an export contains the private keys in clear text (in a file only you can read), so treat it like a password. Security keys work on macOS only, and phone sign-in and an encrypted export are not there yet. A site sees no attestation and an all-zero AAGUID, so it cannot tell which model of security key you used.
+
+In this preview the passkey storage, the built-in authenticator and the security-key code are in the code; the pages' passkey API, the approval prompt and the screens that list, remove, import and export passkeys are not in the interface yet.
+
+## Autofill
+
+When you sign in to a site with a password form, Mercury can offer to save it: a prompt under the toolbar names the site and shows the user name and a masked password, with **Save**, **Never for this site** and **Not now**. With a saved login for the page, the key icon in the address bar lists them and fills the one you pick. On a sign-up form Mercury can offer to generate a strong password; it also remembers what you type into ordinary form fields (and can forget it), and fills saved addresses (from Contacts) and cards into their fields.
+
+Nothing is filled on its own: Mercury fills only when you pick an entry, and only into the page whose origin the entry belongs to. A field inside a frame from another site names that frame's origin, and fills only after you pick.
+
+In this preview the field classification and candidate ranking are in the code; the save prompt, the key icon, the address and card menus and the new Settings rows are not in the interface yet.
 
 ## Clipboard
 
