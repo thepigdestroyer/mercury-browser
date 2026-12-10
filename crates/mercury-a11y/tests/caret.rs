@@ -249,7 +249,7 @@ fn word_boundaries_cover_punctuation_space_and_leading_space() {
 
 #[test]
 fn grapheme_boundaries_count_code_points() {
-    let text = "a👨‍👩‍👧b"; // family emoji is one grapheme, five code points
+    let text = "a👨‍👩‍👧b"; // family emoji: one extended grapheme, five code points
     assert_eq!(
         text_boundary_offset(text, 0, TextUnit::Grapheme, CaretDirection::Forward),
         Some(1)
@@ -261,6 +261,14 @@ fn grapheme_boundaries_count_code_points() {
     assert_eq!(
         text_boundary_offset(text, 6, TextUnit::Grapheme, CaretDirection::Forward),
         Some(7)
+    );
+    // The family emoji is one cluster under the legacy algorithm too, so pin the
+    // extended one with a prepend mark (GB9b): it joins the next character only
+    // under `graphemes(true)`.
+    let prepend = "ൎക"; // U+0D4E prepend + Malayalam ka
+    assert_eq!(
+        text_boundary_offset(prepend, 0, TextUnit::Grapheme, CaretDirection::Forward),
+        Some(2)
     );
 }
 
