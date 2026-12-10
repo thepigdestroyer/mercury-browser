@@ -64,7 +64,7 @@ Every other permission a page can ask for is refused without a prompt, because M
 
 A page can show a notification only after you allow it. When it does, the notification appears as a toast at the bottom right of the page area, with the site's name, the title, the body and a close button; it never takes the keyboard. At most three are shown at once, each goes away after six seconds unless the page asked to keep it until you close it, and a new notification with the same tag from the same site replaces the old one. Title and body are cut to a fixed length.
 
-In this preview the toast policy and the notifier seam are in the code; pages are still refused notification permission, so no toast appears in a normal run, and system notifications through macOS's notification centre are not there yet.
+In this preview the toast policy and the notifier seam are unmerged work; pages are still refused notification permission, so no toast appears in a normal run, and system notifications through macOS's notification centre are not there yet.
 
 ## Site security
 
@@ -155,7 +155,7 @@ In this preview the model that decides what is indexed and how the index changes
 
 A private window hides what is kept on this computer, not your activity from your network, your internet provider or the sites you visit, and it is not Tor. Downloads and files you upload are saved outside the private profile.
 
-In this preview the private mode rules, the fixed palette, the `--private` option and the second-process launch are in place; the Dock menu entry is not yet.
+In this preview none of private windows is available yet: the private mode rules and the fixed palette are in the code, and the `--private` option, the second-process launch and the Dock menu entry are still being built.
 
 ## Outside services
 
