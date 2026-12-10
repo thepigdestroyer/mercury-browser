@@ -692,6 +692,8 @@ fn open_popup(
             entries,
             link_url,
             image_url,
+            // The menu is built from the entries and URLs; the element details are not shown.
+            details: _,
         } => {
             let mut model = MenuModel::new(build_menu(
                 entries,
@@ -986,6 +988,9 @@ fn admit(request: &ControlRequest, tab_id: TabId, now: Instant, sheet_attached: 
             consume_user_activation(tab_id, now)
         }
         ControlRequest::Select { .. } | ControlRequest::ContextMenu { .. } => true,
+        // The date-time picker follows the user's click on the input; a validation message is
+        // not a picker and shows nothing the page could not already tell the user.
+        ControlRequest::DateTime { .. } | ControlRequest::ValidationMessage { .. } => true,
     }
 }
 
