@@ -177,14 +177,16 @@ impl Preload {
     /// last label. `host` must already be lower case without a trailing dot, as the host of a URL
     /// is; anything else is not found.
     ///
-    /// This is what an entry means (and what Chromium does), written as Servo's
-    /// `HstsPreloadList::is_host_secure` is, but **it is not Servo's walk in one case**: Servo
-    /// starts at the registrable domain of the host (`reg_suffix` in
-    /// `third_party/servo-net-traits/pub_domains.rs`: the public suffix plus one label) and only
-    /// adds labels from there, so it never looks at a listed entry that is itself a public suffix.
-    /// For the entries `dev` or `app` Servo says yes to the bare host `dev` and no to
-    /// `example.dev`; this method says yes to both. For every listed name that is not a public
-    /// suffix the two agree. In the list Servo 0.8.0 ships, 75 of the 166,958 entries are public
+    /// This is what an entry means (and what Chromium does). Upstream Servo 0.8.0's
+    /// `HstsPreloadList::is_host_secure` starts at the registrable domain of the host
+    /// (`reg_suffix` in `third_party/servo-net-traits/pub_domains.rs`: the public suffix plus one
+    /// label) and only adds labels from there, so it never looks at a listed entry that is itself
+    /// a public suffix: for `dev` or `app` it says yes to the bare host `dev` and no to
+    /// `example.dev`, where this method says yes to both. Mercury's servo-net patch checks the
+    /// ancestors above the registrable domain too (`third_party/servo-net/mercury_hsts.rs`,
+    /// FU-5), so the browser now agrees with this method on those hosts as well; for every listed
+    /// name that is not a public suffix the two always agreed. In the list Servo 0.8.0 ships, 75
+    /// of the 166,958 entries are public
     /// suffixes: the 51 one-label entries (`dev`, `app`, `google`, ...) and 24 more (`appspot.com`,
     /// `blogspot.com`, `now.sh`, ...); the tests count them. `hsts-preload` uses this method for
     /// its own checks (the canaries, `check`, `diff`), never to predict the browser to the byte.
