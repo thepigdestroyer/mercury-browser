@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use common::a11y::{
-    self, Node, assert_bounds, assert_labelled, assert_snapshot, control, reading_order, subtree,
+    self, assert_bounds, assert_labelled, assert_snapshot, control, reading_order, subtree,
     window_size,
 };
 use i_slint_backend_testing::AccessibleRole as Role;
@@ -81,6 +81,47 @@ fn window() -> (MainWindow, Log) {
     (window, log)
 }
 
+/// The nine categories, as the desktop builds them, with the counts of one page.
+fn categories() -> Vec<ShieldCategoryRow> {
+    [
+        ("ads_and_trackers", "Ads and trackers"),
+        ("social_trackers", "Social trackers"),
+        ("cross_site_cookies", "Cross-site cookies"),
+        ("fingerprinting", "Fingerprinting protection"),
+        ("cryptominers", "Cryptominers"),
+        ("cookie_banners", "Cookie banners"),
+        ("bounce_tracking", "Bounce tracking"),
+        ("url_cleaning", "Tracking parameters"),
+        ("local_network", "Local network"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, name))| ShieldCategoryRow {
+        id: id.into(),
+        name: name.into(),
+        state: if index == 2 { "Off" } else { "Standard" }.into(),
+        active: index != 2,
+        count: i32::try_from(index).unwrap_or(0) * 2,
+        overridden: index == 2,
+    })
+    .collect()
+}
+
+/// Fifty blocked hosts: the panel must scroll, not grow past the window.
+fn hosts() -> Vec<ShieldHostRow> {
+    (0..50)
+        .map(|index| ShieldHostRow {
+            host: if index == 0 {
+                "ads.example".into()
+            } else {
+                format!("tracker-{index}.example").into()
+            },
+            category: "Ads and trackers".into(),
+            count: index + 1,
+        })
+        .collect()
+}
+
 fn shields() -> ShieldsView {
     ShieldsView {
         available: true,
@@ -90,29 +131,8 @@ fn shields() -> ShieldsView {
         blocked: 7,
         week: 42,
         has_exception: true,
-        categories: ModelRc::new(VecModel::from(vec![
-            ShieldCategoryRow {
-                id: "ads_and_trackers".into(),
-                name: "Ads and trackers".into(),
-                state: "Standard".into(),
-                active: true,
-                count: 5,
-                overridden: false,
-            },
-            ShieldCategoryRow {
-                id: "cross_site_cookies".into(),
-                name: "Cross-site cookies".into(),
-                state: "Off".into(),
-                active: false,
-                count: 2,
-                overridden: true,
-            },
-        ])),
-        hosts: ModelRc::new(VecModel::from(vec![ShieldHostRow {
-            host: "ads.example".into(),
-            category: "Ads and trackers".into(),
-            count: 5,
-        }])),
+        categories: ModelRc::new(VecModel::from(categories())),
+        hosts: ModelRc::new(VecModel::from(hosts())),
     }
 }
 
@@ -152,12 +172,52 @@ fn the_panel_reads_as_a_group_with_every_control_named() {
     );
     common::a11y::node_in(&nodes, Role::Button, "Reset this site");
     common::a11y::node_in(&nodes, Role::Button, "Settings…");
-    // The host rows are text, not controls.
-    let host: Vec<&Node> = nodes
-        .iter()
-        .filter(|node| node.label.contains("ads.example"))
-        .collect();
-    assert_eq!(host.len(), 1);
+}
+
+#[test]
+fn a_full_panel_scrolls_and_keeps_its_actions_reachable() {
+    let (window, _) = window();
+    window.set_shields_view(shields());
+    window.invoke_show_shields();
+
+    let nodes = subtree(&control(&window, Role::Groupbox, "Protections"));
+    a11y::assert_labelled(&nodes, "the full protections panel");
+    // Nine categories and fifty hosts fit a 760 px window only by scrolling: everything the
+    // assistive technology is given must still be inside it, and the actions stay at the bottom.
+    assert_bounds(&nodes, window_size(&window));
+    common::a11y::node_in(&nodes, Role::Button, "Reset this site");
+    common::a11y::node_in(&nodes, Role::Button, "Settings…");
+    assert!(
+        nodes
+            .iter()
+            .all(|node| !node.label.contains("tracker-49.example")),
+        "the last host is below the fold before scrolling"
+    );
+
+    // Scrolling the panel brings the hosts list into the tree (and takes the header out).
+    let panel = common::a11y::node_in(&nodes, Role::Groupbox, "Protections").rect();
+    let position = slint::LogicalPosition::new(panel.x + panel.width / 2.0, panel.y + 200.0);
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y: -2_000.0,
+        });
+    let scrolled = subtree(&control(&window, Role::Groupbox, "Protections"));
+    assert_bounds(&scrolled, window_size(&window));
+    assert!(
+        scrolled
+            .iter()
+            .any(|node| node.label.contains("tracker-40.example")),
+        "a late host is reachable after the scroll"
+    );
+    assert!(
+        scrolled.iter().all(|node| node.label != "example.com"),
+        "the header scrolled out"
+    );
+    // The actions did not scroll away.
+    common::a11y::node_in(&scrolled, Role::Button, "Settings…");
 }
 
 #[test]

@@ -77,8 +77,20 @@ fn window(theme: ChromeTheme) -> MainWindow {
     window
 }
 
-/// What the desktop builds for a page with an exception and a few blocks.
+/// What the desktop builds for a page with an exception and many blocks: all nine categories
+/// and a host list long enough that the panel has to scroll.
 fn shields() -> ShieldsView {
+    let category_names = [
+        ("ads_and_trackers", "Ads and trackers"),
+        ("social_trackers", "Social trackers"),
+        ("cross_site_cookies", "Cross-site cookies"),
+        ("fingerprinting", "Fingerprinting protection"),
+        ("cryptominers", "Cryptominers"),
+        ("cookie_banners", "Cookie banners"),
+        ("bounce_tracking", "Bounce tracking"),
+        ("url_cleaning", "Tracking parameters"),
+        ("local_network", "Local network"),
+    ];
     ShieldsView {
         available: true,
         site: "example.com".into(),
@@ -87,44 +99,29 @@ fn shields() -> ShieldsView {
         blocked: 7,
         week: 42,
         has_exception: true,
-        categories: ModelRc::new(VecModel::from(vec![
-            ShieldCategoryRow {
-                id: "ads_and_trackers".into(),
-                name: "Ads and trackers".into(),
-                state: "Standard".into(),
-                active: true,
-                count: 5,
-                overridden: false,
-            },
-            ShieldCategoryRow {
-                id: "cross_site_cookies".into(),
-                name: "Cross-site cookies".into(),
-                state: "Off".into(),
-                active: false,
-                count: 2,
-                overridden: true,
-            },
-            ShieldCategoryRow {
-                id: "local_network".into(),
-                name: "Local network".into(),
-                state: "Standard".into(),
-                active: true,
-                count: 0,
-                overridden: false,
-            },
-        ])),
-        hosts: ModelRc::new(VecModel::from(vec![
-            ShieldHostRow {
-                host: "ads.example".into(),
-                category: "Ads and trackers".into(),
-                count: 5,
-            },
-            ShieldHostRow {
-                host: "tracker.example".into(),
-                category: "Cross-site cookies".into(),
-                count: 2,
-            },
-        ])),
+        categories: ModelRc::new(VecModel::from(
+            category_names
+                .into_iter()
+                .enumerate()
+                .map(|(index, (id, name))| ShieldCategoryRow {
+                    id: id.into(),
+                    name: name.into(),
+                    state: if index == 2 { "Off" } else { "Standard" }.into(),
+                    active: index != 2,
+                    count: i32::try_from(index).unwrap_or(0) * 2,
+                    overridden: index == 2,
+                })
+                .collect::<Vec<_>>(),
+        )),
+        hosts: ModelRc::new(VecModel::from(
+            (0..50)
+                .map(|index| ShieldHostRow {
+                    host: format!("tracker-{index}.example").into(),
+                    category: "Ads and trackers".into(),
+                    count: index + 1,
+                })
+                .collect::<Vec<_>>(),
+        )),
     }
 }
 

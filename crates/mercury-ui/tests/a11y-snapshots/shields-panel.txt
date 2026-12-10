@@ -12,10 +12,20 @@ radio-button | Strict | | unchecked
 radio-button | Custom | | unchecked
 text | Protections | |
 checkbox | Ads and trackers | | checked
-text | Standard · 5 blocked | |
+text | Standard | |
+checkbox | Social trackers | | checked
+text | Standard · 2 blocked | |
 checkbox | Cross-site cookies (set for this site) | | unchecked
-text | Off · 2 blocked | |
-text | Blocked on this page | |
-text | ads.example · Ads and trackers · 5 | |
+text | Off · 4 blocked | |
+checkbox | Fingerprinting protection | | checked
+text | Standard · 6 blocked | |
+checkbox | Cryptominers | | checked
+text | Standard · 8 blocked | |
+checkbox | Cookie banners | | checked
+text | Standard · 10 blocked | |
+checkbox | Bounce tracking | | checked
+text | Standard · 12 blocked | |
+checkbox | Tracking parameters | | checked
+text | Standard · 14 blocked | |
 button | Reset this site | |
 button | Settings… | |

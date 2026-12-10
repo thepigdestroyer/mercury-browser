@@ -807,6 +807,8 @@ export component MainWindow inherits Window {
                         shields-popover := ShieldPopover {
                             x: 0px;
                             y: shield-button.height + 10px;
+                            // Keep the panel inside the window: it scrolls above this height.
+                            max-content-height: max(120px, root.height - 220px);
                             view: root.shields-view;
                             shields-toggled(on) => {
                                 root.shields-toggled(on);

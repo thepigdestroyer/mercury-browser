@@ -6,6 +6,7 @@
 // reports what the user did and the desktop edits the site's exception. Colours come only from
 // `ChromePalette`.
 
+import { ScrollView } from "std-widgets.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 
 // One category, as the panel lists it.
@@ -234,6 +235,9 @@ component SectionTitle inherits Text {
 // The panel's content, separate from the popover so it can be rendered on its own.
 export component ShieldPanel inherits Rectangle {
     in property <ShieldsView> view;
+    // The most the scrolling part may take, set from the room the window leaves below the
+    // shield. The actions at the bottom stay outside it, always reachable.
+    in property <length> max-content-height: 460px;
 
     callback shields-toggled(bool);
     callback level-chosen(int);
@@ -254,92 +258,103 @@ export component ShieldPanel inherits Rectangle {
         padding: 14px;
         spacing: 10px;
 
-        Text {
-            text: root.view.site;
-            color: ChromePalette.text;
-            font-size: 14px;
-            font-weight: 600;
-            wrap: char-wrap;
-        }
+        ScrollView {
+            height: min(content.preferred-height, root.max-content-height);
+            viewport-width: self.visible-width;
+            viewport-height: content.preferred-height;
 
-        Text {
-            text: ("" + root.view.blocked)
-                + (root.view.blocked == 1 ? " request blocked on this page" : " requests blocked on this page")
-                + " · " + ("" + root.view.week) + " this week";
-            color: ChromePalette.text-secondary;
-            font-size: 12px;
-            wrap: word-wrap;
-        }
-
-        PanelSwitch {
-            width: parent.width;
-            text: "Protections on this site";
-            checked: !root.view.shields-down;
-            toggled(on) => {
-                root.shields-toggled(on);
-            }
-        }
-
-        Separator { }
-
-        SectionTitle {
-            text: "Level";
-        }
-
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-
-            for level[index] in ["Standard", "Strict", "Custom"]: PanelRadioButton {
-                text: level;
-                selected: root.view.level-index == index;
-                clicked => {
-                    root.level-chosen(index);
-                }
-            }
-        }
-
-        Separator { }
-
-        SectionTitle {
-            text: "Protections";
-        }
-
-        for row[index] in root.view.categories: VerticalLayout {
-            spacing: 2px;
-
-            PanelSwitch {
-                width: parent.width;
-                text: row.name + (row.overridden ? " (set for this site)" : "");
-                checked: row.active;
-                toggled(on) => {
-                    root.category-toggled(index, on);
-                }
-            }
-
-            HorizontalLayout {
-                padding-left: 40px;
+            content := VerticalLayout {
+                width: parent.visible-width;
+                spacing: 10px;
 
                 Text {
-                    text: row.state + (row.count > 0 ? " · " + ("" + row.count) + " blocked" : "");
+                    text: root.view.site;
+                    color: ChromePalette.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    wrap: char-wrap;
+                }
+
+                Text {
+                    text: ("" + root.view.blocked)
+                        + (root.view.blocked == 1 ? " request blocked on this page" : " requests blocked on this page")
+                        + " · " + ("" + root.view.week) + " this week";
+                    color: ChromePalette.text-secondary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                PanelSwitch {
+                    width: parent.width;
+                    text: "Protections on this site";
+                    checked: !root.view.shields-down;
+                    toggled(on) => {
+                        root.shields-toggled(on);
+                    }
+                }
+
+                Separator { }
+
+                SectionTitle {
+                    text: "Level";
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    for level[index] in ["Standard", "Strict", "Custom"]: PanelRadioButton {
+                        text: level;
+                        selected: root.view.level-index == index;
+                        clicked => {
+                            root.level-chosen(index);
+                        }
+                    }
+                }
+
+                Separator { }
+
+                SectionTitle {
+                    text: "Protections";
+                }
+
+                for row[index] in root.view.categories: VerticalLayout {
+                    spacing: 2px;
+
+                    PanelSwitch {
+                        width: parent.width;
+                        text: row.name + (row.overridden ? " (set for this site)" : "");
+                        checked: row.active;
+                        toggled(on) => {
+                            root.category-toggled(index, on);
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 40px;
+
+                        Text {
+                            text: row.state + (row.count > 0 ? " · " + ("" + row.count) + " blocked" : "");
+                            color: ChromePalette.text-secondary;
+                            font-size: 11px;
+                        }
+                    }
+                }
+
+                if root.view.hosts.length > 0: Separator { }
+
+                if root.view.hosts.length > 0: SectionTitle {
+                    text: "Blocked on this page";
+                }
+
+                for host in root.view.hosts: Text {
+                    text: host.host + " · " + host.category + " · " + ("" + host.count);
                     color: ChromePalette.text-secondary;
                     font-size: 11px;
+                    overflow: elide;
+                    wrap: no-wrap;
                 }
             }
-        }
-
-        if root.view.hosts.length > 0: Separator { }
-
-        if root.view.hosts.length > 0: SectionTitle {
-            text: "Blocked on this page";
-        }
-
-        for host in root.view.hosts: Text {
-            text: host.host + " · " + host.category + " · " + ("" + host.count);
-            color: ChromePalette.text-secondary;
-            font-size: 11px;
-            overflow: elide;
-            wrap: no-wrap;
         }
 
         Separator { }
@@ -368,6 +383,8 @@ export component ShieldPanel inherits Rectangle {
 // The panel under the shield. Escape and a click outside close it.
 export component ShieldPopover inherits PopupWindow {
     in property <ShieldsView> view;
+    // How tall the scrolling part may grow; the window sets it from its own height.
+    in property <length> max-content-height: 460px;
 
     callback shields-toggled(bool);
     callback level-chosen(int);
@@ -380,6 +397,7 @@ export component ShieldPopover inherits PopupWindow {
 
     ShieldPanel {
         width: root.width;
+        max-content-height: root.max-content-height;
         view: root.view;
         shields-toggled(on) => {
             root.shields-toggled(on);
