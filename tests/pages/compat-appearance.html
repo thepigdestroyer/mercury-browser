@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercury appearance compatibility</title>
+<style>
+  /* Explicit colours: in dark mode Servo 0.8 gives unstyled text a light colour on a white canvas. */
+  html, body { margin: 0; background: #ffffff; color: #000000; }
+  body { padding: 10px 16px; font: 14px/1.3 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  p.note { margin: 0 0 6px; font-size: 12px; color: #444444; }
+  #summary { font: bold 16px/1.4 Menlo, monospace; margin: 2px 0 8px; }
+  .row { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 7px; }
+  .expect { width: 400px; flex: none; font: 12px/1.3 Menlo, monospace; color: #1a4f8b; }
+  .expect b { color: #000000; }
+  .stage { flex: none; }
+  .result { flex: 1; min-width: 0; font: 12px/1.3 Menlo, monospace; }
+  .pass { color: #006400; }
+  .fail { color: #b00000; font-weight: bold; }
+  .info { color: #1a4f8b; }
+
+  select, input { font-size: 15px; }
+  /* The author's own arrow, a red triangle, for the select that removes the native look. */
+  .styled {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid #1a4f8b;
+    background-color: #f4f8fc;
+    background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M0 0h10L5 6z" style="fill:%23b00000"/></svg>');
+    background-repeat: no-repeat;
+    background-position: right 6px center;
+    padding: 2px 22px 2px 6px;
+    color: #000000;
+  }
+  .webkit { -webkit-appearance: none; }
+  .plain { border: 1px solid #1a4f8b; background: #f4f8fc; color: #000000; }
+</style>
+</head>
+<body>
+<!--
+  Mercury test page for author appearance (lane lay-2, ED32). It needs
+  layout.css.appearance.enabled=true in talaria-servo's STYLO_PREFS; without it `appearance: none`
+  is not parsed, the computed value stays what the UA stylesheet sets, and rows 1 and 2 FAIL.
+
+  Open it from a test server or file://, for example
+    mercury-browser --screenshot out.png --window-size 1100x700 file:///path/to/tests/pages/compat-appearance.html
+  The script checks the computed appearance value of each control. What only a person can see is in
+  the blue text: row 1's select must show ONLY the red author triangle, row 3's select the native
+  chevron, row 4 the native checkbox look unchanged.
+-->
+<h1>appearance compatibility</h1>
+<p class="note">Blue text says what to look at; the script on the right checks computed values.</p>
+<div id="summary">running</div>
+
+<div class="row" id="r-select-styled" data-appearance="none">
+  <div class="expect"><b>1 select with author appearance: none.</b> Look: only the red triangle from the
+    author's background-image, no grey/native chevron next to it.</div>
+  <div class="stage">
+    <select class="styled" id="t-select-styled"><option>Mercury</option><option>Servo</option></select>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-webkit" data-appearance="none">
+  <div class="expect"><b>2 -webkit-appearance: none.</b> The prefixed property is the same declaration;
+    the computed value is none.</div>
+  <div class="stage">
+    <select class="plain webkit" id="t-webkit"><option>Mercury</option><option>Servo</option></select>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-select-plain" data-appearance="auto">
+  <div class="expect"><b>3 select without author appearance.</b> Look: the native chevron is shown (the
+    UA sets appearance: auto).</div>
+  <div class="stage">
+    <select class="plain" id="t-select-plain"><option>Mercury</option><option>Servo</option></select>
+  </div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-checkbox" data-appearance="none">
+  <div class="expect"><b>4 checkbox with appearance: none.</b> The author's border and background show;
+    the computed value is none.</div>
+  <div class="stage">
+    <input type="checkbox" id="t-checkbox" style="appearance:none; width:16px; height:16px; margin:0;
+      border:2px solid #1a4f8b; background:#f4f8fc; vertical-align:middle;">
+  </div>
+  <div class="result"></div>
+</div>
+
+<script>
+  "use strict";
+
+  const summary = document.getElementById("summary");
+  let passes = 0;
+  let failures = 0;
+
+  function say(row, kind, text) {
+    if (kind === "pass") {
+      passes++;
+    } else if (kind === "fail") {
+      failures++;
+    }
+    const result = row.querySelector(".result");
+    const item = document.createElement("div");
+    item.className = kind;
+    item.textContent = (kind === "pass" ? "PASS " : kind === "fail" ? "FAIL " : "INFO ") + text;
+    result.appendChild(item);
+  }
+
+  say(document.body, "info", "CSS.supports('appearance', 'none') = " + CSS.supports("appearance", "none"));
+
+  for (const row of document.querySelectorAll(".row")) {
+    const box = row.querySelector("[id^='t-']");
+    if (!box) {
+      continue;
+    }
+    const expected = row.dataset.appearance;
+    const computed = getComputedStyle(box).appearance;
+    if (computed === expected) {
+      say(row, "pass", "computed appearance is " + JSON.stringify(computed));
+    } else {
+      say(row, "fail", "computed appearance is " + JSON.stringify(computed) + ", expected " + JSON.stringify(expected) +
+        " (layout.css.appearance.enabled is off?)");
+    }
+  }
+
+  summary.textContent = failures === 0 ? "PASS " + passes + " checks, compare the controls with the blue text"
+                                        : "FAIL " + failures + " of " + (passes + failures) + " checks";
+  summary.className = failures === 0 ? "pass" : "fail";
+</script>
+</body>
+</html>

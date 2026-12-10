@@ -5096,7 +5096,23 @@ diff --git a/dom.rs b/dom.rs
 diff --git a/dom_traversal.rs b/dom_traversal.rs
 --- a/dom_traversal.rs
 +++ b/dom_traversal.rs
-@@ -20,6 +20,8 @@
+@@ -4,6 +4,7 @@
+
+ use std::borrow::Cow;
+ use std::ops::Deref;
++use std::sync::LazyLock;
+
+ use atomic_refcell::AtomicRef;
+ use layout_api::{
+@@ -14,12 +15,16 @@
+ use style::dom::NodeInfo;
+ use style::properties::ComputedValues;
+ use style::selector_parser::PseudoElement;
++use style::values::computed::Appearance;
+ use style::values::generics::counters::{Content, ContentItem};
+ use style::values::specified::Quotes;
++use web_atoms::{LocalName, ns};
+
  use crate::context::LayoutContext;
  use crate::dom::{BoxSlot, LayoutBox, NodeExt};
  use crate::flow::inline::SharedInlineStyles;
@@ -5105,7 +5121,91 @@ diff --git a/dom_traversal.rs b/dom_traversal.rs
  use crate::lists::generate_counter_representation;
  use crate::quotes::quotes_for_lang;
  use crate::replaced::ReplacedContents;
-@@ -385,10 +387,23 @@
+@@ -146,11 +151,20 @@
+     parent_element_info: &NodeAndStyleInfo<'dom>,
+     context: &LayoutContext,
+     handler: &mut impl TraversalHandler<'dom>,
++    widget_appearance: Option<Appearance>,
+ ) {
+     parent_element_info
+         .node
+         .set_uses_content_attribute_with_attr(false);
+
++    // Mercury: ED32 (lane lay-2). Inside the UA shadow tree of a widget, the widget host's used
++    // appearance decides whether the marked decorations are built.
++    let widget_appearance = if parent_element_info.node.is_root_of_user_agent_widget() {
++        Some(parent_element_info.style.get_box().appearance)
++    } else {
++        widget_appearance
++    };
++
+     let is_element = parent_element_info.pseudo_element_chain().is_empty();
+     if is_element {
+         traverse_eager_pseudo_element(PseudoElement::Before, parent_element_info, context, handler);
+@@ -161,7 +175,7 @@
+             let info = NodeAndStyleInfo::new(child, child.style(&context.style_context));
+             handler.handle_text(&info, child.text_content().into());
+         } else if child.is_element() {
+-            traverse_element(child, context, handler);
++            traverse_element(child, context, handler, widget_appearance);
+         }
+     }
+
+@@ -174,7 +188,14 @@
+     element: ServoLayoutNode<'dom>,
+     context: &LayoutContext,
+     handler: &mut impl TraversalHandler<'dom>,
++    widget_appearance: Option<Appearance>,
+ ) {
++    // Mercury: ED32 (lane lay-2). A UA widget decoration that the widget's used `appearance`
++    // hides is not built at all, so that only the author's own styling shows.
++    if widget_appearance == Some(Appearance::None) && is_marked_ua_decoration(element) {
++        return;
++    }
++
+     let style = element.style(&context.style_context);
+     let info = NodeAndStyleInfo::new(element, style);
+
+@@ -187,7 +208,7 @@
+                 .set(LayoutBox::DisplayContents(shared_inline_styles.clone()));
+
+             handler.enter_display_contents(shared_inline_styles);
+-            traverse_children_of(&info, context, handler);
++            traverse_children_of(&info, context, handler, widget_appearance);
+             handler.leave_display_contents();
+         },
+         Display::GeneratingBox(display) => {
+@@ -199,6 +220,20 @@
+     }
+ }
+
++/// Mercury: ED32 (lane lay-2). Whether this element carries the marker of a UA widget decoration
++/// (`servo-script` sets it on the select's chevron). The marker alone does nothing: the caller
++/// also needs the widget host's used appearance. A marked element outside a UA widget is kept.
++fn is_marked_ua_decoration(node: ServoLayoutNode<'_>) -> bool {
++    static UA_DECORATION_ATTRIBUTE: LazyLock<LocalName> =
++        LazyLock::new(|| LocalName::from("data-servo-ua-decoration"));
++
++    node.as_element().is_some_and(|element| {
++        element
++            .attribute(&ns!(), &UA_DECORATION_ATTRIBUTE)
++            .is_some()
++    })
++}
++
+ fn traverse_eager_pseudo_element<'dom>(
+     pseudo_element_type: PseudoElement,
+     node_info: &NodeAndStyleInfo<'dom>,
+@@ -323,7 +358,7 @@
+         handler: &mut impl TraversalHandler<'dom>,
+     ) {
+         match self {
+-            NonReplacedContents::OfElement => traverse_children_of(info, context, handler),
++            NonReplacedContents::OfElement => traverse_children_of(info, context, handler, None),
+             NonReplacedContents::OfPseudoElement(items) => {
+                 traverse_pseudo_element_contents(info, context, handler, items)
+             },
+@@ -385,10 +420,23 @@
                              };
                              maybe_quote.map(PseudoElementContentItem::Text)
                          },
@@ -5115,8 +5215,7 @@ diff --git a/dom_traversal.rs b/dom_traversal.rs
 +                        // (`counters.rs`); they used to be 0.
 +                        ContentItem::Counter(name, style) => {
 +                            let value = counter_value(context, pseudo_element_info, &name.0);
-                             Some(PseudoElementContentItem::Text(
--                                generate_counter_representation(style).to_string(),
++                            Some(PseudoElementContentItem::Text(
 +                                generate_counter_representation(style, value),
 +                            ))
 +                        },
@@ -5127,7 +5226,8 @@ diff --git a/dom_traversal.rs b/dom_traversal.rs
 +                                .map(|value| generate_counter_representation(style, *value))
 +                                .collect();
 +                            let separator = separator.to_string();
-+                            Some(PseudoElementContentItem::Text(
+                             Some(PseudoElementContentItem::Text(
+-                                generate_counter_representation(style).to_string(),
 +                                texts.join(separator.as_str()),
                              ))
                          },
@@ -5954,18 +6054,62 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 --- a/flow/inline/mod.rs
 +++ b/flow/inline/mod.rs
-@@ -1317,6 +1317,10 @@
+@@ -1071,6 +1071,33 @@
+     /// Whether block-level boxes inside this inline formatting context should ignore their
+     /// margins for the purpose of stretching in the block axis.
+     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
++
++    /// Mercury: line-clamp (ED8). The clamp of the containing block, if it has one.
++    line_clamp: Option<crate::line_clamp::LineClamp>,
++    /// Mercury: line-clamp (ED8). How many line boxes have been placed so far.
++    lines_placed: u32,
++    /// Mercury: line-clamp (ED8). Set once the last line the clamp keeps is placed: the rest of
++    /// the inline content is then dropped.
++    clamped: bool,
++}
++
++/// Mercury: line-clamp (ED8). The clamp of a block container's computed style, if it has one:
++/// the maximum number of line boxes and what the last kept line is elided with. `None` for
++/// `line-clamp: none` (and for the `auto` maximum, which needs no clamping of a line count here).
++fn line_clamp_for_style(style: &ComputedValues) -> Option<crate::line_clamp::LineClamp> {
++    use style::values::generics::box_::BlockEllipsis;
++
++    use crate::line_clamp::{ClampMarker, LineClamp};
++
++    let line_clamp = &style.get_box().line_clamp;
++    let max_lines = line_clamp.max_lines.lines_value()?.0;
++    let max_lines = u32::try_from(max_lines).ok()?;
++    let marker = match line_clamp.block_ellipsis {
++        BlockEllipsis::Ellipsis => ClampMarker::Ellipsis,
++        BlockEllipsis::NoEllipsis => ClampMarker::None,
++        BlockEllipsis::String(ref string) => ClampMarker::String(string.to_string()),
++    };
++    LineClamp::new(max_lines, marker)
+ }
+
+ impl InlineFormattingContextLayout<'_> {
+@@ -1317,6 +1344,20 @@
              block_end_position
          };
 
++        // Mercury: line-clamp (ED8). The line that is being finished is the last one the clamp
++        // keeps: count it before the elision is decided, and stop after it.
++        let clamped_last_line = self
++            .line_clamp
++            .as_ref()
++            .is_some_and(|clamp| clamp.is_last_line(self.lines_placed));
++        // Mercury: line-clamp (ED8). A line that holds block-level boxes is not a line box and
++        // does not count against the clamp.
++        let is_line_box = !is_phantom_line && !self.current_line.for_block_level;
++
 +        // Mercury: text-overflow (hand-port of servo/servo#42394). This is decided while
 +        // `self.current_line` is still the line that is being finished.
-+        let elision = self.line_elision(hanging_white_space, is_phantom_line);
++        let elision = self.line_elision(hanging_white_space, is_phantom_line, clamped_last_line);
 +
          // Set up the new line now that we no longer need the old one.
          let line_to_layout = std::mem::replace(
              &mut self.current_line,
-@@ -1360,6 +1364,7 @@
+@@ -1360,6 +1401,7 @@
              justification_adjustment,
              is_phantom_line,
              line_to_layout.for_block_level,
@@ -5973,7 +6117,23 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
          );
 
          if !is_phantom_line {
-@@ -1421,6 +1426,88 @@
+@@ -1380,6 +1422,15 @@
+             return;
+         }
+
++        // Mercury: line-clamp (ED8). The line box is placed: count it, and stop laying out the
++        // rest of this inline formatting context after the last line the clamp keeps.
++        if is_line_box {
++            self.lines_placed += 1;
++            if clamped_last_line {
++                self.clamped = true;
++            }
++        }
++
+         // The inline part of this start offset was taken into account when determining
+         // the inline start of the line in `calculate_inline_start_for_current_line` so
+         // we do not need to include it in the `start_corner` of the line's main Fragment.
+@@ -1421,6 +1472,108 @@
          }
      }
 
@@ -5997,10 +6157,16 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +    ///
 +    /// Single-line text controls are left alone, so that a caret is never elided, and so are lines
 +    /// that exist only to hold a block-level box and phantom lines.
++    ///
++    /// Mercury: line-clamp (ED8). When `clamped_last_line` is true, this is the last line the
++    /// `line-clamp` of the block keeps, and the marker is the clamp's (`line-clamp`'s
++    /// `block-ellipsis`), whether the line overflows or not and whatever `overflow-x` says: the rest
++    /// of the content is dropped after this line, so the line is cut like an overflowing one.
 +    fn line_elision(
 +        &self,
 +        hanging_white_space: Au,
 +        is_phantom_line: bool,
++        clamped_last_line: bool,
 +    ) -> Option<line::LineElision> {
 +        use style::computed_values::overflow_x::T as OverflowX;
 +        use style::values::specified::text::TextOverflowSide;
@@ -6015,28 +6181,40 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        }
 +
 +        let style = self.containing_block().style;
-+        if style.writing_mode.is_vertical() ||
-+            !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip)
-+        {
++        if style.writing_mode.is_vertical() {
 +            return None;
 +        }
 +
-+        let text_overflow = &style.get_text().text_overflow;
 +        let block_is_rtl = !style.writing_mode.is_bidi_ltr();
-+        let end_side_value = match end_side(text_overflow.sides_are_logical, block_is_rtl) {
-+            Side::First => &text_overflow.first,
-+            Side::Second => &text_overflow.second,
-+        };
-+        let marker = match end_side_value {
-+            TextOverflowSide::Clip => return None,
-+            TextOverflowSide::Ellipsis => line::LineElisionMarker::Ellipsis,
-+            TextOverflowSide::String(string) => {
-+                let string: &str = string.as_ref();
-+                if string.is_empty() {
-+                    return None;
-+                }
-+                line::LineElisionMarker::String(string.to_owned())
-+            },
++        let marker = if clamped_last_line {
++            match self.line_clamp.as_ref().map(|clamp| clamp.marker()) {
++                Some(crate::line_clamp::ClampMarker::Ellipsis) => line::LineElisionMarker::Ellipsis,
++                Some(crate::line_clamp::ClampMarker::String(string)) if !string.is_empty() => {
++                    line::LineElisionMarker::String(string.clone())
++                },
++                // `line-clamp: <integer> none`: the line is cut, nothing stands in for it.
++                _ => return None,
++            }
++        } else {
++            if !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip) {
++                return None;
++            }
++            let text_overflow = &style.get_text().text_overflow;
++            let end_side_value = match end_side(text_overflow.sides_are_logical, block_is_rtl) {
++                Side::First => &text_overflow.first,
++                Side::Second => &text_overflow.second,
++            };
++            match end_side_value {
++                TextOverflowSide::Clip => return None,
++                TextOverflowSide::Ellipsis => line::LineElisionMarker::Ellipsis,
++                TextOverflowSide::String(string) => {
++                    let string: &str = string.as_ref();
++                    if string.is_empty() {
++                        return None;
++                    }
++                    line::LineElisionMarker::String(string.to_owned())
++                },
++            }
 +        };
 +
 +        // `inline_position` counts from the start of the room the line has (and includes the
@@ -6044,7 +6222,9 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        // same measure `calculate_current_line_inline_start_and_justification_adjustment` uses for
 +        // the length of the line.
 +        let available_space = self.available_line_space();
-+        if self.current_line.inline_position - hanging_white_space <= available_space {
++        if !clamped_last_line &&
++            self.current_line.inline_position - hanging_white_space <= available_space
++        {
 +            return None;
 +        }
 +
@@ -6062,6 +6242,37 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
      /// Given the amount of whitespace trimmed from the line and taking into consideration
      /// the `text-align` property, calculate where the line under construction starts in
      /// the inline axis as well as the adjustment needed for every justification opportunity
+@@ -2334,9 +2487,18 @@
+             white_space_collapse: style_text.white_space_collapse,
+             text_wrap_mode: style_text.text_wrap_mode,
+             ignore_block_margins_for_stretch,
++            line_clamp: line_clamp_for_style(style),
++            lines_placed: 0,
++            clamped: false,
+         };
+
+         for item in self.inline_items.iter() {
++            // Mercury: line-clamp (ED8). The rest of the inline content is dropped once the
++            // clamp's last line is placed.
++            if layout.clamped {
++                break;
++            }
++
+             // Any new box should flush a pending hard line break.
+             if !matches!(item, InlineItem::EndInlineBox(..)) {
+                 layout.possibly_flush_deferred_forced_line_break();
+@@ -2376,7 +2538,10 @@
+             }
+         }
+
+-        layout.finish_last_line();
++        // Mercury: line-clamp (ED8). After the clamp's last line there is nothing left to finish.
++        if !layout.clamped {
++            layout.finish_last_line();
++        }
+         let (content_block_size, collapsible_margins_in_children, baselines) =
+             layout.placement_state.finish();
+
 diff --git a/flow/inline/text_run.rs b/flow/inline/text_run.rs
 --- a/flow/inline/text_run.rs
 +++ b/flow/inline/text_run.rs
@@ -6624,7 +6835,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -10,14 +10,22 @@
+@@ -10,14 +10,24 @@
  mod accessibility;
  mod cell;
  mod context;
@@ -6637,6 +6848,8 @@ diff --git a/lib.rs b/lib.rs
  mod dom_traversal;
 +// Mercury: lane txt-1 (ED7): text-overflow arithmetic.
 +mod ellipsis;
++// Mercury: lane lay-2 (ED8): line-clamp decisions (pub for tests/line_clamp.rs).
++pub mod line_clamp;
  mod flexbox;
  pub mod flow;
  mod formatting_contexts;
@@ -6647,6 +6860,79 @@ diff --git a/lib.rs b/lib.rs
  mod layout_box_base;
  mod layout_impl;
  mod taffy;
+diff --git a/line_clamp.rs b/line_clamp.rs
+new file mode 100644
+--- /dev/null
++++ b/line_clamp.rs
+@@ -0,0 +1,68 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Mercury: the pure part of `line-clamp` (lane lay-2, item ED8).
++//!
++//! This file has no Stylo, Servo or font type in it, so that the decisions can be tested without an
++//! engine (`tests/line_clamp.rs` includes it with `#[path]`). The engine half reads
++//! `line-clamp` from the computed style of the block container, feeds the number of line boxes it
++//! has placed to [`LineClamp`], and asks [`LineClamp::marker`] what the last kept line is elided
++//! with (`flow/inline/mod.rs`).
++//!
++//! **What it decides.** A block container with `line-clamp: <integer>` places at most that many
++//! line boxes; its block size is the block size of those lines, and the rest of the content is
++//! hidden. The last line that is kept is the one the ellipsis goes on, when there is one.
++//!
++//! **What it does not decide.** Whether the line really overflows (the ellipsis is placed by the
++//! `text-overflow` code, `ellipsis.rs`), which lines are counted (the inline formatting context of
++//! the element itself; nested block-level descendants are not counted), and the legacy
++//! `display: -webkit-box` form (Stylo 0.23 parses it only in its Gecko build).
++
++/// What replaces the end of the last line kept by a clamp.
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub enum ClampMarker {
++    /// An ellipsis: U+2026, or three full stops in a font that has no ellipsis.
++    Ellipsis,
++    /// The string of `line-clamp: <integer> "<string>"`.
++    String(String),
++    /// `line-clamp: <integer> none`: the line is cut, nothing stands in for it.
++    None,
++}
++
++/// How many line boxes a block container may place, and what its last kept line is elided with.
++#[derive(Clone, Debug, Eq, PartialEq)]
++pub struct LineClamp {
++    max_lines: u32,
++    marker: ClampMarker,
++}
++
++impl LineClamp {
++    /// The clamp for a maximum of `max_lines` lines, or `None` when there is nothing to clamp
++    /// (a maximum of zero, which the parser never produces, means no clamping rather than an
++    /// empty box).
++    pub fn new(max_lines: u32, marker: ClampMarker) -> Option<Self> {
++        (max_lines > 0).then_some(Self { max_lines, marker })
++    }
++
++    /// The maximum number of line boxes.
++    pub fn max_lines(&self) -> u32 {
++        self.max_lines
++    }
++
++    /// What the last kept line is elided with.
++    pub fn marker(&self) -> &ClampMarker {
++        &self.marker
++    }
++
++    /// Whether the line about to be placed, with `lines_placed` lines already placed, is the last
++    /// one the clamp keeps.
++    pub fn is_last_line(&self, lines_placed: u32) -> bool {
++        lines_placed.saturating_add(1) == self.max_lines
++    }
++
++    /// Whether another line box may be placed after `lines_placed` lines.
++    pub fn allows_another_line(&self, lines_placed: u32) -> bool {
++        lines_placed < self.max_lines
++    }
++}
 diff --git a/lists.rs b/lists.rs
 --- a/lists.rs
 +++ b/lists.rs
@@ -9968,5 +10254,76 @@ new file mode 100644
 +        assert!(segments_for_fragment(&[], identity, run(0, 10)).is_empty());
 +        assert!(map_highlights(&[], identity).is_empty());
 +        assert!(place_segments(simple_glyphs(3), run(0, 3), &[]).is_empty());
++    }
++}
+diff --git a/tests/line_clamp.rs b/tests/line_clamp.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/line_clamp.rs
+@@ -0,0 +1,66 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Mercury: tests of the pure part of `line-clamp` (lane lay-2, item ED8).
++//!
++//! `line_clamp.rs` has nothing in it but the standard library, so this test includes the file
++//! itself with `#[path]` instead of reaching it through the crate.
++
++#[allow(dead_code)]
++#[path = "../line_clamp.rs"]
++mod line_clamp;
++
++mod line_clamp_tests {
++    use super::line_clamp::{ClampMarker, LineClamp};
++
++    #[test]
++    fn a_clamp_of_two_keeps_two_lines_and_no_more() {
++        let clamp = LineClamp::new(2, ClampMarker::Ellipsis).unwrap();
++
++        assert!(clamp.allows_another_line(0));
++        assert!(clamp.allows_another_line(1));
++        assert!(!clamp.allows_another_line(2));
++        assert!(!clamp.allows_another_line(3));
++    }
++
++    #[test]
++    fn the_last_line_is_the_one_that_fills_the_clamp() {
++        let clamp = LineClamp::new(2, ClampMarker::Ellipsis).unwrap();
++
++        assert!(!clamp.is_last_line(0));
++        assert!(clamp.is_last_line(1));
++        // Nothing after the last line is "the last line" again.
++        assert!(!clamp.is_last_line(2));
++    }
++
++    #[test]
++    fn a_clamp_of_one_makes_the_first_line_the_last() {
++        let clamp = LineClamp::new(1, ClampMarker::Ellipsis).unwrap();
++
++        assert!(clamp.is_last_line(0));
++        assert!(!clamp.allows_another_line(1));
++    }
++
++    #[test]
++    fn a_clamp_of_zero_is_no_clamp() {
++        assert_eq!(LineClamp::new(0, ClampMarker::Ellipsis), None);
++    }
++
++    #[test]
++    fn the_marker_is_kept_exactly() {
++        let string = LineClamp::new(3, ClampMarker::String("…more".to_owned())).unwrap();
++        assert_eq!(string.marker(), &ClampMarker::String("…more".to_owned()));
++
++        let none = LineClamp::new(3, ClampMarker::None).unwrap();
++        assert_eq!(none.marker(), &ClampMarker::None);
++
++        let ellipsis = LineClamp::new(3, ClampMarker::Ellipsis).unwrap();
++        assert_eq!(ellipsis.marker(), &ClampMarker::Ellipsis);
++    }
++
++    #[test]
++    fn the_maximum_is_the_one_given() {
++        assert_eq!(LineClamp::new(7, ClampMarker::None).unwrap().max_lines(), 7);
 +    }
 +}

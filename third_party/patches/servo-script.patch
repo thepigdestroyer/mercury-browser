@@ -5008,7 +5008,21 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
 diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_controls/htmlselectelement.rs
 --- a/dom/html/form_controls/htmlselectelement.rs
 +++ b/dom/html/form_controls/htmlselectelement.rs
-@@ -394,6 +394,11 @@
+@@ -168,6 +168,13 @@
+             &local_name!("style"),
+             CHEVRON_CONTAINER_STYLE.into(),
+         );
++        // Mercury: ED32 (lane lay-2). The chevron is a UA decoration: layout builds no box for
++        // it when the select's used `appearance` is `none` (servo/servo#46211).
++        chevron_container.set_string_attribute(
++            cx,
++            &LocalName::from("data-servo-ua-decoration"),
++            "".into(),
++        );
+         select_box
+             .upcast::<Node>()
+             .AppendChild(cx, chevron_container.upcast::<Node>())
+@@ -394,6 +401,11 @@
      }
 
      pub(crate) fn update_shadow_tree(&self, cx: &mut JSContext) {
