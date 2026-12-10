@@ -34,9 +34,15 @@ impl Database {
 
 /// Hands the controller's history updates to the service, stamped with the current time. Call
 /// after applying engine events; with no service the updates are dropped.
+///
+/// A private window keeps no history: the updates are taken (so they do not pile up) and thrown
+/// away, and nothing reaches the store or the history window.
 pub(crate) fn record_visits(controller: &mut BrowserController) {
     let updates = controller.take_visit_updates();
     if updates.is_empty() {
+        return;
+    }
+    if !crate::private::keeps_history() {
         return;
     }
     if let Some(data) = handle() {

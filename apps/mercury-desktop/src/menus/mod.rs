@@ -288,6 +288,7 @@ const fn address_bar_edit(edit: EditCommand) -> AddressBarEdit {
 const fn browser_menu_item(command: BrowserMenuCommand) -> BrowserMenuItem {
     match command {
         BrowserMenuCommand::NewTab => BrowserMenuItem::NewTab,
+        BrowserMenuCommand::NewPrivateWindow => BrowserMenuItem::NewPrivateWindow,
         BrowserMenuCommand::ZoomIn => BrowserMenuItem::ZoomIn,
         BrowserMenuCommand::ZoomOut => BrowserMenuItem::ZoomOut,
         BrowserMenuCommand::ZoomReset => BrowserMenuItem::ZoomReset,
@@ -307,6 +308,7 @@ const fn browser_menu_item(command: BrowserMenuCommand) -> BrowserMenuItem {
 const fn browser_menu_command(item: BrowserMenuItem) -> BrowserMenuCommand {
     match item {
         BrowserMenuItem::NewTab => BrowserMenuCommand::NewTab,
+        BrowserMenuItem::NewPrivateWindow => BrowserMenuCommand::NewPrivateWindow,
         BrowserMenuItem::ZoomIn => BrowserMenuCommand::ZoomIn,
         BrowserMenuItem::ZoomOut => BrowserMenuCommand::ZoomOut,
         BrowserMenuItem::ZoomReset => BrowserMenuCommand::ZoomReset,

@@ -443,6 +443,12 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
             title: "File",
             items: vec![
                 action("New Tab", key('t', CMD), Shortcut(A::NewTab)),
+                // private-windows: a second process with a temporary profile.
+                action(
+                    "New Private Window",
+                    key('n', SHIFT_CMD),
+                    Shortcut(A::NewPrivateWindow),
+                ),
                 // tabs-plus: the session lane's duplicate
                 action("Duplicate Tab", None, Shortcut(A::DuplicateTab)),
                 action(
@@ -723,6 +729,7 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrowserMenuItem {
     NewTab,
+    NewPrivateWindow,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -742,6 +749,7 @@ impl BrowserMenuItem {
     pub(crate) const fn command(self) -> MenuCommand {
         match self {
             Self::NewTab => MenuCommand::Shortcut(ShortcutAction::NewTab),
+            Self::NewPrivateWindow => MenuCommand::Shortcut(ShortcutAction::NewPrivateWindow),
             Self::ZoomIn => MenuCommand::Shortcut(ShortcutAction::ZoomIn),
             Self::ZoomOut => MenuCommand::Shortcut(ShortcutAction::ZoomOut),
             Self::ZoomReset => MenuCommand::Shortcut(ShortcutAction::ZoomReset),
@@ -784,6 +792,12 @@ pub(crate) fn browser_menu(platform: Platform) -> (Vec<BrowserMenuRow>, Vec<Brow
     (
         vec![
             row("New Tab", BrowserMenuItem::NewTab, false),
+            // private-windows: ⇧⌘N is also in the File menu.
+            row(
+                "New Private Window",
+                BrowserMenuItem::NewPrivateWindow,
+                false,
+            ),
             // tabs-plus: the active tab's commands, so they have a keyboard path everywhere
             row("Search Tabs…", BrowserMenuItem::SearchTabs, false),
             row("Duplicate Tab", BrowserMenuItem::DuplicateTab, false),
@@ -1217,6 +1231,7 @@ mod tests {
             labels(Platform::MacOs),
             vec![
                 ("New Tab", "⌘T".to_owned()),
+                ("New Private Window", "⇧⌘N".to_owned()),
                 ("Search Tabs…", "⇧⌘A".to_owned()),
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),
@@ -1232,6 +1247,7 @@ mod tests {
             labels(Platform::Other),
             vec![
                 ("New Tab", "Ctrl+T".to_owned()),
+                ("New Private Window", "Ctrl+Shift+N".to_owned()),
                 ("Search Tabs…", "Ctrl+Shift+A".to_owned()),
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),

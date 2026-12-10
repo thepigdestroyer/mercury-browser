@@ -7,6 +7,9 @@
 use mercury_ui::MainWindow;
 use talaria_core::BrowserController;
 
+// private-windows: the Dock menu's "New Private Window" item (macos-1) calls
+// `crate::private::open_private_window()`, the action File ▸ New Private Window runs.
+
 // Session lane: File ▸ "Reopen Closed Tab" and History ▸ "Restore Previous Session" run
 // `ShortcutAction::ReopenClosedTab` and `ShortcutAction::RestorePreviousSession` (`model.rs`).
 

@@ -63,6 +63,8 @@ mod menus;
 mod openurl;
 mod page_requests; // dialogs
 mod panic_hook;
+// private-windows
+mod private;
 // tabs opened and closed by pages
 mod page_tabs;
 mod pdf; // pdf-viewer lane
@@ -171,11 +173,14 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         media_capture::SystemAccessSource::Query
     });
 
+    // private-windows: the mode before anything reads it (the look, the history rule).
+    private::start(options.private);
+
     use_automatic_gpu_selection();
     // Dropped last, after the engine has saved its data: a temporary profile is deleted then.
     let profile = match profile::open_profile(
         options.profile_dir.as_deref(),
-        options.is_automated(),
+        options.uses_temporary_profile(),
         &profile::TemporaryProfileArea::for_this_run(),
     ) {
         Ok(profile) => profile,
@@ -194,12 +199,18 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     };
     // From here on a terminate, interrupt or hang-up signal quits in order.
     signals::install();
+    // private-windows: the user's preferences in this private run's temporary profile, never
+    // written back (the data itself stays in that profile and is deleted with it).
+    private::seed_settings(&profile);
     // settings-ui: loaded under the profile's lock; GPU canvas and experimental features apply now.
     let settings =
         settings::SettingsHandle::start(profile.paths.as_ref().map(|p| p.root.as_path()));
     let options = settings::launch_options(options, &settings);
     // passwords-ui: the login keychain only for a normal run of the default profile.
-    passwords::start(options.is_automated(), options.profile_dir.is_none());
+    passwords::start(
+        options.is_automated(),
+        options.profile_dir.is_none() && !options.private,
+    );
     select_hardware_accelerated_backend(options.is_automated())?;
     #[cfg(target_os = "macos")]
     macos_terminate::end_the_run_in_order_on_terminate_requests();
@@ -225,7 +236,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         options.is_automated(),
         options.import_from.as_deref(),
         profile.paths.as_ref().map(|paths| paths.root.clone()),
-        options.profile_dir.is_none() && !options.is_automated(),
+        options.profile_dir.is_none() && !options.is_automated() && !options.private,
     ); // import-ui lane
     // session: begin the run, restore the saved tabs if asked to, and start saving
     let session_timer = session::start(

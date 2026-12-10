@@ -608,7 +608,13 @@ fn apply_everywhere(
 /// palettes that stay in the code but cannot be chosen) shows Signal with one note and is kept in
 /// `settings.json`, never rewritten. The sizes are the roomy preset. A window nobody pushes to
 /// still shows Hermes (the built-in tables), which is the baseline of the pixel gate.
+///
+/// A private window ignores all of it: its look is fixed (`private::look`, O-08), the same in
+/// both schemes, and there is nothing to report.
 fn shipped_look(appearance: &AppearanceSettings) -> (Look, Vec<Repair>) {
+    if crate::private::is_on() {
+        return (crate::private::look(), Vec::new());
+    }
     Look::from_appearance(appearance)
 }
 
@@ -939,6 +945,8 @@ pub(crate) mod tests {
     // Hermes: what a window nobody pushes a look to shows (the pixel gate's baseline).
     const HERMES_LIGHT: slint::Color = rgb(0xe9, 0xed, 0xf2);
     const HERMES_DARK: slint::Color = rgb(0x0b, 0x0f, 0x14);
+    // private-windows: `window-background` of the fixed private palette, the same in both schemes.
+    const PRIVATE: slint::Color = rgb(0x33, 0x13, 0x50);
 
     const fn rgb(r: u8, g: u8, b: u8) -> slint::Color {
         slint::Color::from_rgb_u8(r, g, b)
@@ -973,6 +981,38 @@ pub(crate) mod tests {
             "the sizes are the roomy preset"
         );
         assert!(handle.look_notes_logged.borrow().is_empty());
+    }
+
+    // private-windows
+    #[test]
+    fn a_private_window_shows_the_fixed_private_look_whatever_the_settings_say() {
+        init_slint();
+        let handle = SettingsHandle::start(None);
+        let window = mercury_ui::SettingsWindow::new().expect("a window");
+        crate::private::start(true);
+        apply_chrome_theme(&window);
+
+        handle.update(|settings| {
+            settings.appearance.palette_light = "forest".to_owned();
+            settings.appearance.palette_dark = "abyss".to_owned();
+            settings.appearance.theme = Theme::Light;
+        });
+        assert_eq!(
+            window.global::<ChromePalette>().get_window_background(),
+            PRIVATE
+        );
+        handle.update(|settings| settings.appearance.theme = Theme::Dark);
+        assert_eq!(
+            window.global::<ChromePalette>().get_window_background(),
+            PRIVATE,
+            "the private look does not follow the scheme"
+        );
+        assert!(
+            handle.look_notes_logged.borrow().is_empty(),
+            "nothing to repair"
+        );
+
+        crate::private::start(false);
     }
 
     #[test]

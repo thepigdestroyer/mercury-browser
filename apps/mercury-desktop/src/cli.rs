@@ -11,6 +11,9 @@ pub(crate) struct LaunchOptions {
     pub background: bool,
     pub gpu_canvas: bool,
     pub profile_dir: Option<PathBuf>,
+    /// private-windows: a private window (a temporary profile, the private look and rules).
+    /// Never combined with `--profile-dir`.
+    pub private: bool,
     pub experimental_web_features: bool,
     // import-ui lane: diagnostics.
     pub import_from: Option<PathBuf>,
@@ -88,6 +91,7 @@ impl Default for LaunchOptions {
             background: false,
             gpu_canvas: true,
             profile_dir: None,
+            private: false,
             experimental_web_features: true,
             import_from: None,
             import_snapshot: None,
@@ -110,6 +114,12 @@ impl LaunchOptions {
     /// Screenshot and background runs are automated: they never use the user's own profile.
     pub(crate) fn is_automated(&self) -> bool {
         self.screenshot.is_some() || self.background || self.import_from.is_some()
+    }
+
+    /// Runs that never touch the user's own profile: the automated ones above, and a private
+    /// window, which is interactive but runs on a temporary profile.
+    pub(crate) fn uses_temporary_profile(&self) -> bool {
+        self.is_automated() || self.private
     }
 }
 
@@ -165,6 +175,9 @@ Options:
                                    feature the settings turned off
   --profile-dir <directory>        Keep cookies and site data in this directory
                                    (screenshot and background runs otherwise use a temporary one)
+  --private                        Open a private window: no history, cookies or site data
+                                   are kept (a temporary profile, deleted at the end), the
+                                   window has a fixed look, and copied links are cleaned
   --download <URL>                 Diagnostic: download this address once the browser is up
   --download-dir <directory>       Diagnostic: save downloads in this directory in this run
   --download-offer-answer <download|block>
@@ -267,6 +280,7 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
     let mut background = false;
     let mut gpu_canvas = true;
     let mut profile_dir = None;
+    let mut private = false;
     let mut experimental_web_features = true;
     #[cfg_attr(
         not(feature = "diagnostics"),
@@ -330,6 +344,7 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
                 })?);
             }
             "--background" => background = true,
+            "--private" => private = true,
             "--disable-gpu-canvas" => gpu_canvas = false,
             "--disable-experimental-web-features" => experimental_web_features = false,
             // media-capture: a diagnostic, deliberately not in USAGE.
@@ -481,6 +496,14 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
     if fake_media_devices && screenshot.is_none() && !background {
         return Err("--fake-media-devices requires --screenshot or --background".to_owned());
     }
+    // private-windows: a private window must never read or write a real profile.
+    if private && profile_dir.is_some() {
+        return Err(
+            "--private cannot be combined with --profile-dir: a private window uses a \
+                    temporary profile"
+                .to_owned(),
+        );
+    }
     if answer_permission_prompts.is_some() && !fake_media_devices {
         return Err("--answer-permission-prompts requires --fake-media-devices".to_owned());
     }
@@ -514,6 +537,7 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
         background,
         gpu_canvas,
         profile_dir,
+        private,
         experimental_web_features,
         import_from,
         import_snapshot,
@@ -613,6 +637,7 @@ mod tests {
                 background: false,
                 gpu_canvas: true,
                 profile_dir: None,
+                private: false,
                 experimental_web_features: true,
                 import_from: None,
                 import_snapshot: None,
@@ -807,6 +832,66 @@ mod tests {
         };
 
         assert!(text.contains("--profile-dir <directory>"));
+    }
+
+    // private-windows
+    #[test]
+    fn private_is_off_by_default_and_parsed() {
+        let CliOutcome::Run(default_options) = parse(&["https://a.test"]) else {
+            panic!("a URL alone should run the browser");
+        };
+        assert!(!default_options.private);
+
+        assert_eq!(
+            parse(&["--private", "https://a.test"]),
+            run(LaunchOptions {
+                urls: vec!["https://a.test".to_owned()],
+                private: true,
+                ..LaunchOptions::default()
+            })
+        );
+    }
+
+    // private-windows
+    #[test]
+    fn a_private_window_uses_a_temporary_profile_but_is_not_automated() {
+        let private = |arguments: &[&str]| {
+            let CliOutcome::Run(options) = parse(arguments) else {
+                panic!("{arguments:?} should run the browser");
+            };
+            (options.is_automated(), options.uses_temporary_profile())
+        };
+
+        assert_eq!(private(&["--private"]), (false, true));
+        assert_eq!(private(&["--background"]), (true, true));
+        assert_eq!(private(&[]), (false, false));
+        assert_eq!(private(&["--private", "--background"]), (true, true));
+    }
+
+    // private-windows
+    #[test]
+    fn a_private_window_refuses_a_profile_dir() {
+        let outcome = parse(&["--private", "--profile-dir", "/x"]);
+
+        let CliOutcome::PrintAndExit { text, code } = outcome else {
+            panic!("a private window must not use a real profile");
+        };
+        assert_eq!(code, 2);
+        assert!(
+            text.contains("--private cannot be combined with --profile-dir"),
+            "{text}"
+        );
+    }
+
+    // private-windows
+    #[test]
+    fn help_describes_private() {
+        let CliOutcome::PrintAndExit { text, .. } = parse(&["--help"]) else {
+            panic!("--help should not run the browser");
+        };
+
+        assert!(text.contains("--private"));
+        assert!(text.contains("Open a private window"));
     }
 
     #[test]

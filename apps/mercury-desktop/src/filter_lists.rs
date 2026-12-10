@@ -26,6 +26,9 @@ const CACHE_DIRECTORY_NAME: &str = "filter-lists";
 const BUNDLED_DIRECTORY_NAME: &str = "filter-lists";
 
 const AUTOMATED_RUN: &str = "Screenshot and background runs do not update the filter lists.";
+/// Private windows use the lists bundled with the program and never update them: an update is
+/// housekeeping for the normal profile, and its requests would come from the private window.
+const PRIVATE_RUN: &str = "Private windows do not update the filter lists.";
 
 thread_local! {
     static SERVICE: RefCell<Option<FilterListService>> = const { RefCell::new(None) };
@@ -156,6 +159,10 @@ pub(crate) fn updates_for(options: &LaunchOptions, automatic: bool) -> Updates {
     }
     if options.is_automated() {
         return Updates::Off(AUTOMATED_RUN.to_owned());
+    }
+    // private-windows: the bundled lists still block; only updating them is off.
+    if options.private {
+        return Updates::Off(PRIVATE_RUN.to_owned());
     }
     Updates::On {
         sources: Sources::Publishers,
@@ -433,6 +440,19 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn private_windows_keep_the_bundled_lists_and_do_not_update_them() {
+        let private = LaunchOptions {
+            private: true,
+            ..LaunchOptions::default()
+        };
+
+        assert_eq!(
+            updates_for(&private, true),
+            Updates::Off(PRIVATE_RUN.to_owned())
+        );
     }
 
     #[test]

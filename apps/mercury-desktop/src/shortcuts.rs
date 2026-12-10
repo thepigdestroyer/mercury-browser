@@ -30,6 +30,8 @@ impl Platform {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ShortcutAction {
     NewTab,
+    /// private-windows: opens a second Mercury process with a temporary profile.
+    NewPrivateWindow,
     CloseTab,
     NextTab,
     PreviousTab,
@@ -225,6 +227,8 @@ pub(crate) fn shortcut_action(
     if primary && !alt {
         let common = match (character, shift) {
             (Some("t"), false) => Some(NewTab),
+            // private-windows
+            (Some("n"), true) => Some(NewPrivateWindow),
             // session
             (Some("t"), true) => Some(ReopenClosedTab),
             (Some("w"), false) => Some(CloseTab),
@@ -393,6 +397,8 @@ pub(crate) fn run_shortcut(
             sync_ui(window, &controller.borrow());
             window.invoke_focus_address_bar();
         }
+        // private-windows: a second process, so nothing in this window changes.
+        ShortcutAction::NewPrivateWindow => crate::private::open_private_window(),
         ShortcutAction::CloseTab => {
             let active_tab_id = controller.borrow().active_tab_id();
             // tabs-plus: Cmd+W never closes a pinned tab
@@ -761,6 +767,7 @@ mod tests {
     fn only_zoom_and_tab_cycling_repeat() {
         let expectations = [
             (NewTab, false),
+            (NewPrivateWindow, false), // private-windows
             (CloseTab, false),
             (NextTab, true),
             (PreviousTab, true),
@@ -801,6 +808,7 @@ mod tests {
             // Exhaustive, so a new variant cannot be added without deciding here.
             match action {
                 NewTab
+                | NewPrivateWindow
                 | CloseTab
                 | NextTab
                 | PreviousTab
@@ -1269,6 +1277,8 @@ mod tests {
             };
         let mut table = vec![
             row("NewTab", &["cmd+t"], &["ctrl+t"]),
+            // private-windows
+            row("NewPrivateWindow", &["cmd+shift+n"], &["ctrl+shift+n"]),
             row("CloseTab", &["cmd+w"], &["ctrl+w"]),
             row(
                 "NextTab",
