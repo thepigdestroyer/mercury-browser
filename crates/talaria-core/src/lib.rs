@@ -12,6 +12,8 @@ mod cursor;
 mod find;
 // groups-core
 mod groups;
+// W3-3 tab-organise-2
+mod group_collapse;
 mod input;
 mod media;
 // openurl
@@ -63,6 +65,10 @@ pub use groups::{
     ClosedGroup, DEFAULT_GROUP_KEY_SEQUENCE, GroupBook, GroupColour, GroupError, GroupId, GroupKey,
     GroupPreset, GroupSummary, MAX_GROUP_ID, MAX_GROUP_NAME_BYTES, MAX_GROUPS, RestoredGroup,
     TabGroup, TabStatus, clean_group_name, load_progress_estimate,
+};
+// W3-3 tab-organise-2
+pub use group_collapse::{
+    GroupCollapse, GroupPeek, PEEK_TABS, peek_group, peek_tabs, reveal_on_select,
 };
 pub use input::{
     ClipboardCommand, CompositionState, ImeInput, KeyLocation, KeyState, KeyboardInput,
