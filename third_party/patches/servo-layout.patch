@@ -3417,7 +3417,7 @@ diff --git a/counter_walk.rs b/counter_walk.rs
 new file mode 100644
 --- /dev/null
 +++ b/counter_walk.rs
-@@ -0,0 +1,440 @@
+@@ -0,0 +1,461 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -3441,6 +3441,7 @@ new file mode 100644
 +    CounterKey, CounterOp, CounterPass, CounterTable, CounterUse, ElementInput, HtmlHint,
 +    PseudoKind, parse_html_integer,
 +};
++use crate::dom::NodeExt;
 +use crate::dom_traversal::NodeAndStyleInfo;
 +use crate::lists::with_counter_system;
 +use crate::style_ext::Display;
@@ -3817,6 +3818,10 @@ new file mode 100644
 +                                !content_uses(&style.get_counters().content).is_empty()
 +                            });
 +                }
++                // Mercury: TXT-1b. `start`, `reversed` and `value` are read from the DOM by this
++                // pass (`html_hint`), not through a style property: a script change of one of them
++                // carries no counter style, so the element itself says that the region matters.
++                scan.relevant |= html_hint(node) != HtmlHint::None;
 +            }
 +        }
 +        // SAFETY: the same call as the damage traversal makes, on the same thread, before it.
@@ -3827,6 +3832,22 @@ new file mode 100644
 +        }
 +    }
 +    scan
++}
++
++/// Clear the boxes of the whole rendered tree, so that the next box tree construction builds
++/// every one of them again. `BoxTree::construct` reuses the boxes it finds in the box slots of the
++/// DOM (`BlockLevelJob::finish`), which is what makes an incremental rebuild cheap; but a change
++/// of a counter value can move a number anywhere in the document, so a rebuild for it must not
++/// reuse anything. The flat tree is what layout walks, shadow trees included.
++pub(crate) fn unset_all_boxes(root: ServoLayoutNode<'_>) {
++    let mut pending = vec![root];
++    while let Some(node) = pending.pop() {
++        // Only elements have boxes (and pseudo-element boxes).
++        if node.as_element().is_some() {
++            node.unset_all_boxes();
++        }
++        pending.extend(node.flat_tree_children());
++    }
 +}
 +
 +/// Runs between styling and the construction of boxes (`layout_impl.rs`). The counter pass is
@@ -4653,13 +4674,13 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
  };
 +// Mercury: lane txt-1 (EB7), the arithmetic of the typed highlights.
 +use crate::highlights::{
-+    GlyphSpan, PlacedSegment, background_color, decoration_color, decoration_rects, place_segments,
-+    segments_for_fragment,
++    GlyphSpan, InlineDirection, LineOrientation, PlacedSegment, background_color,
++    decoration_color, decoration_rects, place_segments_with_direction, segments_for_fragment,
 +};
  use crate::replaced::NaturalSizes;
  use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
-@@ -1021,9 +1029,45 @@
+@@ -1021,7 +1029,43 @@
          if style.get_inherited_box().visibility != Visibility::Visible {
              return;
          }
@@ -4671,8 +4692,8 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            None, // Mercury: lane txt-1 (ED7), the text is not elided
 +        );
-     }
-
++    }
++
 +    // Mercury: lane txt-1 (ED7), `text-overflow` (hand-port of servo/servo#42394). Text that the
 +    // end of the line cuts short: it is painted like any text, but only its kept glyphs. The overflow
 +    // marker is a text fragment of its own and goes through `visit_text`. Needs
@@ -4701,11 +4722,9 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            Some(fragment),
 +        );
-+    }
-+
-     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
-         fragment.base.visit_fragment(self);
      }
+
+     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
 @@ -1162,6 +1206,17 @@
      }
  }
@@ -4784,7 +4803,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
          Self::build_display_list_for_text_selection(fragment, builder, state, line_box_rect);
 
          for decoration in [
-@@ -1295,8 +1382,153 @@
+@@ -1295,8 +1382,197 @@
          if !shadows.0.is_empty() {
              builder.wr().pop_all_shadows();
          }
@@ -4802,9 +4821,8 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 
 +    // Mercury: lane txt-1 (EB7). The typed highlights of the text run that fall in this text
 +    // fragment, placed on its glyphs (see `crate::highlights`). Empty, and free, when the text run
-+    // has no highlight, which is nearly always. As for the selection, RTL and vertical text are not
-+    // handled properly yet: the glyphs are walked in painting order as if the text were left to
-+    // right.
++    // has no highlight, which is nearly always. A right-to-left run is placed from its right end
++    // (TXT-1b); vertical text is still walked as if its inline axis were horizontal.
 +    fn placed_text_highlights(fragment: &TextFragment) -> Vec<PlacedSegment> {
 +        let run_data = &fragment.run_data;
 +        let highlights = run_data.highlights.borrow();
@@ -4839,10 +4857,15 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +                }
 +            })
 +            .collect();
-+        place_segments(
++        place_segments_with_direction(
 +            glyphs,
 +            fragment.character_range_in_dom_node.clone(),
 +            &segments,
++            if fragment.is_rtl {
++                InlineDirection::RightToLeft
++            } else {
++                InlineDirection::LeftToRight
++            },
 +        )
 +    }
 +
@@ -4865,18 +4888,36 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +
 +        let rect = fragment.base.rect().translate(state.origin.to_vector());
 +        let parent_style = fragment.style();
++        // Mercury: TXT-1b. Which physical axis the line runs along, for the geometry of the
++        // backgrounds and of the underlines in vertical writing modes.
++        let writing_mode = parent_style.writing_mode;
++        let orientation = if !writing_mode.is_vertical() {
++            LineOrientation::Horizontal
++        } else if writing_mode.is_vertical_lr() {
++            LineOrientation::VerticalLr
++        } else {
++            LineOrientation::VerticalRl
++        };
 +
 +        if phase == TextHighlightPhase::Backgrounds {
 +            for segment in placed {
 +                let Some(color) = segment.background.and_then(background_color) else {
 +                    continue;
 +                };
-+                // The same vertical extent as the selection rectangle.
-+                let background_rect = Rect::new(
-+                    Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
-+                    Size2D::new(segment.width, line_box_rect.height()),
-+                )
-+                .to_webrender();
++                // The same extent as the selection rectangle: the segment along the inline
++                // axis, the whole line box along the block axis.
++                let (origin, size) = if orientation.is_vertical() {
++                    (
++                        Point2D::new(line_box_rect.min_x(), rect.origin.y + segment.x),
++                        Size2D::new(line_box_rect.width(), segment.width),
++                    )
++                } else {
++                    (
++                        Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
++                        Size2D::new(segment.width, line_box_rect.height()),
++                    )
++                };
++                let background_rect = Rect::new(origin, size).to_webrender();
 +                let common = builder.common_properties(state, background_rect, &parent_style);
 +                let color = AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0);
 +                builder
@@ -4888,14 +4929,20 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +
 +        let text_color = parent_style.slow_clone_color();
 +        let font_metrics = &fragment.font_metrics;
-+        // Where an underline goes, as for `text-decoration-line: underline`.
-+        let underline_y = font_metrics.ascent - font_metrics.underline_offset;
++        // Where an underline goes: along the block axis, from the block-start edge (as for
++        // `text-decoration-line: underline`).
++        let underline_offset = font_metrics.ascent - font_metrics.underline_offset;
 +        let wave_thickness = font_metrics.underline_size.to_f32_px();
 +        let device_pixel_ratio = builder.device_pixel_ratio.get();
 +        for segment in placed {
-+            for decoration in
-+                decoration_rects(segment, underline_y, wave_thickness, device_pixel_ratio)
-+            {
++            for decoration in decoration_rects(
++                segment,
++                underline_offset,
++                wave_thickness,
++                device_pixel_ratio,
++                orientation,
++                rect.size.width,
++            ) {
 +                let color = decoration_color(decoration.decoration)
 +                    .map(|color| {
 +                        AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0)
@@ -4916,16 +4963,32 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +                    Decoration::Spelling | Decoration::Grammar => {
 +                        // Waves are drawn the way `text-decoration-line: spelling-error` and
 +                        // `grammar-error` are, in phase from one fragment to the next.
-+                        let wavy_line_thickness = decoration_box.height().ceil();
-+                        decoration_box = decoration_box.inflate(0.0, wavy_line_thickness);
++                        let (wavy_line_thickness, line_orientation) = if orientation.is_vertical()
++                        {
++                            (decoration_box.width().ceil(), wr::LineOrientation::Vertical)
++                        } else {
++                            (
++                                decoration_box.height().ceil(),
++                                wr::LineOrientation::Horizontal,
++                            )
++                        };
++                        decoration_box = if orientation.is_vertical() {
++                            decoration_box.inflate(wavy_line_thickness, 0.0)
++                        } else {
++                            decoration_box.inflate(0.0, wavy_line_thickness)
++                        };
 +                        let common =
 +                            builder.common_properties(state, decoration_box, &parent_style);
-+                        decoration_box.min.x = decoration_box.min.x.min(0.0);
++                        if orientation.is_vertical() {
++                            decoration_box.min.y = decoration_box.min.y.min(0.0);
++                        } else {
++                            decoration_box.min.x = decoration_box.min.x.min(0.0);
++                        }
 +                        builder.wr().push_line(
 +                            &common,
 +                            &decoration_box,
 +                            wavy_line_thickness,
-+                            wr::LineOrientation::Horizontal,
++                            line_orientation,
 +                            &rgba(color),
 +                            ComputedTextDecorationStyle::Wavy.to_webrender(),
 +                        );
@@ -4938,7 +5001,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
      fn build_display_list_for_text_decoration_line(
          state: &TraversalState,
          parent_style: &ServoArc<ComputedValues>,
-@@ -1575,7 +1807,8 @@
+@@ -1575,7 +1851,8 @@
              return;
          }
 
@@ -5622,7 +5685,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
          FragmentAndData::resolve_physical_rects_and_adjust_floats(
              std::mem::take(&mut self.current_state.fragments_and_data),
              self.layout.containing_block(),
-@@ -702,21 +729,26 @@
+@@ -702,21 +729,28 @@
          );
 
          self.current_state.inline_advance += inline_advance;
@@ -5636,6 +5699,8 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            glyphs: text_item.text,
 +            justification_adjustment: self.justification_adjustment,
 +            character_range_in_dom_node: text_item.character_range_in_dom_node,
++            // Mercury: TXT-1b. Needed to place highlights on the glyphs of a right-to-left run.
++            is_rtl: text_item.info.font_info.bidi_level.is_rtl(),
 +            is_empty_for_text_cursor: text_item.is_empty_for_text_cursor,
 +        });
 +        let fragment = self.elide_text_run(
@@ -5662,7 +5727,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
      }
 
      fn layout_atomic(&mut self, atomic: AtomicLineItem) {
-@@ -1106,3 +1138,288 @@
+@@ -1106,3 +1140,290 @@
          }
      }
  }
@@ -5775,6 +5840,8 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            glyphs: vec![slice],
 +            justification_adjustment: Au::zero(),
 +            character_range_in_dom_node: Utf32CodeUnits(0)..Utf32CodeUnits(0),
++            // Mercury: TXT-1b. The marker is not highlighted: no direction is needed for it.
++            is_rtl: false,
 +            is_empty_for_text_cursor: false,
 +        });
 +        Some(Self {
@@ -5973,7 +6040,7 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
          );
 
          if !is_phantom_line {
-@@ -1421,6 +1426,88 @@
+@@ -1421,6 +1426,93 @@
          }
      }
 
@@ -6015,8 +6082,13 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        }
 +
 +        let style = self.containing_block().style;
++        // Mercury: TXT-1b. Any overflow other than `visible` clips the line (the scroll port of
++        // `auto` and `scroll` clips too), so `text-overflow` applies to all of them, as in Gecko's
++        // `TextOverflow` and in CSS Overflow. Vertical writing modes stay out: the elision
++        // arithmetic runs along the inline axis, which is vertical there, while the shaped marker
++        // and the glyphs are painted along the horizontal axis (see `MERCURY.md`).
 +        if style.writing_mode.is_vertical() ||
-+            !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip)
++            style.get_box().overflow_x == OverflowX::Visible
 +        {
 +            return None;
 +        }
@@ -6130,7 +6202,16 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
  }
 
  #[derive(Clone, MallocSizeOf)]
-@@ -109,6 +112,33 @@
+@@ -104,11 +107,42 @@
+     /// The range of characters this [`TextFragment`] represents within the text of its
+     /// original DOM node (modified by text transformation).
+     pub character_range_in_dom_node: Range<Utf32CodeUnits>,
++    /// Mercury: TXT-1b. Whether the text run this fragment belongs to is right to left (its bidi
++    /// level is odd): the glyphs are painted left to right but their characters run right to left,
++    /// so an offset in the text has to be mirrored within the run to find its glyphs.
++    pub is_rtl: bool,
+     /// Whether or not this [`TextFragment`] is an empty fragment added for the
+     /// benefit of placing a text cursor on an otherwise empty editable line.
      pub is_empty_for_text_cursor: bool,
  }
 
@@ -6164,7 +6245,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
  #[derive(MallocSizeOf)]
  pub(crate) struct ImageFragment {
      pub base: BaseFragment,
-@@ -151,6 +181,8 @@
+@@ -151,6 +185,8 @@
              Fragment::Image(fragment) => RefOrAtomicRef::Ref(&fragment.base),
              Fragment::IFrame(fragment) => RefOrAtomicRef::Ref(&fragment.base),
              Fragment::Float(fragment) => RefOrAtomicRef::Ref(&fragment.base),
@@ -6173,7 +6254,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          })
      }
 
-@@ -167,6 +199,7 @@
+@@ -167,6 +203,7 @@
              },
              Fragment::AbsoluteOrFixedPositionedPlaceholder(..) |
              Fragment::Text(..) |
@@ -6181,7 +6262,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::Image(..) |
              Fragment::IFrame(..) => {},
          }
-@@ -192,6 +225,7 @@
+@@ -192,6 +229,7 @@
              Fragment::Text(fragment) => fragment.print(tree),
              Fragment::Image(fragment) => fragment.print(tree),
              Fragment::IFrame(fragment) => fragment.print(tree),
@@ -6189,7 +6270,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          }
      }
 
-@@ -233,6 +267,11 @@
+@@ -233,6 +271,11 @@
              },
              Fragment::Positioning(fragment) => fragment.scrollable_overflow_for_parent(),
              Fragment::Text(fragment) => fragment.scrollable_overflow_for_parent(),
@@ -6201,7 +6282,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
              Fragment::Image(..) |
              Fragment::IFrame(..) => self.base().map(|base| base.rect()).unwrap_or_default(),
-@@ -269,9 +308,11 @@
+@@ -269,9 +312,11 @@
              // rectangle should include that.
              Fragment::Positioning(fragment) => Some(fragment.base.rect()),
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) => None,
@@ -6216,7 +6297,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
          }
      }
 
-@@ -300,6 +341,7 @@
+@@ -300,6 +345,7 @@
                  cumulative_content_rect_calculation,
              )),
              Fragment::Text(_) |
@@ -6224,7 +6305,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
              Fragment::Image(_) |
              Fragment::IFrame(_) => None,
-@@ -404,6 +446,8 @@
+@@ -404,6 +450,8 @@
              },
              Fragment::Box(fragment) => &fragment.style,
              Fragment::Text(fragment) => &fragment.run_data.inline_styles.style,
@@ -6233,7 +6314,7 @@ diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
              Fragment::AbsoluteOrFixedPositionedPlaceholder(_) => return,
              Fragment::Positioning(fragment) => &fragment.style,
              Fragment::Image(fragment) => &fragment.style,
-@@ -579,6 +623,35 @@
+@@ -579,6 +627,35 @@
      }
  }
 
@@ -6273,7 +6354,7 @@ diff --git a/highlights.rs b/highlights.rs
 new file mode 100644
 --- /dev/null
 +++ b/highlights.rs
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,369 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -6456,23 +6537,65 @@ new file mode 100644
 +/// combining marks) is widened to the whole cluster, so an IME underline or a find match never
 +/// stops in the middle of a glyph. (The document selection, which paints beside this, rounds
 +/// the other way. That code is unchanged.) Segments with no width are dropped.
++///
++/// This is [`place_segments_with_direction`] for text that runs left to right, which is nearly
++/// all text.
 +pub fn place_segments(
 +    glyphs: impl IntoIterator<Item = GlyphSpan>,
 +    fragment_characters: Range<Utf32CodeUnits>,
 +    segments: &[Segment],
 +) -> Vec<PlacedSegment> {
++    place_segments_with_direction(
++        glyphs,
++        fragment_characters,
++        segments,
++        InlineDirection::LeftToRight,
++    )
++}
++
++/// The direction the characters of a text run go in, along the inline axis. It is the parity of
++/// the run's bidi level (`TextFragment::is_rtl`): the glyphs of a right-to-left run are painted
++/// left to right, the reverse of the order of their characters.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum InlineDirection {
++    LeftToRight,
++    RightToLeft,
++}
++
++/// Put `segments` on the glyphs of a text run that runs in `direction`.
++///
++/// The glyphs are given in painting order, left to right. For a right-to-left run they are walked
++/// in the reverse order (the reading order) to find where each character offset is, and the
++/// offset found is then mirrored within the run, because the run is painted from its right end.
++pub fn place_segments_with_direction(
++    glyphs: impl IntoIterator<Item = GlyphSpan>,
++    fragment_characters: Range<Utf32CodeUnits>,
++    segments: &[Segment],
++    direction: InlineDirection,
++) -> Vec<PlacedSegment> {
 +    if segments.is_empty() {
 +        return Vec::new();
 +    }
 +
-+    // `(position in the run's text, inline offset)` at every glyph boundary. Where a position
-+    // repeats (glyphs that have no character of their own), the later offset is the end of the
-+    // whole cluster, so it replaces the earlier one.
++    let glyphs: Vec<GlyphSpan> = glyphs.into_iter().collect();
++    let total_advance = glyphs
++        .iter()
++        .fold(Au(0), |advance, glyph| advance + glyph.advance);
++
++    // `(position in the run's text, inline offset)` at every glyph boundary, in reading order
++    // (the reverse for a right-to-left run). Where a position repeats (glyphs that have no
++    // character of their own), the later offset is the end of the whole cluster, so it replaces
++    // the earlier one.
 +    let mut boundaries: Vec<(u32, Au)> = Vec::new();
 +    let mut position = fragment_characters.start.0;
 +    let mut offset = Au(0);
 +    boundaries.push((position, offset));
-+    for glyph in glyphs {
++    for reading_index in 0..glyphs.len() {
++        let index = match direction {
++            InlineDirection::LeftToRight => reading_index,
++            InlineDirection::RightToLeft => glyphs.len() - 1 - reading_index,
++        };
++        let glyph = glyphs[index];
 +        position += glyph.characters.0;
 +        offset += glyph.advance;
 +        match boundaries.last_mut() {
@@ -6500,9 +6623,15 @@ new file mode 100644
 +            }
 +            let x = offset_at_or_before(start);
 +            let end_x = offset_at_or_after(end);
-+            (end_x > x).then_some(PlacedSegment {
++            // A right-to-left run is painted from its right end: the reading offset `x` is at
++            // `total_advance - x` from the left.
++            let (x, width) = match direction {
++                InlineDirection::LeftToRight => (x, end_x - x),
++                InlineDirection::RightToLeft => (total_advance - end_x, end_x - x),
++            };
++            (width > Au(0)).then_some(PlacedSegment {
 +                x,
-+                width: end_x - x,
++                width,
 +                background: segment.background,
 +                decorations: segment.decorations,
 +            })
@@ -6520,18 +6649,46 @@ new file mode 100644
 +    pub height: Au,
 +}
 +
++/// The orientation of the line a text fragment is on: the physical axis its inline direction runs
++/// along and, for vertical writing modes, the side its block axis goes to.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum LineOrientation {
++    /// `writing-mode: horizontal-tb`: lines run horizontally, the block axis is vertical.
++    Horizontal,
++    /// `writing-mode: vertical-lr`: lines run vertically, the block axis goes to the right.
++    VerticalLr,
++    /// `writing-mode: vertical-rl`: lines run vertically, the block axis goes to the left.
++    VerticalRl,
++}
++
++impl LineOrientation {
++    /// Whether the inline axis is the vertical one (a vertical writing mode).
++    pub fn is_vertical(self) -> bool {
++        self != Self::Horizontal
++    }
++}
++
 +/// The rectangles of the decorations of a placed segment, in painting order.
 +///
-+/// `underline_y` is the distance from the top of the fragment to the top of an underline
-+/// (`ascent - underline_offset` of the font, as for `text-decoration-line: underline`),
-+/// `wave_thickness_css_px` the thickness of spelling and grammar waves (the font's underline
-+/// size). The composition underlines are 1 and 2 CSS px thick, rounded down to whole device
-+/// pixels but never below one.
++/// `underline_offset` is the distance from the block-start edge of the fragment to the start of
++/// an underline, along the block axis (`ascent - underline_offset` of the font, as for
++/// `text-decoration-line: underline`), `wave_thickness_css_px` the thickness of spelling and
++/// grammar waves (the font's underline size) and `fragment_block_size` the size of the fragment
++/// along the block axis (needed to measure from the block start of a right-to-left block axis).
++/// The composition underlines are 1 and 2 CSS px thick, rounded down to whole device pixels but
++/// never below one.
++///
++/// In a horizontal writing mode the decoration is a horizontal bar under the glyphs. In a
++/// vertical one it is a vertical bar beside them, as long as the segment: the underline is on
++/// the block-end side of the text, which is the left for `vertical-rl` and the right for
++/// `vertical-lr`.
 +pub fn decoration_rects(
 +    placed: &PlacedSegment,
-+    underline_y: Au,
++    underline_offset: Au,
 +    wave_thickness_css_px: f32,
 +    device_pixel_ratio: f32,
++    orientation: LineOrientation,
++    fragment_block_size: Au,
 +) -> Vec<DecorationRect> {
 +    placed
 +        .decorations
@@ -6542,12 +6699,27 @@ new file mode 100644
 +                Decoration::CompositionSelected => COMPOSITION_SELECTED_UNDERLINE_CSS_PX,
 +                Decoration::Spelling | Decoration::Grammar => wave_thickness_css_px,
 +            };
++            let thickness = snapped_thickness(thickness_css_px, device_pixel_ratio);
++            let (x, y, width, height) = match orientation {
++                LineOrientation::Horizontal => {
++                    (placed.x, underline_offset, placed.width, thickness)
++                },
++                LineOrientation::VerticalLr => {
++                    (underline_offset, placed.x, thickness, placed.width)
++                },
++                LineOrientation::VerticalRl => (
++                    fragment_block_size - underline_offset - thickness,
++                    placed.x,
++                    thickness,
++                    placed.width,
++                ),
++            };
 +            DecorationRect {
 +                decoration,
-+                x: placed.x,
-+                y: underline_y,
-+                width: placed.width,
-+                height: snapped_thickness(thickness_css_px, device_pixel_ratio),
++                x,
++                y,
++                width,
++                height,
 +            }
 +        })
 +        .collect()
@@ -6611,12 +6783,16 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1394,6 +1413,9 @@
+@@ -1394,6 +1413,13 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
 +        if counters_changed {
 +            *box_tree = None; // Mercury: ED5
++            // Mercury: TXT-1b. Construction reuses the boxes still in the DOM's box slots, so
++            // they have to be emptied for the rebuild to reach every element: a counter value
++            // can change anywhere, not only where the style damage is.
++            crate::counter_walk::unset_all_boxes(root_node);
 +        }
          let mut layout_roots = Vec::new();
          let damage = {
@@ -9431,7 +9607,7 @@ diff --git a/tests/highlights.rs b/tests/highlights.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/highlights.rs
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,706 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -9449,8 +9625,9 @@ new file mode 100644
 +    use layout::flow::inline::text_transform::OffsetMap;
 +    use layout::highlights::{
 +        ACTIVE_FIND_MATCH_BACKGROUND, FIND_MATCH_BACKGROUND, GRAMMAR_ERROR_COLOR, GlyphSpan,
-+        PlacedSegment, SPELLING_ERROR_COLOR, TEXT_FRAGMENT_BACKGROUND, background_color,
-+        decoration_color, decoration_rects, highlights_in_window, map_highlights, place_segments,
++        InlineDirection, LineOrientation, PlacedSegment, SPELLING_ERROR_COLOR,
++        TEXT_FRAGMENT_BACKGROUND, background_color, decoration_color, decoration_rects,
++        highlights_in_window, map_highlights, place_segments, place_segments_with_direction,
 +        segments_for_fragment, snapped_thickness,
 +    };
 +    use layout_api::{
@@ -9733,7 +9910,14 @@ new file mode 100644
 +        let placed = place_segments(simple_glyphs(4), run(0, 4), &segments);
 +        assert_eq!(placed.len(), 1);
 +
-+        let rects = decoration_rects(&placed[0], px(12), 0.8, 1.0);
++        let rects = decoration_rects(
++            &placed[0],
++            px(12),
++            0.8,
++            1.0,
++            LineOrientation::Horizontal,
++            px(16),
++        );
 +        let order: Vec<Decoration> = rects.iter().map(|rect| rect.decoration).collect();
 +        assert_eq!(
 +            order,
@@ -9806,7 +9990,14 @@ new file mode 100644
 +        assert_eq!(segments[0].range, run(3, 5));
 +        let placed = place_segments(simple_glyphs(5), run(0, 5), &segments);
 +        assert_eq!(placed.len(), 1);
-+        let rects = decoration_rects(&placed[0], px(11), 0.8, 2.0);
++        let rects = decoration_rects(
++            &placed[0],
++            px(11),
++            0.8,
++            2.0,
++            LineOrientation::Horizontal,
++            px(16),
++        );
 +        assert_eq!(rects.len(), 1);
 +        assert_eq!(rects[0].decoration, Decoration::Composition);
 +        assert_eq!(
@@ -9968,5 +10159,158 @@ new file mode 100644
 +        assert!(segments_for_fragment(&[], identity, run(0, 10)).is_empty());
 +        assert!(map_highlights(&[], identity).is_empty());
 +        assert!(place_segments(simple_glyphs(3), run(0, 3), &[]).is_empty());
++    }
++
++    #[test]
++    fn right_to_left_segments_are_mirrored() {
++        // Three glyphs of 10 px for "abc" painted left to right, but the characters run right to
++        // left: the first character is the rightmost glyph.
++        let segments = [
++            Segment {
++                range: run(0, 1),
++                background: Some(HighlightKind::FindMatch),
++                decorations: DecorationSet::EMPTY,
++            },
++            Segment {
++                range: run(2, 3),
++                background: Some(HighlightKind::FindMatch),
++                decorations: DecorationSet::EMPTY,
++            },
++        ];
++        let placed = place_segments_with_direction(
++            simple_glyphs(3),
++            run(0, 3),
++            &segments,
++            InlineDirection::RightToLeft,
++        );
++        assert_eq!(
++            placed
++                .iter()
++                .map(|segment| (segment.x, segment.width))
++                .collect::<Vec<_>>(),
++            vec![(px(20), px(10)), (px(0), px(10))]
++        );
++
++        // The same two segments in left-to-right text are at the other ends.
++        let placed = place_segments(simple_glyphs(3), run(0, 3), &segments);
++        assert_eq!(
++            placed
++                .iter()
++                .map(|segment| (segment.x, segment.width))
++                .collect::<Vec<_>>(),
++            vec![(px(0), px(10)), (px(20), px(10))]
++        );
++
++        // A segment over the whole run covers it all, whichever the direction.
++        let whole = [Segment {
++            range: run(0, 3),
++            background: Some(HighlightKind::FindMatch),
++            decorations: DecorationSet::EMPTY,
++        }];
++        let placed = place_segments_with_direction(
++            simple_glyphs(3),
++            run(0, 3),
++            &whole,
++            InlineDirection::RightToLeft,
++        );
++        assert_eq!((placed[0].x, placed[0].width), (px(0), px(30)));
++    }
++
++    #[test]
++    fn a_right_to_left_ligature_is_placed_as_one_cluster() {
++        // Painted left to right: "x", then the ligature "fi" (two characters, one glyph).
++        // Reading right to left: "fi" first, then "x".
++        let glyphs = [
++            GlyphSpan {
++                characters: u(1),
++                advance: px(8),
++            },
++            GlyphSpan {
++                characters: u(2),
++                advance: px(14),
++            },
++        ];
++        let segments = [Segment {
++            range: run(0, 1),
++            background: Some(HighlightKind::FindMatch),
++            decorations: DecorationSet::EMPTY,
++        }];
++        // The first character is the "f", inside the ligature on the right: the whole ligature.
++        let placed = place_segments_with_direction(
++            glyphs,
++            run(0, 3),
++            &segments,
++            InlineDirection::RightToLeft,
++        );
++        assert_eq!((placed[0].x, placed[0].width), (px(8), px(14)));
++    }
++
++    #[test]
++    fn a_vertical_composition_underline_runs_along_the_text() {
++        // One glyph per character, 10 px along the inline axis.
++        let segments = [Segment {
++            range: run(1, 3),
++            background: None,
++            decorations: decorations(&[Decoration::Composition]),
++        }];
++        let placed = place_segments(simple_glyphs(4), run(0, 4), &segments);
++        assert_eq!(placed.len(), 1);
++
++        // Horizontal: a bar under the glyphs, as thick as the underline.
++        let horizontal = decoration_rects(
++            &placed[0],
++            px(12),
++            0.8,
++            1.0,
++            LineOrientation::Horizontal,
++            px(16),
++        );
++        assert_eq!(
++            (
++                horizontal[0].x,
++                horizontal[0].y,
++                horizontal[0].width,
++                horizontal[0].height
++            ),
++            (px(10), px(12), px(20), px(1))
++        );
++
++        // vertical-lr: a vertical bar beside the glyphs, from the left edge (the block start).
++        let vertical_lr = decoration_rects(
++            &placed[0],
++            px(12),
++            0.8,
++            1.0,
++            LineOrientation::VerticalLr,
++            px(40),
++        );
++        assert_eq!(
++            (
++                vertical_lr[0].x,
++                vertical_lr[0].y,
++                vertical_lr[0].width,
++                vertical_lr[0].height
++            ),
++            (px(12), px(10), px(1), px(20))
++        );
++
++        // vertical-rl: the block start is the right edge of the 40 px wide fragment.
++        let vertical_rl = decoration_rects(
++            &placed[0],
++            px(12),
++            0.8,
++            1.0,
++            LineOrientation::VerticalRl,
++            px(40),
++        );
++        assert_eq!(
++            (
++                vertical_rl[0].x,
++                vertical_rl[0].y,
++                vertical_rl[0].width,
++                vertical_rl[0].height
++            ),
++            (px(27), px(10), px(1), px(20))
++        );
 +    }
 +}

@@ -1530,7 +1530,7 @@ diff --git a/dom/document/text_input_state.rs b/dom/document/text_input_state.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/document/text_input_state.rs
-@@ -0,0 +1,1150 @@
+@@ -0,0 +1,1172 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1558,8 +1558,8 @@ new file mode 100644
 +use std::ops::Range as UnitRange;
 +
 +use embedder_traits::{
-+    EditingAction, EmbedderMsg, ImeClause, ImeClauseKind, ImeReplacement, InputEventResult,
-+    MercuryEmbedderMsg, TextInputState, TextMsg, TextWindow,
++    CaretAxis, EditingAction, EmbedderMsg, ImeClause, ImeClauseKind, ImeReplacement,
++    InputEventResult, MercuryEmbedderMsg, TextInputState, TextMsg, TextWindow,
 +};
 +use js::context::JSContext;
 +use keyboard_types::CompositionState;
@@ -2391,6 +2391,22 @@ new file mode 100644
 +                }),
 +        };
 +
++        // The writing mode and the direction of the editable decide which way the caret moves
++        // along a line (Mercury: TXT-1b). The style is current: the box query above ran layout.
++        let (axis, is_rtl) = element
++            .style_without_reflow()
++            .map_or((CaretAxis::Horizontal, false), |style| {
++                let writing_mode = style.writing_mode;
++                (
++                    if writing_mode.is_vertical() {
++                        CaretAxis::Vertical
++                    } else {
++                        CaretAxis::Horizontal
++                    },
++                    !writing_mode.is_bidi_ltr(),
++                )
++            });
++
 +        if let Some((node, caret)) = located {
 +            let rects: Vec<[f32; 4]> = node
 +                .border_boxes(cx)
@@ -2404,7 +2420,13 @@ new file mode 100644
 +                    ]
 +                })
 +                .collect();
-+            if let Some(rect) = TextWindow::estimate_caret_rect(&rects, caret, node.len()) {
++            if let Some(rect) = TextWindow::estimate_caret_rect_in_direction(
++                &rects,
++                caret,
++                node.len(),
++                axis,
++                is_rtl,
++            ) {
 +                return Some(rect);
 +            }
 +        }
@@ -5764,6 +5786,104 @@ diff --git a/dom/html/form_controls/text_input.rs b/dom/html/form_controls/text_
      }
 
      pub fn set_selection_range_utf16(
+diff --git a/dom/html/grouping_content/htmllielement.rs b/dom/html/grouping_content/htmllielement.rs
+--- a/dom/html/grouping_content/htmllielement.rs
++++ b/dom/html/grouping_content/htmllielement.rs
+@@ -12,8 +12,11 @@
+ use crate::dom::bindings::root::DomRoot;
+ use crate::dom::bindings::str::DOMString;
+ use crate::dom::document::Document;
++use crate::dom::element::AttributeMutation;
++use crate::dom::element::attributes::storage::AttrRef;
+ use crate::dom::html::htmlelement::HTMLElement;
+ use crate::dom::node::Node;
++use crate::dom::node::NodeDamage;
+ use crate::dom::node::virtualmethods::VirtualMethods;
+
+ #[dom_struct]
+@@ -61,6 +64,26 @@
+         Some(self.upcast::<HTMLElement>() as &dyn VirtualMethods)
+     }
+
++    fn attribute_mutated(
++        &self,
++        cx: &mut js::context::JSContext,
++        attr: AttrRef<'_>,
++        mutation: AttributeMutation,
++    ) {
++        if let Some(super_type) = self.super_type() {
++            super_type.attribute_mutated(cx, attr, mutation);
++        }
++
++        // Mercury: TXT-1b. `value` is read by the counter pass
++        // (`third_party/servo-layout/counter_walk.rs`) from the DOM, not through a style property,
++        // so a script change of it leaves no restyle damage of its own. Dirty the node so that
++        // the pass runs again and this item and the ones after it renumber.
++        if *attr.local_name() == local_name!("value") {
++            self.upcast::<Node>()
++                .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
++        }
++    }
++
+     fn parse_plain_attribute(&self, name: &LocalName, value: DOMString) -> AttrValue {
+         match name {
+             &local_name!("value") => AttrValue::from_i32(value.into(), 0),
+diff --git a/dom/html/grouping_content/htmlolistelement.rs b/dom/html/grouping_content/htmlolistelement.rs
+--- a/dom/html/grouping_content/htmlolistelement.rs
++++ b/dom/html/grouping_content/htmlolistelement.rs
+@@ -3,13 +3,18 @@
+  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+ use dom_struct::dom_struct;
+-use html5ever::{LocalName, Prefix};
++use html5ever::{LocalName, Prefix, local_name};
+ use js::rust::HandleObject;
+
++use crate::dom::bindings::inheritance::Castable;
+ use crate::dom::bindings::root::DomRoot;
+ use crate::dom::document::Document;
++use crate::dom::element::AttributeMutation;
++use crate::dom::element::attributes::storage::AttrRef;
+ use crate::dom::html::htmlelement::HTMLElement;
+ use crate::dom::node::Node;
++use crate::dom::node::NodeDamage;
++use crate::dom::node::virtualmethods::VirtualMethods;
+
+ #[dom_struct]
+ pub(crate) struct HTMLOListElement {
+@@ -44,3 +49,32 @@
+         )
+     }
+ }
++
++impl VirtualMethods for HTMLOListElement {
++    fn super_type(&self) -> Option<&dyn VirtualMethods> {
++        Some(self.upcast::<HTMLElement>() as &dyn VirtualMethods)
++    }
++
++    fn attribute_mutated(
++        &self,
++        cx: &mut js::context::JSContext,
++        attr: AttrRef<'_>,
++        mutation: AttributeMutation,
++    ) {
++        if let Some(super_type) = self.super_type() {
++            super_type.attribute_mutated(cx, attr, mutation);
++        }
++
++        // Mercury: TXT-1b. `start` and `reversed` are read by the counter pass
++        // (`third_party/servo-layout/counter_walk.rs`) from the DOM, not through a style property,
++        // so a script change of them leaves no restyle damage of its own. Dirty the node so that
++        // the pass runs again and the list items renumber.
++        if matches!(
++            *attr.local_name(),
++            local_name!("start") | local_name!("reversed")
++        ) {
++            self.upcast::<Node>()
++                .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
++        }
++    }
++}
 diff --git a/dom/html/htmlelement.rs b/dom/html/htmlelement.rs
 --- a/dom/html/htmlelement.rs
 +++ b/dom/html/htmlelement.rs
@@ -10776,6 +10896,29 @@ diff --git a/dom/node/node.rs b/dom/node/node.rs
          } else {
              from_ref(&node)
          };
+diff --git a/dom/node/virtualmethods.rs b/dom/node/virtualmethods.rs
+--- a/dom/node/virtualmethods.rs
++++ b/dom/node/virtualmethods.rs
+@@ -43,6 +43,7 @@
+ use crate::dom::html::htmlmetaelement::HTMLMetaElement;
+ use crate::dom::html::htmlmeterelement::HTMLMeterElement;
+ use crate::dom::html::htmlobjectelement::HTMLObjectElement;
++use crate::dom::html::htmlolistelement::HTMLOListElement;
+ use crate::dom::html::htmloptgroupelement::HTMLOptGroupElement;
+ use crate::dom::html::htmloptionelement::HTMLOptionElement;
+ use crate::dom::html::htmloutputelement::HTMLOutputElement;
+@@ -309,6 +310,11 @@
+         NodeTypeId::Element(ElementTypeId::HTMLElement(HTMLElementTypeId::HTMLObjectElement)) => {
+             node.downcast::<HTMLObjectElement>().unwrap() as &dyn VirtualMethods
+         },
++        // Mercury: TXT-1b. `HTMLOListElement::attribute_mutated` dirties the node when `start` or
++        // `reversed` changes (the counter pass reads them from the DOM).
++        NodeTypeId::Element(ElementTypeId::HTMLElement(HTMLElementTypeId::HTMLOListElement)) => {
++            node.downcast::<HTMLOListElement>().unwrap() as &dyn VirtualMethods
++        },
+         NodeTypeId::Element(ElementTypeId::HTMLElement(HTMLElementTypeId::HTMLOptGroupElement)) => {
+             node.downcast::<HTMLOptGroupElement>().unwrap() as &dyn VirtualMethods
+         },
 diff --git a/dom/permission/permissions.rs b/dom/permission/permissions.rs
 --- a/dom/permission/permissions.rs
 +++ b/dom/permission/permissions.rs
