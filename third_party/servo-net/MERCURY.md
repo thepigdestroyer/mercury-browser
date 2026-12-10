@@ -306,6 +306,11 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   `Sec-GPC` on a request, a preflight and a redirect hop and absent when off, and a guard test that fails if
   `set_request_cookies` or `set_cookies_from_headers` is called outside the policy check). The mutation run (hooks forced open)
   and its result are in `.superpowers/sdd/lane-net-1-report.md`.
+- **Sign-in exception pairs (EC5 owner row, NET-2 task 3):** `NetPolicy::allow_third_party_cookies_between(embedded, top_level, allow)`
+  keeps a set of `(embedded site, top-level site)` pairs; `cookie_access` answers `Full` for a request to the embedded site
+  under the paired top-level site. Keys are lower-cased and empty keys are ignored; the pair is one-directional and never
+  matches an unknown or opaque top-level site. The list itself is data in `crates/mercury-net-policy` (task 12), installed by
+  the shell (task 13).
 - **Drop when:** Servo has a cookie policy of its own (the Storage Access / third-party cookie work upstream); then keep only
   what its API cannot express.
 

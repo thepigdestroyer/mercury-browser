@@ -957,3 +957,83 @@ fn cookie_access_counts_each_withheld_request_once() {
     assert!(!policy.cookies_allowed(&third));
     assert_eq!(policy.stats().third_party_cookies_blocked, 2);
 }
+
+// ---- sign-in exception pairs (EC5 owner row) ---------------------------------------------------------------
+
+#[test]
+fn a_signin_pair_allows_cookies_between_its_two_sites_in_one_direction_only() {
+    let policy = blocking_policy();
+    let embedded_in_a = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://a.example/",
+        ),
+    );
+    let embedded_in_c = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://c.example/",
+        ),
+    );
+    let a_in_b = sites(
+        &policy,
+        subresource(
+            "https://a.example/x",
+            "https://a.example/",
+            "https://b.example/",
+        ),
+    );
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
+    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
+    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
+
+    // Case is folded: the data list is lower case, but the method does not rely on it.
+    policy.allow_third_party_cookies_between("B.example".to_owned(), "A.EXAMPLE".to_owned(), true);
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
+    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
+    // The pair is (embedded, top level): a.example embedded in b.example is not covered.
+    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
+
+    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), false);
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
+}
+
+#[test]
+fn an_empty_or_unknown_top_level_never_matches_a_pair() {
+    let policy = blocking_policy();
+    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), true);
+    // Empty keys are ignored when a pair is added.
+    policy.allow_third_party_cookies_between(String::new(), "a.example".to_owned(), true);
+    policy.allow_third_party_cookies_between("b.example".to_owned(), String::new(), true);
+    let embedded_in_a = sites(
+        &policy,
+        subresource(
+            "https://b.example/x",
+            "https://b.example/",
+            "https://a.example/",
+        ),
+    );
+    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
+
+    // A request with no top-level site is unknown: the pair does not apply.
+    let unknown = sites(
+        &policy,
+        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
+            .origin(origin_of("https://b.example/")),
+    );
+    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
+
+    // Nor does it for an opaque top-level origin (the empty site key).
+    let opaque = RequestSites {
+        top_level: Some(String::new()),
+        request: "b.example".to_owned(),
+        initiator: None,
+        top_level_navigation: false,
+        party: Party::Unknown,
+    };
+    assert_eq!(policy.cookie_access(&opaque), CookieAccess::Nothing);
+}
