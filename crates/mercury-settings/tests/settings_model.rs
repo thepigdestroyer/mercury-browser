@@ -75,7 +75,8 @@ const DEFAULT_FILE: &str = r#"{
     "gpc": true,
     "compat_baseline": true,
     "compat_convenience": false,
-    "lna": "block"
+    "lna": "block",
+    "migrated_from_legacy": false
   },
   "passwords": {
     "offer_to_save": true,

@@ -180,21 +180,26 @@ pub fn shields_view(
     }
 }
 
-/// The first start after this lane: a protection block that is still the default takes the
-/// old privacy switches' values, once. Returns whether it changed anything.
+/// The first start after this lane: the old privacy switches become the protection block,
+/// once. Returns whether it changed anything.
+///
+/// The marker (`ProtectionSettings::migrated_from_legacy`), not "the block looks default", is
+/// what makes this one-shot: a user who turned Global Privacy Control back on after the
+/// migration would otherwise match the default again and have the stale legacy value re-applied
+/// on the next start. A block already changed from the default (a file written before the marker
+/// existed) keeps its choice; only the marker is added.
 pub fn migrate_legacy(settings: &mut Settings) -> bool {
-    if settings.protection != ProtectionSettings::default() {
+    if settings.protection.migrated_from_legacy {
         return false;
     }
-    let legacy = ProtectionSettings::from_legacy(
-        settings.privacy.block_ads_and_trackers,
-        settings.privacy.block_third_party_cookies,
-        settings.privacy.global_privacy_control,
-    );
-    if legacy == ProtectionSettings::default() {
-        return false;
+    if settings.protection == ProtectionSettings::default() {
+        settings.protection = ProtectionSettings::from_legacy(
+            settings.privacy.block_ads_and_trackers,
+            settings.privacy.block_third_party_cookies,
+            settings.privacy.global_privacy_control,
+        );
     }
-    settings.protection = legacy;
+    settings.protection.migrated_from_legacy = true;
     true
 }
 
@@ -387,10 +392,8 @@ mod tests {
     #[test]
     fn the_legacy_switches_migrate_once() {
         let mut settings = Settings::default();
-        assert!(
-            !migrate_legacy(&mut settings),
-            "the defaults change nothing"
-        );
+        assert!(migrate_legacy(&mut settings), "the marker is written");
+        assert!(settings.protection.migrated_from_legacy);
 
         let mut settings = Settings::default();
         settings.privacy.block_ads_and_trackers = false;
@@ -406,6 +409,54 @@ mod tests {
         settings.protection.level = ProtectionLevel::Standard;
         assert!(!migrate_legacy(&mut settings));
         assert_eq!(settings.protection.level, ProtectionLevel::Standard);
+    }
+
+    #[test]
+    fn the_legacy_migration_never_reverts_a_later_choice() {
+        // The old GPC was off, so the migration turns it off...
+        let mut settings = Settings::default();
+        settings.privacy.global_privacy_control = false;
+        assert!(migrate_legacy(&mut settings));
+        assert!(!settings.protection.gpc);
+        // ...the user then turns it back on, with everything else at its default,
+        settings.protection.gpc = true;
+        assert_eq!(
+            settings.protection,
+            ProtectionSettings {
+                migrated_from_legacy: true,
+                ..ProtectionSettings::default()
+            }
+        );
+        // ...and a restart (the file saved and read again) keeps that choice.
+        let saved = serde_json::to_string(&settings).expect("settings serialise");
+        let mut restarted: Settings = serde_json::from_str(&saved).expect("settings read back");
+        assert!(!migrate_legacy(&mut restarted), "it ran already");
+        assert!(restarted.protection.gpc, "the user's later choice sticks");
+    }
+
+    #[test]
+    fn a_block_written_before_the_marker_is_never_migrated_over() {
+        // A file from the lane's first build, before the marker existed: the block holds a
+        // choice (Strict) that the stale legacy switches would undo (they say GPC off, level
+        // default).
+        let mut settings = Settings {
+            protection: ProtectionSettings {
+                level: ProtectionLevel::Strict,
+                ..ProtectionSettings::default()
+            },
+            ..Settings::default()
+        };
+        settings.privacy.global_privacy_control = false;
+        assert!(migrate_legacy(&mut settings), "only the marker is added");
+        assert_eq!(settings.protection.level, ProtectionLevel::Strict);
+        assert!(settings.protection.gpc, "the block's value is kept");
+        assert!(settings.protection.migrated_from_legacy);
+        // And it never runs again, even when the block is put back at its default.
+        settings.protection = ProtectionSettings {
+            migrated_from_legacy: true,
+            ..ProtectionSettings::default()
+        };
+        assert!(!migrate_legacy(&mut settings));
     }
 
     #[test]

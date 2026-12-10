@@ -45,6 +45,7 @@ fn the_protection_block_round_trips() {
         compat_baseline: true,
         compat_convenience: true,
         lna: LnaPolicy::Ask,
+        migrated_from_legacy: true,
     };
     let settings = Settings {
         protection: protection.clone(),

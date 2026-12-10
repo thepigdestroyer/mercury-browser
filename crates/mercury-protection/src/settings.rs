@@ -37,6 +37,9 @@ pub struct ProtectionSettings {
     /// What happens to a public page's request for the local network.
     #[serde(deserialize_with = "lenient")]
     pub lna: LnaPolicy,
+    /// The old privacy switches were carried into this block (protections-ui). Set once, so a
+    /// later choice - even one that puts the block back at its default - is never migrated over.
+    pub migrated_from_legacy: bool,
 }
 
 impl Default for ProtectionSettings {
@@ -48,6 +51,7 @@ impl Default for ProtectionSettings {
             compat_baseline: true,
             compat_convenience: false,
             lna: LnaPolicy::Block,
+            migrated_from_legacy: false,
         }
     }
 }
