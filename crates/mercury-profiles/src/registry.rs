@@ -6,6 +6,16 @@
 //! atomically (a temporary file in the same directory, then a rename) with mode 0600. A file
 //! this code cannot use is moved aside, never overwritten: a newer Mercury's registry, or one
 //! a person edited by hand, is still there for them.
+//!
+//! # Concurrency
+//!
+//! One process owns a registry file at a time. [`Registry::save`] replaces the whole file
+//! atomically, but it does not merge: two processes that each load, change and save lose one
+//! side's changes (a new profile can vanish; a removed one can reappear pointing at a deleted
+//! directory; a `last_used` update is overwritten). The desktop process is the registry's
+//! owner. Another process that must change it has to serialize the whole read-modify-write
+//! with the owner (a lock held from load to save, or a request to the owner), never just call
+//! `save` on its own copy.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -742,6 +752,30 @@ mod tests {
         assert_eq!(removed.id, work);
         assert_eq!(registry.last_used().expect("a last used profile").id, ProfileId::default_profile());
         assert!(registry.get(&work).is_none());
+    }
+
+    #[test]
+    fn set_last_used_refuses_an_unknown_id_and_is_saved() {
+        let directory = TestDirectory::new("set-last-used");
+        let mut registry = Registry::synthesized();
+        let work = registry
+            .create(name("Work"), ProfileColour::Red)
+            .expect("a new profile");
+        let stranger = ProfileId::parse("0123456789abcdef0123456789abcdef").expect("an id");
+
+        assert!(matches!(
+            registry.set_last_used(&stranger),
+            Err(RegistryError::UnknownProfile(_))
+        ));
+        registry.set_last_used(&work).expect("a known profile");
+        assert_eq!(
+            registry.last_used().expect("a last used profile").id,
+            work
+        );
+
+        registry.save(directory.path()).expect("the registry");
+        let loaded = Registry::load(directory.path()).registry;
+        assert_eq!(loaded.last_used().expect("a last used profile").id, work);
     }
 
     #[test]
