@@ -84,6 +84,19 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+Changes made by lane MED-7 (direct wave, 10 Dec 2026).
+
+### A media-session action names its web view — `webview.rs`
+
+- **What:** `WebView::notify_media_session_action_event` sends
+  `EmbedderToConstellationMessage::MediaSessionAction(self.id(), event)` instead of the action alone.
+- **Why:** the constellation could not tell which tab a play/pause/next action came from, so it sent
+  it to whichever tab had reported last.
+- **Tested by:** `cargo check` of the engine consumers; the routing is unit-tested in
+  `servo-constellation-traits` (`cargo test -p servo-constellation-traits media_session`). The
+  ignored engine test of the plan is not in this branch (it needs a GL context).
+- **Drop when:** upstream Servo addresses media-session actions to their web view.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

@@ -68,6 +68,17 @@ diff --git a/lib.rs b/lib.rs
  use paint_api::PinchZoomInfos;
  use paint_api::display_list::PaintTimingInfo;
  use profile_traits::mem::MemoryReportResult;
+@@ -87,8 +91,8 @@
+     RefreshCursor(PipelineId),
+     /// Request to exit from fullscreen mode
+     ExitFullScreen(WebViewId),
+-    /// Media session action.
+-    MediaSessionAction(MediaSessionActionType),
++    /// Media session action, addressed to the web view that sent it (Mercury: MED-7).
++    MediaSessionAction(WebViewId, MediaSessionActionType),
+     /// Notify the Constellation that a WebView has been hidden. Hidden `WebView`s are throttled,
+     /// which means they use less resources, by stopping animations and running timers at a
+     /// heavily limited rate.
 @@ -126,6 +130,11 @@
      /// Inform the `Constellation` that the embedder has changed the network
      /// online state.

@@ -91,8 +91,8 @@ pub enum EmbedderToConstellationMessage {
     RefreshCursor(PipelineId),
     /// Request to exit from fullscreen mode
     ExitFullScreen(WebViewId),
-    /// Media session action.
-    MediaSessionAction(MediaSessionActionType),
+    /// Media session action, addressed to the web view that sent it (Mercury: MED-7).
+    MediaSessionAction(WebViewId, MediaSessionActionType),
     /// Notify the Constellation that a WebView has been hidden. Hidden `WebView`s are throttled,
     /// which means they use less resources, by stopping animations and running timers at a
     /// heavily limited rate.

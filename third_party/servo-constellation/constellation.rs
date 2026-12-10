@@ -118,7 +118,7 @@ use embedder_traits::{
     AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderProxy, FocusSequenceNumber,
     GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome, JSValue,
     JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, MediaSessionActionType,
-    MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction, MouseButtonEvent,
+    MouseButtonAction, MouseButtonEvent,
     NewWebViewDetails, PaintHitTestResult, Theme, ViewportDetails, WakeLockDelegate, WakeLockType,
     WebDriverCommandMsg, WebDriverLoadStatus, WebDriverScriptCommand,
 };
@@ -166,7 +166,8 @@ use servo_config::{opts, pref};
 use servo_constellation_traits::{
     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
     EmbedderToConstellationMessage, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
-    IFrameSizeMsg, LoadData, LogEntry, MessagePortMsg, NavigationHistoryBehavior, PaintMetricEvent,
+    IFrameSizeMsg, LoadData, LogEntry, MediaSessions, MessagePortMsg, NavigationHistoryBehavior,
+    PaintMetricEvent,
     PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScrollStateUpdate,
     ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
@@ -496,8 +497,8 @@ pub struct Constellation<STF, SWF> {
     /// If True, exits on thread failure instead of displaying about:failure
     hard_fail: bool,
 
-    /// Pipeline ID of the active media session.
-    active_media_session: Option<PipelineId>,
+    /// The active media session of each web view (Mercury: MED-7; mercury/media.rs).
+    media_sessions: MediaSessions<WebViewId, PipelineId>,
 
     /// Aggregate screen wake lock count across all webviews. The provider is notified
     /// only when this transitions 0→1 (acquire) or N→0 (release).
@@ -758,7 +759,7 @@ where
                     pressed_mouse_buttons: MouseButtons::empty(),
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
-                    active_media_session: None,
+                    media_sessions: MediaSessions::default(),
                     screen_wake_lock_count: 0,
                     wake_lock_provider: state.wake_lock_provider,
                     #[cfg(feature = "multiprocess")]
@@ -1404,8 +1405,8 @@ where
             EmbedderToConstellationMessage::ExitFullScreen(webview_id) => {
                 self.handle_exit_fullscreen_msg(webview_id);
             },
-            EmbedderToConstellationMessage::MediaSessionAction(action) => {
-                self.handle_media_session_action_msg(action);
+            EmbedderToConstellationMessage::MediaSessionAction(webview_id, action) => {
+                self.handle_media_session_action_msg(webview_id, action);
             },
             EmbedderToConstellationMessage::SetWebViewHidden(webview_id, hidden) => {
                 self.set_webview_hidden(webview_id, hidden);
@@ -1994,22 +1995,10 @@ where
                 );
             },
             ScriptToConstellationMessage::MediaSessionEvent(pipeline_id, event) => {
-                // Unlikely at this point, but we may receive events coming from
-                // different media sessions, so we set the active media session based
-                // on Playing events.
-                // The last media session claiming to be in playing state is set to
-                // the active media session.
-                // Events coming from inactive media sessions are discarded.
-                if self.active_media_session.is_some() &&
-                    let MediaSessionEvent::PlaybackStateChange(ref state) = event &&
-                    !matches!(
-                        state,
-                        MediaSessionPlaybackState::Playing | MediaSessionPlaybackState::Paused
-                    )
-                {
+                // Mercury: MED-7. Filter and record in the web view's own session (mercury/media.rs).
+                if !self.note_media_session_event(webview_id, pipeline_id, &event) {
                     return;
-                };
-                self.active_media_session = Some(pipeline_id);
+                }
                 self.constellation_to_embedder_proxy.send(
                     ConstellationToEmbedderMsg::MediaSessionEvent(webview_id, event),
                 );
@@ -6132,6 +6121,8 @@ where
         // Mercury: a11y-1 EE7. A closed iframe document is no longer one that was activated
         // (mercury/a11y.rs).
         self.forget_accessibility_of_child_document(pipeline_id);
+        // Mercury: MED-7. The closed pipeline leaves its web view's media session (mercury/media.rs).
+        self.forget_media_session(pipeline_id);
 
         if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
             browsing_context.pipelines.remove(&pipeline_id);
@@ -6320,16 +6311,13 @@ where
     }
 
     #[servo_tracing::instrument(skip_all)]
-    fn handle_media_session_action_msg(&mut self, action: MediaSessionActionType) {
-        if let Some(media_session_pipeline_id) = self.active_media_session {
-            self.send_message_to_pipeline(
-                media_session_pipeline_id,
-                ScriptThreadMessage::MediaSessionAction(media_session_pipeline_id, action),
-                "Got media session action request after closure",
-            );
-        } else {
-            error!("Got a media session action but no active media session is registered");
-        }
+    fn handle_media_session_action_msg(
+        &mut self,
+        webview_id: WebViewId,
+        action: MediaSessionActionType,
+    ) {
+        // Mercury: MED-7. The web view's own media session (mercury/media.rs).
+        self.media_session_action(webview_id, action);
     }
 
     #[servo_tracing::instrument(skip_all)]

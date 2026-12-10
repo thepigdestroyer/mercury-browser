@@ -17,7 +17,37 @@ diff --git a/constellation.rs b/constellation.rs
  use std::borrow::ToOwned;
  use std::cell::{Cell, OnceCell, RefCell};
  use std::collections::hash_map::Entry;
-@@ -533,6 +539,10 @@
+@@ -112,7 +118,7 @@
+     AnimationState, EmbedderControlId, EmbedderControlResponse, EmbedderProxy, FocusSequenceNumber,
+     GenericEmbedderProxy, InputEvent, InputEventAndId, InputEventOutcome, JSValue,
+     JavaScriptEvaluationError, JavaScriptEvaluationId, KeyboardEvent, MediaSessionActionType,
+-    MediaSessionEvent, MediaSessionPlaybackState, MouseButtonAction, MouseButtonEvent,
++    MouseButtonAction, MouseButtonEvent,
+     NewWebViewDetails, PaintHitTestResult, Theme, ViewportDetails, WakeLockDelegate, WakeLockType,
+     WebDriverCommandMsg, WebDriverLoadStatus, WebDriverScriptCommand,
+ };
+@@ -160,7 +166,8 @@
+ use servo_constellation_traits::{
+     AuxiliaryWebViewCreationRequest, AuxiliaryWebViewCreationResponse, ConstellationInterest,
+     EmbedderToConstellationMessage, HistoryTraversalSource, IFrameLoadInfo, IFrameLoadInfoWithData,
+-    IFrameSizeMsg, LoadData, LogEntry, MessagePortMsg, NavigationHistoryBehavior, PaintMetricEvent,
++    IFrameSizeMsg, LoadData, LogEntry, MediaSessions, MessagePortMsg, NavigationHistoryBehavior,
++    PaintMetricEvent,
+     PortMessageTask, PortTransferInfo, RemoteFocusOperation, SWManagerSenders,
+     ScreenshotReadinessResponse, ScriptToConstellationMessage, ScrollStateUpdate,
+     ServiceWorkerAlgorithm, ServiceWorkerManagerFactory, ServiceWorkerManagerMsg, ServiceWorkerMsg,
+@@ -490,8 +497,8 @@
+     /// If True, exits on thread failure instead of displaying about:failure
+     hard_fail: bool,
+
+-    /// Pipeline ID of the active media session.
+-    active_media_session: Option<PipelineId>,
++    /// The active media session of each web view (Mercury: MED-7; mercury/media.rs).
++    media_sessions: MediaSessions<WebViewId, PipelineId>,
+
+     /// Aggregate screen wake lock count across all webviews. The provider is notified
+     /// only when this transitions 0→1 (acquire) or N→0 (release).
+@@ -533,6 +540,10 @@
 
      /// Whether Servo is online or not. This is controlled by the embedder.
      online: bool,
@@ -28,7 +58,16 @@ diff --git a/constellation.rs b/constellation.rs
  }
 
  /// State needed to construct a constellation.
-@@ -764,6 +774,8 @@
+@@ -748,7 +759,7 @@
+                     pressed_mouse_buttons: MouseButtons::empty(),
+                     active_keyboard_modifiers: Modifiers::empty(),
+                     hard_fail,
+-                    active_media_session: None,
++                    media_sessions: MediaSessions::default(),
+                     screen_wake_lock_count: 0,
+                     wake_lock_provider: state.wake_lock_provider,
+                     #[cfg(feature = "multiprocess")]
+@@ -764,6 +775,8 @@
                      user_contents_for_manager_id: Default::default(),
                      // Servo is online by default.
                      online: true,
@@ -37,7 +76,18 @@ diff --git a/constellation.rs b/constellation.rs
                  };
 
                  constellation.run();
-@@ -1480,6 +1492,10 @@
+@@ -1392,8 +1405,8 @@
+             EmbedderToConstellationMessage::ExitFullScreen(webview_id) => {
+                 self.handle_exit_fullscreen_msg(webview_id);
+             },
+-            EmbedderToConstellationMessage::MediaSessionAction(action) => {
+-                self.handle_media_session_action_msg(action);
++            EmbedderToConstellationMessage::MediaSessionAction(webview_id, action) => {
++                self.handle_media_session_action_msg(webview_id, action);
+             },
+             EmbedderToConstellationMessage::SetWebViewHidden(webview_id, hidden) => {
+                 self.set_webview_hidden(webview_id, hidden);
+@@ -1480,6 +1493,10 @@
              EmbedderToConstellationMessage::SetNetworkOnlineState(online) => {
                  self.handle_set_network_online_state(online);
              },
@@ -48,7 +98,33 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -2075,6 +2091,10 @@
+@@ -1978,22 +1995,10 @@
+                 );
+             },
+             ScriptToConstellationMessage::MediaSessionEvent(pipeline_id, event) => {
+-                // Unlikely at this point, but we may receive events coming from
+-                // different media sessions, so we set the active media session based
+-                // on Playing events.
+-                // The last media session claiming to be in playing state is set to
+-                // the active media session.
+-                // Events coming from inactive media sessions are discarded.
+-                if self.active_media_session.is_some() &&
+-                    let MediaSessionEvent::PlaybackStateChange(ref state) = event &&
+-                    !matches!(
+-                        state,
+-                        MediaSessionPlaybackState::Playing | MediaSessionPlaybackState::Paused
+-                    )
+-                {
++                // Mercury: MED-7. Filter and record in the web view's own session (mercury/media.rs).
++                if !self.note_media_session_event(webview_id, pipeline_id, &event) {
+                     return;
+-                };
+-                self.active_media_session = Some(pipeline_id);
++                }
+                 self.constellation_to_embedder_proxy.send(
+                     ConstellationToEmbedderMsg::MediaSessionEvent(webview_id, event),
+                 );
+@@ -2075,6 +2080,10 @@
                      }
                  },
              },
@@ -59,7 +135,7 @@ diff --git a/constellation.rs b/constellation.rs
          }
      }
 
-@@ -3268,6 +3288,8 @@
+@@ -3268,6 +3277,8 @@
              ScriptThreadMessage::SetAccessibilityActive(pipeline_id, active, epoch),
              "Set accessibility active after closure",
          );
@@ -68,7 +144,7 @@ diff --git a/constellation.rs b/constellation.rs
      }
 
      fn forward_accessibility_action(&mut self, action_request: ActionRequest) {
-@@ -3277,8 +3299,11 @@
+@@ -3277,8 +3288,11 @@
              .copied()
              .find(|&pipeline_id| TreeId::from(pipeline_id) == action_request.target_tree)
          else {
@@ -81,18 +157,20 @@ diff --git a/constellation.rs b/constellation.rs
              );
              return;
          };
-@@ -6104,6 +6129,10 @@
+@@ -6104,6 +6118,12 @@
              return warn!("Tried closing unknown pipeline: {pipeline_id:?}");
          };
 
 +        // Mercury: a11y-1 EE7. A closed iframe document is no longer one that was activated
 +        // (mercury/a11y.rs).
 +        self.forget_accessibility_of_child_document(pipeline_id);
++        // Mercury: MED-7. The closed pipeline leaves its web view's media session (mercury/media.rs).
++        self.forget_media_session(pipeline_id);
 +
          if let Some(browsing_context) = self.browsing_contexts.get_mut(&browsing_context_id) {
              browsing_context.pipelines.remove(&pipeline_id);
          }
-@@ -6247,6 +6276,9 @@
+@@ -6247,6 +6267,9 @@
              return;
          };
          if webview.active_top_level_pipeline_id == Some(new_pipeline_id) {
@@ -102,13 +180,33 @@ diff --git a/constellation.rs b/constellation.rs
              return;
          }
 
-@@ -6282,6 +6314,9 @@
+@@ -6282,19 +6305,19 @@
              ),
              "Set accessibility active after closure",
          );
 +        // Mercury: a11y-1 EE7. The iframes of the new top-level document, with its new epoch;
 +        // the ones of the old document leave the tree (mercury/a11y.rs).
 +        self.sync_accessibility_of_child_documents(webview_id);
+     }
+
+     #[servo_tracing::instrument(skip_all)]
+-    fn handle_media_session_action_msg(&mut self, action: MediaSessionActionType) {
+-        if let Some(media_session_pipeline_id) = self.active_media_session {
+-            self.send_message_to_pipeline(
+-                media_session_pipeline_id,
+-                ScriptThreadMessage::MediaSessionAction(media_session_pipeline_id, action),
+-                "Got media session action request after closure",
+-            );
+-        } else {
+-            error!("Got a media session action but no active media session is registered");
+-        }
++    fn handle_media_session_action_msg(
++        &mut self,
++        webview_id: WebViewId,
++        action: MediaSessionActionType,
++    ) {
++        // Mercury: MED-7. The web view's own media session (mercury/media.rs).
++        self.media_session_action(webview_id, action);
      }
 
      #[servo_tracing::instrument(skip_all)]
@@ -459,14 +557,17 @@ diff --git a/mercury/media.rs b/mercury/media.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/media.rs
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,74 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
 +// Mercury: this file belongs to the media lane. Implement handlers here only.
 +
++use embedder_traits::{MediaSessionActionType, MediaSessionEvent};
 +use layout_api::ScriptThreadFactory;
++use log::error;
++use script_traits::ScriptThreadMessage;
 +use servo_base::id::{PipelineId, WebViewId};
 +use servo_constellation_traits::{MediaEmbedderMsg, MediaScriptMsg, ServiceWorkerManagerFactory};
 +
@@ -491,6 +592,44 @@ new file mode 100644
 +        message: MediaScriptMsg,
 +    ) {
 +        match message {}
++    }
++
++    /// Record a media-session event in its web view's own session; returns whether to forward it.
++    ///
++    /// Upstream keeps one session for all web views. This one is per web view: a playback-state
++    /// change is dropped only when the sending web view already has a session (MED-7).
++    pub(crate) fn note_media_session_event(
++        &mut self,
++        webview_id: WebViewId,
++        pipeline_id: PipelineId,
++        event: &MediaSessionEvent,
++    ) -> bool {
++        self.media_sessions
++            .note_event(webview_id, pipeline_id, event)
++    }
++
++    /// Send a media-session action to the web view it came from (MED-7).
++    pub(crate) fn media_session_action(
++        &mut self,
++        webview_id: WebViewId,
++        action: MediaSessionActionType,
++    ) {
++        if let Some(media_session_pipeline_id) = self.media_sessions.action_target(webview_id) {
++            self.send_message_to_pipeline(
++                media_session_pipeline_id,
++                ScriptThreadMessage::MediaSessionAction(media_session_pipeline_id, action),
++                "Got media session action request after closure",
++            );
++        } else {
++            error!(
++                "Got a media session action but no active media session is registered for {webview_id:?}"
++            );
++        }
++    }
++
++    /// Forget a closed pipeline's media session (MED-7).
++    pub(crate) fn forget_media_session(&mut self, pipeline_id: PipelineId) {
++        self.media_sessions.forget_pipeline(pipeline_id);
 +    }
 +}
 diff --git a/mercury/mod.rs b/mercury/mod.rs
@@ -683,7 +822,17 @@ new file mode 100644
 diff --git a/tracing.rs b/tracing.rs
 --- a/tracing.rs
 +++ b/tracing.rs
-@@ -84,6 +84,8 @@
+@@ -65,7 +65,8 @@
+                 Self::ForwardInputEvent(_webview_id, event, ..) => event.log_target(),
+                 Self::RefreshCursor(..) => target!("RefreshCursor"),
+                 Self::ExitFullScreen(_) => target!("ExitFullScreen"),
+-                Self::MediaSessionAction(_) => target!("MediaSessionAction"),
++                // Mercury: MED-7. The action now carries its web view id as well.
++                Self::MediaSessionAction(..) => target!("MediaSessionAction"),
+                 Self::SetWebViewHidden(_, _) => target!("SetWebViewHidden"),
+                 Self::SetScrollStates(..) => target!("SetScrollStates"),
+                 Self::PaintMetric(..) => target!("PaintMetric"),
+@@ -84,6 +85,8 @@
                  Self::ForwardAccessibilityAction(..) => target!("ForwardAccessibilityAction"),
                  Self::ClearSessionHistory(..) => target!("ClearHistory"),
                  Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
@@ -692,7 +841,7 @@ diff --git a/tracing.rs b/tracing.rs
              }
          }
      }
-@@ -205,6 +207,8 @@
+@@ -205,6 +208,8 @@
                  Self::TriggerGarbageCollection => target!("TriggerGarbageCollection"),
                  Self::AcquireWakeLock(..) => target!("AcquireWakeLock"),
                  Self::ReleaseWakeLock(..) => target!("ReleaseWakeLock"),
