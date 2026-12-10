@@ -38,6 +38,24 @@ struct ClipboardRecorder {
     drop_replies: bool,
 }
 
+// After TXT-2 T2 the clipboard messages go to the web view's `ClipboardDelegate`, not to
+// `notify_mercury_message`; this is the same recorder, answering the requests.
+impl servo::ClipboardDelegate for ClipboardRecorder {
+    fn set_items(&self, _webview: WebView, request: servo::ClipboardWriteRequest) {
+        self.writes.borrow_mut().push(request.write().clone());
+        if !self.drop_replies {
+            request.accept();
+        }
+    }
+
+    fn get_items(&self, _webview: WebView, request: servo::ClipboardReadRequest) {
+        self.reads.borrow_mut().push(request.read().clone());
+        if !self.drop_replies {
+            request.items(self.read_answer.clone());
+        }
+    }
+}
+
 impl WebViewDelegate for ClipboardRecorder {
     // The ready-wait of the test helper spins until a frame is ready; only the inner delegate
     // records that flag.
@@ -92,6 +110,7 @@ impl ClipboardTest {
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .url(url)
             .delegate(recorder.clone())
+            .clipboard_delegate(recorder.clone())
             .build();
         show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &recorder.inner);
         Self {
@@ -140,11 +159,8 @@ fn user_paste_into_textarea_reads_with_source_user_action() {
     assert_eq!(read.source, ClipboardSource::UserAction);
 }
 
-// Ignored in this worktree: the page's rejection on a dropped reply comes from the `Drop` of
-// T2's `ClipboardWriteRequest`, which lives on the `txt-2-t2` branch only; here the delegate gets
-// the raw message, so a dropped reply leaves the promise pending. T12 re-enables this against the
-// merged tree.
-#[ignore = "needs T2's ClipboardWriteRequest Drop (merged in lane/txt-2)"]
+// The page's rejection on a dropped reply comes from the `Drop` of T2's
+// `ClipboardWriteRequest`; the lane has it merged.
 #[test]
 fn a_dropped_reply_rejects() {
     let test = ClipboardTest::with_recorder(
