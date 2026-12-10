@@ -88,11 +88,15 @@ Changes made by lane net-1 (21 Nov 2026).
 
 ### The page lane's embedder API — `mercury/page.rs`, `servo.rs`, `webview_delegate.rs`
 
-- **What:** `mercury/page.rs` adds the `WebView` page methods (`stop_loading`, `permit_unload`, `reload_bypassing_cache`) as
-  stubs. `servo.rs`: `ServoBuilder::wake_lock_delegate` (default `DefaultWakeLockDelegate`) and the permission arms bind the
-  requesting pipeline. `webview_delegate.rs`: `PermissionRequest` gets `requested_pipeline`.
-- **Why:** Mercury's embedder needs the page lane's calls and the requesting pipeline of a permission.
-- **Tested by:** `cargo check`; the lane's tests.
+- **What:** `mercury/page.rs` adds the `WebView` page methods (`stop_loading`, `permit_unload` -> request id,
+  `reload_bypassing_cache`, `load_with_policy`, `unload_expired`), `NavigationRequest::pipeline_id` and
+  `allow_with_policy`, `PermissionRequest::pipeline_id` and `SimpleDialog::pipeline_id`. `servo.rs`:
+  `ServoBuilder::wake_lock_delegate` (default `DefaultWakeLockDelegate`) and the permission arms bind the requesting
+  pipeline. `webview_delegate.rs`: `PermissionRequest` gets `requested_pipeline`. `lib.rs` re-exports `PipelineId` (the
+  page lane registry's key), and `webview.rs` makes `WebView::servo` crate-visible for the lane file.
+- **Why:** Mercury's embedder needs the page lane's calls, the requesting pipeline of a request, and the 30-second
+  timeout of an unload question (`UnloadTracker`).
+- **Tested by:** `cargo check`; the `mercury_page` engine tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
 ## Removing this directory

@@ -251,7 +251,8 @@ impl WebView {
         self.0.borrow_mut()
     }
 
-    fn servo(&self) -> Servo {
+    // Mercury: the page lane's embedder API (mercury/page.rs) sends through the same proxy.
+    pub(crate) fn servo(&self) -> Servo {
         self.0.borrow().servo.clone()
     }
 

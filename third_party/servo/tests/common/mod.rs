@@ -12,9 +12,10 @@ use dpi::PhysicalSize;
 use embedder_traits::EventLoopWaker;
 use paint_api::rendering_context::{RenderingContext, SoftwareRenderingContext};
 use servo::{
-    ConsoleLogLevel, EmbedderControl, InputEvent, InputEventId, InputEventResult, JSValue,
-    JavaScriptEvaluationError, LoadStatus, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, Preferences, Servo, ServoBuilder, SimpleDialog, WebView, WebViewDelegate,
+    AllowOrDenyRequest, ConsoleLogLevel, CreateNewWebViewRequest, EmbedderControl, InputEvent,
+    InputEventId, InputEventResult, JSValue, JavaScriptEvaluationError, LoadStatus, MouseButton,
+    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest, PermissionRequest,
+    Preferences, Servo, ServoBuilder, SimpleDialog, WebView, WebViewDelegate,
 };
 use webrender_api::units::DevicePoint;
 
@@ -114,6 +115,18 @@ pub(crate) struct WebViewDelegateImpl {
     pub(crate) text_states: RefCell<Vec<Option<servo::TextInputState>>>,
     // Mercury: the document of each "nothing is focused" message (`None` in `text_states`).
     pub(crate) text_cleared_documents: RefCell<Vec<u64>>,
+    // Mercury: the page lane's messages, recorded for `mercury_page.rs`.
+    pub(crate) document_identities: RefCell<Vec<servo::RequesterInfo>>,
+    pub(crate) main_responses: RefCell<Vec<servo::MainDocumentResponse>>,
+    pub(crate) load_stopped: RefCell<Vec<bool>>,
+    pub(crate) open_hints: RefCell<Vec<servo::OpenHints>>,
+    pub(crate) unload_permissions: RefCell<Vec<(u64, bool)>>,
+    pub(crate) unload_requests: RefCell<Vec<AllowOrDenyRequest>>,
+    pub(crate) permission_features: RefCell<Vec<String>>,
+    pub(crate) allow_permissions: Cell<bool>,
+    pub(crate) navigations: RefCell<Vec<String>>,
+    pub(crate) deny_navigations: Cell<bool>,
+    pub(crate) created_webviews: RefCell<Vec<WebView>>,
 }
 
 #[allow(dead_code)] // Used by some tests and not others
@@ -133,6 +146,11 @@ impl WebViewDelegateImpl {
         self.crashes.set(0);
         *self.input_event_result.borrow_mut() = None;
         self.text_states.borrow_mut().clear();
+        self.document_identities.borrow_mut().clear();
+        self.main_responses.borrow_mut().clear();
+        self.load_stopped.borrow_mut().clear();
+        self.open_hints.borrow_mut().clear();
+        self.unload_permissions.borrow_mut().clear();
     }
 }
 
@@ -216,8 +234,63 @@ impl WebViewDelegate for WebViewDelegateImpl {
                 self.text_states.borrow_mut().push(None);
                 self.text_cleared_documents.borrow_mut().push(document);
             },
+            // Mercury: the page lane's messages (EB21, EB31, EB32, EB34, EB35).
+            servo::MercuryEmbedderMsg::Page(message) => match message {
+                servo::PageMsg::DocumentIdentity(identity) => {
+                    self.document_identities.borrow_mut().push(identity)
+                },
+                servo::PageMsg::MainDocumentResponse(response) => {
+                    self.main_responses.borrow_mut().push(response);
+                },
+                servo::PageMsg::LoadStopped {
+                    had_pending_navigation,
+                } => self.load_stopped.borrow_mut().push(had_pending_navigation),
+                servo::PageMsg::UnloadPermission {
+                    request_id,
+                    allowed,
+                } => self
+                    .unload_permissions
+                    .borrow_mut()
+                    .push((request_id, allowed)),
+                servo::PageMsg::OpenWebViewRequested(hints) => {
+                    self.open_hints.borrow_mut().push(hints);
+                },
+            },
             _ => {},
         }
+    }
+
+    // Mercury: the page lane's leave-page question (EB31). Answered by the test.
+    fn request_unload(&self, _webview: WebView, request: AllowOrDenyRequest) {
+        self.unload_requests.borrow_mut().push(request);
+    }
+
+    // Mercury: the page lane's permission requests (EB33). Allowed when the test asks.
+    fn request_permission(&self, _webview: WebView, request: PermissionRequest) {
+        self.permission_features
+            .borrow_mut()
+            .push(format!("{:?}", request.feature()));
+        if self.allow_permissions.get() {
+            request.allow();
+        }
+    }
+
+    // Mercury: navigation decisions (EF10). A test can deny, the default allows.
+    fn request_navigation(&self, _webview: WebView, request: NavigationRequest) {
+        self.navigations.borrow_mut().push(request.url.to_string());
+        if self.deny_navigations.get() {
+            request.deny();
+        }
+    }
+
+    // Mercury: a web view opened by the page (EB35). The engine waits for it, so it is made.
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        let delegate = Rc::new(WebViewDelegateImpl::default());
+        let webview = request
+            .builder(parent.rendering_context())
+            .delegate(delegate)
+            .build();
+        self.created_webviews.borrow_mut().push(webview);
     }
 }
 

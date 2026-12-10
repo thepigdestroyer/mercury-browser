@@ -65,3 +65,9 @@ test = false
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
 test = false
+
+# The page lane's engine tests (page-1 T5): one engine per test, one process per test.
+[[test]]
+name = "mercury_page"
+path = "../../third_party/servo/tests/mercury_page.rs"
+test = false
