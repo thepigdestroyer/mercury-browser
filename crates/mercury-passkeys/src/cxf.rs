@@ -45,7 +45,9 @@ use std::path::Path;
 use credential_exchange_format::{
     Account, B64Url, Credential, CredentialScope, Header, Item, PasskeyCredential, Version,
 };
-use passkey::crypto::coset::{CborSerializable, CoseKey, RegisteredLabelWithPrivate, iana};
+use passkey::crypto::coset::{
+    AsCborValue, CborSerializable, CoseKey, RegisteredLabelWithPrivate, cbor, iana,
+};
 use passkey::crypto::rust_crypto::RustCryptoSecretKey;
 use passkey::crypto::{Pkcs8, SecretKeyT};
 use zeroize::{Zeroize, Zeroizing};
@@ -453,11 +455,24 @@ fn pkcs8_from_private_key(key: &PrivateKey) -> Result<Zeroizing<Vec<u8>>, SkipRe
 }
 
 fn wipe_cose_key(key: &mut CoseKey) {
-    use passkey::crypto::coset::cbor::Value;
     for (_, value) in &mut key.params {
-        if let Value::Bytes(bytes) = value {
-            bytes.zeroize();
-        }
+        wipe_value(value);
+    }
+}
+
+/// Overwrites every byte string and text string inside `value` with zeros.
+fn wipe_value(value: &mut passkey::crypto::coset::cbor::Value) {
+    use passkey::crypto::coset::cbor::Value;
+    match value {
+        Value::Bytes(bytes) => bytes.as_mut_slice().zeroize(),
+        Value::Text(text) => text.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe_value),
+        Value::Map(entries) => entries.iter_mut().for_each(|(key, entry)| {
+            wipe_value(key);
+            wipe_value(entry);
+        }),
+        Value::Tag(_, inner) => wipe_value(inner),
+        _ => {}
     }
 }
 
@@ -706,9 +721,15 @@ fn private_key_from_pkcs8(der: &[u8]) -> Result<PrivateKey, PasskeyError> {
     let unreadable = || refuse("a passkey's ES256 private key could not be read");
     let secret = RustCryptoSecretKey::from_pkcs8(der).map_err(|_| unreadable())?;
     let mut cose = secret.to_cose_key();
-    let encoded = cose.clone().to_vec();
+    // Like builtin.rs: serialise a CBOR value and wipe it, rather than let `to_vec` drop the
+    // intermediate copy of the private scalar unwiped.
+    let mut value = cose.clone().to_cbor_value().map_err(|_| unreadable())?;
+    let mut encoded = Zeroizing::new(Vec::new());
+    let written = cbor::ser::into_writer(&value, &mut *encoded);
+    wipe_value(&mut value);
     wipe_cose_key(&mut cose);
-    encoded.map(PrivateKey::new).map_err(|_| unreadable())
+    written.map_err(|_| unreadable())?;
+    Ok(PrivateKey::new(std::mem::take(&mut *encoded)))
 }
 
 // ---- wiping the parsed file ------------------------------------------------------------------
@@ -859,6 +880,30 @@ mod tests {
             },
             private_key: PrivateKey::new(vec![key_byte]),
         }
+    }
+
+    #[test]
+    fn wiping_a_value_clears_nested_byte_and_text_strings() {
+        use passkey::crypto::coset::cbor::Value;
+        let mut value = Value::Map(vec![(
+            Value::Integer(1.into()),
+            Value::Array(vec![
+                Value::Bytes(vec![7; 8]),
+                Value::Tag(5, Box::new(Value::Text("secret".to_owned()))),
+            ]),
+        )]);
+        wipe_value(&mut value);
+        let Value::Map(entries) = &value else {
+            panic!("a map");
+        };
+        let Value::Array(items) = &entries[0].1 else {
+            panic!("an array");
+        };
+        assert_eq!(items[0], Value::Bytes(vec![0; 8]));
+        let Value::Tag(_, inner) = &items[1] else {
+            panic!("a tag");
+        };
+        assert_eq!(**inner, Value::Text(String::new()));
     }
 
     #[test]
