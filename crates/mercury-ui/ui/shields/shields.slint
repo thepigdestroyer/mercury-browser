@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// Protections (protections-ui): the shield in the address bar and the panel it opens. What the
+// panel shows is filled by the desktop from `mercury_protection::panel_view`; every control
+// reports what the user did and the desktop edits the site's exception. Colours come only from
+// `ChromePalette`.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// One category, as the panel lists it.
+export struct ShieldCategoryRow {
+    // The stable id (`ads_and_trackers`…).
+    id: string,
+    // "Ads and trackers"
+    name: string,
+    // "Standard", "Strict" or "Off"
+    state: string,
+    // Whether the category is on.
+    active: bool,
+    // Requests this category blocked on the page.
+    count: int,
+    // Whether the site's exception overrides it.
+    overridden: bool,
+}
+
+// One blocked host.
+export struct ShieldHostRow {
+    host: string,
+    // "Ads and trackers"
+    category: string,
+    count: int,
+}
+
+// What the shield and its panel show for the active tab.
+export struct ShieldsView {
+    // A web page is shown (the shield exists).
+    available: bool,
+    // The page's site, or "This page".
+    site: string,
+    // Protections are off on this site.
+    shields-down: bool,
+    // 0 Standard, 1 Strict, 2 Custom.
+    level-index: int,
+    // Requests blocked on this page.
+    blocked: int,
+    // Requests blocked in the last seven days.
+    week: int,
+    // The site has an exception (the reset button applies).
+    has-exception: bool,
+    categories: [ShieldCategoryRow],
+    hosts: [ShieldHostRow],
+}
+
+// A shield outline; filled with the palette's colour by the caller.
+component ShieldGlyph inherits Path {
+    width: 16px;
+    height: 16px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    commands: "M 8 1 L 14 3.4 L 14 7.8 C 14 11.6 11.4 14.2 8 15.2 C 4.6 14.2 2 11.6 2 7.8 L 2 3.4 Z";
+    accessible-role: none; // a11y-base: the shield button's label says what it is
+}
+
+// The shield before the site-security indicator. Shows the page's blocked count beside the glyph.
+export component ShieldButton inherits Rectangle {
+    in property <int> blocked: 0;
+    in property <bool> shields-down: false;
+    callback clicked();
+
+    width: badge.visible ? 46px : 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: touch.pressed ? ChromePalette.button-pressed : touch.has-hover ? ChromePalette.button-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.shields-down
+        ? "Protections are off on this site"
+        : root.blocked > 0 ? "Protections, " + ("" + root.blocked) + " blocked" : "Protections";
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    ShieldGlyph {
+        x: 5px;
+        y: (parent.height - self.height) / 2;
+        fill: root.shields-down ? ChromePalette.text-muted : ChromePalette.button-label;
+    }
+
+    // Off: a slash across the shield.
+    if root.shields-down: Path {
+        width: 16px;
+        height: 16px;
+        x: 5px;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: ChromePalette.text-muted;
+        stroke-width: 1.6px;
+        commands: "M 3.5 3.5 L 12.5 12.5";
+        accessible-role: none; // a11y-base: the button's label says protections are off
+    }
+
+    badge := Text {
+        x: 23px;
+        width: 20px;
+        height: parent.height;
+        visible: root.blocked > 0;
+        text: root.blocked > 99 ? "99+" : "" + root.blocked;
+        color: root.shields-down ? ChromePalette.text-muted : ChromePalette.button-label;
+        font-size: 11px;
+        vertical-alignment: center;
+        accessible-role: none; // a11y-base: the button's label carries the count
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component PanelTextButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 26px;
+    min-width: label.preferred-width + 20px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.selected ? ChromePalette.primary-button-background : ChromePalette.popup-border;
+    background: root.selected
+        ? ChromePalette.primary-button-background
+        : touch.pressed && root.enabled ? ChromePalette.button-pressed
+        : touch.has-hover && root.enabled ? ChromePalette.button-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    label := Text {
+        text: root.text;
+        color: !root.enabled
+            ? ChromePalette.disabled-text
+            : root.selected ? ChromePalette.primary-button-text : ChromePalette.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none; // a11y-base: the button's label says this
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A choice of one of several (the level): a radio button for assistive technology.
+component PanelRadioButton inherits PanelTextButton {
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+}
+
+// A switch with a caption: what a category row's on/off and the site's big switch use.
+component PanelSwitch inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked: false;
+    callback toggled(bool);
+
+    height: 24px;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.toggled(!root.checked);
+    }
+
+    caption := Text {
+        x: 40px;
+        width: parent.width - 40px;
+        height: parent.height;
+        text: root.text;
+        color: ChromePalette.text;
+        font-size: 12px;
+        vertical-alignment: center;
+        accessible-role: none; // a11y-base: the switch's label says this
+    }
+
+    track := Rectangle {
+        x: 1px;
+        y: (parent.height - self.height) / 2;
+        width: 30px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? ChromePalette.primary-button-background : ChromePalette.separator;
+    }
+
+    knob := Rectangle {
+        x: root.checked ? track.x + track.width - self.width - 2px : track.x + 2px;
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.checked ? ChromePalette.primary-button-text : ChromePalette.popup-background;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.toggled(!root.checked);
+        }
+    }
+}
+
+component Separator inherits Rectangle {
+    height: 1px;
+    background: ChromePalette.separator;
+}
+
+component SectionTitle inherits Text {
+    color: ChromePalette.text;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+// The panel's content, separate from the popover so it can be rendered on its own.
+export component ShieldPanel inherits Rectangle {
+    in property <ShieldsView> view;
+
+    callback shields-toggled(bool);
+    callback level-chosen(int);
+    callback category-toggled(int, bool);
+    callback site-reset();
+    callback open-settings();
+
+    background: ChromePalette.popup-background;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: ChromePalette.popup-border;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: ChromePalette.shadow;
+    accessible-role: groupbox;
+    accessible-label: "Protections";
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        Text {
+            text: root.view.site;
+            color: ChromePalette.text;
+            font-size: 14px;
+            font-weight: 600;
+            wrap: char-wrap;
+        }
+
+        Text {
+            text: ("" + root.view.blocked)
+                + (root.view.blocked == 1 ? " request blocked on this page" : " requests blocked on this page")
+                + " · " + ("" + root.view.week) + " this week";
+            color: ChromePalette.text-secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        PanelSwitch {
+            width: parent.width;
+            text: "Protections on this site";
+            checked: !root.view.shields-down;
+            toggled(on) => {
+                root.shields-toggled(on);
+            }
+        }
+
+        Separator { }
+
+        SectionTitle {
+            text: "Level";
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+
+            for level[index] in ["Standard", "Strict", "Custom"]: PanelRadioButton {
+                text: level;
+                selected: root.view.level-index == index;
+                clicked => {
+                    root.level-chosen(index);
+                }
+            }
+        }
+
+        Separator { }
+
+        SectionTitle {
+            text: "Protections";
+        }
+
+        for row[index] in root.view.categories: VerticalLayout {
+            spacing: 2px;
+
+            PanelSwitch {
+                width: parent.width;
+                text: row.name + (row.overridden ? " (set for this site)" : "");
+                checked: row.active;
+                toggled(on) => {
+                    root.category-toggled(index, on);
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 40px;
+
+                Text {
+                    text: row.state + (row.count > 0 ? " · " + ("" + row.count) + " blocked" : "");
+                    color: ChromePalette.text-secondary;
+                    font-size: 11px;
+                }
+            }
+        }
+
+        if root.view.hosts.length > 0: Separator { }
+
+        if root.view.hosts.length > 0: SectionTitle {
+            text: "Blocked on this page";
+        }
+
+        for host in root.view.hosts: Text {
+            text: host.host + " · " + host.category + " · " + ("" + host.count);
+            color: ChromePalette.text-secondary;
+            font-size: 11px;
+            overflow: elide;
+            wrap: no-wrap;
+        }
+
+        Separator { }
+
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+
+            if root.view.has-exception: PanelTextButton {
+                text: "Reset this site";
+                clicked => {
+                    root.site-reset();
+                }
+            }
+
+            PanelTextButton {
+                text: "Settings…";
+                clicked => {
+                    root.open-settings();
+                }
+            }
+        }
+    }
+}
+
+// The panel under the shield. Escape and a click outside close it.
+export component ShieldPopover inherits PopupWindow {
+    in property <ShieldsView> view;
+
+    callback shields-toggled(bool);
+    callback level-chosen(int);
+    callback category-toggled(int, bool);
+    callback site-reset();
+    callback open-settings();
+
+    close-policy: close-on-click-outside;
+    width: 340px;
+
+    ShieldPanel {
+        width: root.width;
+        view: root.view;
+        shields-toggled(on) => {
+            root.shields-toggled(on);
+        }
+        level-chosen(index) => {
+            root.level-chosen(index);
+        }
+        category-toggled(index, on) => {
+            root.category-toggled(index, on);
+        }
+        site-reset => {
+            root.site-reset();
+        }
+        open-settings => {
+            root.open-settings();
+        }
+    }
+}

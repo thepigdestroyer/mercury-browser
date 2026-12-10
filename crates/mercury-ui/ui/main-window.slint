@@ -25,7 +25,7 @@ export { BeadRow, CentreMode, DonutArc, HubRingBridge, SearchRow } from "groups/
 export { RingPopoverPreview } from "groups/hub-ring.slint";
 // settings-ui
 import { SettingsNotice } from "settings/settings-notice.slint";
-export { SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
+export { ProtectionRow, SearchEngineRow, SettingsWindow } from "settings/settings-window.slint"; // protections-ui: ProtectionRow
 export { AppearanceUi } from "settings/appearance.slint"; // settings-ui: tab groups
 export { KeyRowUi, TabGroupsUi } from "settings/tab-groups.slint"; // settings-ui: tab groups
 // passwords-ui
@@ -58,6 +58,9 @@ import { FindBar } from "find/find-bar.slint";
 // site-security
 import { HttpsOnlyInterstitial, SecurityIndicatorButton, SiteInfo, SiteInfoPopover, SiteSecurityIcon } from "site-security/site-security.slint";
 export { SiteInfo, SitePermissionRow, SiteSecurityIcon } from "site-security/site-security.slint";
+// protections-ui
+import { ShieldButton, ShieldPopover, ShieldsView } from "shields/shields.slint";
+export { ShieldCategoryRow, ShieldHostRow, ShieldsView } from "shields/shields.slint";
 // pdf-viewer
 import { PdfViewer } from "pdf/pdf-viewer.slint";
 import { PdfViewerModel } from "pdf/pdf-model.slint";
@@ -607,6 +610,22 @@ export component MainWindow inherits Window {
     // The row's button: turn images off, or on again, for the active tab's site.
     callback site-images-toggle();
     // --- end sh-pages ---
+    // --- protections-ui ---
+    // The shield before the site-security indicator and its panel: what applies to the active
+    // tab's site and what was blocked there. Filled when the panel is asked for and after each
+    // change.
+    in property <ShieldsView> shields-view;
+    // The shield was clicked: fill `shields-view`; the popover opens right after.
+    callback shields-requested();
+    callback shields-toggled(bool);
+    callback shields-level-chosen(int);
+    callback shields-category-toggled(int, bool);
+    callback shields-site-reset();
+    callback shields-open-settings();
+    public function show-shields() {
+        shields-popover.show();
+    }
+    // --- end protections-ui ---
 
     // --- tabs-plus ---
     // What the application last wrote into the address field (or the text the user accepted
@@ -773,9 +792,44 @@ export component MainWindow inherits Window {
                     accessible-role: search; // a11y-base
                     accessible-label: "Address bar"; // a11y-base
 
+                    // protections-ui: the shield, and the panel it opens
+                    shield-button := ShieldButton {
+                        x: 6px;
+                        y: (parent.height - self.height) / 2;
+                        visible: root.shields-view.available;
+                        blocked: root.shields-view.blocked;
+                        shields-down: root.shields-view.shields-down;
+                        clicked => {
+                            root.shields-requested();
+                            shields-popover.show();
+                        }
+
+                        shields-popover := ShieldPopover {
+                            x: 0px;
+                            y: shield-button.height + 10px;
+                            view: root.shields-view;
+                            shields-toggled(on) => {
+                                root.shields-toggled(on);
+                            }
+                            level-chosen(index) => {
+                                root.shields-level-chosen(index);
+                            }
+                            category-toggled(index, on) => {
+                                root.shields-category-toggled(index, on);
+                            }
+                            site-reset => {
+                                root.shields-site-reset();
+                            }
+                            open-settings => {
+                                root.shields-open-settings();
+                            }
+                        }
+                    }
+
                     // site-security: the indicator, and the popover it opens
                     site-security-button := SecurityIndicatorButton {
-                        x: 6px;
+                        // protections-ui: after the shield when it shows
+                        x: 6px + (root.shields-view.available ? shield-button.width + 2px : 0px);
                         y: (parent.height - self.height) / 2;
                         visible: root.security-icon != SiteSecurityIcon.none;
                         icon: root.security-icon;
@@ -808,7 +862,8 @@ export component MainWindow inherits Window {
                     }
 
                     address-input := TextInput {
-                        x: root.security-icon == SiteSecurityIcon.none ? 14px : 36px;
+                        // protections-ui: room for the shield and the site-security indicator
+                        x: 14px + (root.security-icon == SiteSecurityIcon.none ? 0px : 22px) + (root.shields-view.available ? shield-button.width + 2px : 0px);
                         // site-security, bookmarks: room for the site icon (left) and the star (right)
                         width: parent.width - self.x - 14px - 30px;
                         height: parent.height;
