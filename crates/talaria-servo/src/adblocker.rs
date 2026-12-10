@@ -189,6 +189,8 @@ impl ContentBlocker {
                 third_party: request.is_third_party,
                 // protections-ui: the engine's site key of the page the request belongs to.
                 top_level_site: request.top_level_site.as_deref(),
+                // protections-ui: the origin of the frame that started the request (LNA judges it).
+                initiator_origin: request.initiator_origin.as_deref(),
             },
         )
     }
@@ -213,6 +215,7 @@ impl ContentBlocker {
                 is_for_main_frame,
                 third_party: None,
                 top_level_site: None,
+                initiator_origin: None,
             },
         ) == Verdict::Block
     }
@@ -240,6 +243,7 @@ impl ContentBlocker {
                 is_for_main_frame: false,
                 third_party: Some(third_party),
                 top_level_site: Some(top_level_site),
+                initiator_origin: None,
             },
         ) == Verdict::Block
     }
@@ -257,6 +261,7 @@ impl ContentBlocker {
             is_for_main_frame,
             third_party,
             top_level_site,
+            initiator_origin,
         } = facts;
         // Brave can show a dedicated interstitial for blocked top-level navigations. Mercury does
         // not have that UI yet, so allowing the main document avoids turning a matched navigation
@@ -268,18 +273,20 @@ impl ContentBlocker {
 
         // protections-ui: the site's own table first (shields down, LNA, the ads setting, the
         // compatibility list). A block here is counted and done.
-        let may_block =
-            match self
-                .protection
-                .decide(url, top_level_site, third_party, is_for_main_frame)
-            {
-                Decision::Allow => return Verdict::Allow,
-                Decision::Block(reason) => {
-                    self.count_block(tab, reason, url, kind);
-                    return Verdict::Block;
-                }
-                Decision::Check { may_block } => may_block,
-            };
+        let may_block = match self.protection.decide(
+            url,
+            top_level_site,
+            initiator_origin,
+            third_party,
+            is_for_main_frame,
+        ) {
+            Decision::Allow => return Verdict::Allow,
+            Decision::Block(reason) => {
+                self.count_block(tab, reason, url, kind);
+                return Verdict::Block;
+            }
+            Decision::Check { may_block } => may_block,
+        };
 
         let Some(engine) = self.current_engine() else {
             self.unchecked_requests
@@ -336,6 +343,7 @@ struct RequestFacts<'a> {
     is_for_main_frame: bool,
     third_party: Option<bool>,
     top_level_site: Option<&'a str>,
+    initiator_origin: Option<&'a str>,
 }
 
 /// What the content blocker decides about one request.
@@ -753,6 +761,7 @@ mod tests {
                 is_for_main_frame: false,
                 third_party,
                 top_level_site: None,
+                initiator_origin: None,
             },
         )
     }
@@ -785,6 +794,7 @@ mod tests {
                     is_for_main_frame,
                     third_party: None,
                     top_level_site: None,
+                    initiator_origin: None,
                 },
             )
         };
@@ -901,6 +911,7 @@ mod tests {
                     is_for_main_frame: true,
                     third_party: Some(true),
                     top_level_site: None,
+                    initiator_origin: None,
                 },
             ),
             Verdict::Allow,

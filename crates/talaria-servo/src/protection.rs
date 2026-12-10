@@ -19,9 +19,9 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mercury_protection::{
-    BlockEvent, Category, CompatList, Effective, ExceptionList, Geometry, LnaDecision, Point,
-    ProtectionSettings, ResourceKind, Setting, Site, Size, TabCounters, TabKey, TabProtection,
-    TallyDelta, WeekView, WeeklyTally, classify_host_str, lna_decision, round_geometry,
+    AddressSpace, BlockEvent, Category, CompatList, Effective, ExceptionList, Geometry,
+    LnaDecision, Point, ProtectionSettings, ResourceKind, Setting, Site, Size, TabCounters, TabKey,
+    TabProtection, TallyDelta, WeekView, WeeklyTally, classify_host, lna_decision, round_geometry,
     space_of_url,
 };
 use talaria_core::TabId;
@@ -80,6 +80,24 @@ impl State {
             Some(clock) => clock(),
             None => system_now_ms(),
         }
+    }
+}
+
+/// The address space of the frame that started a request, from the host of its origin when the
+/// engine names one. An opaque origin (a sandboxed frame, a `data:` document) has no origin of
+/// its own to vouch for, so it gets no more reach than the public internet - being inside a
+/// local page must not lend it the local page's reach; the top-level site only says whether
+/// anything is known at all. `None` (an engine-internal load with no site) is left unjudged as
+/// before.
+fn initiator_space(initiator_origin: Option<&str>, site: Option<&Site>) -> Option<AddressSpace> {
+    match initiator_origin {
+        Some(origin) => {
+            let space = Url::parse(origin)
+                .ok()
+                .and_then(|url| url.host().map(|host| classify_host(&host).space()));
+            Some(space.unwrap_or(AddressSpace::Public))
+        }
+        None => site.map(|_| AddressSpace::Public),
     }
 }
 
@@ -201,11 +219,14 @@ impl ProtectionsHandle {
 
     /// What to do with one request, before the ad engine is asked. `top_level_site` is the
     /// engine's key of the page the request belongs to (as `WebResourceRequest` carries it);
-    /// `third_party` is the network thread's verdict when it has one.
+    /// `initiator_origin` is the ASCII serialisation of the origin of the frame that started the
+    /// request (`None` for an opaque origin); `third_party` is the network thread's verdict when
+    /// it has one.
     pub(crate) fn decide(
         &self,
         url: &str,
         top_level_site: Option<&str>,
+        initiator_origin: Option<&str>,
         third_party: Option<bool>,
         is_for_main_frame: bool,
     ) -> Decision {
@@ -218,7 +239,8 @@ impl ProtectionsHandle {
         // requests a page starts (a frame or a resource), never for the top-level navigation
         // the user asked for.
         if !is_for_main_frame
-            && let Some(reason) = self.local_network_block(&effective, url, site.as_ref())
+            && let Some(reason) =
+                self.local_network_block(&effective, url, site.as_ref(), initiator_origin)
         {
             return Decision::Block(reason);
         }
@@ -231,17 +253,16 @@ impl ProtectionsHandle {
     }
 
     /// The local-network answer for a request a page starts, if it must be refused. The target
-    /// is classified by its *name*; a public name that resolves to a loopback address gets
-    /// through until the resolver check (R14c).
+    /// and the initiator are classified by their *names*; a public name that resolves to a
+    /// loopback address gets through until the resolver check (R14c).
     fn local_network_block(
         &self,
         effective: &Effective,
         url: &str,
         site: Option<&Site>,
+        initiator_origin: Option<&str>,
     ) -> Option<BlockReason> {
-        // No top-level site known (a page without one, a worker of it): not judged.
-        let site = site?;
-        let initiator = classify_host_str(site.as_str())?.space();
+        let initiator = initiator_space(initiator_origin, site)?;
         let target_url = Url::parse(url).ok()?;
         let target = space_of_url(&target_url)?;
         let decision = lna_decision(
@@ -256,7 +277,10 @@ impl ProtectionsHandle {
             LnaDecision::Block | LnaDecision::Ask => {
                 log::info!(
                     "blocked a local-network request from {} to {}",
-                    site,
+                    initiator_origin
+                        .map(str::to_owned)
+                        .or_else(|| site.map(ToString::to_string))
+                        .unwrap_or_else(|| "(unknown)".to_owned()),
                     target_url.host_str().unwrap_or("(no host)")
                 );
                 Some(BlockReason::LocalNetwork)
@@ -376,7 +400,18 @@ mod tests {
     }
 
     fn decide(handle: &ProtectionsHandle, url: &str, site: &str, third_party: bool) -> Decision {
-        handle.decide(url, Some(site), Some(third_party), false)
+        handle.decide(url, Some(site), None, Some(third_party), false)
+    }
+
+    /// A request a frame at `initiator` started in a page whose top-level site is `site`.
+    fn decide_from(
+        handle: &ProtectionsHandle,
+        url: &str,
+        site: &str,
+        initiator: &str,
+        third_party: bool,
+    ) -> Decision {
+        handle.decide(url, Some(site), Some(initiator), Some(third_party), false)
     }
 
     #[test]
@@ -455,21 +490,125 @@ mod tests {
     fn a_local_page_may_reach_itself_and_the_others_may_not_reach_it() {
         let handle = ProtectionsHandle::new();
         assert_eq!(
-            decide(&handle, "http://127.0.0.1/x", "127.0.0.1", false),
+            decide_from(
+                &handle,
+                "http://127.0.0.1/x",
+                "127.0.0.1",
+                "http://127.0.0.1",
+                false
+            ),
             Decision::Check { may_block: false }
         );
         // This computer may reach the local network (a less private space)...
         assert_eq!(
-            decide(&handle, "http://192.168.1.5/x", "127.0.0.1", false),
+            decide_from(
+                &handle,
+                "http://192.168.1.5/x",
+                "127.0.0.1",
+                "http://127.0.0.1",
+                false
+            ),
             Decision::Check { may_block: false }
         );
         // ...but the local network may not reach this computer.
         assert_eq!(
-            decide(&handle, "http://127.0.0.1/x", "192.168.1.5", false),
+            decide_from(
+                &handle,
+                "http://127.0.0.1/x",
+                "192.168.1.5",
+                "http://192.168.1.5",
+                false
+            ),
             Decision::Block(BlockReason::LocalNetwork)
         );
         assert_eq!(
-            decide(&handle, "http://192.168.1.5/x", "printer.local", false),
+            decide_from(
+                &handle,
+                "http://192.168.1.5/x",
+                "printer.local",
+                "http://printer.local",
+                false
+            ),
+            Decision::Check { may_block: false }
+        );
+    }
+
+    #[test]
+    fn a_public_frame_inside_a_local_page_cannot_reach_the_local_network() {
+        let handle = ProtectionsHandle::new();
+        // The top-level page is on localhost, but the frame that makes the request is public:
+        // the frame's origin is what LNA judges, not the page it is embedded in.
+        for target in [
+            "http://127.0.0.1:8080/x.js",
+            "http://192.168.1.2/x.png",
+            "http://printer.local/x.css",
+            "http://[::1]/x",
+        ] {
+            assert_eq!(
+                decide_from(&handle, target, "localhost", "https://ads.example", false),
+                Decision::Block(BlockReason::LocalNetwork),
+                "{target}"
+            );
+        }
+        // A public target from the same frame is not a local-network request.
+        assert_eq!(
+            decide_from(
+                &handle,
+                "https://cdn.example/x.js",
+                "localhost",
+                "https://ads.example",
+                false
+            ),
+            Decision::Check { may_block: false }
+        );
+    }
+
+    #[test]
+    fn a_local_frame_inside_a_public_page_may_reach_this_computer() {
+        let handle = ProtectionsHandle::new();
+        // The reverse of the old rule: a frame really served by this machine is local content,
+        // whatever page embeds it, so it may reach this machine.
+        assert_eq!(
+            decide_from(
+                &handle,
+                "http://127.0.0.1/x",
+                "example.com",
+                "http://127.0.0.1:3000",
+                false
+            ),
+            Decision::Check { may_block: false }
+        );
+        // Loading that frame from the public page is still refused: the page starts it.
+        assert_eq!(
+            decide_from(
+                &handle,
+                "http://127.0.0.1/frame.html",
+                "example.com",
+                "https://example.com",
+                false
+            ),
+            Decision::Block(BlockReason::LocalNetwork)
+        );
+    }
+
+    #[test]
+    fn an_opaque_initiator_gets_no_local_reach() {
+        let handle = ProtectionsHandle::new();
+        // A sandboxed frame (an opaque origin) inside a local page: nothing about it vouches
+        // for local content, so it is judged as public.
+        assert_eq!(
+            handle.decide(
+                "http://127.0.0.1/x",
+                Some("localhost"),
+                None,
+                Some(false),
+                false
+            ),
+            Decision::Block(BlockReason::LocalNetwork)
+        );
+        // Nothing known at all is left unjudged, as before.
+        assert_eq!(
+            handle.decide("http://127.0.0.1/x", None, None, Some(false), false),
             Decision::Check { may_block: false }
         );
     }
@@ -493,7 +632,13 @@ mod tests {
     fn the_main_frame_navigation_is_never_a_local_network_request() {
         let handle = ProtectionsHandle::new();
         assert_eq!(
-            handle.decide("http://127.0.0.1:3000/", Some(SITE), Some(false), true),
+            handle.decide(
+                "http://127.0.0.1:3000/",
+                Some(SITE),
+                None,
+                Some(false),
+                true
+            ),
             Decision::Check { may_block: false }
         );
     }
@@ -502,12 +647,12 @@ mod tests {
     fn a_page_with_no_known_site_is_judged_by_the_global_table_only() {
         let handle = ProtectionsHandle::new();
         assert_eq!(
-            handle.decide("https://ads.example/a.js", None, Some(true), false),
+            handle.decide("https://ads.example/a.js", None, None, Some(true), false),
             Decision::Check { may_block: true }
         );
         // LNA is not judged (no initiator is known).
         assert_eq!(
-            handle.decide("http://127.0.0.1/a.js", None, Some(false), false),
+            handle.decide("http://127.0.0.1/a.js", None, None, Some(false), false),
             Decision::Check { may_block: false }
         );
     }
