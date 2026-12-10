@@ -429,6 +429,83 @@ fn a_capped_cookie_is_not_sent_after_the_cap() {
     assert_eq!(probe.only("/plain-get").cookie.as_deref(), Some("long=1"));
 }
 
+/// The request's client with the ancestor-chain flag set (EC6b), as script sets it for a document whose
+/// ancestor chain crosses sites. `document` is the request's origin, `top_level` its top-level site.
+fn cross_site_ancestor(
+    builder: RequestBuilder,
+    document: &str,
+    top_level: &str,
+) -> RequestBuilder {
+    let origin = origin_of(document);
+    let mut client = client(origin, false, Some(site_of(top_level)));
+    client.cross_site_ancestor = true;
+    builder.client(client)
+}
+
+#[test]
+fn a_frame_of_a_in_b_in_a_does_not_get_strict_cookies() {
+    let probe = Probe::new();
+    let mut context = same_site();
+    seed(
+        &context,
+        &probe.localhost("/"),
+        &[
+            "strict=1; SameSite=Strict",
+            "lax=1; SameSite=Lax",
+            "plain=1",
+        ],
+    );
+    // The document making the request is a.test, framed by b.test inside a page of a.test: the
+    // chain crosses a site even though initiator and top level agree.
+    let request = cross_site_ancestor(
+        in_page(&probe.localhost("/x"), PAGE_LOCALHOST),
+        PAGE_LOCALHOST,
+        PAGE_LOCALHOST,
+    );
+    run(&mut context, request);
+    assert_eq!(probe.only("/x").cookie_names(), names(&["plain"]));
+}
+
+#[test]
+fn a_same_site_chain_still_gets_strict_cookies() {
+    let probe = Probe::new();
+    let mut context = same_site();
+    seed(
+        &context,
+        &probe.localhost("/"),
+        &[
+            "strict=1; SameSite=Strict",
+            "lax=1; SameSite=Lax",
+            "plain=1",
+        ],
+    );
+    run(
+        &mut context,
+        in_page(&probe.localhost("/y"), PAGE_LOCALHOST),
+    );
+    assert_eq!(
+        probe.only("/y").cookie_names(),
+        names(&["lax", "plain", "strict"])
+    );
+}
+
+#[test]
+fn a_typed_address_is_unaffected() {
+    let probe = Probe::new();
+    let mut context = same_site();
+    seed(
+        &context,
+        &probe.localhost("/"),
+        &["strict=1; SameSite=Strict", "plain=1"],
+    );
+    // A typed address has no ancestors; the flag is false and Strict comes along.
+    run(&mut context, typed(&probe.localhost("/typed")));
+    assert_eq!(
+        probe.only("/typed").cookie_names(),
+        names(&["plain", "strict"])
+    );
+}
+
 #[test]
 fn a_stored_cookie_is_not_sent_to_a_third_party_request_but_is_to_a_first_party_one() {
     let probe = Probe::new();

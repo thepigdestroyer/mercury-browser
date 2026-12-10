@@ -124,6 +124,11 @@ fn is_same_site_request(parts: &RequestParts<'_>, sites: &RequestSites) -> bool 
     let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
         return false;
     };
+    // Mercury: an ancestor of the document is on another site (EC6b): not same-site, whatever the
+    // initiator looks like.
+    if parts.client.is_some_and(|client| client.cross_site_ancestor) {
+        return false;
+    }
     // No redirect hop (and not the first URL) may be on another site.
     if parts
         .urls

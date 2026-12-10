@@ -1098,6 +1098,8 @@ impl Window {
             has_trustworthy_ancestor_origin,
             network_partition_key,
             browser_initiated_navigation: false,
+            // Mercury: a frame of a cross-site chain is not same-site with its top level (EC6b).
+            cross_site_ancestor: self.Document().cross_site_ancestor(),
         }
     }
 

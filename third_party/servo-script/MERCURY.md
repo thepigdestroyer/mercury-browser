@@ -492,6 +492,22 @@ lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
 
+## Changes made by lane net-2 (10 Dec 2026)
+
+### The ancestor chain for SameSite (EC6b) — new `dom/document/mercury_ancestors.rs`, `dom/document/mod.rs`, `dom/globalscope/globalscope.rs`, `dom/window/window.rs`, `navigation.rs`, `event_loop/script_thread.rs`
+
+- **What:** new file `dom/document/mercury_ancestors.rs` (`mod mercury_ancestors;` in `dom/document/mod.rs`) with
+  `impl Document { pub(crate) fn cross_site_ancestor(&self) -> bool }`: true when any entry of the document's
+  internal ancestor origin objects list is on another site than the document itself, false for a top-level document.
+  `Window::request_client` and the non-window branch of `GlobalScope::request_client` fill
+  `RequestClient::cross_site_ancestor` (the field is `servo-net-traits`'), and `InProgressLoad::request_builder`
+  takes it as a parameter from `ScriptThread::cross_site_ancestor_of_load`, which compares the parent document's site
+  with the URL being loaded (and ORs the parent's own flag).
+- **Why:** SameSite cookies must not go to a document whose ancestor chain crosses a site (EC6b).
+- **Tested by:** compile only (`cargo check -p servo-script`); the rule is tested in `servo-net/tests/cookie_policy.rs`.
+- **Re-port at B1:** the `request_builder` call sites in `event_loop/script_thread.rs` and the `RequestClient` literals.
+- **Drop when:** Servo implements the ancestor-chain SameSite rule.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release

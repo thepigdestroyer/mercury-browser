@@ -477,6 +477,20 @@ Made by lane net-2 (decision N2-D10 in `.superpowers/sdd/plans/net-2-spec.md`).
   `tests/cookie_policy.rs::a_capped_cookie_is_not_sent_after_the_cap`.
 - **Drop when:** Servo has its own configurable cookie lifetime limit.
 
+### 11. SameSite looks at the ancestor chain (EC6b) and the lifetime-cap scope note
+
+Made by lane net-2 (2026-12-10, decision N2-D11 in `.superpowers/sdd/plans/net-2-spec.md`).
+
+- **What:** `mercury_cookies::is_same_site_request` returns false when the request's client has
+  `cross_site_ancestor` set (a field of `servo-net-traits`' `RequestClient`, see that crate's `MERCURY.md`), before it
+  compares the initiator and the top-level site. No hook line changes: the function is Mercury's.
+- **Why:** a frame `a.test` in `b.test` in `a.test` was same-site by initiator and top level, so `SameSite=Strict/Lax`
+  cookies went to it.
+- **Tested by:** `tests/cookie_policy.rs`: `a_frame_of_a_in_b_in_a_does_not_get_strict_cookies` (Strict and Lax withheld,
+  `None` sent), `a_same_site_chain_still_gets_strict_cookies`, `a_typed_address_is_unaffected`. Mutation: ignoring the flag
+  turns the first red.
+- **Drop when:** Servo implements the ancestor-chain SameSite rule.
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the

@@ -788,7 +788,8 @@ impl WorkletThread {
             has_trustworthy_ancestor_origin: global.has_trustworthy_ancestor_origin(),
             network_partition_key,
             browser_initiated_navigation: false,
-        };
+        
+            cross_site_ancestor: false,};
 
         // Step 2. If moduleResponsesMap[requestURL] is "fetching", wait in parallel until that entry's value changes, then queue a task on the networking task source to proceed with running the following steps.
         // NOTE: We do not perform the Step 2 because Worklet currently does not implement a `module responses map`

@@ -2350,6 +2350,9 @@ impl GlobalScope {
             // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
             network_partition_key: self.network_partition_key(),
             browser_initiated_navigation: false,
+            // Mercury: a worker has no ancestor chain of its own; the creator's document key is used
+            // for partitioning, but the SameSite ancestor flag is not inherited (documented gap, EC6b).
+            cross_site_ancestor: false,
         }
     }
 

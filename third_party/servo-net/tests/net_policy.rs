@@ -59,7 +59,8 @@ pub(crate) fn client(origin: ImmutableOrigin, nested: bool, key: Option<Site>) -
         has_trustworthy_ancestor_origin: false,
         network_partition_key: key,
         browser_initiated_navigation: false,
-    }
+    
+        cross_site_ancestor: false,}
 }
 
 /// A web view that is not `TEST_WEBVIEW_ID`: the `n`th one of a test namespace.

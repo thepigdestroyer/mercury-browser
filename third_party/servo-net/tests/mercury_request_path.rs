@@ -221,7 +221,8 @@ fn client(origin: ImmutableOrigin, nested: bool, partition_key: Option<Site>) ->
         has_trustworthy_ancestor_origin: false,
         network_partition_key: partition_key,
         browser_initiated_navigation: false,
-    }
+    
+        cross_site_ancestor: false,}
 }
 
 /// A request of the document at `page` for `target`: the client is the page's window, so the request has
