@@ -119,11 +119,17 @@ pub(crate) fn accept_url_from_other_app(text: &str) -> Result<String, String> {
 
 /// Opens each URL in a new tab, in order; the last one is selected. Returns how many opened.
 ///
-/// These URLs come from other apps or a second launch, and count as typed by the user: each
-/// tab's address is noted with the downloads work (`note_typed_url`), so a download it leads to
-/// starts at once, without the "wants to download" question. The caller holds the controller,
-/// so the address is resolved here and `note_typed_navigation`, which borrows it, is not used.
-pub(crate) fn open_in_tabs(controller: &mut BrowserController, urls: &[String]) -> usize {
+/// The URLs come from another app or a second launch. `clean` says whether they are links from
+/// another app (the Cleaner runs on them) or a second launch's command line, which counts as
+/// typed by the user and is opened exactly as written (spec D8). Either way each tab's address
+/// is noted with the downloads work (`note_typed_url`), so a download it leads to starts at
+/// once, without the "wants to download" question. The caller holds the controller, so the
+/// address is resolved here and `note_typed_navigation`, which borrows it, is not used.
+pub(crate) fn open_in_tabs(
+    controller: &mut BrowserController,
+    urls: &[String],
+    clean: bool,
+) -> usize {
     let mut opened = 0;
     for (index, url) in urls.iter().enumerate() {
         let activation = if index + 1 == urls.len() {
@@ -132,7 +138,11 @@ pub(crate) fn open_in_tabs(controller: &mut BrowserController, urls: &[String]) 
             TabActivation::Background
         };
         // url-clean: the address the tab loads is the cleaned one when the switches say so
-        let url = crate::link_cleaning::for_opening(url);
+        let url = if clean {
+            crate::link_cleaning::for_opening(url)
+        } else {
+            url.clone()
+        };
         match controller.open_tab_with(Some(&url), activation) {
             Ok(tab) => {
                 opened += 1;
@@ -298,7 +308,7 @@ fn open_pending() {
         if urls.is_empty() {
             return;
         }
-        let opened = open_in_tabs(&mut controller, &urls);
+        let opened = open_in_tabs(&mut controller, &urls, true);
         log::info!("openurl: opened {opened} tab(s)");
         drop(controller);
         if let Some(window) = target.window.upgrade() {
@@ -424,7 +434,8 @@ fn open_handed_over_on_main_thread(
 }
 
 /// A second launch's addresses are the user's own command line: everything the address bar
-/// accepts opens (as for the first launch), and nothing opens unless all of them resolve.
+/// accepts opens (as for the first launch), and nothing opens unless all of them resolve. They
+/// are not link-cleaned: a command line counts as a typed address (spec D8).
 pub(crate) fn open_handed_over(
     controller: &mut BrowserController,
     addresses: &[String],
@@ -434,7 +445,7 @@ pub(crate) fn open_handed_over(
             .resolve_address(address)
             .map_err(|error| format!("'{address}': {error}"))?;
     }
-    Ok(open_in_tabs(controller, addresses))
+    Ok(open_in_tabs(controller, addresses, false))
 }
 
 /// The user started Mercury again to open something: the window comes to the front, shown and
@@ -597,6 +608,7 @@ mod tests {
                 "https://a.test/".to_owned(),
                 "file:///tmp/b.html".to_owned(),
             ],
+            true,
         );
 
         assert_eq!(opened, 2);
@@ -646,10 +658,41 @@ mod tests {
         ];
 
         // The controller is held for the whole call, as `open_pending` holds it.
-        let opened = open_in_tabs(&mut controller.borrow_mut(), &urls);
+        let opened = open_in_tabs(&mut controller.borrow_mut(), &urls, true);
 
         assert_eq!(opened, 2);
         assert_eq!(requests_started_by_the_user(&controller), vec![true, true]);
+    }
+
+    #[test]
+    fn a_link_from_another_app_is_cleaned() {
+        let mut controller = BrowserController::default();
+
+        let opened = open_in_tabs(
+            &mut controller,
+            &["https://a.test/p?utm_source=x&id=7".to_owned()],
+            true,
+        );
+
+        assert_eq!(opened, 1);
+        assert_eq!(controller.active_state().url(), "https://a.test/p?id=7");
+    }
+
+    #[test]
+    fn a_second_launchs_addresses_are_not_cleaned() {
+        let mut controller = BrowserController::default();
+
+        let opened = open_handed_over(
+            &mut controller,
+            &["https://a.test/p?utm_source=x&id=7".to_owned()],
+        );
+
+        assert_eq!(opened, Ok(1));
+        assert_eq!(
+            controller.active_state().url(),
+            "https://a.test/p?utm_source=x&id=7",
+            "a second launch's command line counts as typed (spec D8)"
+        );
     }
 
     #[test]
