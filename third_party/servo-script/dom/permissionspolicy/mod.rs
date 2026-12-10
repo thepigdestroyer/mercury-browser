@@ -56,12 +56,9 @@ pub(crate) fn policy_feature(feature: PermissionName) -> Option<PolicyFeature> {
     })
 }
 
-/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
-/// document for origin?").
-pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
-    let Some(feature) = policy_feature(feature) else {
-        return true;
-    };
+/// Whether `document` may use `feature`, for entry points that have no
+/// `PermissionName` (fullscreen, autoplay, clipboard).
+pub(crate) fn allows_policy_feature(document: &Document, feature: PolicyFeature) -> bool {
     let origin = document.origin().immutable().clone().into_url_origin();
     let container = document.policy_container();
     let policy = &container.permissions_policy;
@@ -71,6 +68,15 @@ pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
         None
     };
     policy.is_feature_enabled(feature, origin, allowlist_matches)
+}
+
+/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
+/// document for origin?").
+pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
+    let Some(feature) = policy_feature(feature) else {
+        return true;
+    };
+    allows_policy_feature(document, feature)
 }
 
 /// Apply a response's `Permissions-Policy` header to its document's policy

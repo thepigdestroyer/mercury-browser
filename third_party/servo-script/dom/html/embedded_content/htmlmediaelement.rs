@@ -1661,10 +1661,16 @@ impl HTMLMediaElement {
             !document.has_active_sandboxing_flag(
                 SandboxingFlagSet::SANDBOXED_AUTOMATIC_FEATURES_BROWSING_CONTEXT_FLAG,
             )
-        }
+        } &&
 
         // its node document is allowed to use the "autoplay" feature.
-        // TODO: Feature policy: https://html.spec.whatwg.org/iframe-embed-object.html#allowed-to-use
+        // Mercury (PERM-1, EC18): Permissions Policy decides.
+        {
+            crate::dom::permissionspolicy::allows_policy_feature(
+                &self.owner_document(),
+                net_traits::permissions_policy::PolicyFeature::Autoplay,
+            )
+        }
     }
 
     /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>

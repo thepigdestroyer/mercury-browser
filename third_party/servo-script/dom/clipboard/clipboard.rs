@@ -17,6 +17,7 @@ use super::clipboarditem::Representation;
 use crate::dom::bindings::codegen::Bindings::ClipboardBinding::{
     ClipboardMethods, PresentationStyle,
 };
+use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::bindings::reflector::DomGlobal;
@@ -104,6 +105,15 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
 
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
+
         // Step 3 Run the following steps in parallel:
 
         // TODO Step 3.1 Let r be the result of running check clipboard read permission.
@@ -130,6 +140,15 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let global = self.global();
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
+
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
 
         // Step 3 Run the following steps in parallel:
 

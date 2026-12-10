@@ -12,7 +12,6 @@ use crate::dom::RootedPromise;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::GetRootNodeOptions;
 use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
 use crate::dom::bindings::codegen::Bindings::ShadowRootBinding::ShadowRootMethods;
-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::{Trusted, TrustedPromise};
@@ -205,22 +204,17 @@ impl Document {
 
     pub(crate) fn get_allow_fullscreen(&self) -> bool {
         // https://html.spec.whatwg.org/multipage/#allowed-to-use
-        match self.browsing_context() {
-            // Step 1
-            None => false,
-            Some(_) => {
-                // Step 2
-                let window = self.window();
-                if window.is_top_level() {
-                    true
-                } else {
-                    // Step 3
-                    window
-                        .GetFrameElement()
-                        .is_some_and(|el| el.has_attribute(&local_name!("allowfullscreen")))
-                }
-            },
+        // Step 1
+        if self.browsing_context().is_none() {
+            return false;
         }
+        // Mercury (PERM-1, EC18): Permissions Policy decides (the header, the
+        // iframe `allow` attribute and `allowfullscreen`), not only
+        // `allowfullscreen` on the frame element.
+        crate::dom::permissionspolicy::allows_policy_feature(
+            self,
+            net_traits::permissions_policy::PolicyFeature::Fullscreen,
+        )
     }
 }
 
