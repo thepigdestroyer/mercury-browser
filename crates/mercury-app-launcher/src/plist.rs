@@ -180,7 +180,10 @@ mod tests {
     #[test]
     fn control_characters_are_dropped_so_the_plist_stays_valid() {
         assert_eq!(escape_xml("a\u{1}b\u{0}c"), "abc");
-        assert_eq!(escape_xml("keep\ttab\nand newline"), "keep\ttab\nand newline");
+        assert_eq!(
+            escape_xml("keep\ttab\nand newline"),
+            "keep\ttab\nand newline"
+        );
         assert_eq!(escape_xml("a\u{FFFE}b\u{FFFF}c"), "abc");
 
         let mut info = info();

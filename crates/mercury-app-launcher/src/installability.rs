@@ -66,7 +66,11 @@ pub fn installability(manifest: Result<&WebAppManifest, String>) -> Installabili
             manifest.start_url.to_string(),
         ));
     }
-    if !manifest.start_url.as_str().starts_with(manifest.scope.as_str()) {
+    if !manifest
+        .start_url
+        .as_str()
+        .starts_with(manifest.scope.as_str())
+    {
         return Installability::NotInstallable(InstallRefusal::StartOutsideScope(
             manifest.start_url.to_string(),
             manifest.scope.to_string(),
@@ -137,12 +141,12 @@ mod tests {
 
     #[test]
     fn a_start_url_outside_the_scope_is_not_installable() {
-        let manifest = manifest(
+        let outside = manifest(
             r#"{"start_url":"/app","scope":"/other/","display":"standalone"}"#,
             "https://docs.example.com/manifest.json",
         );
         assert!(matches!(
-            installability(Ok(&manifest)),
+            installability(Ok(&outside)),
             Installability::NotInstallable(InstallRefusal::StartOutsideScope(_, _))
         ));
 

@@ -58,7 +58,10 @@ impl std::fmt::Display for WebAppId {
 /// `/docs` and `https://site/docs` are the same id.
 pub fn web_app_id(manifest: &WebAppManifest) -> WebAppId {
     let origin = manifest.start_url.origin().ascii_serialization();
-    let raw = manifest.id.as_deref().unwrap_or(manifest.start_url.as_str());
+    let raw = manifest
+        .id
+        .as_deref()
+        .unwrap_or(manifest.start_url.as_str());
     // An id on another origin is ignored, per the manifest spec.
     let resolved = manifest
         .start_url
@@ -134,9 +137,8 @@ fn sanitize(display_name: &str) -> String {
 fn cap_with_suffix(base: &str, suffix: &str) -> String {
     let budget = MAX_BUNDLE_NAME_CHARS.saturating_sub(suffix.chars().count());
     let mut capped = base.chars().take(budget).collect::<String>();
-    while capped.ends_with(' ') {
-        capped.pop();
-    }
+    let trimmed = capped.trim_end().len();
+    capped.truncate(trimmed);
     capped.push_str(suffix);
     capped
 }

@@ -492,13 +492,21 @@ impl Registry {
                 if profile.directory == other.directory {
                     return Err(RegistryError::DuplicateDirectory(profile.directory.clone()));
                 }
-                if profile.directory.as_path().starts_with(other.directory.as_path()) {
+                if profile
+                    .directory
+                    .as_path()
+                    .starts_with(other.directory.as_path())
+                {
                     return Err(RegistryError::NestedDirectory {
                         directory: profile.directory.clone(),
                         parent: other.directory.clone(),
                     });
                 }
-                if other.directory.as_path().starts_with(profile.directory.as_path()) {
+                if other
+                    .directory
+                    .as_path()
+                    .starts_with(profile.directory.as_path())
+                {
                     return Err(RegistryError::NestedDirectory {
                         directory: other.directory.clone(),
                         parent: profile.directory.clone(),
@@ -658,9 +666,16 @@ mod tests {
             .count();
         assert!(problem.is_none());
         assert_eq!(registry.profiles().len(), 1);
-        assert_eq!(registry.default_profile().expect("the default profile").id, ProfileId::default_profile());
         assert_eq!(
-            registry.default_profile().expect("the default profile").directory.as_str(),
+            registry.default_profile().expect("the default profile").id,
+            ProfileId::default_profile()
+        );
+        assert_eq!(
+            registry
+                .default_profile()
+                .expect("the default profile")
+                .directory
+                .as_str(),
             DEFAULT_PROFILE_DIRECTORY
         );
         assert_eq!(files, 0);
@@ -769,7 +784,10 @@ mod tests {
         let removed = registry.remove(&work).expect("a removable profile");
 
         assert_eq!(removed.id, work);
-        assert_eq!(registry.last_used().expect("a last used profile").id, ProfileId::default_profile());
+        assert_eq!(
+            registry.last_used().expect("a last used profile").id,
+            ProfileId::default_profile()
+        );
         assert!(registry.get(&work).is_none());
     }
 
@@ -787,10 +805,7 @@ mod tests {
             Err(RegistryError::UnknownProfile(_))
         ));
         registry.set_last_used(&work).expect("a known profile");
-        assert_eq!(
-            registry.last_used().expect("a last used profile").id,
-            work
-        );
+        assert_eq!(registry.last_used().expect("a last used profile").id, work);
 
         registry.save(directory.path()).expect("the registry");
         let loaded = Registry::load(directory.path()).registry;
@@ -801,8 +816,7 @@ mod tests {
     fn a_registry_larger_than_the_cap_is_moved_aside() {
         let directory = TestDirectory::new("oversized");
         let path = directory.path().join(REGISTRY_FILE);
-        std::fs::write(&path, vec![b' '; MAX_REGISTRY_BYTES as usize + 1])
-            .expect("a large file");
+        std::fs::write(&path, vec![b' '; MAX_REGISTRY_BYTES as usize + 1]).expect("a large file");
 
         let RegistryLoad { registry, problem } = Registry::load(directory.path());
 
@@ -984,14 +998,20 @@ mod tests {
         let text = std::fs::read_to_string(&path)
             .expect("the registry")
             .replace(
-                &format!("\"last_used\": \"{}\"", registry.last_used().expect("a last used profile").id),
+                &format!(
+                    "\"last_used\": \"{}\"",
+                    registry.last_used().expect("a last used profile").id
+                ),
                 "\"last_used\": \"0123456789abcdef0123456789abcdef\"",
             );
         std::fs::write(&path, text).expect("a repaired registry");
 
         let RegistryLoad { registry, problem } = Registry::load(directory.path());
         assert!(problem.is_none());
-        assert_eq!(registry.last_used().expect("a last used profile").id, ProfileId::default_profile());
+        assert_eq!(
+            registry.last_used().expect("a last used profile").id,
+            ProfileId::default_profile()
+        );
     }
 
     #[cfg(unix)]
@@ -1056,7 +1076,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("the registry");
         let hex = "0123456789abcdef0123456789abcdef";
         let text = text
-            .replace("\"default\": \"default\"", &format!("\"default\": \"{hex}\""))
+            .replace(
+                "\"default\": \"default\"",
+                &format!("\"default\": \"{hex}\""),
+            )
             .replace("\"id\": \"default\"", &format!("\"id\": \"{hex}\""));
         std::fs::write(&path, text).expect("a registry with another default id");
 
@@ -1074,8 +1097,7 @@ mod tests {
                 id: hex.clone(),
                 name: name("Work"),
                 colour: ProfileColour::Red,
-                directory: RelativeDirectory::new(DEFAULT_PROFILE_DIRECTORY)
-                    .expect("a directory"),
+                directory: RelativeDirectory::new(DEFAULT_PROFILE_DIRECTORY).expect("a directory"),
             }],
             hex.clone(),
         );
