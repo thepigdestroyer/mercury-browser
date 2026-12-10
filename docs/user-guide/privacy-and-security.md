@@ -54,7 +54,7 @@ Mercury removes tracking parameters from the links you follow, unwraps redirect 
 - `debounce_redirects` goes straight to the address a redirect would send you to.
 - `de_amp` loads the publisher's own page instead of the AMP viewer or cache address.
 
-Only a top-level page you open by clicking a link, or a link another app hands to Mercury, is cleaned. An address you type or paste, a bookmark, a restored session, a reload, back and forward, a `POST` form and the frames inside a page are loaded exactly as written. Mercury stops rewriting a link that keeps changing back after three rewrites within ten seconds, so a page cannot loop.
+Only a top-level page you open by clicking a link (or that the page itself navigates to with a script), or a link another app hands to Mercury, is cleaned. An address you type or paste, a bookmark, a restored session, a reload, back and forward, a `POST` form and the frames inside a page are loaded exactly as written. Mercury stops rewriting a link after two rewrites within ten seconds, so a page cannot loop.
 
 **Copy clean link** in the page menu copies the address of a link without its tracking, whatever the three switches say. It appears only when there is something to remove.
 
