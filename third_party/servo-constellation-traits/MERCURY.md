@@ -47,7 +47,7 @@ Changes made by lane url-clean (26 Nov 2026).
 
 - **What:** `CoreEmbedderMsg::RewriteNavigation(PipelineId, ServoUrl)`, the one new variant of the `core` lane.
 - **Why:** an embedder changes the URL of a navigation the page asked to make, before it is allowed (url-clean).
-- **Tested by:** the constellation's `may_rewrite` tests (`cargo test -p servo-constellation`, see its MERCURY.md) and the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs`.
+- **Tested by:** the constellation's `may_rewrite` tests (`cargo test --release -p servo-constellation --lib`, see its MERCURY.md; also part of `make vendored-tests`) and the ignored engine test `crates/talaria-servo/tests/url_clean_engine.rs`.
 - **Drop when:** Servo offers a request-rewrite answer upstream.
 
 ## Removing this directory
