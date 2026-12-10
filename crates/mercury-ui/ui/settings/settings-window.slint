@@ -6,6 +6,7 @@ import { PasswordsSection } from "../passwords/passwords-section.slint";
 import { FilterListsGroup } from "filter-lists.slint";
 import { AppearanceSection } from "appearance.slint"; // settings-ui
 import { TabGroupsSection } from "tab-groups.slint"; // settings-ui
+import { HostRow, SiteDataSection, SiteDataRow } from "site-data.slint"; // site-data
 
 // One search engine as the settings window lists it.
 export struct SearchEngineRow {
@@ -183,6 +184,22 @@ export component SettingsWindow inherits Window {
     in-out property <string> language;
     in-out property <string> language-problem;
 
+    // Site data (site-data lane)
+    in property <[SiteDataRow]> site-data-sites;
+    in property <[HostRow]> site-data-hsts-hosts;
+    in property <[HostRow]> site-data-certificate-exceptions;
+    in property <[HostRow]> site-data-keep-on-exit;
+    in property <[HostRow]> site-data-forget-on-close;
+    in-out property <string> site-data-search;
+    in property <string> site-data-status;
+    callback site-data-search-edited(string);
+    callback site-data-remove-site(int);
+    callback site-data-remove-hsts-host(int);
+    callback site-data-clear-hsts-hosts();
+    callback site-data-remove-certificate-exception(int);
+    callback site-data-remove-keep-on-exit(int);
+    callback site-data-remove-forget-on-close(int);
+
     // Shown at the top while the settings cannot be saved (newer file, or unreadable).
     in property <string> save-problem;
 
@@ -239,6 +256,7 @@ export component SettingsWindow inherits Window {
         "Downloads",
         "Passwords",
         "Advanced",
+        "Site data",
     ];
 
     // Without a menu bar of its own, Slint's winit backend installs its default macOS
@@ -861,6 +879,38 @@ export component SettingsWindow inherits Window {
 
                         Note {
                             text: "Kept for later: Mercury Browser is only in English for now.";
+                        }
+                    }
+
+                    // Site data (site-data lane)
+                    if root.section == 7: SiteDataSection {
+                        sites: root.site-data-sites;
+                        hsts-hosts: root.site-data-hsts-hosts;
+                        certificate-exceptions: root.site-data-certificate-exceptions;
+                        keep-on-exit: root.site-data-keep-on-exit;
+                        forget-on-close: root.site-data-forget-on-close;
+                        search <=> root.site-data-search;
+                        status: root.site-data-status;
+                        search-edited(text) => {
+                            root.site-data-search-edited(text);
+                        }
+                        remove-site(index) => {
+                            root.site-data-remove-site(index);
+                        }
+                        remove-hsts-host(index) => {
+                            root.site-data-remove-hsts-host(index);
+                        }
+                        clear-hsts-hosts => {
+                            root.site-data-clear-hsts-hosts();
+                        }
+                        remove-certificate-exception(index) => {
+                            root.site-data-remove-certificate-exception(index);
+                        }
+                        remove-keep-on-exit(index) => {
+                            root.site-data-remove-keep-on-exit(index);
+                        }
+                        remove-forget-on-close(index) => {
+                            root.site-data-remove-forget-on-close(index);
                         }
                     }
                 }

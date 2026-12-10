@@ -184,7 +184,7 @@ fn run(command: MenuCommand) {
 
 fn run_command(
     window: &MainWindow,
-    controller: &RefCell<BrowserController>,
+    controller: &Rc<RefCell<BrowserController>>,
     web_view_focused: &Cell<bool>,
     command: MenuCommand,
 ) {

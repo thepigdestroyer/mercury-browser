@@ -481,10 +481,10 @@ fn press_keys(window: &SettingsWindow, presses: &[&str]) {
     }
 }
 
-/// Tab stops before the section: the window's own focus scope is focused first, then the seven
-/// sidebar tabs, the Theme list and the two check boxes. The next stops are the cards, then the
-/// controls in the order they are drawn.
-const TABS_TO_FIRST_CARD: usize = 7 + 1 + 2 + 1;
+/// Tab stops before the section: the window's own focus scope is focused first, then one
+/// sidebar tab per section, the Theme list and the two check boxes. The next stops are the
+/// cards, then the controls in the order they are drawn.
+const TABS_TO_FIRST_CARD: usize = section::NAMES.len() + 1 + 2 + 1;
 
 #[test]
 fn a_focused_card_is_chosen_with_space_and_a_focused_switch_with_space_or_return() {

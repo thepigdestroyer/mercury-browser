@@ -35,9 +35,11 @@ pub mod section {
     pub const PASSWORDS: i32 = 5;
     /// Advanced.
     pub const ADVANCED: i32 = 6;
+    /// Site data (site-data lane).
+    pub const SITE_DATA: i32 = 7;
 
     /// The sidebar's names, indexed by the constants above.
-    pub const NAMES: [&str; 7] = [
+    pub const NAMES: [&str; 8] = [
         "General",
         "Appearance",
         "Tab groups",
@@ -45,5 +47,6 @@ pub mod section {
         "Downloads",
         "Passwords",
         "Advanced",
+        "Site data",
     ];
 }

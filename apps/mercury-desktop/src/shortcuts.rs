@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use mercury_ui::MainWindow;
 use slint::ComponentHandle;
@@ -92,6 +93,9 @@ pub(crate) enum ShortcutAction {
     /// Cmd+Option+U on macOS, Ctrl+U elsewhere: the page's source in a new tab
     /// (`view_source::shortcut`).
     ViewSource,
+    // site-data
+    /// Cmd+I on macOS, Ctrl+I elsewhere: what the browser knows about this page.
+    PageInfo,
 }
 
 impl ShortcutAction {
@@ -247,6 +251,8 @@ pub(crate) fn shortcut_action(
             (Some("f"), false) => Some(Find),
             (Some("g"), false) => Some(FindNext),
             (Some("g"), true) => Some(FindPrevious),
+            // site-data
+            (Some("i"), false) => Some(PageInfo),
             (Some(digit), false) => match digit.parse::<usize>() {
                 Ok(number @ 1..=8) => Some(SelectTab(number - 1)),
                 _ => None,
@@ -349,7 +355,7 @@ pub(crate) fn browser_action(
 /// Returns true if the event belongs to a browser shortcut and must not reach the page.
 pub(crate) fn handle_browser_shortcut(
     window: &MainWindow,
-    controller: &RefCell<BrowserController>,
+    controller: &Rc<RefCell<BrowserController>>,
     web_view_focused: &Cell<bool>,
     shortcut_keys: &mut ShortcutKeys,
     event: &winit::event::KeyEvent,
@@ -382,7 +388,7 @@ pub(crate) fn handle_browser_shortcut(
 
 pub(crate) fn run_shortcut(
     window: &MainWindow,
-    controller: &RefCell<BrowserController>,
+    controller: &Rc<RefCell<BrowserController>>,
     web_view_focused: &Cell<bool>,
     action: ShortcutAction,
 ) {
@@ -504,6 +510,8 @@ pub(crate) fn run_shortcut(
         ShortcutAction::ViewSource => {
             crate::view_source::open_source_of_active_tab(window, controller)
         }
+        // site-data
+        ShortcutAction::PageInfo => crate::page_info::show(window, controller),
     }
 }
 
@@ -796,6 +804,7 @@ mod tests {
             (FindNext, true),
             (FindPrevious, true),
             (ViewSource, false), // sh-pages
+            (PageInfo, false),   // site-data
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -834,6 +843,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
+                PageInfo => {}                 // site-data
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1328,6 +1338,8 @@ mod tests {
             ),
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
+            // site-data
+            row("PageInfo", &["cmd+i"], &["ctrl+i"]),
         ];
         for number in 1..=8_usize {
             table.push(row(

@@ -26,6 +26,7 @@ export { RingPopoverPreview } from "groups/hub-ring.slint";
 // settings-ui
 import { SettingsNotice } from "settings/settings-notice.slint";
 export { SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
+export { HostRow, SiteDataRow } from "settings/site-data.slint"; // site-data
 export { AppearanceUi } from "settings/appearance.slint"; // settings-ui: tab groups
 export { KeyRowUi, TabGroupsUi } from "settings/tab-groups.slint"; // settings-ui: tab groups
 // passwords-ui
@@ -39,7 +40,8 @@ import { ColorPicker, ContextMenuPopup, ContextMenuRow, PopupBackdrop, SelectPop
 import { PopUpBlockedIndicator } from "tabs/pop-up-blocked.slint";
 // menus
 import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } from "menus/browser-menu.slint";
-export { AboutLink, AboutWindow } from "about/about-window.slint";
+export { AboutLink, AboutWindow } from "about/about-window.slint"; // site-data: the Page Info window is exported below
+export { PageInfoWindow } from "page-info/page-info.slint"; // site-data
 // tabs-plus
 import { BrowserTab, TabMenuCommand, TabPreview, TabStrip } from "tabs/tab-strip.slint";
 export { BrowserTab, TabMenuCommand, TabMenuEntry } from "tabs/tab-strip.slint";
@@ -593,6 +595,8 @@ export component MainWindow inherits Window {
     callback site-permission-reset(int);
     callback site-data-clear();
     callback site-https-exception-remove();
+    // site-data: opens the Page Info window for the active tab
+    callback page-info();
     callback https-only-go-back();
     callback https-only-continue();
     public function show-site-info() {
@@ -797,6 +801,9 @@ export component MainWindow inherits Window {
                             }
                             remove-https-exception => {
                                 root.site-https-exception-remove();
+                            }
+                            page-info => {
+                                root.page-info();
                             }
                             // sh-pages: images per site
                             images-available: root.site-images-available;

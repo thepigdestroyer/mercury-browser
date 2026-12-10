@@ -264,6 +264,8 @@ impl EndOfRun for Steps {
         // pdf-viewer: stops the open PDFs' helpers and deletes their private copies, so a normal
         // quit leaves none behind (only an abrupt end does; the next start removes those).
         crate::pdf::release();
+        // site-data: drops the Page Info window (it holds the controller).
+        crate::page_info::release();
         drop(self.window.take());
     }
 

@@ -13,6 +13,7 @@ mod exit;
 mod groups_panel; // settings-ui
 mod load;
 mod saver;
+mod site_data_panel; // site-data
 mod window;
 
 use std::cell::{Cell, RefCell};
@@ -412,6 +413,13 @@ pub(crate) fn search_engine_name(text: &str) -> Option<String> {
         .map(|handle| handle.search_engine_name(text))
 }
 
+// site-data
+/// The settings of this run, for code outside this module that has no handle of its own (the
+/// Page Info window writes the per-site rule lists). `None` before they are loaded.
+pub(crate) fn current_handle() -> Option<Rc<SettingsHandle>> {
+    HANDLE.with(|current| current.borrow().upgrade())
+}
+
 /// The browser window is closing: close the settings window with it, so that the event loop,
 /// which runs while any window is open, ends.
 pub(crate) fn main_window_closing() {
@@ -473,6 +481,8 @@ pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -
     RuntimeOptions {
         block_ads_and_trackers: current.privacy.block_ads_and_trackers,
         clear_on_exit: apply::exit_clearing(&current.privacy.clear_on_exit),
+        // site-data: the sites kept when cookies and site data are cleared at quit
+        keep_on_exit: current.privacy.site_data_keep_on_exit.clone(),
         // net: both settings decide the engine's network policy at start (EC5, EC25).
         net_policy: net_policy_setup(&current.privacy),
         ..options
@@ -547,10 +557,11 @@ pub(crate) fn connect(
     settings.subscribe(apply);
 
     let show_settings = Rc::downgrade(settings);
+    let show_controller = Rc::clone(controller);
     window.on_show_settings(move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         if let Some(settings) = show_settings.upgrade() {
-            window::show(&settings);
+            window::show(&settings, &show_controller);
         }
     });
 
@@ -588,6 +599,8 @@ fn apply_everywhere(
         // net: live; the next request of any tab sees it.
         switches.set_block_third_party_cookies(current.privacy.block_third_party_cookies);
         switches.set_clear_on_exit(apply::exit_clearing(&current.privacy.clear_on_exit));
+        // site-data: live; the engine reads it when it clears at quit.
+        switches.set_keep_on_exit(current.privacy.site_data_keep_on_exit.clone());
     }
 
     window.set_show_home_button(current.appearance.show_home_button);

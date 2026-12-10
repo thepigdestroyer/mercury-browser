@@ -513,6 +513,8 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                     None,
                     SiteImages { block: false },
                 ),
+                // site-data: what the browser knows about this page, and its site's data
+                action("Page Info", key('i', CMD), Shortcut(A::PageInfo)),
                 Separator,
                 // AppKit retitles it "Exit Full Screen" while the window is full screen.
                 action(
@@ -1545,6 +1547,29 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    // site-data
+    #[test]
+    fn page_info_is_in_the_view_menu_with_its_key() {
+        let command = MenuCommand::Shortcut(ShortcutAction::PageInfo);
+        let shown = KeyEquivalent::new('i', CMD);
+        assert!(
+            view_menu_actions().contains(&("Page Info", Some(shown), command)),
+            "the View menu has Page Info with Command+I"
+        );
+        assert_eq!(shown.mac_label(), "⌘I");
+        assert_eq!(shortcut_label(command, Platform::MacOs), "⌘I");
+        assert_eq!(shown.owner(), KeyOwner::Window);
+        assert_eq!(
+            item_for_key(&Key::Character("i".into()), CMD, 1),
+            Some(command)
+        );
+        assert!(is_enabled(
+            command,
+            &MenuSnapshot::default(),
+            EditTarget::None
+        ));
     }
 
     // sh-pages

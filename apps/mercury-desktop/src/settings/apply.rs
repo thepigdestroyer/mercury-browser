@@ -92,6 +92,11 @@ pub(crate) fn apply_to_controller(controller: &mut BrowserController, settings: 
     controller.set_default_zoom_percent(settings.appearance.default_zoom_percent);
     controller.set_forced_color_scheme(forced_color_scheme(settings.appearance.theme));
     controller.set_https_only(settings.privacy.https_only); // site-security
+    // site-data: the per-site rules the browser process applies while tabs close
+    controller.set_site_data_rules(
+        settings.privacy.site_data_keep_on_exit.clone(),
+        settings.privacy.site_data_forget_on_close.clone(),
+    );
     // settings-ui: the letters new groups take
     controller.set_group_key_sequence(super::groups_panel::key_sequence(
         &settings.appearance.tab_groups.keys,

@@ -22,8 +22,9 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use mercury_ui::settings_sections::section;
 use mercury_ui::{
     AboutLink, AboutWindow, BookmarkBarItem, BookmarkMenuRow, BookmarkRowKind, BookmarksManager,
-    BookmarksPreview, ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow, LoginListRow,
-    PasswordManagerUi, SearchEngineRow, SettingsWindow,
+    BookmarksPreview, HostRow, ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow,
+    LoginListRow, PageInfoWindow, PasswordManagerUi, SearchEngineRow, SettingsWindow, SiteDataRow,
+    SitePermissionRow,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -46,6 +47,18 @@ fn strings(values: &[&str]) -> ModelRc<SharedString> {
         values
             .iter()
             .map(|value| SharedString::from(*value))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+// site-data
+fn host_rows(hosts: &[&str]) -> ModelRc<HostRow> {
+    ModelRc::new(VecModel::from(
+        hosts
+            .iter()
+            .map(|host| HostRow {
+                host: SharedString::from(*host),
+            })
             .collect::<Vec<_>>(),
     ))
 }
@@ -626,6 +639,22 @@ fn settings_window(chosen: i32) -> SettingsWindow {
     window.set_clear_browsing_data_available(true);
     window.set_offer_to_save_passwords(true);
     window.set_never_save_origins(strings(&["https://bank.example", "http://localhost:8080"]));
+    // site-data: the Site data section as the desktop fills it.
+    window.set_site_data_sites(ModelRc::new(VecModel::from(vec![
+        SiteDataRow {
+            site: "example.com".into(),
+            kinds: "Cookies, local storage".into(),
+        },
+        SiteDataRow {
+            site: "shop.example".into(),
+            kinds: "Session storage".into(),
+        },
+    ])));
+    window.set_site_data_hsts_hosts(host_rows(&["bank.example", "example.com"]));
+    window.set_site_data_certificate_exceptions(host_rows(&["self-signed.example"]));
+    window.set_site_data_keep_on_exit(host_rows(&["https://bank.example"]));
+    window.set_site_data_forget_on_close(host_rows(&["https://shop.example"]));
+    window.set_site_data_status("".into());
     window.set_experimental_web_features(true);
     window.set_gpu_canvas(true);
     window.set_section(chosen);
@@ -696,7 +725,7 @@ fn settings_log(window: &SettingsWindow) -> Log {
     log
 }
 
-const SECTIONS: [&str; 7] = section::NAMES;
+const SECTIONS: [&str; 8] = section::NAMES;
 
 #[test]
 fn each_section_constant_selects_the_section_of_its_name() {
@@ -708,6 +737,7 @@ fn each_section_constant_selects_the_section_of_its_name() {
         (section::DOWNLOADS, "Downloads"),
         (section::PASSWORDS, "Passwords"),
         (section::ADVANCED, "Advanced"),
+        (section::SITE_DATA, "Site data"), // site-data
     ];
     assert_eq!(constants.map(|(_, name)| name), section::NAMES);
     for (index, name) in constants {
@@ -742,7 +772,7 @@ fn the_settings_sidebar_is_a_tab_list_of_seven_tabs_with_the_chosen_one_selected
         SECTIONS
     );
     for (index, tab) in tabs.iter().enumerate() {
-        assert_eq!(tab.item, Some((index, 7)), "{}", tab.label);
+        assert_eq!(tab.item, Some((index, SECTIONS.len())), "{}", tab.label);
         assert_eq!(tab.selected, Some(index == 0), "{}", tab.label);
         a11y::assert_inside(tab, list);
     }
@@ -992,6 +1022,94 @@ fn the_privacy_controls_do_what_a_click_does_and_disabled_ones_do_nothing() {
     press(&window, Role::Button, "Update now");
     press(&window, Role::Button, "Clear browsing data…");
     assert_eq!(entries(&log).len(), 3, "nothing more happened");
+}
+
+// site-data
+#[test]
+fn the_site_data_section_lists_sites_hosts_and_rule_lists() {
+    let window = settings_window(section::SITE_DATA);
+
+    let nodes = freeze(&window, "windows-settings-site-data");
+
+    for (role, label) in [
+        (Role::Text, "Sites with stored data"),
+        (Role::TextInput, "Search sites"),
+        (Role::Text, "Cookies, local storage"),
+        (Role::Text, "Session storage"),
+        (Role::Text, "bank.example"),
+        (Role::Text, "self-signed.example"),
+        (Role::Text, "https://bank.example"),
+        (Role::Text, "https://shop.example"),
+        (Role::Text, "Hosts loaded over HTTPS only (HSTS)"),
+        (Role::Text, "Certificate exceptions"),
+        (Role::Text, "Keep when clearing at exit"),
+        (Role::Text, "Forget when the last tab closes"),
+    ] {
+        find(&nodes, role, label);
+    }
+    assert_eq!(
+        names(&nodes, Role::Button)
+            .iter()
+            .filter(|button| {
+                button.to_lowercase().contains("remove") && *button != "Remove All"
+            })
+            .count(),
+        7,
+        "one Remove per listed site, host or rule"
+    );
+    find(&nodes, Role::Button, "Remove All");
+}
+
+// site-data
+fn page_info_window() -> PageInfoWindow {
+    a11y::init();
+    let window = PageInfoWindow::new().expect("a window");
+    window.set_address("https://example.com/page".into());
+    window.set_page_title("Example page".into());
+    window.set_security_heading("Connection is secure".into());
+    window.set_security_detail(
+        "Information you send to this site cannot be read or changed by others on the network."
+            .into(),
+    );
+    window.set_permissions(ModelRc::new(VecModel::from(vec![SitePermissionRow {
+        name: "Camera".into(),
+        state: "Allowed".into(),
+    }])));
+    window.set_site_data("2 cookies, local storage".into());
+    window.set_can_clear_site_data(true);
+    window.set_keep_on_exit(true);
+    a11y::open_window(&window, 460.0, 560.0);
+    window
+}
+
+#[test]
+fn the_page_info_window_shows_the_page_its_permissions_and_its_rules() {
+    let window = page_info_window();
+
+    let nodes = freeze(&window, "windows-page-info");
+
+    assert_eq!(names(&nodes, Role::Button), ["Clear Site Data", "Close"]);
+    for (role, label) in [
+        (Role::Text, "Example page"),
+        (Role::Text, "https://example.com/page"),
+        (Role::Text, "Connection is secure"),
+        (Role::Text, "Camera"),
+        (Role::Text, "Allowed"),
+        (Role::Text, "2 cookies, local storage"),
+    ] {
+        find(&nodes, role, label);
+    }
+    let keep = find(
+        &nodes,
+        Role::Checkbox,
+        "Keep this site when clearing at exit",
+    );
+    assert_eq!(keep.checked, Some(true));
+    find(
+        &nodes,
+        Role::Checkbox,
+        "Forget this site when its last tab closes",
+    );
 }
 
 #[test]

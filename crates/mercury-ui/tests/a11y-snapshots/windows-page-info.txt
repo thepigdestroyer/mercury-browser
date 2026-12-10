@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+# Reading order of the interface, one element per line: role | label | description | flags.
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
+text | Example page | |
+text | https://example.com/page | |
+text | Connection is secure | |
+text | Information you send to this site cannot be read or changed by others on the network. | |
+text | Permissions | |
+text | Camera | |
+text | Allowed | |
+text | Cookies and site data | |
+text | 2 cookies, local storage | |
+button | Clear Site Data | Removes the cookies and storage of this site. |
+checkbox | Keep this site when clearing at exit | | checked
+text | Keep this site when clearing at exit | |
+checkbox | Forget this site when its last tab closes | | unchecked
+text | Forget this site when its last tab closes | |
+button | Close | |

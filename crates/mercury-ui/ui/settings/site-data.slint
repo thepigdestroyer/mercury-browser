@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+import { Button, LineEdit, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// site-data lane: the "Site data" section of the settings window. It lists every site the
+// engine holds cookies or web storage for (searchable, each removable), the HSTS hosts, the
+// certificate exceptions accepted this session, and the two per-site rule lists.
+
+// One site with stored data, and what it holds ("Cookies, local storage").
+export struct SiteDataRow {
+    site: string,
+    kinds: string,
+}
+
+// One host in one of the host lists (HSTS, certificate exceptions, rule lists).
+export struct HostRow {
+    host: string,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+// A titled list of hosts, each with a Remove button; HSTS can also be removed whole.
+component HostList inherits VerticalLayout {
+    in property <string> title;
+    in property <string> empty-text;
+    in property <[HostRow]> rows;
+    in property <bool> clearable: false;
+    callback remove(int);
+    callback clear-all();
+
+    spacing: 4px;
+
+    SectionTitle {
+        text: root.title;
+    }
+
+    if root.clearable && root.rows.length > 0: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Remove All";
+            accessible-description: "Removes every host under " + root.title + ".";
+            clicked => {
+                root.clear-all();
+            }
+        }
+    }
+
+    if root.rows.length == 0: Hint {
+        text: root.empty-text;
+    }
+
+    for row[index] in root.rows: HorizontalLayout {
+        spacing: 8px;
+        height: 28px;
+
+        Text {
+            text: row.host;
+            horizontal-stretch: 1;
+            font-size: 12px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: root.title + ": remove " + row.host;
+            accessible-description: "Removes " + row.host + ".";
+            clicked => {
+                root.remove(index);
+            }
+        }
+    }
+}
+
+export component SiteDataSection inherits VerticalLayout {
+    in property <[SiteDataRow]> sites;
+    in property <[HostRow]> hsts-hosts;
+    in property <[HostRow]> certificate-exceptions;
+    in property <[HostRow]> keep-on-exit;
+    in property <[HostRow]> forget-on-close;
+    in-out property <string> search;
+    in property <string> status;
+    callback search-edited(string);
+    callback remove-site(int);
+    callback remove-hsts-host(int);
+    callback clear-hsts-hosts();
+    callback remove-certificate-exception(int);
+    callback remove-keep-on-exit(int);
+    callback remove-forget-on-close(int);
+
+    spacing: 12px;
+    accessible-role: groupbox;
+    accessible-label: "Site data";
+
+    SectionTitle {
+        text: "Sites with stored data";
+    }
+
+    LineEdit {
+        accessible-label: "Search sites";
+        placeholder-text: "Search sites";
+        text <=> root.search;
+        edited => {
+            root.search-edited(self.text);
+        }
+    }
+
+    if root.sites.length == 0: Hint {
+        text: root.search == ""
+            ? "No site has stored data."
+            : "No site with stored data matches the search.";
+    }
+
+    for row[index] in root.sites: HorizontalLayout {
+        spacing: 8px;
+        height: 28px;
+
+        Text {
+            text: row.site;
+            horizontal-stretch: 1;
+            font-size: 12px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: row.kinds;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Remove site data of " + row.site;
+            accessible-description: "Removes the cookies and storage of " + row.site + ".";
+            clicked => {
+                root.remove-site(index);
+            }
+        }
+    }
+
+    HostList {
+        title: "Hosts loaded over HTTPS only (HSTS)";
+        empty-text: "No host has asked to be loaded over HTTPS only.";
+        rows: root.hsts-hosts;
+        clearable: true;
+        remove(index) => {
+            root.remove-hsts-host(index);
+        }
+        clear-all => {
+            root.clear-hsts-hosts();
+        }
+    }
+
+    HostList {
+        title: "Certificate exceptions";
+        empty-text: "No exception was accepted this session.";
+        rows: root.certificate-exceptions;
+        remove(index) => {
+            root.remove-certificate-exception(index);
+        }
+    }
+
+    HostList {
+        title: "Keep when clearing at exit";
+        empty-text: "Nothing is kept; clearing at exit removes every site.";
+        rows: root.keep-on-exit;
+        remove(index) => {
+            root.remove-keep-on-exit(index);
+        }
+    }
+
+    HostList {
+        title: "Forget when the last tab closes";
+        empty-text: "No site is forgotten when its last tab closes.";
+        rows: root.forget-on-close;
+        remove(index) => {
+            root.remove-forget-on-close(index);
+        }
+    }
+
+    if root.status != "": Hint {
+        text: root.status;
+    }
+}

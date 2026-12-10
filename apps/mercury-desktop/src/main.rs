@@ -61,6 +61,7 @@ mod media_session;
 mod menus;
 // openurl
 mod openurl;
+mod page_info; // site-data: the Page Info window
 mod page_requests; // dialogs
 mod panic_hook;
 // tabs opened and closed by pages
@@ -85,6 +86,7 @@ mod shutdown;
 mod tab_close;
 // tabs
 mod signals;
+mod site_data; // site-data: forget-on-close rules
 mod site_images; // sh-pages
 // site-security
 mod site_security;
