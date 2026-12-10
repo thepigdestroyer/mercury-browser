@@ -1116,8 +1116,8 @@ mod tests {
         assert_eq!(row(1).id, id(0));
 
         // A row switches to its tab.
-        window.invoke_media_control_activated(id(0));
-        assert_eq!(controller.borrow().active_tab_id(), ids[0]);
+        window.invoke_media_control_activated(id(1));
+        assert_eq!(controller.borrow().active_tab_id(), ids[1]);
 
         // The speaker mutes the tab it names, and the list shows it.
         window.invoke_media_control_muted(id(1));
