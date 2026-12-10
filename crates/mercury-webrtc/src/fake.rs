@@ -21,10 +21,10 @@ use servo_media_webrtc::datachannel::{
     DataChannelId, DataChannelInit, DataChannelMessage, DataChannelState,
 };
 use servo_media_webrtc::peer::{
-    AnswerOptions, IceCandidateInit, IceTransportPolicy, MediaKind, MediaKindOrTrack, OfferOptions,
-    PeerBackend, PeerConnectionState, PeerDataChannelEvent, PeerError, PeerObserver, ReceivedTrack,
-    RtcConfiguration, RtcStats, RtpParameters, SendEncoding, SenderId, TrackId,
-    TransceiverDirection, TransceiverId, TransceiverInit,
+    AnswerOptions, DataChannelInfo, IceCandidateInit, IceTransportPolicy, MediaKind,
+    MediaKindOrTrack, OfferOptions, PeerBackend, PeerConnectionState, PeerDataChannelEvent,
+    PeerError, PeerObserver, ReceivedTrack, RtcConfiguration, RtcStats, RtpParameters,
+    SendEncoding, SenderId, TrackId, TransceiverDirection, TransceiverId, TransceiverInit,
 };
 use servo_media_webrtc::{
     GatheringState, IceConnectionState, SdpType, SessionDescription, SignalingState,
@@ -49,7 +49,7 @@ impl ChannelState {
 }
 
 struct FakeDataChannel {
-    label: String,
+    info: DataChannelInfo,
     state: ChannelState,
     /// The lengths of the messages sent, in order (the message itself goes to the observer).
     sent: Vec<usize>,
@@ -210,15 +210,21 @@ impl FakePeerBackend {
         transceiver
     }
 
-    /// Plays the far side: a data channel opens, and the observer hears
+    /// Plays the far side: a data channel arrives with the given parameters (the id comes
+    /// from `init.id`, or the next free one), and the observer hears
     /// [`PeerObserver::on_data_channel`].
-    pub fn simulate_incoming_data_channel(&mut self, label: &str) -> DataChannelId {
-        let id = self.next_data_channel;
-        self.next_data_channel += 1;
+    pub fn simulate_incoming_data_channel(&mut self, init: DataChannelInit) -> DataChannelId {
+        let id = init
+            .id
+            .map(DataChannelId::from)
+            .unwrap_or(self.next_data_channel);
+        self.next_data_channel = self.next_data_channel.max(id + 1);
+        let mut info = DataChannelInfo::from(init);
+        info.id = info.id.or_else(|| u16::try_from(id).ok());
         self.data_channels.insert(
             id,
             FakeDataChannel {
-                label: label.to_owned(),
+                info,
                 state: ChannelState::Connecting,
                 sent: Vec::new(),
                 received: Vec::new(),
@@ -447,7 +453,10 @@ impl PeerBackend for FakePeerBackend {
                 self.remote_description = Some(description);
                 self.set_signaling_state(SignalingState::HaveRemoteOffer);
                 if has_data && self.data_channels.is_empty() {
-                    self.simulate_incoming_data_channel("remote");
+                    self.simulate_incoming_data_channel(DataChannelInit {
+                        label: "remote".to_owned(),
+                        ..Default::default()
+                    });
                 }
             }
             SdpType::Answer => {
@@ -613,11 +622,10 @@ impl PeerBackend for FakePeerBackend {
             .map(DataChannelId::from)
             .unwrap_or(self.next_data_channel);
         self.next_data_channel = self.next_data_channel.max(id + 1);
-        let label = init.label.clone();
         self.data_channels.insert(
             id,
             FakeDataChannel {
-                label,
+                info: DataChannelInfo::from(init),
                 state: ChannelState::Connecting,
                 sent: Vec::new(),
                 received: Vec::new(),
@@ -707,7 +715,7 @@ impl PeerBackend for FakePeerBackend {
             for (id, channel) in &self.data_channels {
                 report.push(
                     RtcStats::new(format!("data-{id}"), timestamp, "data-channel")
-                        .with("label", channel.label.clone())
+                        .with("label", channel.info.label.clone())
                         .with("messagesSent", channel.sent.len())
                         .with("messagesReceived", channel.received.len()),
                 );
@@ -750,6 +758,12 @@ impl PeerBackend for FakePeerBackend {
         self.data_channels
             .get(&channel)
             .map(|channel| channel.state.public())
+    }
+
+    fn data_channel_info(&self, channel: DataChannelId) -> Option<DataChannelInfo> {
+        self.data_channels
+            .get(&channel)
+            .map(|channel| channel.info.clone())
     }
 
     fn close(&mut self) {

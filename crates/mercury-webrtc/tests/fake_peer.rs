@@ -203,6 +203,30 @@ fn a_data_channel_opens_after_negotiation_and_round_trips_a_message() {
 }
 
 #[test]
+fn an_incoming_data_channel_exposes_its_metadata() {
+    let (mut peer, _) = peer();
+    let channel = peer.simulate_incoming_data_channel(DataChannelInit {
+        label: "chat".to_owned(),
+        protocol: "json".to_owned(),
+        ordered: false,
+        max_retransmits: Some(3),
+        negotiated: true,
+        id: Some(7),
+        ..Default::default()
+    });
+    assert_eq!(channel, 7);
+
+    let info = peer.data_channel_info(channel).expect("the channel's info");
+    assert_eq!(info.label, "chat");
+    assert_eq!(info.protocol, "json");
+    assert!(!info.ordered);
+    assert_eq!(info.max_retransmits, Some(3));
+    assert!(info.negotiated);
+    assert_eq!(info.id, Some(7));
+    assert_eq!(peer.data_channel_info(99), None);
+}
+
+#[test]
 fn relay_only_gathers_no_host_candidate() {
     let (mut peer, observer) = peer();
     peer.set_configuration(RtcConfiguration {
@@ -310,7 +334,10 @@ fn incoming_tracks_and_channels_reach_the_observer() {
             }))
     );
 
-    let channel = peer.simulate_incoming_data_channel("remote-chat");
+    let channel = peer.simulate_incoming_data_channel(DataChannelInit {
+        label: "remote-chat".to_owned(),
+        ..Default::default()
+    });
     assert!(
         observer
             .snapshot()

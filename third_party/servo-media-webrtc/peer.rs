@@ -420,6 +420,36 @@ pub enum PeerDataChannelEvent {
     Error(PeerError),
 }
 
+/// The parameters of a data channel, as `RTCDataChannel` exposes them: what the creator
+/// asked for (`RTCDataChannelInit`) or what the far side negotiated when the channel
+/// arrived through [`PeerObserver::on_data_channel`].
+///
+/// `id` is the stream id: `None` until the backend assigns or negotiates one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DataChannelInfo {
+    pub label: String,
+    pub protocol: String,
+    pub ordered: bool,
+    pub max_retransmits: Option<u16>,
+    pub max_packet_life_time: Option<u16>,
+    pub negotiated: bool,
+    pub id: Option<u16>,
+}
+
+impl From<DataChannelInit> for DataChannelInfo {
+    fn from(init: DataChannelInit) -> Self {
+        DataChannelInfo {
+            label: init.label,
+            protocol: init.protocol,
+            ordered: init.ordered,
+            max_retransmits: init.max_retransmits,
+            max_packet_life_time: init.max_packet_life_time,
+            negotiated: init.negotiated,
+            id: init.id,
+        }
+    }
+}
+
 /// Peer connection events. The backend calls these from its own threads; the DOM's
 /// implementation only queues a task on the script thread (the `GenericCallback` pattern).
 ///
@@ -549,6 +579,11 @@ pub trait PeerBackend: Send {
 
     /// `RTCDataChannel.readyState`.
     fn data_channel_state(&self, channel: DataChannelId) -> Option<DataChannelState>;
+
+    /// `RTCDataChannel`'s constructor parameters - label, protocol, ordering and
+    /// reliability, negotiated flag and stream id - for a locally created or an incoming
+    /// channel. `None` for an unknown channel.
+    fn data_channel_info(&self, channel: DataChannelId) -> Option<DataChannelInfo>;
 
     // Teardown.
 
