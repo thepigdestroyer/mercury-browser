@@ -309,12 +309,13 @@ Drop at the bump that contains #49885 (B1).
 
 The follow-ups of lane txt-1 (`lane-txt-1-report.md` "Open items" 7).
 
-### 23. A script change of `start`, `reversed` or `value` renumbers the list (TXT-1b) — `dom/html/grouping_content/{htmlolistelement,htmllielement}.rs`
+### 23. A script change of `start`, `reversed` or `value` renumbers the list (TXT-1b) — `dom/html/grouping_content/{htmlolistelement,htmllielement}.rs`, `dom/node/virtualmethods.rs`
 
 - **What:** `attribute_mutated` on `<ol>` (for `start` and `reversed`) and on `<li>` (for `value`) dirties the node with
   `NodeDamage::ContentOrHeritage`. The counter pass of `servo-layout` reads these attributes from the DOM
   (`counter_walk.rs`), not through a style property, so before this a `setAttribute` (or the IDL setter) left no restyle
-  damage at all and the markers kept their old numbers.
+  damage at all and the markers kept their old numbers. `vtable_for` needs an arm for `HTMLOListElement` (it had none:
+  only elements with a `VirtualMethods` impl of their own have one), so its override is reached at all.
 - **Why:** `list.start = 5` has to renumber the list, as it does in every browser.
 - **Tested by:** `servo/tests/mercury_lists.rs` (engine, `make engine-tests`): the width of an item whose `::before` shows
   `counter(list-item)` grows after `start` is set to 100, after a reversed list gains a `start`, and after `<li value>`.

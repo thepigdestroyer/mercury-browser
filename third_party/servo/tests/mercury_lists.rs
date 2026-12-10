@@ -47,9 +47,9 @@ impl ListTest {
             .expect("JS evaluation should not fail")
     }
 
-    /// The x of the text after the number of the item: the wider the number, the further right.
-    fn text_x(&self) -> f64 {
-        match self.eval("document.getElementById('text').getBoundingClientRect().x") {
+    /// The x of the text after the number of an item: the wider the number, the further right.
+    fn text_x(&self, id: &str) -> f64 {
+        match self.eval(format!("document.getElementById('{id}').getBoundingClientRect().x")) {
             JSValue::Number(x) => x,
             other => panic!("expected a number, got {other:?}"),
         }
@@ -57,11 +57,13 @@ impl ListTest {
 }
 
 /// The page of the tests: the `::before` of every item shows the `list-item` counter, and the span
-/// after it is what is measured.
+/// after it is what is measured. `#reference` is a list that starts at 100, to know whether the
+/// measurement can tell a wider number.
 fn page(ol_attributes: &str, item_attributes: &str, items: usize) -> String {
     let mut body = format!(
         "<!DOCTYPE html>\
          <style>li::before {{ content: counter(list-item); }}</style>\
+         <ol id=\"reference\" start=\"100\"><li><span id=\"reference-text\">x</span></li></ol>\
          <ol id=\"list\" {ol_attributes}>\
          <li id=\"item\" {item_attributes}><span id=\"text\">x</span></li>"
     );
@@ -72,12 +74,24 @@ fn page(ol_attributes: &str, item_attributes: &str, items: usize) -> String {
     body
 }
 
+/// The span of `text` is further right in a list that starts at 100 than in one that starts at 1;
+/// a page where that is not true cannot tell a renumbering from a stale layout.
+fn assert_the_measurement_sees_a_wider_number(test: &ListTest, before: f64) {
+    let reference = test.text_x("reference-text");
+    assert!(
+        reference > before,
+        "a list that starts at 100 puts its text further right than one that starts at 1: \
+         {before} vs {reference}"
+    );
+}
+
 #[test]
 fn test_a_script_change_of_start_renumbers_the_list() {
     let test = ListTest::new(&page("start=\"1\"", "", 1));
-    let before = test.text_x();
+    let before = test.text_x("text");
+    assert_the_measurement_sees_a_wider_number(&test, before);
     test.eval("document.getElementById('list').setAttribute('start', '100')");
-    let after = test.text_x();
+    let after = test.text_x("text");
     assert!(
         after > before,
         "the item shows the new number after `start` changed: {before} -> {after}"
@@ -88,17 +102,18 @@ fn test_a_script_change_of_start_renumbers_the_list() {
 fn test_a_script_change_of_value_and_reversed_renumbers_the_list() {
     // Reversed without a start: the first of three items is 3.
     let test = ListTest::new(&page("reversed", "", 3));
-    let before = test.text_x();
+    let before = test.text_x("text");
+    assert_the_measurement_sees_a_wider_number(&test, before);
     // Reversed with a start: the first item is 99.
     test.eval("document.getElementById('list').setAttribute('start', '99')");
-    let after_start = test.text_x();
+    let after_start = test.text_x("text");
     assert!(
         after_start > before,
         "the first item counts down from `start`: {before} -> {after_start}"
     );
     // `<li value>` gives this item its own number, and the ones after it count from there.
     test.eval("document.getElementById('item').setAttribute('value', '55555')");
-    let after_value = test.text_x();
+    let after_value = test.text_x("text");
     assert!(
         after_value > after_start,
         "the item shows its `value`: {after_start} -> {after_value}"
