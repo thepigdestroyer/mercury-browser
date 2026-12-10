@@ -76,6 +76,9 @@ pub struct BrowserController {
     groups: GroupBook,
     /// Counts activations: a tab's `last_shown` is the count when it last became active.
     activation_clock: u64,
+    /// The activation count at the last `stamp_activity`: every tab activated since then is
+    /// stamped at the next one, so a tab active only between two sweeps is not missed.
+    stamped_activation: u64,
     // tab-organise-1
     /// The tabs selected in the strip, in strip order; see `tab_selection`.
     selection: TabSelection,
@@ -108,6 +111,7 @@ impl BrowserController {
             certificate_exceptions: BTreeSet::new(),
             groups: GroupBook::new(),
             activation_clock: 0,
+            stamped_activation: 0,
             selection: TabSelection::new(),
             new_tab_position: NewTabPosition::default(),
             switch_to_new_tab: false,
@@ -385,6 +389,13 @@ impl BrowserController {
         self.selection.retain_in(&strip);
     }
 
+    /// Keeps the selection in strip order after tabs moved (its documented invariant; a
+    /// reorder does not change which tabs are selected).
+    pub(super) fn resort_selection(&mut self) {
+        let strip = self.tabs.iter().map(Tab::id).collect::<Vec<_>>();
+        self.selection.retain_in(&strip);
+    }
+
     /// Closes each tab in turn through the one close path. Stops at the last tab, which never
     /// closes. Returns what happened to each id, in the order given.
     pub fn close_tabs(&mut self, ids: &[TabId]) -> Vec<(TabId, CloseTabOutcome)> {
@@ -401,7 +412,8 @@ impl BrowserController {
     }
 
     /// Closes the tabs of `target`'s run on one side (see `close_side_targets`) and returns the
-    /// ids that closed.
+    /// ids that closed. The active tab survives if it is on the kept side; if it was one of the
+    /// closed ones, `target` becomes active (spec 3).
     pub fn close_side(&mut self, target: TabId, side: CloseSide) -> Vec<TabId> {
         let targets = {
             let strip = self
@@ -411,7 +423,13 @@ impl BrowserController {
                 .collect::<Vec<_>>();
             close_side_targets(&strip, target, side)
         };
-        self.close_and_report(&targets)
+        let active = self.active_tab_id;
+        let closed = self.close_and_report(&targets);
+        // close_tab picks a neighbour when the active tab goes; the spec wants the clicked tab.
+        if closed.contains(&active) && self.tabs.iter().any(|tab| tab.id() == target) {
+            self.activate(target); // groups-core
+        }
+        closed
     }
 
     /// Closes every tab after the first one of its address (fragment ignored; new-tab pages are
@@ -486,18 +504,35 @@ impl BrowserController {
         true
     }
 
-    /// Unloads each eligible tab and returns how many were.
+    /// Unloads each eligible tab and returns how many were. The automatic path skips a tab
+    /// that is playing sound, as the auto-close sweep does; the manual [`unload_tab`] does not.
+    ///
+    /// [`unload_tab`]: Self::unload_tab
     pub fn unload_tabs(&mut self, ids: &[TabId]) -> usize {
-        ids.iter().filter(|id| self.unload_tab(**id)).count()
+        ids.iter()
+            .filter(|id| {
+                let audible = self.tabs.iter().any(|tab| {
+                    tab.id() == **id
+                        && matches!(tab.state().audio_indicator(), TabAudio::Playing)
+                });
+                !audible && self.unload_tab(**id)
+            })
+            .count()
     }
 
-    /// Records that the active tab is active now, for the auto-close sweep. The window calls it
-    /// with its clock, like `GroupBook::stamp_activity`.
+    /// Records that every tab activated since the last call is active now, for the auto-close
+    /// sweep. The window calls it with its clock, like `GroupBook::stamp_activity`. A tab
+    /// activated between two sweeps is stamped at the next one (a little late, which keeps it
+    /// longer), so no activation is missed; a restored tab keeps the stamp it was restored with
+    /// until it is activated.
     pub fn stamp_activity(&mut self, now: SystemTime) {
-        let active = self.active_tab_id;
-        if let Some(tab) = self.tab_mut(active) {
-            tab.set_last_active(now);
+        let stamped = self.stamped_activation;
+        for tab in &mut self.tabs {
+            if tab.last_shown() > stamped {
+                tab.set_last_active(now);
+            }
         }
+        self.stamped_activation = self.activation_clock;
     }
 
     /// Closes the tabs older than `after` unless the user would miss them (see
@@ -510,10 +545,11 @@ impl BrowserController {
                 .iter()
                 .map(|tab| AutoCloseTab {
                     id: tab.id(),
-                    last_active: tab.last_active_at().unwrap_or(now),
+                    last_active: tab.last_active_at(),
                     pinned: tab.is_pinned(),
                     active: tab.id() == active,
-                    audible: !matches!(tab.state().audio_indicator(), TabAudio::Silent),
+                    loading: *tab.state().load_state() == LoadState::Loading,
+                    audible: matches!(tab.state().audio_indicator(), TabAudio::Playing),
                     grouped: tab.group().is_some(),
                     has_pending_request: tab.page_requests().front().is_some(),
                 })
@@ -802,6 +838,11 @@ impl BrowserController {
         );
         // tabs-plus: a pinned tab opens inside the pinned group, any other after it
         tab.set_pinned(restored.pinned);
+        // tab-organise-1: the age the tab had when it was saved, so the start-up sweep can
+        // close it; never stamped with "now".
+        if let Some(last_active) = restored.last_active {
+            tab.set_last_active(last_active);
+        }
         self.insert_tab(index, tab);
         Ok(tab_id)
     }
@@ -1699,6 +1740,7 @@ impl BrowserController {
             self.snap_out_of_run(index.clamp(pinned_count, self.tabs.len()))
         };
         self.tabs.insert(index, tab);
+        self.resort_selection();
         index != from || was_pinned != pinned
     }
 

@@ -6,8 +6,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use talaria_core::{
-    BrowserController, BrowserEvent, CloseSide, CloseTabOutcome, NewTabPosition, TabActivation,
-    TabId, TabSelection,
+    BrowserController, BrowserEvent, CloseSide, CloseTabOutcome, LoadState, MediaPlaybackState,
+    NewTabPosition, RestoredTab, TabActivation, TabAudio, TabId, TabSelection,
 };
 
 fn controller_with_tabs(count: usize) -> (BrowserController, Vec<TabId>) {
@@ -49,6 +49,10 @@ fn selection_follows_the_strip() {
     selection.click(ids[0], true, false, &order(&controller));
     controller.set_selection(selection);
     assert_eq!(controller.selection().ids(), [ids[0], ids[3]]);
+    // Move the first selected tab to the end: the selection follows the strip.
+    assert!(controller.move_tab(ids[0], 2, false));
+    assert_eq!(order(&controller), [ids[2], ids[3], ids[0]]);
+    assert_eq!(controller.selection().ids(), [ids[3], ids[0]]);
 }
 
 #[test]
@@ -77,6 +81,36 @@ fn close_side_respects_pinned_and_settles_groups() {
     assert_eq!(controller.group_tabs(group), [ids[2]]);
     // The pinned tab never closes from a side command.
     assert!(controller.close_side(ids[2], CloseSide::Left).is_empty());
+}
+
+#[test]
+fn close_side_on_a_pinned_tab_closes_nothing() {
+    let (mut controller, ids) = controller_with_tabs(4);
+    assert!(controller.set_tab_pinned(ids[0], true));
+    // Loose tabs sit right after the pinned one, on its right.
+    assert!(controller.close_side(ids[0], CloseSide::Right).is_empty());
+    assert!(controller.close_side(ids[0], CloseSide::Left).is_empty());
+    assert_eq!(controller.tabs().len(), 4);
+}
+
+#[test]
+fn close_side_activates_the_clicked_tab_when_the_active_one_closed() {
+    let (mut controller, ids) = controller_with_tabs(3);
+    controller
+        .create_group(&[ids[1], ids[2]], None, None, SystemTime::now())
+        .expect("a group is made");
+    assert!(controller.select_tab(ids[1]));
+    assert_eq!(controller.close_side(ids[2], CloseSide::Left), [ids[1]]);
+    assert_eq!(controller.active_tab_id(), ids[2]);
+
+    // The active tab on the kept side survives the close.
+    let (mut controller, ids) = controller_with_tabs(3);
+    controller
+        .create_group(&[ids[1], ids[2]], None, None, SystemTime::now())
+        .expect("a group is made");
+    assert!(controller.select_tab(ids[0]));
+    assert_eq!(controller.close_side(ids[2], CloseSide::Left), [ids[1]]);
+    assert_eq!(controller.active_tab_id(), ids[0]);
 }
 
 #[test]
@@ -183,16 +217,16 @@ fn auto_close_respects_age_and_exemptions() {
     let after = Duration::from_secs(24 * 60 * 60);
     let now = at(3 * 24 * 60 * 60);
     let (mut controller, ids) = controller_with_tabs(3);
-    // ids[0] is the tab active at the start: it got no stamp, so it is not old.
+    // The sweep stamps every tab activated since the last one, not only the active tab: a tab
+    // active only between two sweeps is not missed.
     controller.select_tab(ids[1]);
     controller.stamp_activity(now - after - Duration::from_secs(1));
     controller.select_tab(ids[2]);
     controller.stamp_activity(now);
 
-    // ids[0] was never stamped: kept. ids[1] is old and idle: closed. ids[2] is active: kept.
+    // ids[0] and ids[1] are old and idle: closed. ids[2] is active: kept.
     let closed = controller.auto_close_idle_tabs(after, now);
-    assert_eq!(closed, [ids[1]]);
-    assert!(controller.tabs().any(|tab| tab.id() == ids[0]));
+    assert_eq!(closed, [ids[0], ids[1]]);
     assert!(controller.tabs().any(|tab| tab.id() == ids[2]));
 }
 
@@ -207,4 +241,71 @@ fn auto_close_keeps_a_pinned_tab() {
     controller.stamp_activity(now);
     assert!(controller.set_tab_pinned(ids[1], true));
     assert!(controller.auto_close_idle_tabs(after, now).is_empty());
+}
+
+#[test]
+fn auto_close_keeps_a_loading_tab() {
+    let after = Duration::from_secs(60);
+    let now = at(1_000);
+    let (mut controller, ids) = controller_with_tabs(2);
+    assert!(controller.handle_event(
+        ids[0],
+        BrowserEvent::LoadStateChanged {
+            state: LoadState::Loading
+        }
+    ));
+    controller.stamp_activity(at(0));
+    controller.select_tab(ids[1]);
+    assert!(controller.auto_close_idle_tabs(after, now).is_empty());
+}
+
+#[test]
+fn a_restored_tab_ages_from_its_saved_stamp_at_startup() {
+    let after = Duration::from_secs(24 * 60 * 60);
+    let now = at(10 * 24 * 60 * 60);
+    let restored = |last_active| RestoredTab {
+        url: None,
+        title: "Saved".to_owned(),
+        zoom_percent: 100,
+        pinned: false,
+        last_active,
+    };
+    let mut controller = BrowserController::default();
+    let old = controller
+        .open_restored_tab(1, &restored(Some(now - after - Duration::from_secs(1))))
+        .expect("opens");
+    let recent = controller
+        .open_restored_tab(2, &restored(Some(now - Duration::from_secs(60))))
+        .expect("opens");
+    let unknown = controller
+        .open_restored_tab(3, &restored(None))
+        .expect("opens");
+    // The start-up sweep: the first tab is active (kept), the others are not.
+    controller.stamp_activity(now);
+    let closed = controller.auto_close_idle_tabs(after, now);
+    assert_eq!(closed, [old]);
+    assert!(controller.tabs().any(|tab| tab.id() == recent));
+    // No stamp at all is kept, never read as "just now".
+    assert!(controller.tabs().any(|tab| tab.id() == unknown));
+}
+
+#[test]
+fn unload_skips_playing_media_and_forgets_it() {
+    let (mut controller, ids) = controller_with_tabs(2);
+    assert!(controller.handle_event(
+        ids[0],
+        BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::Playing
+        }
+    ));
+    // The automatic path (the one sleeping will reuse) skips a tab that plays.
+    assert_eq!(controller.unload_tabs(&[ids[0]]), 0);
+    assert!(!controller.is_tab_unloaded(ids[0]));
+    // The manual path still unloads it, and the page's media state goes with the page.
+    assert!(controller.unload_tab(ids[0]));
+    let tab = controller
+        .tabs()
+        .find(|tab| tab.id() == ids[0])
+        .expect("the tab stays");
+    assert_eq!(tab.state().audio_indicator(), TabAudio::Silent);
 }

@@ -107,9 +107,11 @@ impl TabSelection {
         self.anchor = None;
     }
 
-    /// Drops ids that are no longer in the strip and keeps strip order.
+    /// Drops ids that are no longer in the strip and keeps strip order (a tab may have moved
+    /// since the selection was made).
     pub fn retain_in(&mut self, strip: &[TabId]) {
         self.ids.retain(|id| strip.contains(id));
+        self.sort_by_strip(strip);
         if self.anchor.is_some_and(|anchor| !strip.contains(&anchor)) {
             self.anchor = None;
         }
@@ -213,5 +215,18 @@ mod tests {
         assert_eq!(selection.ids(), [TabId::new(2)]);
         selection.retain_in(&[TabId::new(3)]);
         assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn retain_in_reorders_a_selection_whose_tabs_moved() {
+        let strip = strip(4);
+        let mut selection = TabSelection::new();
+        for id in [TabId::new(2), TabId::new(4)] {
+            selection.click(id, true, false, &strip);
+        }
+        assert_eq!(selection.ids(), [TabId::new(2), TabId::new(4)]);
+        // Tab 2 moved to the end of the strip: the selection follows the new order.
+        selection.retain_in(&[TabId::new(4), TabId::new(1), TabId::new(3), TabId::new(2)]);
+        assert_eq!(selection.ids(), [TabId::new(4), TabId::new(2)]);
     }
 }

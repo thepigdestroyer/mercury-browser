@@ -4,7 +4,7 @@
 //! session counts as changed, which closed tab comes back, and how a saved session is put back.
 
 use std::collections::HashSet;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mercury_settings::{
     ClosedTab, GroupSnapshot, MAX_GROUPS_PER_WINDOW, SessionSnapshot, TabSnapshot, WindowBounds,
@@ -45,7 +45,22 @@ pub(crate) fn tab_snapshot(tab: &Tab) -> TabSnapshot {
         zoom_percent: state.zoom_percent(),
         pinned: tab.is_pinned(),
         group: tab.group().map(GroupId::value),
+        last_active_ms: tab.last_active_at().and_then(unix_ms),
     }
+}
+
+/// `time` as milliseconds since the Unix epoch, if it is not before it.
+pub(crate) fn unix_ms(time: SystemTime) -> Option<i64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The inverse of [`unix_ms`]: `None` for a stamp at or before the epoch.
+pub(crate) fn from_unix_ms(milliseconds: i64) -> Option<SystemTime> {
+    u64::try_from(milliseconds)
+        .ok()
+        .map(|milliseconds| UNIX_EPOCH + Duration::from_millis(milliseconds))
 }
 
 /// What is saved of one tab group: the name, the colour by name (a preset's name or
@@ -100,6 +115,8 @@ pub(crate) fn restored_tab(tab: &TabSnapshot) -> RestoredTab {
         title: tab.title.clone(),
         zoom_percent: tab.zoom_percent,
         pinned: tab.pinned,
+        // The age it had when it was saved; the plan falls back to the session's save time.
+        last_active: tab.last_active_ms.and_then(from_unix_ms),
     }
 }
 
@@ -473,6 +490,8 @@ pub(crate) fn duplicate_of_active(controller: &BrowserController) -> (usize, Res
             zoom_percent: state.zoom_percent(),
             // tabs-plus: a copy of a pinned tab opens pinned, right after it
             pinned: tab.is_pinned(),
+            // A copy is a new tab: it starts fresh (and is selected, so it is stamped).
+            last_active: None,
         },
     )
 }
@@ -588,7 +607,15 @@ pub(crate) fn plan_restore(
         .windows
         .iter()
         .flat_map(|window| &window.tabs)
-        .map(restored_tab)
+        .map(|tab| {
+            let mut restored = restored_tab(tab);
+            // A tab saved before stamps existed ages from the session's save time: the last
+            // moment it is known to have been alive, never "now" (which would keep it forever).
+            if restored.last_active.is_none() {
+                restored.last_active = from_unix_ms(snapshot.saved_at_ms);
+            }
+            restored
+        })
         .collect();
     let replace = (!tabs.is_empty())
         .then(|| single_blank_tab(controller))
@@ -741,6 +768,7 @@ mod tests {
             zoom_percent: 100,
             pinned: false,
             group: None,
+            last_active_ms: None,
         }
     }
 
@@ -791,6 +819,7 @@ mod tests {
                     zoom_percent: 100,
                     pinned: false,
                     group: None,
+                    last_active_ms: None,
                 },
                 TabSnapshot {
                     zoom_percent: 110,
@@ -1174,6 +1203,7 @@ mod tests {
                     title: "B".to_owned(),
                     zoom_percent: 110,
                     pinned: false,
+                    last_active: None,
                 }
             )
         );
@@ -1246,6 +1276,7 @@ mod tests {
                     zoom_percent: 100,
                     pinned,
                     group: None,
+                    last_active_ms: None,
                 }
             );
             assert_eq!(muted, unmuted);
@@ -1488,6 +1519,7 @@ mod tests {
                 title: "A".to_owned(),
                 zoom_percent: 150,
                 pinned: false,
+                last_active: None,
             }
         );
         for url in ["about:blank", "about:newtab", "about:home"] {

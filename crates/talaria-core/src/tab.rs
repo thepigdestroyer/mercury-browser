@@ -227,11 +227,13 @@ impl Tab {
     }
 
     /// Drops the tab's page but keeps everything the strip shows; the engine closes the web
-    /// view the way it does for a restored tab that was never selected.
+    /// view the way it does for a restored tab that was never selected. The media state goes
+    /// with the page: an unloaded tab is not playing, so it is no longer exempt from auto-close.
     pub(crate) fn mark_unloaded(&mut self) {
         self.unloaded = true;
         self.load_deferred = true;
         self.engine_ready = false;
+        self.state.forget_media();
     }
 
     /// The tab is selected again: its page is created at its address.
@@ -296,6 +298,10 @@ pub struct RestoredTab {
     // tabs-plus
     /// Opens pinned, inside the pinned group.
     pub pinned: bool,
+    // tab-organise-1
+    /// When the tab last was active in the run it was saved from, if known: the auto-close
+    /// sweep ages a restored tab from it, never from "now". `None` for a fresh tab.
+    pub last_active: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

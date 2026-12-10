@@ -263,6 +263,7 @@ impl BrowserController {
         moving.set_group(group);
         self.tabs.insert(at, moving);
         self.settle_groups();
+        self.resort_selection();
         Ok(())
     }
 
@@ -283,6 +284,7 @@ impl BrowserController {
         moving.set_group(None);
         self.tabs.insert(end, moving);
         self.settle_groups();
+        self.resort_selection();
         Ok(())
     }
 
@@ -315,6 +317,7 @@ impl BrowserController {
         };
         self.tabs.splice(at..at, block);
         self.sync_group_order();
+        self.resort_selection();
         Ok(true)
     }
 
@@ -591,6 +594,7 @@ impl BrowserController {
         let at = self.snap_out_of_run(first);
         self.tabs.splice(at..at, taken);
         self.sync_group_order();
+        self.resort_selection();
         Ok(id)
     }
 }

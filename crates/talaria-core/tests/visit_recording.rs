@@ -772,6 +772,7 @@ fn a_tab_the_session_restores_records_nothing_for_its_restored_page() {
                 title: "A".to_owned(),
                 zoom_percent: 100,
                 pinned: false,
+                last_active: None,
             },
         )
         .unwrap();

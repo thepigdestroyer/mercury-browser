@@ -36,10 +36,17 @@ pub type StripTab = (TabId, bool, Option<GroupId>);
 /// The tabs a "close tabs to the left/right" of `target` closes: the target's own run (the
 /// tabs of its group, or the ungrouped ones) on that side, never a pinned tab. The target
 /// itself stays. Empty when `target` is not in `tabs`.
+///
+/// A pinned target's run is the pinned region, and pinned tabs never close: a side close on
+/// one closes nothing (the spec's "never close pinned tabs", "act on the tab's own run").
 pub fn close_side_targets(tabs: &[StripTab], target: TabId, side: CloseSide) -> Vec<TabId> {
     let Some(index) = tabs.iter().position(|(id, _, _)| *id == target) else {
         return Vec::new();
     };
+    let pinned = tabs[index].1;
+    if pinned {
+        return Vec::new();
+    }
     let group = tabs[index].2;
     let range = match side {
         CloseSide::Left => 0..index,
@@ -50,6 +57,49 @@ pub fn close_side_targets(tabs: &[StripTab], target: TabId, side: CloseSide) -> 
         .filter(|(_, pinned, tab_group)| !pinned && *tab_group == group)
         .map(|(id, _, _)| *id)
         .collect()
+}
+
+/// What the tab menu's position rows can do for one tab: close the tabs of its run on one
+/// side, and move it one place within its region.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TabMenuActions {
+    pub close_left: bool,
+    pub close_right: bool,
+    pub move_left: bool,
+    pub move_right: bool,
+}
+
+/// The actions of the tab menu for `target`, from the strip as [`close_side_targets`] sees it.
+/// The move flags are false exactly where `move_tab` would clamp the tab back into its region
+/// (the pinned region, its group's run, or the unpinned strip); the close flags are false
+/// exactly where the side close would close nothing.
+pub fn menu_actions(tabs: &[StripTab], target: TabId) -> TabMenuActions {
+    let Some(index) = tabs.iter().position(|(id, _, _)| *id == target) else {
+        return TabMenuActions::default();
+    };
+    let (_, pinned, group) = tabs[index];
+    let mut actions = TabMenuActions::default();
+    if !pinned {
+        // The run is contiguous for a group; loose tabs are scattered, so scan the side.
+        actions.close_left = tabs[..index].iter().any(|(_, p, g)| !p && *g == group);
+        actions.close_right = tabs[index + 1..]
+            .iter()
+            .any(|(_, p, g)| !p && *g == group);
+    }
+    let neighbour = |other: usize| {
+        let (_, other_pinned, other_group) = tabs[other];
+        if pinned {
+            other_pinned
+        } else if group.is_some() {
+            !other_pinned && other_group == group
+        } else {
+            // A loose tab steps over runs; only the pinned region blocks it.
+            !other_pinned
+        }
+    };
+    actions.move_left = index > 0 && neighbour(index - 1);
+    actions.move_right = index + 1 < tabs.len() && neighbour(index + 1);
+    actions
 }
 
 /// The address a duplicate check compares: the URL without its fragment. A new-tab page or an
@@ -93,10 +143,13 @@ pub fn duplicate_targets(tabs: &[(TabId, &str)]) -> Vec<TabId> {
 #[derive(Debug, Clone, Copy)]
 pub struct AutoCloseTab {
     pub id: TabId,
-    /// When the tab last was active (or when it was restored).
-    pub last_active: SystemTime,
+    /// When the tab last became active (or when the session it was restored from was saved);
+    /// `None` when it never was: an unknown age is kept, never read as "just now".
+    pub last_active: Option<SystemTime>,
     pub pinned: bool,
     pub active: bool,
+    /// Its page is still loading: the user may be waiting for it.
+    pub loading: bool,
     /// Playing sound, or muted: the user may still want it.
     pub audible: bool,
     pub grouped: bool,
@@ -105,19 +158,20 @@ pub struct AutoCloseTab {
 }
 
 /// The tabs to close for age: older than `after`, except the ones the user would miss (pinned,
-/// active, audible, grouped) or that are busy (a pending request). Exactly at `after` a tab is
-/// kept; it closes only once strictly older.
+/// active, loading, audible, grouped) or that are busy (a pending request). Exactly at `after`
+/// a tab is kept; it closes only once strictly older. A tab with no known age is kept.
 pub fn auto_close_targets(tabs: &[AutoCloseTab], after: Duration, now: SystemTime) -> Vec<TabId> {
     tabs.iter()
         .filter(|tab| {
             !tab.pinned
                 && !tab.active
+                && !tab.loading
                 && !tab.audible
                 && !tab.grouped
                 && !tab.has_pending_request
-                && now
-                    .duration_since(tab.last_active)
-                    .is_ok_and(|age| age > after)
+                && tab
+                    .last_active
+                    .is_some_and(|last| now.duration_since(last).is_ok_and(|age| age > after))
         })
         .map(|tab| tab.id)
         .collect()
@@ -175,9 +229,74 @@ mod tests {
         // Ungrouped target: only the ungrouped tabs on that side.
         assert_eq!(close_side_targets(&tabs, id(5), CloseSide::Left), []);
         assert_eq!(close_side_targets(&tabs, id(5), CloseSide::Right), []);
-        // A pinned target has no run left of it but keeps everything.
+        // A pinned target is its own run, and the pinned run never closes: nothing on either
+        // side, even with loose tabs right next to it.
         assert_eq!(close_side_targets(&tabs, id(1), CloseSide::Right), []);
+        let around_pinned = [
+            (id(1), false, None),
+            (id(2), true, None),
+            (id(3), false, None),
+            (id(4), true, None),
+        ];
+        assert_eq!(
+            close_side_targets(&around_pinned, id(2), CloseSide::Left),
+            []
+        );
+        assert_eq!(
+            close_side_targets(&around_pinned, id(2), CloseSide::Right),
+            []
+        );
         assert!(close_side_targets(&tabs, id(99), CloseSide::Left).is_empty());
+    }
+
+    #[test]
+    fn menu_actions_follow_the_run_and_the_region() {
+        // 1 pinned, 2-3-4 in group 7, 5 loose, 6 loose.
+        let tabs = [
+            (id(1), true, None),
+            (id(2), false, group(7)),
+            (id(3), false, group(7)),
+            (id(4), false, group(7)),
+            (id(5), false, None),
+            (id(6), false, None),
+        ];
+        // The pinned tab moves among pinned tabs only, and closes nothing.
+        assert_eq!(menu_actions(&tabs, id(1)), TabMenuActions {
+            close_left: false,
+            close_right: false,
+            move_left: false,
+            move_right: false,
+        });
+        // The first tab of a group: no close-left (its run is right of it), move-left is the
+        // pinned tab before the run, which is refused.
+        assert_eq!(menu_actions(&tabs, id(2)), TabMenuActions {
+            close_left: false,
+            close_right: true,
+            move_left: false,
+            move_right: true,
+        });
+        // A middle tab of the run: both closes and both moves.
+        assert_eq!(menu_actions(&tabs, id(3)), TabMenuActions {
+            close_left: true,
+            close_right: true,
+            move_left: true,
+            move_right: true,
+        });
+        // A loose tab: its run is every loose tab, so it closes loose tabs across the group
+        // run on the left, and moves over the run on the right.
+        assert_eq!(menu_actions(&tabs, id(5)), TabMenuActions {
+            close_left: false,
+            close_right: true,
+            move_left: true,
+            move_right: true,
+        });
+        assert_eq!(menu_actions(&tabs, id(6)), TabMenuActions {
+            close_left: true,
+            close_right: false,
+            move_left: true,
+            move_right: false,
+        });
+        assert_eq!(menu_actions(&tabs, id(99)), TabMenuActions::default());
     }
 
     #[test]
@@ -221,9 +340,10 @@ mod tests {
         let now = at(2 * 24 * 60 * 60);
         let base = AutoCloseTab {
             id: id(1),
-            last_active: now - after,
+            last_active: Some(now - after),
             pinned: false,
             active: false,
+            loading: false,
             audible: false,
             grouped: false,
             has_pending_request: false,
@@ -232,7 +352,7 @@ mod tests {
         assert!(auto_close_targets(&[base], after, now).is_empty());
         // One second older: closed.
         let old = AutoCloseTab {
-            last_active: now - after - Duration::from_secs(1),
+            last_active: Some(now - after - Duration::from_secs(1)),
             ..base
         };
         assert_eq!(auto_close_targets(&[old], after, now), [id(1)]);
@@ -243,6 +363,10 @@ mod tests {
             },
             AutoCloseTab {
                 active: true,
+                ..old
+            },
+            AutoCloseTab {
+                loading: true,
                 ..old
             },
             AutoCloseTab {
@@ -257,6 +381,11 @@ mod tests {
                 has_pending_request: true,
                 ..old
             },
+            // No known age: kept, never read as "just now".
+            AutoCloseTab {
+                last_active: None,
+                ..old
+            },
         ] {
             assert!(
                 auto_close_targets(&[exempt], after, now).is_empty(),
@@ -265,7 +394,7 @@ mod tests {
         }
         // A clock that went backwards keeps the tab.
         let future = AutoCloseTab {
-            last_active: now + Duration::from_secs(60),
+            last_active: Some(now + Duration::from_secs(60)),
             ..old
         };
         assert!(auto_close_targets(&[future], after, now).is_empty());
