@@ -60,6 +60,18 @@ impl<P: Copy> Glance<P> {
         self.opened.take().map(|opened| opened.content)
     }
 
+    /// Closes the glance when the pane it came from is gone, so it never outlives
+    /// its origin; `true` if it closed. The app calls this when it closes a pane.
+    pub fn pane_closed(&mut self, pane: PaneId) -> bool {
+        match self.opened {
+            Some(opened) if opened.from == pane => {
+                self.opened = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Expand: takes the preview's content out, to make it a tab.
     pub fn take(&mut self) -> Option<P> {
         self.close()
@@ -140,6 +152,49 @@ mod tests {
             glance.split_into(&mut tree, Axis::Horizontal),
             Err(PaneError::NoGlance)
         );
+    }
+
+    #[test]
+    fn splitting_a_glance_whose_origin_was_closed_is_an_error_and_keeps_it() {
+        let mut tree = PaneTree::new(10);
+        let first = tree.focused();
+        tree.split(first, Axis::Horizontal, 20).expect("a split");
+        let mut glance = Glance::new();
+        glance.open(first, 30);
+        tree.close(first).expect("close the origin");
+        assert_eq!(
+            glance.split_into(&mut tree, Axis::Horizontal),
+            Err(PaneError::UnknownPane(first))
+        );
+        assert!(glance.is_open());
+    }
+
+    #[test]
+    fn closing_the_glance_s_origin_pane_closes_the_glance() {
+        let mut tree = PaneTree::new(10);
+        let first = tree.focused();
+        tree.split(first, Axis::Horizontal, 20).expect("a split");
+        let mut glance = Glance::new();
+        glance.open(first, 30);
+        tree.close(first).expect("close the origin");
+        assert!(glance.pane_closed(first));
+        assert!(!glance.is_open());
+        assert_eq!(
+            glance.split_into(&mut tree, Axis::Horizontal),
+            Err(PaneError::NoGlance)
+        );
+    }
+
+    #[test]
+    fn closing_another_pane_keeps_the_glance() {
+        let mut tree = PaneTree::new(10);
+        let first = tree.focused();
+        let second = tree.split(first, Axis::Horizontal, 20).expect("a split");
+        let mut glance = Glance::new();
+        glance.open(first, 30);
+        tree.close(second).expect("close another pane");
+        assert!(!glance.pane_closed(second));
+        assert!(glance.is_open());
     }
 
     #[test]
