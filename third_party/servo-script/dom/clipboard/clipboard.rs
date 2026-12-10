@@ -87,7 +87,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
             let text = match reply {
                 Ok(embedder_traits::ClipboardReadReply::Items(items)) => items
                     .into_iter()
-                    .find(|item| item.mime == "text/plain")
+                    .find(|item| is_text_plain(&item.mime))
                     .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                     .unwrap_or_default(),
                 _ => String::new(),
@@ -142,7 +142,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let mut trusted_promise = Some(TrustedPromise::from(&p));
         let task_source = global.task_manager().clipboard_task_source().to_sendable();
         let item = embedder_traits::ClipboardItem {
-            mime: "text/plain;charset=utf-8".to_owned(),
+            mime: TEXT_PLAIN_MIME.to_owned(),
             bytes: Vec::from(data),
         };
         let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
@@ -261,7 +261,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let mut pending = Vec::new();
         for item in data.iter() {
             for representation in item.representations().borrow().iter() {
-                let mime = representation.mime_type.to_string();
+                let mime = mime_essence(&representation.mime_type.to_string()).to_owned();
                 if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
                     // Like Chromium, a type the engine cannot write rejects the whole call.
                     state.refused.set(true);
@@ -299,6 +299,21 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
 
 /// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
 const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
+
+/// The one MIME type of plain text: `writeText` writes it and every lookup compares its
+/// essence (a delegate may answer `text/plain;charset=utf-8`).
+const TEXT_PLAIN_MIME: &str = "text/plain";
+
+/// The essence of a MIME type, without its parameters: `text/plain;charset=utf-8` gives
+/// `text/plain`.
+fn mime_essence(mime: &str) -> &str {
+    mime.split(';').next().unwrap_or(mime).trim()
+}
+
+/// Whether `mime` is plain text, whatever its parameters.
+fn is_text_plain(mime: &str) -> bool {
+    mime_essence(mime).eq_ignore_ascii_case(TEXT_PLAIN_MIME)
+}
 
 /// The shared state of one `Clipboard.write()`: the page's promise and the representations still
 /// to convert. Every representation promise settles into here; the last one sends the request.
