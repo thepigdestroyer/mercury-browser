@@ -17,13 +17,7 @@ use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
 use crate::dom::html::htmlbrelement::HTMLBRElement;
 use crate::dom::html::htmlhrelement::HTMLHRElement;
 use crate::dom::html::htmlimageelement::HTMLImageElement;
-<<<<<<< ours
-// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
 use crate::dom::html::htmllielement::HTMLLIElement;
-||||||| original
-=======
-use crate::dom::html::htmllielement::HTMLLIElement;
->>>>>>> theirs
 use crate::dom::html::htmltableelement::HTMLTableElement;
 use crate::dom::selection::Selection;
 use crate::dom::text::Text;

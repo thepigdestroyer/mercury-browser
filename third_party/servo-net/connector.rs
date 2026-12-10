@@ -43,16 +43,8 @@ pub const BUF_SIZE: usize = 32768;
 /// ALPN identifier for HTTP/2 (RFC 7540 §3.1).
 pub const ALPN_H2: &str = "h2";
 
-<<<<<<< ours
-// Mercury: backport of servo/servo#49981 (merge commit 552c43da1). The HTTP/2 default of 16 KiB for the
-// header list is too small for YouTube, whose responses fail with "client error (SendRequest)".
 const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
 
-||||||| original
-=======
-const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
-
->>>>>>> theirs
 #[derive(Clone)]
 pub struct ServoHttpConnector {
     inner: HyperHttpConnector,

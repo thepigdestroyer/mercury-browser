@@ -465,14 +465,7 @@ where
     T: JSTraceable + DomObject,
 {
     /// Returns the slice of `T` references.
-<<<<<<< ours
-    // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
     fn as_ref_slice(&self) -> &[&T];
-||||||| original
-    fn r(&self) -> &[&T];
-=======
-    fn as_ref_slice(&self) -> &[&T];
->>>>>>> theirs
 }
 
 impl<T> DomSlice<T> for [Dom<T>]

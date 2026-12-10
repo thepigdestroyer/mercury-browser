@@ -18,13 +18,7 @@ use crate::dom::bindings::root::DomRoot;
 use crate::dom::comment::Comment;
 use crate::dom::document::Document;
 use crate::dom::element::Element;
-<<<<<<< ours
-// Mercury: backport of servo/servo#49818 (d1eff56d7). Drop at the bump that has it.
 use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_break_command;
-||||||| original
-=======
-use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_break_command;
->>>>>>> theirs
 use crate::dom::execcommand::contenteditable::node::{
     NodeOrString, is_allowed_child, node_matches_local_name, split_the_parent, wrap_node_list,
 };

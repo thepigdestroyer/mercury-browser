@@ -176,13 +176,7 @@ impl Document {
             "insertparagraph" => CommandName::InsertParagraph,
             "inserttext" => CommandName::InsertText,
             "italic" => CommandName::Italic,
-<<<<<<< ours
-            // Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
             "outdent" => CommandName::Outdent,
-||||||| original
-=======
-            "outdent" => CommandName::Outdent,
->>>>>>> theirs
             "removeformat" => CommandName::RemoveFormat,
             "strikethrough" => CommandName::Strikethrough,
             "stylewithcss" => CommandName::StyleWithCss,

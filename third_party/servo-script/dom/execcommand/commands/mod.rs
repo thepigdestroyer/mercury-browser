@@ -19,13 +19,7 @@ pub(crate) mod insertlinebreak;
 pub(crate) mod insertparagraph;
 pub(crate) mod inserttext;
 pub(crate) mod italic;
-<<<<<<< ours
-// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
 pub(crate) mod outdent;
-||||||| original
-=======
-pub(crate) mod outdent;
->>>>>>> theirs
 pub(crate) mod removeformat;
 pub(crate) mod strikethrough;
 pub(crate) mod stylewithcss;

@@ -37,13 +37,7 @@ use crate::dom::execcommand::commands::insertlinebreak::execute_insert_line_brea
 use crate::dom::execcommand::commands::insertparagraph::execute_insert_paragraph_command;
 use crate::dom::execcommand::commands::inserttext::execute_insert_text_command;
 use crate::dom::execcommand::commands::italic::execute_italic_command;
-<<<<<<< ours
-// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
 use crate::dom::execcommand::commands::outdent::execute_outdent_command;
-||||||| original
-=======
-use crate::dom::execcommand::commands::outdent::execute_outdent_command;
->>>>>>> theirs
 use crate::dom::execcommand::commands::removeformat::execute_removeformat_command;
 use crate::dom::execcommand::commands::strikethrough::execute_strikethrough_command;
 use crate::dom::execcommand::commands::stylewithcss::execute_style_with_css_command;

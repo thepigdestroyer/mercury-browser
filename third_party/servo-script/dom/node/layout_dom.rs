@@ -317,12 +317,6 @@ impl<'dom> LayoutDom<'dom, Node> {
     }
 
     pub(crate) fn text_node_paints_caret(&self) -> bool {
-<<<<<<< ours
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-||||||| original
-        // TODO: Add support for `contenteditable`.
-=======
->>>>>>> theirs
         self.parent_node_ref()
             .is_some_and(|parent| parent.is_text_container_of_single_line_input()) ||
             (self
@@ -341,8 +335,6 @@ impl<'dom> LayoutDom<'dom, Node> {
 
     pub(crate) fn replaced_is_selected(&self) -> bool {
         let unsafe_self = self.unsafe_get();
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         if !unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) ||
             unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
         {
@@ -357,25 +349,6 @@ impl<'dom> LayoutDom<'dom, Node> {
         };
 
         !range.is_collapsed()
-||||||| original
-        unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) &&
-            !unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
-=======
-        if !unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) ||
-            unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
-        {
-            return false;
-        }
-
-        let Some(selection) = self.owner_doc_for_layout().visible_selection_for_layout() else {
-            return false;
-        };
-        let Some(range) = selection.range_for_layout() else {
-            return false;
-        };
-
-        !range.is_collapsed()
->>>>>>> theirs
     }
 
     pub(crate) fn image_url(self) -> Option<ServoUrl> {
