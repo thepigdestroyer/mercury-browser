@@ -135,6 +135,15 @@ In **Settings → Privacy and security → When Mercury Browser quits, clear** y
 
 They are cleared when Mercury quits, or at the next start if Mercury did not quit normally (for history, only if the quit had begun). The **Clear browsing data…** button (also in the **History** menu) clears now: choose a time range and what to clear. Cookies, site data and cached files are always cleared for all time, because the engine cannot clear them by date. Bookmarks, downloaded files and the saved tabs are kept.
 
+### Site data, and per-site rules
+
+**Settings → Site data** lists every site the engine holds data for, with what it holds (cookies, local storage, session storage). Search the list, remove one site, or remove a host from the HSTS list or a certificate exception accepted this session. Two rules can be set per site there, or from the **Page Info** window (++cmd+i++, or **Page Info…** in the site-information popover):
+
+- **Keep this site when clearing at exit**: when "Cookies and site data" is cleared at quit (or at the next start after an unclean quit), this site is kept. The HTTP cache has no per-site exception and is still cleared whole.
+- **Forget this site when its last tab closes**: the site's cookies and web storage are removed as soon as no tab shows it any more.
+
+An entry is an origin (`https://example.com`) and covers its host, its subdomains and the parent domain of its host, because the engine stores data per site, not per origin. A kept site survives the file clean-up too: while any site is kept, Mercury does not delete the engine's storage files at quit, so a crash can leave unkept data behind - clearing again removes it.
+
 ## Outside services
 
 Mercury sends nothing to any server of its own: no crash reports, no usage statistics, no update checks for the app, no search suggestions. The requests are the ones you cause (the pages you open, and your search engine when you search from the address bar) and the filter-list updates: with **Update filter lists automatically** on, Mercury asks easylist.to and GitHub (raw.githubusercontent.com) for newer versions of the filter lists, as described under [Content blocking](#content-blocking). Turn that setting off and Mercury contacts them only when you press **Update now**. **Help** opens this documentation site in a tab.
