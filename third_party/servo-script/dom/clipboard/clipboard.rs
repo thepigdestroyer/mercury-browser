@@ -202,25 +202,30 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
                 let global = promise.global();
                 let window = global.as_window();
                 // One item with a representation per supported type the delegate returned.
-                let mut representations = Vec::new();
-                for item in items {
-                    if !SUPPORTED_MIME_TYPES.contains(&item.mime.as_str()) {
+                // The item is made first and each representation is stored in its traced cell
+                // as soon as it exists: a `TracedPromise` is not a GC root, and the next
+                // iteration's allocations (a Blob, a resolved Promise) can collect it.
+                let item = ClipboardItem::new_from_representations(cx, &window, Vec::new());
+                for clipboard_item in items {
+                    let mime = mime_essence(&clipboard_item.mime).to_owned();
+                    if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
                         continue;
                     }
-                    let Ok(mime_type) = Mime::from_str(&item.mime) else {
+                    let Ok(mime_type) = Mime::from_str(&clipboard_item.mime) else {
                         continue;
                     };
-                    let blob =
-                        Blob::new(cx, &global, BlobImpl::new_from_bytes(item.bytes, item.mime));
+                    let blob = Blob::new(
+                        cx,
+                        &global,
+                        BlobImpl::new_from_bytes(clipboard_item.bytes, mime),
+                    );
                     let data = Promise::new_resolved(cx, &global, blob).to_traced();
-                    representations.push(Representation {
+                    item.representations().borrow_mut().push(Representation {
                         mime_type,
                         is_custom: false,
                         data,
                     });
                 }
-                let item =
-                    ClipboardItem::new_from_representations(cx, &window, representations);
                 promise.resolve_native(cx, &vec![item]);
             }));
         };
