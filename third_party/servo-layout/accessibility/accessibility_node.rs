@@ -118,6 +118,9 @@ pub(super) struct AccessibilityNode {
     // were last computed, so that a change tells `semantics::apply_followups` that elements which
     // referred to the old value must be computed again.
     id_signature: Option<Box<str>>,
+    // Mercury: A11Y-2 EE9: the `ListMarker` child of a list item, kept apart from the DOM children
+    // (like the text runs) so the DOM child diff never removes it as if it were a DOM node.
+    list_marker_child: Option<ArcRefCell<AccessibilityNode>>,
 }
 
 impl AccessibilityNode {
@@ -139,6 +142,7 @@ impl AccessibilityNode {
             layout_hidden: false,   // Mercury: a11y-1 item 4
             semantic_hidden: false, // Mercury: a11y-1 item 4
             id_signature: None,     // Mercury: a11y-1 item 4
+            list_marker_child: None, // Mercury: A11Y-2 EE9
         }
     }
 
@@ -341,6 +345,8 @@ impl AccessibilityNode {
         // Mercury: A11Y-2 EE6-B: the text runs are detached first, so the DOM child diff below
         // never treats them as removed DOM children (they have no opaque node).
         self.detach_text_run_children();
+        // Mercury: A11Y-2 EE9: same for the list marker child.
+        self.detach_list_marker();
         let weak_self = ref_self.downgrade();
         let mut remaining_dom_children = dom_adapter::flat_children(dom_node).peekable();
         let mut old_child_ids = self.child_ids().iter().peekable();
@@ -635,6 +641,51 @@ impl AccessibilityNode {
         self.accesskit_node.set_children(ids);
     }
 
+    // Mercury: A11Y-2 EE9. Detach the `ListMarker` child before the DOM child diff, so the diff
+    // never treats it as a removed DOM child.
+    pub(super) fn detach_list_marker(&mut self) {
+        let Some(marker) = &self.list_marker_child else {
+            return;
+        };
+        let id = marker.borrow().id();
+        self.child_nodes
+            .retain(|child| child.borrow().id() != id);
+        let ids: Vec<NodeId> = self.child_nodes.iter().map(|child| child.borrow().id()).collect();
+        self.accesskit_node.set_children(ids);
+    }
+
+    // Mercury: A11Y-2 EE9. Drop the `ListMarker` child for good (its node is removed from the tree
+    // by the caller).
+    pub(super) fn clear_list_marker(&mut self) -> Option<ArcRefCell<AccessibilityNode>> {
+        self.detach_list_marker();
+        self.list_marker_child.take()
+    }
+
+    // Mercury: A11Y-2 EE9. The `ListMarker` child, if any.
+    pub(super) fn list_marker_child(&self) -> Option<&ArcRefCell<AccessibilityNode>> {
+        self.list_marker_child.as_ref()
+    }
+
+    // Mercury: A11Y-2 EE9. Append a `ListMarker` child after the DOM children.
+    pub(super) fn append_list_marker(
+        &mut self,
+        marker: ArcRefCell<AccessibilityNode>,
+        parent: WeakRefCell<AccessibilityNode>,
+    ) {
+        marker.borrow_mut().parent_node = Some(parent);
+        let id = marker.borrow().id();
+        if !self
+            .child_nodes
+            .iter()
+            .any(|child| child.borrow().id() == id)
+        {
+            self.child_nodes.push(marker.clone());
+            self.accesskit_node.push_child(id);
+        }
+        self.list_marker_child = Some(marker);
+        self.dirty_state |= DirtyState::Updated;
+    }
+
     // Mercury: A11Y-2 EE6-B. The text runs the node had before the current reconciliation.
     pub(super) fn text_run_children(&self) -> &[ArcRefCell<AccessibilityNode>] {
         &self.text_run_children
@@ -725,6 +776,13 @@ impl AccessibilityNode {
     /// The accesskit node as it is now.
     pub(super) fn accesskit_node(&self) -> &accesskit::Node {
         &self.accesskit_node
+    }
+
+    /// Mercury: A11Y-2 EE8/EE9: change the accesskit node in place (table data, live text),
+    /// marking the node as updated.
+    pub(super) fn with_accesskit_node(&mut self, change: impl FnOnce(&mut accesskit::Node)) {
+        change(&mut self.accesskit_node);
+        self.dirty_state |= DirtyState::Updated;
     }
 
     /// Replace the accesskit node with a computed one (see `semantics::merge_computed`, which keeps

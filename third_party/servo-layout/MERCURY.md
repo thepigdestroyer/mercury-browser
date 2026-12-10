@@ -259,11 +259,24 @@ tasks that fill them in are named in each entry.
 
 ### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
 
-- **What:** `update_tree` calls `tables::finish(self, &mut update)`. The stub changes nothing. Filled in by A11Y-2 task 13
-  (EE9): table kind, rows, cells and headers.
-- **Why:** tables and lists need their row, column and position data in the same update as their cells.
-- **Tested by:** `cargo check`; the engine tests with task 13.
-- **Drop when:** as above.
+- **What:** `update_tree` calls `tables::finish(self, &mut update)`. For every damaged table (the
+  table, a row or a cell changed) it builds `mercury_a11y::tables::analyze_table` once and copies
+  the counts onto the table, the indices, spans and index texts onto the cells, `aria-sort` onto
+  the header cells, and a `headers` attribute onto the cells' `labelled_by`. A layout table (the
+  Firefox heuristic) gets `LayoutTable`/`LayoutTableRow`/`LayoutTableCell` roles. A list item gets
+  `position_in_set`/`size_of_set` and a `ListMarker` child (its text from
+  `HostState::list_marker_text`: the list style and the item's position; the counter pass's number
+  is not reachable from the adapter, so `start`/`value` are not applied). The marker child is kept
+  apart from the DOM children like the text runs: `AccessibilityNode::detach_list_marker` runs
+  before the DOM child diff, `append_list_marker` puts it back after it. `AccessibilityNode` also
+  gains `with_accesskit_node`, the one way the glue changes an AccessKit node in place.
+- **Why:** tables and lists need their row, column and position data in the same update as their
+  cells.
+- **Tested by:** the pure `crates/mercury-a11y/tests/{tables,lists,layout_table}.rs`; engine
+  `crates/talaria-servo/tests/a11y_tables.rs` (pages `tables-data.html`, `tables-layout.html`,
+  `tables-aria-grid.html`, `lists.html`; `headless_servo_*`, run by `make test-a11y-pages` where
+  Servo can render).
+- **Drop when:** upstream maps the table model itself.
 
 ## Removing this directory
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

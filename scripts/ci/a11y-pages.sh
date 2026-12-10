@@ -24,7 +24,7 @@ run() {
         -p talaria-servo "$@"
 }
 
-for target in a11y_pages a11y_actions a11y_frames a11y_text a11y_live a11y_geometry; do
+for target in a11y_pages a11y_actions a11y_frames a11y_text a11y_live a11y_geometry a11y_tables; do
     if [ ! -f "crates/talaria-servo/tests/$target.rs" ]; then
         continue
     fi

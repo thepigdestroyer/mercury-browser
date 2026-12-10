@@ -252,6 +252,15 @@ SpiderMonkey's security fixes); the same line is changed in `servo-script-bindin
   workspace: `servo-script` is not a member; the engine tests in
   `crates/talaria-servo/tests/a11y_live.rs` cover the rest, run by `make test-a11y-pages`).
 - **Drop when:** upstream Servo implements `ariaNotify()`.
+
+### `headers` damages a cell (EE9) — `dom/document/accessibility_attributes.rs`
+
+- **What:** `headers` joins the attribute names that damage a node's accessibility properties (the
+  list already had `scope`, `span`, `colspan` and `rowspan`), so a change of a cell's header ids
+  recomputes it.
+- **Why:** the table glue reads the header association from the DOM.
+- **Tested by:** `crates/talaria-servo/tests/a11y_tables.rs` (headless_servo_*).
+- **Drop when:** upstream damages cells for table attributes itself.
 ## Changes: text, lane txt-1 (21 Nov 2026)
 
 Typed highlights (EB7), IME composition (EB11) and two post-0.8 selection fixes. Nothing here is a backport of a pull request
