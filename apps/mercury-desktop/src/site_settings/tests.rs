@@ -202,3 +202,51 @@ fn a_sites_rules_give_the_zoom_sound_and_autoplay_of_a_page() {
     assert_eq!(handle.zoom_for("https://other.test/"), None);
     assert!(!handle.mutes("https://other.test/"));
 }
+
+#[test]
+fn the_legacy_lists_are_imported_once() {
+    let handle = handle();
+    let legacy = super::LegacyLists {
+        never_save: vec![
+            "https://bank.example".to_owned(),
+            "not an origin".to_owned(),
+        ],
+        block_popups: false,
+        default_zoom_percent: 125,
+    };
+
+    handle.import_legacy(&legacy);
+
+    let origin = mercury_site_settings::Origin::parse("https://bank.example").expect("an origin");
+    let now = super::now_ms();
+    let model = handle.model.borrow();
+    assert_eq!(
+        model.permission(Some(&origin), Axis::SavePasswords, now),
+        Setting::Block
+    );
+    assert_eq!(
+        model.default_for(Axis::Popups, now),
+        Value::Permission(Setting::Allow)
+    );
+    assert_eq!(model.default_for(Axis::Zoom, now), Value::Zoom(125));
+    assert!(model.legacy_import_done());
+    drop(model);
+
+    let rules = handle.model.borrow().rules(now).len();
+    handle.import_legacy(&super::LegacyLists {
+        never_save: vec!["https://other.example".to_owned()],
+        block_popups: true,
+        default_zoom_percent: 100,
+    });
+    let model = handle.model.borrow();
+    assert_eq!(
+        model.rules(now).len(),
+        rules,
+        "the second import changes nothing"
+    );
+    let other = mercury_site_settings::Origin::parse("https://other.example").expect("an origin");
+    assert_eq!(
+        model.permission(Some(&other), Axis::SavePasswords, now),
+        Setting::Allow
+    );
+}

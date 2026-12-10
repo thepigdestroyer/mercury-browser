@@ -220,7 +220,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     open_start_up_tabs(&mut controller.borrow_mut(), &options.urls);
     profile_data::start(&profile, &mut controller.borrow_mut()); // history lane
     // site-settings: the per-site rules answer permission prompts from here on.
-    let site_settings = site_settings::start();
+    let site_settings = site_settings::start(&settings.settings());
     controller
         .borrow_mut()
         .set_permission_decisions(Box::new(site_settings.decisions()));

@@ -44,7 +44,9 @@ pub(crate) fn handle() -> Option<Rc<SiteSettingsHandle>> {
 
 /// Starts the model: reads the stored rows on the profile data service and applies them.
 /// Call after `profile_data::start`; the controller then takes [`SiteSettingsHandle::decisions`].
-pub(crate) fn start() -> Rc<SiteSettingsHandle> {
+/// The lists Mercury kept elsewhere until now (never-save origins, pop-ups, default zoom) are
+/// imported once, on the loaded model.
+pub(crate) fn start(settings: &mercury_settings::Settings) -> Rc<SiteSettingsHandle> {
     let handle = Rc::new_cyclic(|this| SiteSettingsHandle {
         this: this.clone(),
         model: RefCell::new(SiteSettings::new()),
@@ -52,8 +54,20 @@ pub(crate) fn start() -> Rc<SiteSettingsHandle> {
         last_sweep: Cell::new(0),
     });
     HANDLE.with(|current| *current.borrow_mut() = Some(Rc::clone(&handle)));
-    handle.load();
+    handle.load(LegacyLists {
+        never_save: settings.passwords.never_save_origins.clone(),
+        block_popups: settings.privacy.block_popups,
+        default_zoom_percent: settings.appearance.default_zoom_percent,
+    });
     handle
+}
+
+/// The lists Mercury kept elsewhere until this lane, imported once into the model.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LegacyLists {
+    pub(crate) never_save: Vec<String>,
+    pub(crate) block_popups: bool,
+    pub(crate) default_zoom_percent: u16,
 }
 
 /// Milliseconds since the Unix epoch, by the system clock (the model never reads a clock).
@@ -79,9 +93,10 @@ impl SiteSettingsHandle {
         self.model.borrow()
     }
 
-    fn load(&self) {
+    fn load(&self, legacy: LegacyLists) {
         let now = now_ms();
         let Some(data) = crate::profile_data::handle() else {
+            self.import_legacy(&legacy);
             return;
         };
         let this = self.this.clone();
@@ -102,7 +117,9 @@ impl SiteSettingsHandle {
                     // Rows that ended while the browser was not running are removed from the
                     // file; nothing else was changed by loading.
                     handle.send_changes();
+                    handle.import_legacy(&legacy);
                 }
+                // A failed read changes nothing; the import runs on the next run.
                 Err(error) => log::warn!("site settings could not be read: {error}"),
             }
         });
@@ -209,6 +226,30 @@ impl SiteSettingsHandle {
             Value::Autoplay(policy) => Some(policy),
             _ => None,
         }
+    }
+
+    /// Imports the lists Mercury kept elsewhere once (the model's marker keeps it from
+    /// running twice).
+    pub(crate) fn import_legacy(&self, legacy: &LegacyLists) {
+        let sources = mercury_site_settings::LegacySources {
+            never_save_password_origins: &legacy.never_save,
+            block_popups: legacy.block_popups,
+            default_zoom_percent: legacy.default_zoom_percent,
+        };
+        let mut model = self.model.borrow_mut();
+        let report = model.import_legacy(&sources, now_ms());
+        if report.already_done {
+            return;
+        }
+        log::info!(
+            "site settings imported: {} saved site(s), {} skipped; pop-ups default {}, zoom default {}",
+            report.never_save_imported,
+            report.never_save_skipped,
+            report.popups_default_written,
+            report.zoom_default_written
+        );
+        drop(model);
+        self.send_changes();
     }
 
     /// Applies the active page's zoom, sound and autoplay rules to the browser.
