@@ -270,14 +270,38 @@ fn relay_only_gathers_no_host_candidate() {
 }
 
 #[test]
-fn the_default_policy_gathers_host_and_server_reflexive_candidates() {
+fn the_zero_configuration_gathers_no_host_candidate() {
+    let (mut peer, observer) = peer();
+    assert_eq!(
+        peer.configuration().ice_transport_policy,
+        IceTransportPolicy::Relay
+    );
+
+    let offer = peer
+        .create_offer(OfferOptions::default())
+        .expect("an offer");
+    peer.set_local_description(offer).expect("a local offer");
+    peer.dispatch();
+
+    assert!(
+        !observer
+            .snapshot()
+            .into_iter()
+            .any(|event| matches!(event, FakeEvent::IceCandidate(candidate)
+                if candidate.candidate.contains("typ host"))),
+        "a zero-configuration peer must never gather a host candidate"
+    );
+}
+
+#[test]
+fn the_permissive_policy_gathers_host_and_server_reflexive_candidates() {
     let (mut peer, observer) = peer();
     peer.set_configuration(RtcConfiguration {
         ice_servers: vec![IceServer {
             urls: vec!["stun:stun.example:3478".to_owned()],
             ..Default::default()
         }],
-        ..Default::default()
+        ..RtcConfiguration::permissive()
     })
     .expect("a STUN configuration");
 

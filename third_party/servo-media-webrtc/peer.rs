@@ -24,7 +24,9 @@
 //! them ("host candidates only after a camera or microphone grant", "relay only when a proxy is
 //! configured") is applied before a backend is constructed and can be tested against the fake.
 //! A backend must not add host candidates on its own: with [`IceTransportPolicy::Relay`] it
-//! gathers relay candidates only.
+//! gathers relay candidates only. [`RtcConfiguration::default`] is relay-only, so a
+//! zero-configuration peer fails closed; the browser layer chooses
+//! [`RtcConfiguration::permissive`] only after a capture grant with no proxy.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -245,16 +247,24 @@ pub struct IceServer {
 }
 
 /// `RTCIceTransportPolicy`.
+///
+/// [`Default`] is [`Relay`](IceTransportPolicy::Relay): a configuration that says nothing
+/// fails closed and never gathers a host candidate (OD-9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IceTransportPolicy {
-    /// Host, server-reflexive and relay candidates.
-    #[default]
+    /// Host, server-reflexive and relay candidates. Only after a capture grant and with no
+    /// proxy configured (OD-9); see [`RtcConfiguration::permissive`].
     All,
-    /// Relay candidates only. Used when a proxy is configured (OD-9).
+    /// Relay candidates only. The default, and what a proxy forces (OD-9).
+    #[default]
     Relay,
 }
 
 /// `RTCConfiguration`.
+///
+/// [`Default`] is fail-closed (OD-9): no ICE servers and [`IceTransportPolicy::Relay`], so
+/// a zero-configuration peer gathers no host candidate. A browser that has a camera or
+/// microphone grant and no proxy builds [`RtcConfiguration::permissive`] instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RtcConfiguration {
     pub ice_servers: Vec<IceServer>,
@@ -266,8 +276,20 @@ impl Default for RtcConfiguration {
     fn default() -> Self {
         RtcConfiguration {
             ice_servers: Vec::new(),
-            ice_transport_policy: IceTransportPolicy::All,
+            ice_transport_policy: IceTransportPolicy::Relay,
             bundle_policy: BundlePolicy::Balanced,
+        }
+    }
+}
+
+impl RtcConfiguration {
+    /// The permissive configuration: [`IceTransportPolicy::All`], so host, server-reflexive
+    /// and relay candidates are gathered. Only for a peer with a capture grant and no proxy
+    /// (OD-9); [`Default`] is the fail-closed one.
+    pub fn permissive() -> Self {
+        RtcConfiguration {
+            ice_transport_policy: IceTransportPolicy::All,
+            ..RtcConfiguration::default()
         }
     }
 }

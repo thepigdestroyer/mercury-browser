@@ -9,8 +9,8 @@ use std::sync::Arc;
 use mercury_webrtc::datachannel::{DataChannelInit, DataChannelMessage, DataChannelState};
 use mercury_webrtc::fake::{FakePeerBackend, RecordingObserver};
 use mercury_webrtc::peer::{
-    AnswerOptions, IceCandidateInit, MediaKind, OfferOptions, PeerBackend, PeerError, PeerObserver,
-    SignalingState, TransceiverInit,
+    AnswerOptions, IceCandidateInit, IceTransportPolicy, MediaKind, OfferOptions, PeerBackend,
+    PeerError, PeerObserver, RtcConfiguration, SignalingState, TransceiverInit,
 };
 
 fn fake() -> (Box<dyn PeerBackend>, Arc<RecordingObserver>) {
@@ -130,5 +130,18 @@ fn dropping_a_backend_releases_its_observer() {
     assert!(
         weak.upgrade().is_none(),
         "a dropped backend must release the observer"
+    );
+}
+
+#[test]
+fn the_default_configuration_fails_closed() {
+    assert_eq!(
+        RtcConfiguration::default().ice_transport_policy,
+        IceTransportPolicy::Relay
+    );
+    assert_eq!(IceTransportPolicy::default(), IceTransportPolicy::Relay);
+    assert_eq!(
+        RtcConfiguration::permissive().ice_transport_policy,
+        IceTransportPolicy::All
     );
 }
