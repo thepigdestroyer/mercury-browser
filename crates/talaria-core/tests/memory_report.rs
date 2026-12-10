@@ -251,3 +251,125 @@ fn per_tab_of_a_process_the_report_does_not_know_is_zero() {
         }]
     );
 }
+
+#[test]
+fn a_process_footprint_prefers_pss_then_resident_then_explicit() {
+    let measured = process(
+        7,
+        false,
+        vec![
+            entry(&["vsize"], MemoryKind::NonExplicit, 10_000),
+            entry(&["resident"], MemoryKind::NonExplicit, 500),
+            entry(&["pss"], MemoryKind::NonExplicit, 400),
+            entry(&["script"], MemoryKind::JemallocHeap, 100),
+        ],
+    );
+    assert_eq!(measured.total(), 11_000, "total() is still the raw sum");
+    assert_eq!(
+        measured.footprint(),
+        400,
+        "pss: not the virtual size, and the heap is not added again"
+    );
+
+    let no_pss = process(
+        7,
+        false,
+        vec![
+            entry(&["vsize"], MemoryKind::NonExplicit, 10_000),
+            entry(&["resident"], MemoryKind::NonExplicit, 500),
+        ],
+    );
+    assert_eq!(no_pss.footprint(), 500);
+
+    let explicit_only = process(
+        7,
+        false,
+        vec![entry(&["script"], MemoryKind::JemallocHeap, 100)],
+    );
+    assert_eq!(explicit_only.footprint(), 100);
+}
+
+#[test]
+fn per_tab_divides_a_footprint_not_the_raw_total() {
+    let report = report(vec![process(
+        9,
+        false,
+        vec![
+            entry(&["vsize"], MemoryKind::NonExplicit, 1_000_000),
+            entry(&["pss"], MemoryKind::NonExplicit, 400),
+        ],
+    )]);
+    let tabs = [
+        TabMemoryInput {
+            tab: TabId::new(1),
+            pid: Some(9),
+        },
+        TabMemoryInput {
+            tab: TabId::new(2),
+            pid: Some(9),
+        },
+    ];
+
+    assert_eq!(
+        report.per_tab(&tabs),
+        [
+            TabMemory {
+                tab: TabId::new(1),
+                bytes: 200,
+                shared_by: 2,
+            },
+            TabMemory {
+                tab: TabId::new(2),
+                bytes: 200,
+                shared_by: 2,
+            },
+        ]
+    );
+}
+
+#[test]
+fn per_tab_hands_out_the_division_remainder() {
+    let report = report(vec![process(
+        9,
+        false,
+        vec![entry(&["script"], MemoryKind::JemallocHeap, 100)],
+    )]);
+    let tabs = [
+        TabMemoryInput {
+            tab: TabId::new(3),
+            pid: Some(9),
+        },
+        TabMemoryInput {
+            tab: TabId::new(1),
+            pid: Some(9),
+        },
+        TabMemoryInput {
+            tab: TabId::new(2),
+            pid: Some(9),
+        },
+    ];
+    let rows = report.per_tab(&tabs);
+
+    assert_eq!(rows.iter().map(|row| row.bytes).sum::<u64>(), 100);
+    assert_eq!(
+        rows,
+        [
+            TabMemory {
+                tab: TabId::new(1),
+                bytes: 34,
+                shared_by: 3,
+            },
+            TabMemory {
+                tab: TabId::new(2),
+                bytes: 33,
+                shared_by: 3,
+            },
+            TabMemory {
+                tab: TabId::new(3),
+                bytes: 33,
+                shared_by: 3,
+            },
+        ],
+        "the first tab by id takes the extra byte"
+    );
+}

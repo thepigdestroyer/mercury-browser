@@ -60,6 +60,10 @@ pub struct ProcessMemory {
 
 impl ProcessMemory {
     /// Every measurement of the process, in bytes.
+    ///
+    /// A raw sum: it includes the virtual size and adds `pss`/`resident` to the explicit heap
+    /// they already contain. The Task Manager may show it, but it is not a footprint: use
+    /// [`Self::footprint`] for anything attributable to a tab.
     pub fn total(&self) -> u64 {
         self.entries
             .iter()
@@ -72,6 +76,32 @@ impl ProcessMemory {
             .iter()
             .filter(|entry| entry.kind.is_explicit())
             .fold(0u64, |sum, entry| sum.saturating_add(entry.size))
+    }
+
+    /// The memory attributable to the process, in bytes: the proportional set size (`pss`)
+    /// when the system reported it, else the resident size, else the explicit heap.
+    ///
+    /// Only one of them is counted: `pss` already counts every page once (shared pages
+    /// proportionally), resident pages contain the heap, and the virtual size is address
+    /// space, not memory use.
+    pub fn footprint(&self) -> u64 {
+        self.non_explicit("pss")
+            .or_else(|| self.non_explicit("resident"))
+            .unwrap_or_else(|| self.explicit())
+    }
+
+    /// The sum of the non-explicit measurements whose first path segment is `name`, if any.
+    fn non_explicit(&self, name: &str) -> Option<u64> {
+        let mut sum: Option<u64> = None;
+        for entry in &self.entries {
+            if entry.kind == MemoryKind::NonExplicit
+                && entry.path.first().is_some_and(|part| part == name)
+            {
+                let total = sum.get_or_insert(0);
+                *total = total.saturating_add(entry.size);
+            }
+        }
+        sum
     }
 }
 
@@ -149,30 +179,48 @@ impl MemoryReport {
         totals
     }
 
-    /// Estimates per-tab memory from the process each tab's page runs in: a process's total
-    /// is divided equally between the tabs in it (pages share content processes, so a tab's
-    /// own number does not exist). Tabs without a process are left out; sorted by tab.
+    /// Estimates per-tab memory from the process each tab's page runs in: a process's
+    /// [`footprint`](ProcessMemory::footprint) is divided between the tabs in it, with the
+    /// remainder handed out one byte at a time in tab order so the rows add up exactly. Pages
+    /// share content processes, so a tab's own number does not exist.
+    ///
+    /// Tabs without a process are left out, and a tab whose process is not in the report gets
+    /// 0. The caller must pass every tab sharing a process: `shared_by` counts the slice, so a
+    /// missing tab overstates each of the others. Duplicate rows are the caller's too.
+    /// Sorted by tab.
     pub fn per_tab(&self, tabs: &[TabMemoryInput]) -> Vec<TabMemory> {
-        let mut tabs_per_process = BTreeMap::<u32, usize>::new();
-        for pid in tabs.iter().filter_map(|input| input.pid) {
-            let count = tabs_per_process.entry(pid).or_insert(0);
-            *count += 1;
+        let mut tabs_per_process = BTreeMap::<u32, Vec<TabId>>::new();
+        for input in tabs {
+            if let Some(pid) = input.pid {
+                tabs_per_process.entry(pid).or_default().push(input.tab);
+            }
         }
-        let process_totals = self
+        for ids in tabs_per_process.values_mut() {
+            ids.sort_by_key(|tab| tab.value());
+        }
+        let footprints = self
             .processes
             .iter()
-            .map(|process| (process.pid, process.total()))
+            .map(|process| (process.pid, process.footprint()))
             .collect::<BTreeMap<_, _>>();
         let mut rows = tabs
             .iter()
             .filter_map(|input| {
                 let pid = input.pid?;
-                let shared_by = tabs_per_process.get(&pid).copied().unwrap_or(1).max(1);
-                let bytes = process_totals.get(&pid).copied().unwrap_or(0)
-                    / u64::try_from(shared_by).unwrap_or(1);
+                let ids = tabs_per_process.get(&pid)?;
+                let shared_by = ids.len().max(1);
+                let footprint = footprints.get(&pid).copied().unwrap_or(0);
+                let divisor = u64::try_from(shared_by).unwrap_or(1);
+                let rank = ids
+                    .iter()
+                    .position(|tab| *tab == input.tab)
+                    .and_then(|rank| u64::try_from(rank).ok())
+                    .unwrap_or(0);
                 Some(TabMemory {
                     tab: input.tab,
-                    bytes,
+                    // The first `remainder` tabs take one more byte: nothing is truncated.
+                    bytes: footprint / divisor
+                        + if rank < footprint % divisor { 1 } else { 0 },
                     shared_by,
                 })
             })
