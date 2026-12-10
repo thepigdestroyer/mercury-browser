@@ -131,6 +131,9 @@ class FakeElement extends FakeNode {
     hasAttribute(name) {
         return Object.hasOwn(this._attributes, name);
     }
+    getAttribute(name) {
+        return Object.hasOwn(this._attributes, name) ? this._attributes[name] : null;
+    }
     getClientRects() {
         for (let element = this; element !== null && element._type === 1; element = element._parent) {
             if (!element._rendered) {

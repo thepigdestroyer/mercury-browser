@@ -184,6 +184,10 @@ pub enum BrowserCommand {
     /// Search the page and select a match (answered by `FindResult`).
     Find(FindRequest),
     EndFind(EndFindRequest),
+    /// Read the link around the current match (answered by `FindLinkRead`).
+    ReadFindLink {
+        request_id: u64,
+    },
     // passwords
     /// Fills a login the user chose into the focused password field of the top-level document,
     /// if that document has the login's origin.
@@ -365,6 +369,12 @@ pub enum BrowserEvent {
     FindSelectionRead {
         request_id: u64,
         selection: Option<FindSelection>,
+    },
+    /// The answer to `ReadFindLink`: the raw `href` of the link around the current match, or
+    /// `None`. `BrowserState` resolves it against the page's URL.
+    FindLinkRead {
+        request_id: u64,
+        link: Option<String>,
     },
     // site security
     /// The tab shows one of Mercury's own error pages for `url`.
@@ -721,6 +731,12 @@ impl BrowserState {
                 request_id,
                 selection,
             } => self.find.apply_selection(request_id, selection),
+            BrowserEvent::FindLinkRead { request_id, link } => {
+                // The script gives the raw href; only an http(s) link is ever opened.
+                let page_url = self.url().to_owned();
+                let link = link.and_then(|href| crate::find::resolve_link(&page_url, &href));
+                self.find.apply_link(request_id, link);
+            }
             // site security: kept by the tab's site security, not here.
             BrowserEvent::ErrorPageShown { .. }
             | BrowserEvent::HttpsUpgraded { .. }

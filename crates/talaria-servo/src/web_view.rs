@@ -475,6 +475,16 @@ impl TalariaWebView for ServoWebView {
         Ok(())
     }
 
+    fn read_find_link(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.evaluate_for_find(find_in_page::link_script(), move |result| {
+            Some(BrowserEvent::FindLinkRead {
+                request_id,
+                link: find_in_page::link_read(result),
+            })
+        });
+        Ok(())
+    }
+
     // passwords: Servo evaluates scripts in the top-level document only, which is the only
     // document the script fills; it checks the origin and the focused field itself.
     fn fill_login(&mut self, fill: talaria_core::LoginFill) -> Result<(), Self::Error> {

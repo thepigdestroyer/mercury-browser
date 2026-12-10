@@ -55,6 +55,9 @@ pub trait WebView {
     /// Searches the page; the answer arrives as `BrowserEvent::FindResult`.
     fn find(&mut self, request: FindRequest) -> Result<(), Self::Error>;
     fn end_find(&mut self, request: EndFindRequest) -> Result<(), Self::Error>;
+    /// Reads the link around the current match; the answer arrives as
+    /// `BrowserEvent::FindLinkRead`.
+    fn read_find_link(&mut self, request_id: u64) -> Result<(), Self::Error>;
     // passwords
     fn fill_login(&mut self, fill: LoginFill) -> Result<(), Self::Error>;
 }
@@ -105,6 +108,7 @@ where
         BrowserCommand::BeginFind { request_id } => web_view.begin_find(request_id),
         BrowserCommand::Find(request) => web_view.find(request),
         BrowserCommand::EndFind(request) => web_view.end_find(request),
+        BrowserCommand::ReadFindLink { request_id } => web_view.read_find_link(request_id),
         // passwords
         BrowserCommand::FillLogin(fill) => web_view.fill_login(fill),
     }

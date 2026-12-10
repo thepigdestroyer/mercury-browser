@@ -124,6 +124,10 @@ pub struct FindState {
     /// Whether the awaited search was explicit (and so may leave a caret and be continued).
     awaited_thorough: bool,
     awaited_selection: Option<u64>,
+    /// The link read in flight, if any (one at a time).
+    awaited_link: Option<u64>,
+    /// The link the last read answered with, until the shell takes it to open it.
+    link_to_open: Option<String>,
     /// Automatic continuations sent since the user's last search.
     continuation_rounds: u8,
     caret_left: bool,
@@ -205,6 +209,16 @@ impl FindState {
             self.status = FindStatus::Idle;
         }
         self.search_due = true;
+    }
+
+    /// Cmd+E: the page's selection replaces the query, even one that was edited; the read's
+    /// answer searches it.
+    pub(crate) fn use_selection(&mut self) -> Option<BrowserCommand> {
+        self.reopen();
+        self.edited_since_open = false;
+        let request_id = self.next_id();
+        self.awaited_selection = Some(request_id);
+        Some(BrowserCommand::BeginFind { request_id })
     }
 
     /// The search a debounce timer or a selection read is waiting for, if any. A query from
@@ -341,6 +355,30 @@ impl FindState {
         }
     }
 
+    /// Ctrl+Return: asks the page for the link around the current match. At most one read is in
+    /// flight, so a held key cannot open the same link twice.
+    pub(crate) fn read_link(&mut self) -> Option<BrowserCommand> {
+        if !self.open || self.awaited_link.is_some() {
+            return None;
+        }
+        let request_id = self.next_id();
+        self.awaited_link = Some(request_id);
+        Some(BrowserCommand::ReadFindLink { request_id })
+    }
+
+    pub(crate) fn apply_link(&mut self, request_id: u64, link: Option<String>) {
+        if self.awaited_link != Some(request_id) {
+            return;
+        }
+        self.awaited_link = None;
+        self.link_to_open = link;
+    }
+
+    /// The link the last read answered with, taken once by the shell to open it.
+    pub(crate) fn take_link_to_open(&mut self) -> Option<String> {
+        self.link_to_open.take()
+    }
+
     /// The tab shows another document, or reloads: its matches are gone, and a query typed on
     /// the old document is not sent to the new one until the user asks.
     pub(crate) fn page_changed(&mut self) {
@@ -355,6 +393,8 @@ impl FindState {
     fn forget_answers(&mut self) {
         self.awaited_search = None;
         self.awaited_selection = None;
+        self.awaited_link = None;
+        self.link_to_open = None;
         self.pending = None;
         self.follow_up = None;
     }
@@ -421,6 +461,14 @@ fn find_request(command: Option<BrowserCommand>) -> Option<FindRequest> {
         Some(BrowserCommand::Find(request)) => Some(request),
         _ => None,
     }
+}
+
+/// The script's raw href resolved against the page's URL. Only `http` and `https` links are ever
+/// opened: a page-chosen `javascript:`, `file:` or app scheme is not.
+pub(crate) fn resolve_link(base: &str, href: &str) -> Option<String> {
+    let base = url::Url::parse(base).ok()?;
+    let link = base.join(href).ok()?;
+    matches!(link.scheme(), "http" | "https").then(|| link.to_string())
 }
 
 #[cfg(test)]

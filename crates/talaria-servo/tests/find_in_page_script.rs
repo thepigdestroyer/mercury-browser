@@ -104,4 +104,11 @@ cases! {
     in_a_tall_element_the_place_is_estimated_from_the_offset_in_the_whole_element => "in a tall element the place is estimated from the offset in the whole element",
     a_page_that_wraps_regexp_and_reflect_apply_sees_the_query_as_the_header_says => "a page that wraps RegExp and Reflect.apply sees the query, as the header says",
     rounds_make_progress_inside_one_long_block_of_inline_content => "rounds make progress inside one long block of inline content",
+    the_link_read_names_the_link_around_the_current_match => "the link read names the link around the current match",
+    the_link_read_finds_the_link_through_nested_inline_elements => "the link read finds the link through nested inline elements",
+    the_link_read_has_nothing_for_text_outside_a_link => "the link read has nothing for text outside a link",
+    the_link_read_has_nothing_without_a_selection => "the link read has nothing without a selection",
+    the_link_read_crosses_a_shadow_root_to_its_host => "the link read crosses a shadow root to its host",
+    a_long_link_is_cut_to_its_bound => "a long link is cut to its bound",
+    the_link_read_uses_the_dom_s_get_attribute_not_the_page_s => "the link read uses the DOM's getAttribute, not the page's",
 }

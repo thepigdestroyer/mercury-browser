@@ -57,6 +57,7 @@ enum FakeCall {
     BeginFind(u64),
     Find(FindRequest),
     EndFind(EndFindRequest),
+    ReadFindLink(u64),
     // passwords
     FillLogin(LoginFill),
 }
@@ -212,6 +213,10 @@ impl WebView for FakeWebView {
 
     fn end_find(&mut self, request: EndFindRequest) -> Result<(), Self::Error> {
         self.record(FakeCall::EndFind(request))
+    }
+
+    fn read_find_link(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.record(FakeCall::ReadFindLink(request_id))
     }
 
     // passwords
@@ -581,6 +586,7 @@ fn find_commands_reach_the_web_view() {
         BrowserCommand::BeginFind { request_id: 1 },
         BrowserCommand::Find(request.clone()),
         BrowserCommand::EndFind(end.clone()),
+        BrowserCommand::ReadFindLink { request_id: 4 },
     ] {
         assert_eq!(dispatch_command(&mut web_view, command), Ok(()));
     }
@@ -591,6 +597,7 @@ fn find_commands_reach_the_web_view() {
             FakeCall::BeginFind(1),
             FakeCall::Find(request),
             FakeCall::EndFind(end),
+            FakeCall::ReadFindLink(4),
         ]
     );
 }

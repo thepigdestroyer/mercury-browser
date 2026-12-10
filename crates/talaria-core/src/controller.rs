@@ -769,6 +769,26 @@ impl BrowserController {
         self.active_find_mut().set_query(query);
     }
 
+    /// Cmd+E: the page's selection replaces the find query and is searched.
+    pub fn use_find_selection(&mut self) {
+        let command = self.active_find_mut().use_selection();
+        self.queue_find_command(command);
+    }
+
+    /// Ctrl+Return in the find bar: reads the link around the current match.
+    pub fn read_find_link(&mut self) {
+        let command = self.active_find_mut().read_link();
+        self.queue_find_command(command);
+    }
+
+    /// The link the find bar's last read answered with, from any tab, taken once so the shell can
+    /// open it.
+    pub fn take_find_link_to_open(&mut self) -> Option<String> {
+        self.tabs
+            .iter_mut()
+            .find_map(|tab| tab.state_mut().find_mut().take_link_to_open())
+    }
+
     /// Searches the active tab's query if it changed since its last search (the end of the
     /// typing debounce).
     pub fn run_due_find(&mut self) {

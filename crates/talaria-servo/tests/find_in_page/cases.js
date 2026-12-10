@@ -471,3 +471,59 @@ defineCase("rounds make progress inside one long block of inline content", () =>
         "the second round goes on from the caret, not from the start of the block"
     );
 });
+
+defineCase("the link read names the link around the current match", () => {
+    const link = h("a", { attributes: { href: "/about" } }, "the needle");
+    const document = page(h("p", "start ", link, " end"));
+    select(document, link.firstChild, 4);
+
+    assertEqual(run(document, { mode: "link" }), "link;/about");
+});
+
+defineCase("the link read finds the link through nested inline elements", () => {
+    const link = h("a", { attributes: { href: "https://example.test/x?y=1;z=2" } }, h("b", "nee"), "dle");
+    const document = page(link);
+    select(document, link.firstChild.firstChild, 1);
+
+    assertEqual(run(document, { mode: "link" }), "link;https://example.test/x?y=1;z=2");
+});
+
+defineCase("the link read has nothing for text outside a link", () => {
+    const paragraph = h("p", "needle");
+    const document = page(paragraph, h("a", { attributes: { href: "/about" } }, "elsewhere"));
+    select(document, paragraph.firstChild, 0);
+
+    assertEqual(run(document, { mode: "link" }), "link;");
+});
+
+defineCase("the link read has nothing without a selection", () => {
+    const document = page(h("a", { attributes: { href: "/about" } }, "needle"));
+
+    assertEqual(run(document, { mode: "link" }), "link;");
+});
+
+defineCase("the link read crosses a shadow root to its host", () => {
+    const link = h("a", { attributes: { href: "/shadow" } });
+    link.attachShadow("the needle");
+    const document = page(link);
+    select(document, link.shadowRoot.firstChild, 4);
+
+    assertEqual(run(document, { mode: "link" }), "link;/shadow");
+});
+
+defineCase("a long link is cut to its bound", () => {
+    const link = h("a", { attributes: { href: "/" + "a".repeat(3000) } }, "needle");
+    const document = page(link);
+    select(document, link.firstChild, 0);
+
+    assertEqual(run(document, { mode: "link" }).length, "link;".length + 2048);
+});
+
+defineCase("the link read uses the DOM's getAttribute, not the page's", () => {
+    const link = h("a", { attributes: { href: "/real" } }, "needle");
+    link.getAttribute = () => "/fake";
+    const document = page(link);
+    select(document, link.firstChild, 0);
+
+    assertEqual(run(document, { mode: "link" }), "link;/real");
+});
