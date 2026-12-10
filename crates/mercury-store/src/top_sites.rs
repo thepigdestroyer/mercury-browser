@@ -50,7 +50,7 @@ const TOP_SITES_SQL: &str = "
 
 /// The Bookmarks Bar's bookmarks, in bar order: folders and separators have no URL to open.
 const PINNED_TILES_SQL: &str = "
-    SELECT p.url, coalesce(nullif(b.title, ''), p.title)
+    SELECT p.url, coalesce(nullif(b.title, ''), p.title, '')
     FROM bookmarks b JOIN places p ON p.id = b.place_id
     WHERE b.parent_id = ?1 AND b.kind = ?2
     ORDER BY b.position, b.id
@@ -158,5 +158,32 @@ mod tests {
             ]
         );
         assert_eq!(store.pinned_tiles(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pinned_tiles_with_no_title_anywhere_are_titled_empty() {
+        let mut store = Store::open_in_memory().unwrap();
+        // A visit that had no title leaves the place's title NULL.
+        store
+            .record_visit(
+                "https://untitled.example/",
+                None,
+                VisitTransition::Link,
+                1_000,
+            )
+            .unwrap();
+        let bar = store.bookmark_root(BookmarkRoot::Toolbar).unwrap();
+        store
+            .add_bookmark(bar, None, "", "https://untitled.example/", "g-u", 0)
+            .unwrap();
+
+        let tiles = store.pinned_tiles(8).unwrap();
+        assert_eq!(
+            tiles,
+            vec![PinnedTile {
+                url: "https://untitled.example/".to_owned(),
+                title: String::new(),
+            }]
+        );
     }
 }
