@@ -105,7 +105,9 @@ All test files named below are run by the workspace member `crates/mercury-engin
   the first layout, or when a restyle left `Relayout` or box damage and either the last table had something that shows a counter
   or the damaged elements have to do with counters. When a place that the old and the new table both know shows another number,
   every box is rebuilt (`box_tree = None`, `Relayout` damage from the environment, the path of a device change), because box
-  damage only rebuilds elements whose style changed. `layout.css.counters.enabled=true` is in Mercury's `STYLO_PREFS`.
+  damage only rebuilds elements whose style changed; since lane txt-1b the boxes of the flat tree are also removed from the
+  DOM's box slots first (`unset_all_boxes`), because box tree construction reuses the boxes it finds there and would otherwise
+  keep the old markers. `layout.css.counters.enabled=true` is in Mercury's `STYLO_PREFS`.
 - **Why:** every `<ol>` showed "0." and `counter()` showed 0 (`lists.rs`: "assume a value of 0").
 - **Upstream:** servo/servo#30365 and #48194 ("layout: Give list items their ordinal number.", open on 20 Nov 2026; four of 55 styles,
   no named counters). Nothing from #48194 is used. `counter-set` is `engine = "gecko"` in Stylo 0.23 (ED6); `@counter-style` is ED31.
