@@ -347,6 +347,9 @@ impl<P: Copy + Eq> PaneTree<P> {
                 self.focused = first.pane;
             }
         }
+        // The pane just focused must not also sit in the history, or focus_back
+        // would return the pane that is already focused.
+        self.focus_history.retain(|held| *held != self.focused);
         Ok(content)
     }
 
@@ -393,6 +396,7 @@ impl<P: Copy + Eq> PaneTree<P> {
         } else if self.focused == second {
             self.focused = first;
         }
+        self.focus_history.retain(|held| *held != self.focused);
         Ok(())
     }
 
@@ -927,6 +931,29 @@ mod tests {
         assert_eq!(tree.focus_back(), Some(first));
         tree.focus(third);
         assert_eq!(tree.focus_back(), Some(first));
+    }
+
+    #[test]
+    fn focus_back_skips_a_pane_that_was_closed_and_refocused() {
+        let mut tree = tree();
+        let first = tree.focused();
+        let second = tree.split(first, Axis::Horizontal, 20).expect("a split");
+        let third = tree.split(second, Axis::Vertical, 30).expect("a split");
+        // The history is [first, second] with third focused.
+        tree.close(third).expect("close the focused pane");
+        assert_eq!(tree.focused(), second);
+        assert_eq!(tree.focus_back(), Some(first));
+    }
+
+    #[test]
+    fn focus_back_does_not_return_the_pane_a_swap_focused() {
+        let mut tree = tree();
+        let first = tree.focused();
+        let second = tree.split(first, Axis::Horizontal, 20).expect("a split");
+        tree.focus(first);
+        tree.swap(first, second).expect("a swap");
+        assert_eq!(tree.focused(), second);
+        assert_eq!(tree.focus_back(), None);
     }
 
     #[test]
