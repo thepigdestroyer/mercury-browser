@@ -220,10 +220,10 @@ fn mime_essence(mime_type: &str) -> String {
 #[must_use]
 pub fn is_dangerous_file(file_name: &str, mime_type: Option<&str>) -> bool {
     let path = Path::new(file_name);
-    if let Some(extension) = extension(path) {
-        if !extension.is_empty() {
-            return in_list(DANGEROUS, &extension);
-        }
+    if let Some(extension) = extension(path)
+        && !extension.is_empty()
+    {
+        return in_list(DANGEROUS, &extension);
     }
     mime_type.is_some_and(|mime_type| {
         let essence = mime_essence(mime_type);
