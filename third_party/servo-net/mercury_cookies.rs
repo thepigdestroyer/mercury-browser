@@ -91,12 +91,13 @@ impl RequestContext {
         }
     }
 
-    /// Which cookies the request may use, and the partition of its top-level site. Counts a withheld request
-    /// once, in [`NetPolicy::stats`]; call it once per request.
+    /// Which cookies the request may use, the partition of its top-level site and the lifetime cap. Counts a
+    /// withheld request once, in [`NetPolicy::stats`]; call it once per request.
     pub(crate) fn scope(&self, policy: &NetPolicy) -> CookieScope {
         CookieScope {
             access: policy.cookie_access(&self.sites),
             partition: self.sites.top_level.clone().filter(|site| !site.is_empty()),
+            lifetime_cap: policy.cookie_lifetime_cap(),
         }
     }
 }

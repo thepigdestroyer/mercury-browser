@@ -43,6 +43,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use http::Method;
 use net_traits::ReferrerPolicy;
@@ -239,6 +240,8 @@ struct Inner {
     signin_pairs: RwLock<HashSet<(SiteKey, SiteKey)>>,
     /// Top-level sites on which mixed content is allowed.
     mixed_content_allowed_on: RwLock<HashSet<SiteKey>>,
+    /// The longest lifetime a stored cookie keeps (EF12); `None` = Servo 0.8's clamp only.
+    cookie_lifetime_cap: RwLock<Option<Duration>>,
     third_party_cookies_blocked: AtomicU64,
     auth_limiter: AuthLimiter,
 }
@@ -284,6 +287,7 @@ impl NetPolicy {
             cookies_allowed_on: RwLock::new(HashSet::new()),
             signin_pairs: RwLock::new(HashSet::new()),
             mixed_content_allowed_on: RwLock::new(HashSet::new()),
+            cookie_lifetime_cap: RwLock::new(None),
             third_party_cookies_blocked: AtomicU64::new(0),
             auth_limiter: AuthLimiter::default(),
         }))
@@ -423,6 +427,16 @@ impl NetPolicy {
 
     pub fn chips_enabled(&self) -> bool {
         self.0.chips_enabled.load(Ordering::Relaxed)
+    }
+
+    /// EF12: the longest lifetime a stored cookie keeps, applied where a cookie is stored. `None` (the
+    /// default, and Servo 0.8's behaviour) keeps only the 400-day clamp of RFC 6265bis.
+    pub fn set_cookie_lifetime_cap(&self, cap: Option<Duration>) {
+        *self.0.cookie_lifetime_cap.write() = cap;
+    }
+
+    pub fn cookie_lifetime_cap(&self) -> Option<Duration> {
+        *self.0.cookie_lifetime_cap.read()
     }
 
     /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is

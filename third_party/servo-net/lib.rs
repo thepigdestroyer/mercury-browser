@@ -53,7 +53,7 @@ mod mercury_cache;
 mod mercury_rewrite;
 pub mod mercury_ws;
 pub mod net_policy;
-pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};
+pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 
 /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
 pub mod fetch {

@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use http::header::{self, HeaderValue};
 use http::{Method, StatusCode};
@@ -401,6 +402,31 @@ fn a_third_party_set_cookie_is_not_stored_and_a_first_party_one_is() {
         context.state.net_policy.stats().third_party_cookies_blocked,
         2
     );
+}
+
+#[test]
+fn a_capped_cookie_is_not_sent_after_the_cap() {
+    let probe = Probe::new();
+    // A cap of zero expires every persistent cookie at once, so the effect is visible end to end: the
+    // answer is stored, then never sent back.
+    let mut context = context_with(|policy| policy.set_cookie_lifetime_cap(Some(Duration::ZERO)));
+    let set = probe.localhost(&sets("/capped-set", &["long=1; Max-Age=31536000"]));
+    run(&mut context, in_page(&set, PAGE_LOCALHOST));
+    run(&mut context, in_page(&probe.localhost("/capped-get"), PAGE_LOCALHOST));
+    assert_eq!(probe.only("/capped-get").cookie, None);
+
+    // A session cookie has no expiry to cap: it is sent back.
+    let set = probe.localhost(&sets("/session-set", &["short=1"]));
+    run(&mut context, in_page(&set, PAGE_LOCALHOST));
+    run(&mut context, in_page(&probe.localhost("/session-get"), PAGE_LOCALHOST));
+    assert_eq!(probe.only("/session-get").cookie.as_deref(), Some("short=1"));
+
+    // Without the cap the same persistent cookie is sent back.
+    let mut context = context_with(|_| {});
+    let set = probe.localhost(&sets("/plain-set", &["long=1; Max-Age=31536000"]));
+    run(&mut context, in_page(&set, PAGE_LOCALHOST));
+    run(&mut context, in_page(&probe.localhost("/plain-get"), PAGE_LOCALHOST));
+    assert_eq!(probe.only("/plain-get").cookie.as_deref(), Some("long=1"));
 }
 
 #[test]

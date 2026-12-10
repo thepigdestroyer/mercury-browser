@@ -1678,7 +1678,7 @@ diff --git a/lib.rs b/lib.rs
 +mod mercury_rewrite;
 +pub mod mercury_ws;
 +pub mod net_policy;
-+pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};
++pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 +
  /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
  pub mod fetch {
@@ -2188,7 +2188,7 @@ diff --git a/mercury_cookies.rs b/mercury_cookies.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_cookies.rs
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,320 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the cookie rules of the network policy: third-party cookies blocked (EC5) and SameSite enforced
@@ -2282,12 +2282,13 @@ new file mode 100644
 +        }
 +    }
 +
-+    /// Which cookies the request may use, and the partition of its top-level site. Counts a withheld request
-+    /// once, in [`NetPolicy::stats`]; call it once per request.
++    /// Which cookies the request may use, the partition of its top-level site and the lifetime cap. Counts a
++    /// withheld request once, in [`NetPolicy::stats`]; call it once per request.
 +    pub(crate) fn scope(&self, policy: &NetPolicy) -> CookieScope {
 +        CookieScope {
 +            access: policy.cookie_access(&self.sites),
 +            partition: self.sites.top_level.clone().filter(|site| !site.is_empty()),
++            lifetime_cap: policy.cookie_lifetime_cap(),
 +        }
 +    }
 +}
@@ -3204,7 +3205,7 @@ diff --git a/mercury_partitions.rs b/mercury_partitions.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_partitions.rs
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,192 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the partitioned cookie jar (EC7, storage side, net-2 lane, decisions N2-D1 to N2-D3). A new Mercury
@@ -3225,6 +3226,8 @@ new file mode 100644
 +//!
 +//! At most [`MAX_PARTITIONS`] partitions exist; a new one over the cap is refused, and the cookie with it, while
 +//! the existing partitions keep working.
++
++use std::time::{Duration, SystemTime};
 +
 +use cookie::Cookie;
 +use log::{info, warn};
@@ -3254,6 +3257,8 @@ new file mode 100644
 +pub struct CookieScope {
 +    pub access: CookieAccess,
 +    pub partition: Option<SiteKey>,
++    /// EF12: the lifetime cap the policy holds when the scope is made; `None` keeps Servo's clamp.
++    pub lifetime_cap: Option<Duration>,
 +}
 +
 +impl CookieStorage {
@@ -3268,6 +3273,8 @@ new file mode 100644
 +        if scope.access == CookieAccess::Nothing {
 +            return;
 +        }
++        let mut cookie = cookie;
++        cap_lifetime(&mut cookie, scope.lifetime_cap, SystemTime::now());
 +        if cookie.cookie.partitioned() != Some(true) {
 +            if scope.access == CookieAccess::Full {
 +                self.push(cookie, url, source);
@@ -3369,6 +3376,27 @@ new file mode 100644
 +    !is_cookie_expired(cookie) &&
 +        cookie.appropriate_for_url(url, source) &&
 +        may_send(&cookie.cookie)
++}
++
++/// EF12: shortens a persistent cookie's expiry to at most `cap` from `now`. A session cookie, a
++/// cookie with no cap and an expiry in the past (a deletion) are unchanged: a cap never resurrects one.
++pub fn cap_lifetime(cookie: &mut ServoCookie, cap: Option<Duration>, now: SystemTime) {
++    let Some(cap) = cap else {
++        return;
++    };
++    if !cookie.persistent {
++        return;
++    }
++    let Some(expiry) = cookie.expiry_time else {
++        return;
++    };
++    if expiry <= now {
++        return;
++    }
++    let capped = now + cap;
++    if capped < expiry {
++        cookie.expiry_time = Some(capped);
++    }
 +}
 diff --git a/mercury_rewrite.rs b/mercury_rewrite.rs
 new file mode 100644
@@ -5360,7 +5388,7 @@ diff --git a/net_policy.rs b/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/net_policy.rs
-@@ -0,0 +1,570 @@
+@@ -0,0 +1,584 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the network policy handle and the sites of a request (EC5, EC6, EC25, EC14, EC17, EC38 core; decisions
@@ -5406,6 +5434,7 @@ new file mode 100644
 +use std::fmt;
 +use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 +use std::sync::{Arc, OnceLock};
++use std::time::Duration;
 +
 +use http::Method;
 +use net_traits::ReferrerPolicy;
@@ -5602,6 +5631,8 @@ new file mode 100644
 +    signin_pairs: RwLock<HashSet<(SiteKey, SiteKey)>>,
 +    /// Top-level sites on which mixed content is allowed.
 +    mixed_content_allowed_on: RwLock<HashSet<SiteKey>>,
++    /// The longest lifetime a stored cookie keeps (EF12); `None` = Servo 0.8's clamp only.
++    cookie_lifetime_cap: RwLock<Option<Duration>>,
 +    third_party_cookies_blocked: AtomicU64,
 +    auth_limiter: AuthLimiter,
 +}
@@ -5647,6 +5678,7 @@ new file mode 100644
 +            cookies_allowed_on: RwLock::new(HashSet::new()),
 +            signin_pairs: RwLock::new(HashSet::new()),
 +            mixed_content_allowed_on: RwLock::new(HashSet::new()),
++            cookie_lifetime_cap: RwLock::new(None),
 +            third_party_cookies_blocked: AtomicU64::new(0),
 +            auth_limiter: AuthLimiter::default(),
 +        }))
@@ -5786,6 +5818,16 @@ new file mode 100644
 +
 +    pub fn chips_enabled(&self) -> bool {
 +        self.0.chips_enabled.load(Ordering::Relaxed)
++    }
++
++    /// EF12: the longest lifetime a stored cookie keeps, applied where a cookie is stored. `None` (the
++    /// default, and Servo 0.8's behaviour) keeps only the 400-day clamp of RFC 6265bis.
++    pub fn set_cookie_lifetime_cap(&self, cap: Option<Duration>) {
++        *self.0.cookie_lifetime_cap.write() = cap;
++    }
++
++    pub fn cookie_lifetime_cap(&self) -> Option<Duration> {
++        *self.0.cookie_lifetime_cap.read()
 +    }
 +
 +    /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is
@@ -7449,7 +7491,7 @@ diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/cookie_policy.rs
-@@ -0,0 +1,1875 @@
+@@ -0,0 +1,1901 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for third-party cookies blocked, SameSite enforced and Sec-GPC sent; see net_policy.rs and
@@ -7470,6 +7512,7 @@ new file mode 100644
 +
 +use std::sync::Arc;
 +use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Duration;
 +
 +use http::header::{self, HeaderValue};
 +use http::{Method, StatusCode};
@@ -7853,6 +7896,31 @@ new file mode 100644
 +        context.state.net_policy.stats().third_party_cookies_blocked,
 +        2
 +    );
++}
++
++#[test]
++fn a_capped_cookie_is_not_sent_after_the_cap() {
++    let probe = Probe::new();
++    // A cap of zero expires every persistent cookie at once, so the effect is visible end to end: the
++    // answer is stored, then never sent back.
++    let mut context = context_with(|policy| policy.set_cookie_lifetime_cap(Some(Duration::ZERO)));
++    let set = probe.localhost(&sets("/capped-set", &["long=1; Max-Age=31536000"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/capped-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/capped-get").cookie, None);
++
++    // A session cookie has no expiry to cap: it is sent back.
++    let set = probe.localhost(&sets("/session-set", &["short=1"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/session-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/session-get").cookie.as_deref(), Some("short=1"));
++
++    // Without the cap the same persistent cookie is sent back.
++    let mut context = context_with(|_| {});
++    let set = probe.localhost(&sets("/plain-set", &["long=1; Max-Age=31536000"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/plain-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/plain-get").cookie.as_deref(), Some("long=1"));
 +}
 +
 +#[test]
@@ -10334,7 +10402,7 @@ diff --git a/tests/mercury_partitions.rs b/tests/mercury_partitions.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_partitions.rs
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,276 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the partitioned cookie jar (EC7, storage side): a `Partitioned` cookie is kept per
@@ -10345,14 +10413,16 @@ new file mode 100644
 +
 +use net::cookie::ServoCookie;
 +use net::cookie_storage::CookieStorage;
-+use net::{CookieAccess, CookieScope, MAX_PARTITIONS};
++use net::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 +use net_traits::CookieSource;
++use std::time::{Duration, SystemTime};
 +use servo_url::ServoUrl;
 +
 +fn scope(access: CookieAccess, partition: &str) -> CookieScope {
 +    CookieScope {
 +        access,
 +        partition: Some(partition.to_owned()),
++        lifetime_cap: None,
 +    }
 +}
 +
@@ -10445,6 +10515,7 @@ new file mode 100644
 +    let no_key = CookieScope {
 +        access: CookieAccess::Full,
 +        partition: None,
++        lifetime_cap: None,
 +    };
 +    jar.push_scoped(
 +        partitioned("sid=2", &url),
@@ -10545,6 +10616,68 @@ new file mode 100644
 +    assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
 +
 +    std::fs::remove_dir_all(&dir).unwrap();
++}
++
++// ---- the lifetime cap (EF12) ----
++
++const CAP: Duration = Duration::from_secs(180 * 24 * 60 * 60);
++
++fn expiring(cookie: &str, url: &ServoUrl) -> ServoCookie {
++    ServoCookie::from_cookie_string(cookie, url, CookieSource::HTTP).unwrap()
++}
++
++#[test]
++fn a_cookie_with_a_five_hundred_day_max_age_is_capped_to_180_days() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    // 500 days; Servo clamps Max-Age to 400 days first, the cap brings it to 180.
++    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
++    let now = SystemTime::now();
++    cap_lifetime(&mut cookie, Some(CAP), now);
++    let expiry = cookie.expiry_time.expect("a persistent cookie keeps an expiry");
++    assert!(expiry <= now + CAP, "{expiry:?} is later than the cap");
++    assert!(
++        expiry > now + CAP - Duration::from_secs(60),
++        "{expiry:?} is the cap, not something shorter"
++    );
++}
++
++#[test]
++fn a_cookie_expiring_in_ten_days_is_unchanged() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Max-Age=864000", &url);
++    let before = cookie.expiry_time;
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert_eq!(cookie.expiry_time, before);
++}
++
++#[test]
++fn a_session_cookie_stays_a_session_cookie() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1", &url);
++    assert!(!cookie.persistent);
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert_eq!(cookie.expiry_time, None);
++}
++
++#[test]
++fn no_cap_changes_nothing() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
++    let before = cookie.expiry_time;
++    cap_lifetime(&mut cookie, None, SystemTime::now());
++    assert_eq!(cookie.expiry_time, before);
++}
++
++#[test]
++fn an_expires_in_the_past_still_deletes_the_cookie() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT", &url);
++    assert!(cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()));
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert!(
++        cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()),
++        "a cap must not resurrect a deletion"
++    );
 +}
 diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
 new file mode 100644
@@ -12075,7 +12208,7 @@ diff --git a/tests/mercury_ws.rs b/tests/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_ws.rs
-@@ -0,0 +1,1025 @@
+@@ -0,0 +1,1026 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for WebSockets through the proxy and the network policy in the handshake (EC23a, EC5, EC6,
@@ -12769,6 +12902,7 @@ new file mode 100644
 +    let scope = CookieScope {
 +        access: CookieAccess::PartitionedOnly,
 +        partition: Some("localhost".to_owned()),
++        lifetime_cap: None,
 +    };
 +    let cookie = ServoCookie::from_cookie_string(
 +        "sid=1; Secure; Partitioned; SameSite=None",
