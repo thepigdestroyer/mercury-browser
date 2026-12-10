@@ -98,6 +98,15 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
 - **Tested by:** the unit tests in `mercury/net.rs`, `servo-net/tests/mercury_request_path.rs` and `talaria-servo`'s `net_messages`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
+### The wrapper size test's documented bound (train 23 integration, 10 Dec 2026)
+
+- **What:** the pair assertions in `mercury/net.rs` and `mercury/mod.rs` allow 40 bytes instead of 32, and their comments
+  now give the arithmetic: the 12-byte `Option<WebViewId>` padded to 16, plus the 24-byte `MercuryEmbedderMsg` (an 8-byte
+  discriminant and a 16-byte lane payload).
+- **Why:** the 32-byte scaffold bound was already unreachable before the net lane: the text lane's `InputState(Box<_>)`
+  and `InputCleared(u64)` make a lane payload 16 bytes, so the message is 24. Boxing one net field cannot shrink it. The
+  channel is `EmbedderMsg`, still within Servo 0.8.0's 248 bytes, and that is asserted in the same test.
+- **Tested by:** `cargo test --release -p servo-embedder-traits mercury`.
 ## Changes made by lane ext-engine-a (9 Dec 2026)
 
 ### The pure user-script injection model and the ext messages (EE20, EE24, EE31) — `mercury/ext/` (new), `mercury/mod.rs`, `user_contents.rs`
