@@ -4173,7 +4173,8 @@ impl ScriptThread {
             .push((incomplete.pipeline_id, context));
 
         let network_partition_key = self.network_partition_key_of_load(&incomplete);
-        let request_builder = incomplete.request_builder(network_partition_key);
+        let cross_site_ancestor = self.cross_site_ancestor_of_load(&incomplete);
+        let request_builder = incomplete.request_builder(network_partition_key, cross_site_ancestor);
         incomplete.controller = FetchController::new(
             request_builder.id,
             false,
@@ -4324,6 +4325,22 @@ impl ScriptThread {
             .determine_the_network_partition_key()
     }
 
+    // Mercury: whether the ancestor chain of the document being loaded crosses a site (EC6b): the
+    // parent's own chain crosses, or the parent is on another site than the document. A parent that is
+    // not in this script thread is not reachable and the flag stays false (documented gap).
+    fn cross_site_ancestor_of_load(&self, load: &InProgressLoad) -> bool {
+        let Some(parent) = load.parent_info else {
+            return false;
+        };
+        let documents = self.documents.borrow();
+        let Some(parent_document) = documents.find_document(parent) else {
+            return false;
+        };
+        parent_document.cross_site_ancestor() ||
+            Site::from_origin(&parent_document.origin().immutable()) !=
+                Site::from_origin(&load.load_data.url.origin())
+    }
+
     fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
         // TODO(mrobinson): This tries to accomplish some steps from
         // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
@@ -4347,7 +4364,8 @@ impl ScriptThread {
             ));
 
         let network_partition_key = self.network_partition_key_of_load(incomplete_load);
-        let mut request_builder = incomplete_load.request_builder(network_partition_key);
+        let cross_site_ancestor = self.cross_site_ancestor_of_load(incomplete_load);
+        let mut request_builder = incomplete_load.request_builder(network_partition_key, cross_site_ancestor);
         request_builder.referrer = metadata
             .referrer
             .clone()

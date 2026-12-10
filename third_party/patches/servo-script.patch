@@ -1503,6 +1503,54 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
          match self {
              TextControlElementEditingContext::TextArea(text_area) => &**text_area,
              TextControlElementEditingContext::Input(input) => &**input,
+diff --git a/dom/document/mercury_ancestors.rs b/dom/document/mercury_ancestors.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/document/mercury_ancestors.rs
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the ancestor chain of a document for SameSite (EC6b, net-2 lane). A new Mercury file, written
++// from the HTML standard's internal ancestor origin objects list and the RFC 6265bis SameSite section;
++// nothing in it is copied from Servo or another project. The hook is the `mod` line in
++// `dom/document/mod.rs`; `MERCURY.md` lists it.
++
++//! Whether a document's ancestor chain crosses sites, for the `SameSite` cookie rules (EC6b).
++//!
++//! A `SameSite=Strict` or `Lax` cookie is meant for a request whose whole chain (the document, its
++//! parent, ..., the top level) is one site. Servo 0.8 compares only the request's initiator with the
++//! top-level site, so `a.test` framed by `b.test` inside a page of `a.test` looked same-site. The engine
++//! flag `RequestClient::cross_site_ancestor` closes that: [`Document::cross_site_ancestor`] is true when
++//! any entry of the document's internal ancestor origin objects list is on another site than the
++//! document itself, and `mercury_cookies::is_same_site_request` refuses the restricted cookies when it
++//! is set.
++//!
++//! A top-level document has no ancestors, so it is always false. An ancestor that is not in this
++//! process (a cross-origin frame of another process) is not in the list: the list is what the document
++//! was created with, and a same-process chain is what this check covers (a documented gap, like the
++//! workers').
++
++use net_traits::pub_domains::Site;
++
++use crate::dom::document::Document;
++
++impl Document {
++    /// Whether an ancestor of this document is on another site than it is (EC6b): false for a
++    /// top-level document and for a chain whose every ancestor is same-site.
++    pub(crate) fn cross_site_ancestor(&self) -> bool {
++        if self.window().is_top_level() {
++            return false;
++        }
++        let ancestors = self.internal_ancestor_origin_objects_list();
++        let Some(ancestors) = ancestors.as_ref() else {
++            return false;
++        };
++        let own_site = Site::from_origin(&self.origin().immutable());
++        ancestors
++            .iter()
++            .any(|ancestor| Site::from_origin(ancestor) != own_site)
++    }
++}
 diff --git a/dom/document/mod.rs b/dom/document/mod.rs
 --- a/dom/document/mod.rs
 +++ b/dom/document/mod.rs
@@ -1517,10 +1565,12 @@ diff --git a/dom/document/mod.rs b/dom/document/mod.rs
  pub(crate) mod accessibility_data;
  mod animation_manager;
  #[expect(clippy::module_inception, reason = "The interface name is Document")]
-@@ -17,6 +21,8 @@
+@@ -17,6 +21,10 @@
  pub(crate) mod focus;
  mod iframe_collection;
  mod interactive_element_command;
++// Mercury: the ancestor-chain check for SameSite (EC6b).
++mod mercury_ancestors;
 +// Mercury: the IME state of a document and its text state message (EB11, the text lane).
 +pub(crate) mod text_input_state;
  mod tree_ordered_index_map;
@@ -4118,7 +4168,7 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// Start tracking a blob
      pub(crate) fn track_blob(&self, dom_blob: &Blob, blob_impl: BlobImpl) {
          let blob_id = blob_impl.blob_id();
-@@ -2312,8 +2347,24 @@
+@@ -2312,8 +2347,27 @@
              is_nested_browsing_context: false,
              insecure_requests_policy: self.insecure_requests_policy(),
              has_trustworthy_ancestor_origin: false,
@@ -4126,6 +4176,9 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +            // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
 +            network_partition_key: self.network_partition_key(),
 +            browser_initiated_navigation: false,
++            // Mercury: a worker has no ancestor chain of its own; the creator's document key is used
++            // for partitioning, but the SameSite ancestor flag is not inherited (documented gap, EC6b).
++            cross_site_ancestor: false,
 +        }
 +    }
 +
@@ -4136,10 +4189,10 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +    pub(crate) fn network_partition_key(&self) -> Option<Site> {
 +        if let Some(window) = self.downcast::<Window>() {
 +            return window.Document().determine_the_network_partition_key();
-+        }
+         }
 +        if let Some(worker) = self.downcast::<WorkerGlobalScope>() {
 +            return worker.network_partition_key();
-         }
++        }
 +        None
      }
 
@@ -12123,11 +12176,13 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      /// A convenience method for
      /// <https://html.spec.whatwg.org/multipage/#a-browsing-context-is-discarded>
      pub(crate) fn discard_browsing_context(&self) {
-@@ -1080,10 +1097,13 @@
+@@ -1080,10 +1097,15 @@
              insecure_requests_policy,
              has_trustworthy_ancestor_origin,
              network_partition_key,
 +            browser_initiated_navigation: false,
++            // Mercury: a frame of a cross-site chain is not same-site with its top level (EC6b).
++            cross_site_ancestor: self.Document().cross_site_ancestor(),
          }
      }
 
@@ -12137,7 +12192,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn gc(&self, cx: &mut JSContext) {
          unsafe { JS_GC(cx, GCReason::API) };
      }
-@@ -2698,6 +2718,8 @@
+@@ -2698,6 +2720,8 @@
 
      /// Prepares to tick animations and then does a reflow which also advances the
      /// layout animation clock.
@@ -12146,7 +12201,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn advance_animation_clock(&self, no_gc: &NoGC, delta: TimeDuration) {
          self.Document()
              .advance_animation_timeline_for_testing(delta);
-@@ -2759,6 +2781,8 @@
+@@ -2759,6 +2783,8 @@
          if let Some(selection) = document.selection() {
              selection.update_overlaps_document_selection_flags(cx.no_gc());
          }
@@ -12155,7 +12210,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -3997,19 +4021,14 @@
+@@ -3997,19 +4023,14 @@
          }
      }
 
@@ -12181,31 +12236,37 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedworkerglobalscope.rs
 --- a/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/dom/workers/dedicatedworkerglobalscope.rs
-@@ -473,7 +473,9 @@
+@@ -473,8 +473,11 @@
                      is_nested_browsing_context,
                      insecure_requests_policy,
                      has_trustworthy_ancestor_origin: current_global_ancestor_trustworthy,
 -                    network_partition_key: None,
+-                };
 +                    // Mercury: the creator's key (net-1 review, finding 1).
 +                    network_partition_key: init.network_partition_key.clone(),
 +                    browser_initiated_navigation: false,
-                 };
++                
++                    cross_site_ancestor: false,};
 
                  let event_loop_sender = ScriptEventLoopSender::DedicatedWorker {
+                     sender: own_sender.clone(),
 diff --git a/dom/workers/sharedworkerglobalscope.rs b/dom/workers/sharedworkerglobalscope.rs
 --- a/dom/workers/sharedworkerglobalscope.rs
 +++ b/dom/workers/sharedworkerglobalscope.rs
-@@ -423,7 +423,9 @@
+@@ -423,8 +423,11 @@
                      is_nested_browsing_context,
                      insecure_requests_policy,
                      has_trustworthy_ancestor_origin: current_global_ancestor_trustworthy,
 -                    network_partition_key: None,
+-                };
 +                    // Mercury: the creator's key (net-1 review, finding 1).
 +                    network_partition_key: init.network_partition_key.clone(),
 +                    browser_initiated_navigation: false,
-                 };
++                
++                    cross_site_ancestor: false,};
 
                  let event_loop_sender = ScriptEventLoopSender::SharedWorker(own_sender.clone());
+
 diff --git a/dom/workers/workerglobalscope.rs b/dom/workers/workerglobalscope.rs
 --- a/dom/workers/workerglobalscope.rs
 +++ b/dom/workers/workerglobalscope.rs
@@ -12369,17 +12430,20 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
          script_url: ServoUrl,
          policy_container: Arc<PolicyContainer>,
          credentials: RequestCredentials,
-@@ -776,7 +786,8 @@
+@@ -776,8 +786,10 @@
              is_nested_browsing_context: global.is_nested_browsing_context(),
              insecure_requests_policy: global.insecure_requests_policy(),
              has_trustworthy_ancestor_origin: global.has_trustworthy_ancestor_origin(),
 -            network_partition_key: None,
+-        };
 +            network_partition_key,
 +            browser_initiated_navigation: false,
-         };
++        
++            cross_site_ancestor: false,};
 
          // Step 2. If moduleResponsesMap[requestURL] is "fetching", wait in parallel until that entry's value changes, then queue a task on the networking task source to proceed with running the following steps.
-@@ -909,6 +920,7 @@
+         // NOTE: We do not perform the Step 2 because Worklet currently does not implement a `module responses map`
+@@ -909,6 +921,7 @@
                  worklet_id,
                  global_type,
                  origin,
@@ -12387,7 +12451,7 @@ diff --git a/dom/worklet/worklet.rs b/dom/worklet/worklet.rs
                  base_url,
                  script_url,
                  policy_container,
-@@ -932,6 +944,7 @@
+@@ -932,6 +945,7 @@
                      &global,
                      pipeline_id,
                      origin,
@@ -12416,17 +12480,18 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -4170,7 +4172,8 @@
+@@ -4170,7 +4172,9 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
 -        let request_builder = incomplete.request_builder();
 +        let network_partition_key = self.network_partition_key_of_load(&incomplete);
-+        let request_builder = incomplete.request_builder(network_partition_key);
++        let cross_site_ancestor = self.cross_site_ancestor_of_load(&incomplete);
++        let request_builder = incomplete.request_builder(network_partition_key, cross_site_ancestor);
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4313,17 @@
+@@ -4310,6 +4314,33 @@
          }
      }
 
@@ -12441,16 +12506,33 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
 +            .determine_the_network_partition_key()
 +    }
 +
++    // Mercury: whether the ancestor chain of the document being loaded crosses a site (EC6b): the
++    // parent's own chain crosses, or the parent is on another site than the document. A parent that is
++    // not in this script thread is not reachable and the flag stays false (documented gap).
++    fn cross_site_ancestor_of_load(&self, load: &InProgressLoad) -> bool {
++        let Some(parent) = load.parent_info else {
++            return false;
++        };
++        let documents = self.documents.borrow();
++        let Some(parent_document) = documents.find_document(parent) else {
++            return false;
++        };
++        parent_document.cross_site_ancestor() ||
++            Site::from_origin(&parent_document.origin().immutable()) !=
++                Site::from_origin(&load.load_data.url.origin())
++    }
++
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4346,8 @@
+@@ -4332,7 +4363,9 @@
                  metadata.final_url.clone(),
              ));
 
 -        let mut request_builder = incomplete_load.request_builder();
 +        let network_partition_key = self.network_partition_key_of_load(incomplete_load);
-+        let mut request_builder = incomplete_load.request_builder(network_partition_key);
++        let cross_site_ancestor = self.cross_site_ancestor_of_load(incomplete_load);
++        let mut request_builder = incomplete_load.request_builder(network_partition_key, cross_site_ancestor);
          request_builder.referrer = metadata
              .referrer
              .clone()
@@ -12494,7 +12576,7 @@ diff --git a/navigation.rs b/navigation.rs
  use net_traits::request::{
      CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode,
      RequestBuilder, RequestClient, RequestMode,
-@@ -219,7 +220,15 @@
+@@ -219,7 +220,18 @@
          self.webview_state.id
      }
 
@@ -12507,11 +12589,14 @@ diff --git a/navigation.rs b/navigation.rs
 +    pub(crate) fn request_builder(
 +        &mut self,
 +        network_partition_key: Option<Site>,
++        // Mercury: whether this load's ancestor chain crosses a site (EC6b, SameSite), from
++        // `ScriptThread::cross_site_ancestor_of_load`.
++        cross_site_ancestor: bool,
 +    ) -> RequestBuilder {
          let client_origin = match self.load_data.load_origin {
              LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
              _ => ImmutableOrigin::new_opaque(),
-@@ -240,7 +249,10 @@
+@@ -240,7 +252,11 @@
              is_nested_browsing_context: self.parent_info.is_some(),
              insecure_requests_policy,
              has_trustworthy_ancestor_origin: self.load_data.has_trustworthy_ancestor_origin,
@@ -12520,6 +12605,7 @@ diff --git a/navigation.rs b/navigation.rs
 +            // Mercury: only a load that did not come from a script is the browser's own (a typed address, a
 +            // reload, a history traversal, WebDriver); see `RequestClient::browser_initiated_navigation`.
 +            browser_initiated_navigation: !matches!(self.load_data.load_origin, LoadOrigin::Script(_)),
++            cross_site_ancestor,
          };
 
          let mut request_builder = RequestBuilder::new(

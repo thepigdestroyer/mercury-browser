@@ -38,6 +38,18 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** `servo-net/tests/cookie_policy.rs` (`a_script_navigation_from_an_opaque_origin_is_not_a_typed_address`).
 - **Drop when:** Servo distinguishes user-initiated navigations from script ones in the request.
 
+### The ancestor chain of a document for SameSite (EC6b) — `request.rs`
+
+Made by lane net-2 (2026-12-10). **What:** `RequestClient` gets `cross_site_ancestor: bool`
+(`#[serde(default)]`, 0.8.0 line about 241): true when an ancestor of the document is on another site than it is.
+Set by `servo-script` (`Document::cross_site_ancestor` for a window's requests,
+`ScriptThread::cross_site_ancestor_of_load` for a nested navigation); false in every other client (workers inherit
+nothing). `servo-net/mercury_cookies.rs` refuses `SameSite=Strict/Lax` cookies when it is set.
+**Why:** the initiator-only comparison treated `a.test` framed by `b.test` inside a page of `a.test` as same-site.
+**Tested by:** `servo-net/tests/cookie_policy.rs` (`a_frame_of_a_in_b_in_a_does_not_get_strict_cookies`,
+`a_same_site_chain_still_gets_strict_cookies`, `a_typed_address_is_unaffected`).
+**Drop when:** Servo implements the SameSite ancestor-chain check itself.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

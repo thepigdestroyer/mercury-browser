@@ -426,7 +426,8 @@ impl SharedWorkerGlobalScope {
                     // Mercury: the creator's key (net-1 review, finding 1).
                     network_partition_key: init.network_partition_key.clone(),
                     browser_initiated_navigation: false,
-                };
+                
+                    cross_site_ancestor: false,};
 
                 let event_loop_sender = ScriptEventLoopSender::SharedWorker(own_sender.clone());
 

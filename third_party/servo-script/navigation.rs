@@ -228,6 +228,9 @@ impl InProgressLoad {
     pub(crate) fn request_builder(
         &mut self,
         network_partition_key: Option<Site>,
+        // Mercury: whether this load's ancestor chain crosses a site (EC6b, SameSite), from
+        // `ScriptThread::cross_site_ancestor_of_load`.
+        cross_site_ancestor: bool,
     ) -> RequestBuilder {
         let client_origin = match self.load_data.load_origin {
             LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
@@ -253,6 +256,7 @@ impl InProgressLoad {
             // Mercury: only a load that did not come from a script is the browser's own (a typed address, a
             // reload, a history traversal, WebDriver); see `RequestClient::browser_initiated_navigation`.
             browser_initiated_navigation: !matches!(self.load_data.load_origin, LoadOrigin::Script(_)),
+            cross_site_ancestor,
         };
 
         let mut request_builder = RequestBuilder::new(

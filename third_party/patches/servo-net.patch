@@ -1921,7 +1921,7 @@ diff --git a/mercury_cookies.rs b/mercury_cookies.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_cookies.rs
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,325 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the cookie rules of the network policy: third-party cookies blocked (EC5) and SameSite enforced
@@ -2048,6 +2048,11 @@ new file mode 100644
 +    let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
 +        return false;
 +    };
++    // Mercury: an ancestor of the document is on another site (EC6b): not same-site, whatever the
++    // initiator looks like.
++    if parts.client.is_some_and(|client| client.cross_site_ancestor) {
++        return false;
++    }
 +    // No redirect hop (and not the first URL) may be on another site.
 +    if parts
 +        .urls
@@ -3135,7 +3140,7 @@ diff --git a/mercury_rewrite.rs b/mercury_rewrite.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_rewrite.rs
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,877 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: what the request interceptor tells the embedder about a request (frame identity, EC38 and
@@ -3505,7 +3510,8 @@ new file mode 100644
 +            has_trustworthy_ancestor_origin: false,
 +            network_partition_key: Some(Site::from_origin(&origin_url.origin())),
 +            browser_initiated_navigation: false,
-+        }
++        
++            cross_site_ancestor: false,}
 +    }
 +
 +    /// A subresource request from `page` to `target` (destination none, no-cors).
@@ -7004,7 +7010,7 @@ diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/cookie_policy.rs
-@@ -0,0 +1,1901 @@
+@@ -0,0 +1,1978 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for third-party cookies blocked, SameSite enforced and Sec-GPC sent; see net_policy.rs and
@@ -7434,6 +7440,83 @@ new file mode 100644
 +    run(&mut context, in_page(&set, PAGE_LOCALHOST));
 +    run(&mut context, in_page(&probe.localhost("/plain-get"), PAGE_LOCALHOST));
 +    assert_eq!(probe.only("/plain-get").cookie.as_deref(), Some("long=1"));
++}
++
++/// The request's client with the ancestor-chain flag set (EC6b), as script sets it for a document whose
++/// ancestor chain crosses sites. `document` is the request's origin, `top_level` its top-level site.
++fn cross_site_ancestor(
++    builder: RequestBuilder,
++    document: &str,
++    top_level: &str,
++) -> RequestBuilder {
++    let origin = origin_of(document);
++    let mut client = client(origin, false, Some(site_of(top_level)));
++    client.cross_site_ancestor = true;
++    builder.client(client)
++}
++
++#[test]
++fn a_frame_of_a_in_b_in_a_does_not_get_strict_cookies() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &[
++            "strict=1; SameSite=Strict",
++            "lax=1; SameSite=Lax",
++            "plain=1",
++        ],
++    );
++    // The document making the request is a.test, framed by b.test inside a page of a.test: the
++    // chain crosses a site even though initiator and top level agree.
++    let request = cross_site_ancestor(
++        in_page(&probe.localhost("/x"), PAGE_LOCALHOST),
++        PAGE_LOCALHOST,
++        PAGE_LOCALHOST,
++    );
++    run(&mut context, request);
++    assert_eq!(probe.only("/x").cookie_names(), names(&["plain"]));
++}
++
++#[test]
++fn a_same_site_chain_still_gets_strict_cookies() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &[
++            "strict=1; SameSite=Strict",
++            "lax=1; SameSite=Lax",
++            "plain=1",
++        ],
++    );
++    run(
++        &mut context,
++        in_page(&probe.localhost("/y"), PAGE_LOCALHOST),
++    );
++    assert_eq!(
++        probe.only("/y").cookie_names(),
++        names(&["lax", "plain", "strict"])
++    );
++}
++
++#[test]
++fn a_typed_address_is_unaffected() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &["strict=1; SameSite=Strict", "plain=1"],
++    );
++    // A typed address has no ancestors; the flag is false and Strict comes along.
++    run(&mut context, typed(&probe.localhost("/typed")));
++    assert_eq!(
++        probe.only("/typed").cookie_names(),
++        names(&["plain", "strict"])
++    );
 +}
 +
 +#[test]
@@ -9025,7 +9108,7 @@ diff --git a/tests/mercury_auth.rs b/tests/mercury_auth.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_auth.rs
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,680 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the sign-in prompts of `fetch` and XHR 401s (EC29); see mercury_auth.rs.
@@ -9105,7 +9188,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A `fetch` that the document at `page` (in a page whose top level is `top_level`) makes to `url`.
@@ -9990,7 +10074,7 @@ diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_request_path.rs
-@@ -0,0 +1,1501 @@
+@@ -0,0 +1,1502 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the request path of the net-1 lane: frame identity on `WebResourceRequest` (EC38,
@@ -10214,7 +10298,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: partition_key,
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A request of the document at `page` for `target`: the client is the page's window, so the request has
@@ -11515,7 +11600,7 @@ diff --git a/tests/mercury_ws.rs b/tests/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_ws.rs
-@@ -0,0 +1,1026 @@
+@@ -0,0 +1,1027 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for WebSockets through the proxy and the network policy in the handshake (EC23a, EC5, EC6,
@@ -11981,7 +12066,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// The builder `document/websocket.rs` makes (with the URL scheme already `http`, as `resource_thread.rs`
@@ -12546,7 +12632,7 @@ diff --git a/tests/net_policy.rs b/tests/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/net_policy.rs
-@@ -0,0 +1,1039 @@
+@@ -0,0 +1,1040 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the network policy handle and the sites of a request; see net_policy.rs.
@@ -12608,7 +12694,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: key,
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A web view that is not `TEST_WEBVIEW_ID`: the `n`th one of a test namespace.

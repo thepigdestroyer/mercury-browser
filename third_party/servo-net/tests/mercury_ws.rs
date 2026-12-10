@@ -463,7 +463,8 @@ fn client(top_level: &str, page: &str) -> RequestClient {
         has_trustworthy_ancestor_origin: false,
         network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
         browser_initiated_navigation: false,
-    }
+    
+        cross_site_ancestor: false,}
 }
 
 /// The builder `document/websocket.rs` makes (with the URL scheme already `http`, as `resource_thread.rs`
