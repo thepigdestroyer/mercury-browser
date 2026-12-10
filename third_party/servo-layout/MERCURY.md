@@ -196,11 +196,21 @@ tasks that fill them in are named in each entry.
 
 ### Update-gate hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/damage.rs`
 
-- **What:** `update_tree` calls `damage::gate(self, &mut update)` after the pending scroll updates. The stub changes
-  nothing. Filled in by A11Y-2 task 8 (EE11): at most one tree update per interval, layout-only damage waits.
+- **What:** `update_tree` builds the `AccessibilityUpdate`, marks whether it is layout-only (no
+  DOM damage, no action, no announcement, no focus change) and asks `damage::gate(self, &update)`
+  before it walks anything: a layout-only update that comes less than 250 ms after the last sent
+  one is dropped entirely (it has no structural change and the next reflow recomputes the same
+  bounds; `UpdateGate` from `mercury_a11y::gate`). A first tree, a focus change, a DOM change,
+  an action and an announcement always flush. The other half is scoping: the layout-roots path in
+  `layout_impl.rs` calls `damage::note_layout_roots`, which puts `Layout` damage on the laid-out
+  roots instead of the document root, so the tree updates only those subtrees. There is no timer
+  for the trailing edge: the next reflow after the interval sends, so the last frame of an
+  animation can stay unsent until the next reflow of any kind.
 - **Why:** a page that changes every frame must not send a tree update every frame.
-- **Tested by:** `cargo check`; the gate's tests (task 8) are engine-free.
-- **Drop when:** as above.
+- **Tested by:** the pure `UpdateGate` tests in `crates/mercury-a11y/tests/gate.rs`;
+  `crates/talaria-servo/tests/a11y_perf.rs` (`headless_servo_layout_only_damage_is_coalesced` and
+  the printed counters, run by hand where Servo can render).
+- **Drop when:** upstream coalesces accessibility updates itself.
 
 ### Live-region hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/live.rs`
 

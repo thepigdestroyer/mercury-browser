@@ -73,6 +73,8 @@ pub struct A11yPage {
     pending: Vec<TreeUpdate>,
     /// How many updates were applied to the tree.
     applied: usize,
+    /// The number of nodes each applied update carried, in order (a11y-2: the update size).
+    update_node_counts: Vec<usize>,
     last_update: Instant,
     focused_graft: bool,
     servo_test: ServoTest,
@@ -192,6 +194,7 @@ impl A11yPage {
             grafted: HashSet::from([web_view_tree]),
             pending: Vec::new(),
             applied: 0,
+            update_node_counts: Vec::new(),
             last_update: Instant::now(),
             focused_graft: false,
             servo_test,
@@ -222,6 +225,16 @@ impl A11yPage {
     /// How many tree updates have been applied so far.
     pub fn updates_applied(&self) -> usize {
         self.applied
+    }
+
+    /// The number of nodes each applied update carried, in order.
+    pub fn update_node_counts(&self) -> &[usize] {
+        &self.update_node_counts
+    }
+
+    /// Forget the recorded update sizes, to measure the next phase alone.
+    pub fn reset_update_node_counts(&mut self) {
+        self.update_node_counts.clear();
     }
 
     /// What the page wrote to its console, in order.
@@ -400,6 +413,7 @@ impl A11yPage {
                     self.grafted.insert(tree);
                 }
             }
+            self.update_node_counts.push(update.nodes.len());
             self.tree.update_and_process_changes(update, &mut NoChanges);
             self.applied += 1;
             self.last_update = Instant::now();

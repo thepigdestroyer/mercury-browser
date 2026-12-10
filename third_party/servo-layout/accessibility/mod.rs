@@ -20,7 +20,7 @@ mod frames;
 mod semantics;
 // Mercury: A11Y-2 (EE6-EE11): text runs, live regions, tables, node bounds and the update gate; stubs until
 // their tasks fill them in.
-mod damage;
+pub(crate) mod damage;
 mod geometry;
 mod live;
 mod tables;
