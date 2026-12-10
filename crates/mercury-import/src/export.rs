@@ -13,7 +13,8 @@ use serde_json::{Map, Value};
 use crate::model::ImportedVisit;
 
 /// `url,title,visited_at_ms`, one visit per line, RFC 4180 quoting, `\r\n` line endings, and an
-/// empty title for a visit without one.
+/// empty title for a visit without one. A field that begins `=`, `+`, `-` or `@` is prefixed
+/// with `'` so a spreadsheet shows it as text instead of running it as a formula.
 pub fn write_history_csv(visits: &[ImportedVisit]) -> String {
     let mut out = String::from("url,title,visited_at_ms\r\n");
     for visit in visits {
@@ -27,10 +28,15 @@ pub fn write_history_csv(visits: &[ImportedVisit]) -> String {
     out
 }
 
-/// One field: quoted when it holds a comma, a quote or a line break; quotes doubled.
+/// One field: quoted when it holds a comma, a quote or a line break; quotes doubled. A field a
+/// spreadsheet would take as a formula is prefixed with a quote, the usual spreadsheet escape.
 fn push_csv_field(out: &mut String, field: &str) {
+    let formula = field.starts_with(['=', '+', '-', '@', '\t', '\r']);
     if field.contains([',', '"', '\n', '\r']) {
         out.push('"');
+        if formula {
+            out.push('\'');
+        }
         for character in field.chars() {
             if character == '"' {
                 out.push('"');
@@ -39,6 +45,9 @@ fn push_csv_field(out: &mut String, field: &str) {
         }
         out.push('"');
     } else {
+        if formula {
+            out.push('\'');
+        }
         out.push_str(field);
     }
 }

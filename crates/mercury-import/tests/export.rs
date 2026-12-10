@@ -46,6 +46,29 @@ fn an_empty_csv_is_just_the_header() {
 }
 
 #[test]
+fn a_csv_field_that_looks_like_a_formula_is_neutralized() {
+    let visits = vec![
+        visit("https://one.example/", Some("=1+1"), 1_000),
+        visit("https://two.example/", Some("+2"), 2_000),
+        visit("https://three.example/", Some("-3"), 3_000),
+        visit("https://four.example/", Some("@x"), 4_000),
+        visit("https://five.example/", Some("=a,b"), 5_000),
+        visit("https://six.example/", Some("plain"), 6_000),
+    ];
+
+    assert_eq!(
+        write_history_csv(&visits),
+        "url,title,visited_at_ms\r\n\
+         https://one.example/,'=1+1,1000\r\n\
+         https://two.example/,'+2,2000\r\n\
+         https://three.example/,'-3,3000\r\n\
+         https://four.example/,'@x,4000\r\n\
+         https://five.example/,\"'=a,b\",5000\r\n\
+         https://six.example/,plain,6000\r\n"
+    );
+}
+
+#[test]
 fn the_safari_json_round_trips_through_the_safari_reader() {
     let visits = vec![
         visit("https://new.example/", Some("New"), 1_700_000_002_000),
