@@ -315,10 +315,7 @@ impl ContainerBook {
             if validated.len() >= MAX_CONTAINERS {
                 return Err(ContainerError::TooManyContainers);
             }
-            if validated
-                .iter()
-                .any(|saved| saved.id == container.id)
-            {
+            if validated.iter().any(|saved| saved.id == container.id) {
                 return Err(ContainerError::DuplicateContainerId);
             }
             if validated
@@ -481,9 +478,10 @@ impl ContainerBook {
         except: Option<ContainerId>,
     ) -> Result<String, ContainerError> {
         let name = validate_name(name)?;
-        let duplicate = self.containers.iter().any(|container| {
-            Some(container.id) != except && names_equal(&container.name, name)
-        });
+        let duplicate = self
+            .containers
+            .iter()
+            .any(|container| Some(container.id) != except && names_equal(&container.name, name));
         if duplicate {
             return Err(ContainerError::DuplicateName);
         }
@@ -648,7 +646,11 @@ mod tests {
     #[test]
     fn a_saved_book_restores_past_every_stored_id() {
         let book = ContainerBook::restore(
-            [saved(0, "Personal", false), saved(9, "Old", false), saved(2, "Work", false)],
+            [
+                saved(0, "Personal", false),
+                saved(9, "Old", false),
+                saved(2, "Work", false),
+            ],
             3, // a stale counter must not reissue 3..=9
         )
         .unwrap();
@@ -656,10 +658,7 @@ mod tests {
         assert_eq!(book.iter().next().unwrap().id(), ContainerId::DEFAULT);
         assert_eq!(book.next_id(), 10);
         let mut book = book;
-        assert_eq!(
-            book.add("New", ContainerKind::Custom).unwrap().value(),
-            10
-        );
+        assert_eq!(book.add("New", ContainerKind::Custom).unwrap().value(), 10);
 
         // A second round-trip keeps the counter: nothing is ever reissued.
         let containers: Vec<_> = book.iter().cloned().collect();
@@ -672,11 +671,12 @@ mod tests {
 
     #[test]
     fn a_saved_next_id_is_kept_within_the_id_space() {
-        let book = ContainerBook::restore([saved(0, "Personal", false), saved(5, "Work", false)], 7)
-            .unwrap();
+        let book =
+            ContainerBook::restore([saved(0, "Personal", false), saved(5, "Work", false)], 7)
+                .unwrap();
         assert_eq!(book.next_id(), 7);
-        let book = ContainerBook::restore([saved(0, "Personal", false)], MAX_CONTAINER_ID + 5)
-            .unwrap();
+        let book =
+            ContainerBook::restore([saved(0, "Personal", false)], MAX_CONTAINER_ID + 5).unwrap();
         assert_eq!(book.next_id(), MAX_CONTAINER_ID + 1);
     }
 
@@ -692,10 +692,7 @@ mod tests {
             Err(ContainerError::MissingDefault)
         );
         assert_eq!(
-            ContainerBook::restore(
-                [saved(0, "Personal", false), saved(0, "Again", false)],
-                2
-            ),
+            ContainerBook::restore([saved(0, "Personal", false), saved(0, "Again", false)], 2),
             Err(ContainerError::DuplicateContainerId)
         );
         assert_eq!(
