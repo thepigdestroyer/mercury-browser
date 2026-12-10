@@ -9,8 +9,8 @@ use talaria_core::{
     BALANCED_SLEEP_TIMEOUT, ENERGY_BALANCED_SLEEP_TIMEOUT, ENERGY_MAXIMUM_SLEEP_TIMEOUT,
     EnergySaverLevel, FORM_INPUT_GRACE, MAXIMUM_SLEEP_TIMEOUT, MODERATE_SLEEP_TIMEOUT,
     MemoryPressure, MemorySaverLevel, PRESSURE_SLEEP_AGE, SleepCandidate, SleepConfig,
-    SleepExemption, SleepInputs, SleepReason, TabId, may_sleep_now, next_sleep_due,
-    restored_clock, sleep_candidates,
+    SleepExemption, SleepInputs, SleepReason, TabId, may_sleep_now, next_sleep_due, restored_clock,
+    sleep_candidates,
 };
 
 const LONG: Duration = Duration::from_secs(10 * 60 * 60);
@@ -550,12 +550,22 @@ fn a_restored_tab_may_sleep_after_its_grace_but_not_before() {
         ..SleepConfig::default()
     };
     assert!(
-        sleep_candidates(&[tab], capped, MemoryPressure::Normal, now + ENERGY_MAXIMUM_SLEEP_TIMEOUT)
-            .is_empty(),
+        sleep_candidates(
+            &[tab],
+            capped,
+            MemoryPressure::Normal,
+            now + ENERGY_MAXIMUM_SLEEP_TIMEOUT
+        )
+        .is_empty(),
         "the form grace is never lost"
     );
     assert_eq!(
-        sleep_candidates(&[tab], capped, MemoryPressure::Normal, now + FORM_INPUT_GRACE),
+        sleep_candidates(
+            &[tab],
+            capped,
+            MemoryPressure::Normal,
+            now + FORM_INPUT_GRACE
+        ),
         [candidate(1, SleepReason::Inactive)]
     );
     assert_eq!(
@@ -570,7 +580,10 @@ fn a_restored_tab_may_sleep_after_its_grace_but_not_before() {
     );
 
     let selected = restored_clock(true, now);
-    assert_eq!(selected.background_since, None, "the selected tab is active");
+    assert_eq!(
+        selected.background_since, None,
+        "the selected tab is active"
+    );
 }
 
 #[test]

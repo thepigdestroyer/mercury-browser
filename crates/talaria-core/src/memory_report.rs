@@ -219,8 +219,7 @@ impl MemoryReport {
                 Some(TabMemory {
                     tab: input.tab,
                     // The first `remainder` tabs take one more byte: nothing is truncated.
-                    bytes: footprint / divisor
-                        + if rank < footprint % divisor { 1 } else { 0 },
+                    bytes: footprint / divisor + if rank < footprint % divisor { 1 } else { 0 },
                     shared_by,
                 })
             })
