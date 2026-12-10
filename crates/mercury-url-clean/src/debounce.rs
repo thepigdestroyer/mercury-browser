@@ -156,19 +156,47 @@ fn acceptable(source: &Url, destination: &Url) -> bool {
         }
 }
 
+/// DNS names that resolve an address embedded in the name to that address. A destination under
+/// one is treated as the address it names (`127.0.0.1.nip.io` is 127.0.0.1).
+const WILDCARD_DNS_SUFFIXES: &[&str] = &[
+    "nip.io",
+    "sslip.io",
+    "xip.io",
+    "traefik.me",
+    "localtest.me",
+    "lvh.me",
+    "vcap.me",
+];
+
+/// Whether a domain is local by its name alone. This is a name check, not a resolution: a normal
+/// domain can still resolve to a private address, which no check here can see.
 fn is_local_name(domain: &str) -> bool {
     let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-    !domain.contains('.')
-        || [
-            "localhost",
-            "local",
-            "internal",
-            "lan",
-            "home.arpa",
-            "intranet",
-        ]
+    if !domain.contains('.') {
+        return true;
+    }
+    if leading_ipv4(&domain).is_some_and(is_local_v4) {
+        return true;
+    }
+    let under = |suffix: &str| domain == suffix || domain.ends_with(&format!(".{suffix}"));
+    if WILDCARD_DNS_SUFFIXES.iter().any(|suffix| under(suffix)) {
+        return true;
+    }
+    ["localhost", "local", "internal", "lan", "home.arpa", "intranet"]
         .iter()
-        .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
+        .any(|suffix| under(suffix))
+}
+
+/// The IPv4 address the first four labels spell, if they spell one (`192.168.1.1.example.com`).
+fn leading_ipv4(domain: &str) -> Option<Ipv4Addr> {
+    let mut labels = domain.split('.');
+    let mut octet = || labels.next()?.parse::<u8>().ok();
+    Some(Ipv4Addr::new(
+        octet()?,
+        octet()?,
+        octet()?,
+        octet()?,
+    ))
 }
 
 fn is_local_v4(address: Ipv4Addr) -> bool {
@@ -323,6 +351,10 @@ mod tests {
             "http://[::1]/",
             "http://[fd00::1]/",
             "http://[::ffff:192.168.0.1]/",
+            // An address hidden behind a DNS name.
+            "http://127.0.0.1.nip.io:8080/",
+            "http://10.0.0.1.sslip.io/",
+            "http://192.168.1.1.example.com/",
             "https://user:pass@news.example/a",
             "https://user@news.example/a",
             "javascript:alert(1)",
@@ -401,7 +433,12 @@ mod tests {
     #[test]
     fn local_hosts_are_told_apart_from_public_ones() {
         assert!(is_local_host(&url("http://192.168.0.1/")));
+        assert!(is_local_host(&url("http://127.0.0.1.nip.io:8080/")));
+        assert!(is_local_host(&url("http://10.0.0.1.sslip.io/")));
+        assert!(is_local_host(&url("http://192.168.1.1.example.com/")));
+        assert!(is_local_host(&url("http://localtest.me/")));
         assert!(!is_local_host(&url("https://news.example/")));
         assert!(!is_local_host(&url("https://8.8.8.8/")));
+        assert!(!is_local_host(&url("https://8.8.8.8.example.com/")));
     }
 }
