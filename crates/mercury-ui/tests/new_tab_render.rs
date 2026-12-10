@@ -298,4 +298,23 @@ fn the_start_page_draws_its_parts_and_answers_the_field_and_the_tiles() {
     let pixels = fixture.render();
     assert!(fixture.drawn(&pixels, 410, 78, 490, 154) > 100);
     fixture.save("new-tab-light");
+
+    // A full row of MAX_TILES (8) tiles: every tile is drawn and the first and the last still
+    // report their own index, so the row neither overflows nor loses a tile.
+    let max = 8_usize;
+    harness.set_tiles(tiles(
+        (0..max)
+            .map(|i| tile(&format!("Site {i}"), &format!("https://s{i}.example/"), "S"))
+            .collect(),
+    ));
+    fixture.settle();
+    let pixels = fixture.render();
+    assert!(
+        fixture.drawn(&pixels, 160, TILES_TOP, 740, TILES_TOP + 60) > max * 300,
+        "all {max} tiles are drawn"
+    );
+    fixture.save("new-tab-max-tiles");
+    fixture.click(192.0, TILE_MIDDLE as f32);
+    fixture.click(708.0, TILE_MIDDLE as f32);
+    assert_eq!(fixture.take_calls(), ["tile 0", "tile 7"]);
 }

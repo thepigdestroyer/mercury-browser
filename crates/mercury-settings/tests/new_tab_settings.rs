@@ -124,6 +124,15 @@ fn an_empty_start_up_page_is_dropped_so_it_cannot_open_a_blank_tab() {
 }
 
 #[test]
+fn a_javascript_custom_url_is_refused() {
+    let (settings, repairs) = ok(load_text(
+        r#"{"new_tab": {"custom_url": "javascript:alert(1)"}}"#,
+    ));
+    assert_eq!(settings.new_tab.custom_url, "");
+    assert!(fields(&repairs).contains(&"new_tab.custom_url"));
+}
+
+#[test]
 fn only_a_hex_colour_is_kept() {
     assert_eq!(background_colour(""), Some(String::new()));
     assert_eq!(background_colour("#AABBCC"), Some("#aabbcc".to_owned()));
