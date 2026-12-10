@@ -321,13 +321,15 @@ impl Controls {
                         tab_id,
                         id,
                         state.url(),
-                        state.password_field_menu(), // passwords-ui
-                        crate::view_source::can_view_source(controller), // sh-pages
-                        // media-extras: the tab has a media session (the menu says Play or Pause)
-                        state
-                            .media()
-                            .has_session()
-                            .then(|| state.media().is_playing()),
+                        PageMenuExtras {
+                            password_field: state.password_field_menu(), // passwords-ui
+                            view_source: crate::view_source::can_view_source(controller), // sh-pages
+                            // media-extras: the tab has a media session (the menu says Play or Pause)
+                            media_playing: state
+                                .media()
+                                .has_session()
+                                .then(|| state.media().is_playing()),
+                        },
                     )
                 }
             };
@@ -683,15 +685,24 @@ impl Controls {
     }
 }
 
+/// What the page's own menu adds beside the engine's rows.
+#[derive(Debug, Clone, Copy, Default)]
+struct PageMenuExtras {
+    // passwords-ui: the focused password field, if the menu can fill a login.
+    password_field: Option<ControlId>,
+    // sh-pages: the page has a source to view.
+    view_source: bool,
+    // media-extras: Some when the tab has media, and whether it is playing.
+    media_playing: Option<bool>,
+}
+
 fn open_popup(
     window: &MainWindow,
     request: &ControlRequest,
     tab_id: TabId,
     id: ControlId,
     page_url: &str,
-    password_field: Option<ControlId>,
-    view_source: bool,           // sh-pages: the page has a source to view
-    media_playing: Option<bool>, // media-extras: Some when the tab has media (playing or not)
+    extras: PageMenuExtras,
 ) -> Popup {
     match request {
         ControlRequest::Select {
@@ -741,12 +752,13 @@ fn open_popup(
                 model,
                 link_url.as_deref(),
                 image_url.as_deref(),
-                view_source,
+                extras.view_source,
             );
             // media-extras: the video rows at the top of the menu
-            model = with_media_actions(model, media_playing);
+            model = with_media_actions(model, extras.media_playing);
             // passwords-ui: "Fill login…" over the focused password field
-            if let Some(fill) = password_field
+            if let Some(fill) = extras
+                .password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url))
             {
                 model = with_login_chooser(model, &fill.heading, &fill.usernames);
