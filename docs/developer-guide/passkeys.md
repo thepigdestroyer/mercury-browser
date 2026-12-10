@@ -189,7 +189,9 @@ built-in authenticator (a cross-check of both libraries' CBOR).
   is not valid CXF 1.0 JSON, is over 64 MiB or 100,000 items, or holds a passkey whose key is not a PKCS#8 ES256 key or
   breaks the store's rules; it never imports part of a file. Passwords, notes and other credentials are skipped and
   counted by kind (`Imported::skipped_kinds`); keys of other algorithms and passkeys with extensions it cannot keep are
-  skipped and counted (`SkipReason`).
+  skipped and counted (`SkipReason`). Save the returned records with `PasskeyStore::import`, which adds only what is
+  not stored and never replaces an existing passkey (`PasskeyStore::save` would); it reports what was added and what
+  was already there. `import` is not atomic on a backend error: records before the failure are already written.
 - Not done: encrypting the export (the CXP protocol, or a passphrase container, would add crypto dependencies to
   credential code), and passwords in CXF (they belong with `mercury-passwords`).
 

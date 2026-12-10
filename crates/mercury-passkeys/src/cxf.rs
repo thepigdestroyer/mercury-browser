@@ -233,8 +233,9 @@ pub fn export_cxf(
 /// a refused file imports nothing.
 ///
 /// The passkeys are returned, not saved: the caller saves them through
-/// [`PasskeyStore::save`](crate::PasskeyStore::save), and the record's dates are the file's
-/// (seconds, as milliseconds).
+/// [`PasskeyStore::import`](crate::PasskeyStore::import), which never replaces a stored passkey
+/// (saving through [`PasskeyStore::save`](crate::PasskeyStore::save) can overwrite one), and the
+/// record's dates are the file's (seconds, as milliseconds).
 ///
 /// # Errors
 ///
