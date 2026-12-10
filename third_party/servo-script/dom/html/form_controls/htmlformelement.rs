@@ -898,6 +898,11 @@ impl HTMLFormElement {
         );
         // Mercury: PERM-1 (EC19): a form submission is checked against `form-action`.
         load_data.is_form_submission = true;
+        // Mercury: PERM-1 (EC18): the navigated document keeps its inherited policy.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &target_document.policy_container(),
+            );
 
         // Step 26. Select the appropriate row in the table below based on scheme as given by the first cell of each row.
         // Then, select the appropriate cell on that row based on method as given in the first cell of each column.

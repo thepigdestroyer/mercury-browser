@@ -126,6 +126,28 @@ pub(crate) fn apply_response_policy(
     };
 }
 
+/// The policy container a document keeps when it navigates its own browsing
+/// context (reload, `location`, form submission, meta refresh): the current
+/// document's inherited policy.
+///
+/// `LoadData::new` leaves `policy_container` empty, and an empty policy means
+/// every feature is enabled, so without this a frame that was denied camera,
+/// microphone or geolocation could regain them by navigating itself. The
+/// document's own `Permissions-Policy` header is re-applied from the new
+/// response; only the inherited map has to survive.
+pub(crate) fn policy_container_for_self_navigation(
+    container: &PolicyContainer,
+) -> Option<Arc<PolicyContainer>> {
+    Some(Arc::new(PolicyContainer {
+        permissions_policy: PermissionsPolicy {
+            inherited: container.permissions_policy.inherited.clone(),
+            declared: Default::default(),
+            ..Default::default()
+        },
+        ..container.clone()
+    }))
+}
+
 /// The policy container a child document loads with: the parent's, with the
 /// inherited policy resolved against the iframe's `allow`/`allowfullscreen`
 /// attributes and the child's origin (PP §9.4 and §9.7).
@@ -397,6 +419,43 @@ mod tests {
             &container,
             &opaque
         ));
+    }
+
+    #[test]
+    fn permissionspolicy_a_denied_frame_cannot_regain_features_by_navigating_itself() {
+        let frame_origin = origin("https://frame.example");
+        let denied = [
+            PolicyFeature::Camera,
+            PolicyFeature::Microphone,
+            PolicyFeature::Geolocation,
+        ];
+        let mut container = PolicyContainer::default();
+        for feature in denied {
+            container.permissions_policy.inherited.insert(feature, false);
+        }
+
+        // A reload carries the current policy container in its load data.
+        let carried = policy_container_for_self_navigation(&container)
+            .expect("a self-navigation must carry the current policy container");
+        let mut reloaded = (*carried).clone();
+        // The reload's response has no Permissions-Policy header.
+        apply_response_policy(
+            &mut reloaded,
+            &None,
+            &frame_origin,
+            &carried.permissions_policy,
+        );
+
+        for feature in denied {
+            assert!(
+                !reloaded.permissions_policy.is_feature_enabled(
+                    feature,
+                    Some(&frame_origin),
+                    allowlist_matches
+                ),
+                "{feature:?} was regained by a self-navigation"
+            );
+        }
     }
 
     #[test]

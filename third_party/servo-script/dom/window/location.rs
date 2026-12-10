@@ -118,6 +118,11 @@ impl Location {
             .as_window()
             .load_data_for_document(url, incumbent_global.pipeline_id());
         load_data.about_base_url = navigable_document.about_base_url();
+        // Mercury: PERM-1 (EC18): the navigated document keeps its inherited policy.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &navigable_document.policy_container(),
+            );
         // Step 3. If location's relevant Document is not yet completely loaded,
         // and the incumbent global object does not have transient activation, then set historyHandling to "replace".
         //
@@ -189,7 +194,7 @@ impl Location {
 
         // Initiate navigation
         // TODO: rethrow exceptions, set exceptions enabled flag.
-        let load_data = LoadData::new(
+        let mut load_data = LoadData::new(
             LoadOrigin::Script(load_origin),
             url,
             source_document.about_base_url(),
@@ -201,6 +206,11 @@ impl Location {
             source_document.has_trustworthy_ancestor_origin(),
             source_document.creation_sandboxing_flag_set_considering_parent_iframe(),
         );
+        // Mercury: PERM-1 (EC18): a reload keeps the navigated document's inherited policy.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &window.Document().policy_container(),
+            );
         navigate(cx, window, history_handling, reload_triggered, load_data);
     }
 

@@ -337,7 +337,12 @@ impl RefreshRedirectDue {
         {
             return;
         }
-        let load_data = window.load_data_for_document(self.url, window.pipeline_id());
+        let mut load_data = window.load_data_for_document(self.url, window.pipeline_id());
+        // Mercury: PERM-1 (EC18): a meta refresh keeps the document's inherited policy.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &window.Document().policy_container(),
+            );
         navigate(
             cx,
             window,
