@@ -1071,6 +1071,33 @@ struct InlineFormattingContextLayout<'layout_data> {
     /// Whether block-level boxes inside this inline formatting context should ignore their
     /// margins for the purpose of stretching in the block axis.
     ignore_block_margins_for_stretch: LogicalSides1D<bool>,
+
+    /// Mercury: line-clamp (ED8). The clamp of the containing block, if it has one.
+    line_clamp: Option<crate::line_clamp::LineClamp>,
+    /// Mercury: line-clamp (ED8). How many line boxes have been placed so far.
+    lines_placed: u32,
+    /// Mercury: line-clamp (ED8). Set once the last line the clamp keeps is placed: the rest of
+    /// the inline content is then dropped.
+    clamped: bool,
+}
+
+/// Mercury: line-clamp (ED8). The clamp of a block container's computed style, if it has one:
+/// the maximum number of line boxes and what the last kept line is elided with. `None` for
+/// `line-clamp: none` (and for the `auto` maximum, which needs no clamping of a line count here).
+fn line_clamp_for_style(style: &ComputedValues) -> Option<crate::line_clamp::LineClamp> {
+    use style::values::generics::box_::BlockEllipsis;
+
+    use crate::line_clamp::{ClampMarker, LineClamp};
+
+    let line_clamp = &style.get_box().line_clamp;
+    let max_lines = line_clamp.max_lines.lines_value()?.0;
+    let max_lines = u32::try_from(max_lines).ok()?;
+    let marker = match line_clamp.block_ellipsis {
+        BlockEllipsis::Ellipsis => ClampMarker::Ellipsis,
+        BlockEllipsis::NoEllipsis => ClampMarker::None,
+        BlockEllipsis::String(ref string) => ClampMarker::String(string.to_string()),
+    };
+    LineClamp::new(max_lines, marker)
 }
 
 impl InlineFormattingContextLayout<'_> {
@@ -1317,9 +1344,19 @@ impl InlineFormattingContextLayout<'_> {
             block_end_position
         };
 
+        // Mercury: line-clamp (ED8). The line that is being finished is the last one the clamp
+        // keeps: count it before the elision is decided, and stop after it.
+        let clamped_last_line = self
+            .line_clamp
+            .as_ref()
+            .is_some_and(|clamp| clamp.is_last_line(self.lines_placed));
+        // Mercury: line-clamp (ED8). A line that holds block-level boxes is not a line box and
+        // does not count against the clamp.
+        let is_line_box = !is_phantom_line && !self.current_line.for_block_level;
+
         // Mercury: text-overflow (hand-port of servo/servo#42394). This is decided while
         // `self.current_line` is still the line that is being finished.
-        let elision = self.line_elision(hanging_white_space, is_phantom_line);
+        let elision = self.line_elision(hanging_white_space, is_phantom_line, clamped_last_line);
 
         // Set up the new line now that we no longer need the old one.
         let line_to_layout = std::mem::replace(
@@ -1385,6 +1422,15 @@ impl InlineFormattingContextLayout<'_> {
             return;
         }
 
+        // Mercury: line-clamp (ED8). The line box is placed: count it, and stop laying out the
+        // rest of this inline formatting context after the last line the clamp keeps.
+        if is_line_box {
+            self.lines_placed += 1;
+            if clamped_last_line {
+                self.clamped = true;
+            }
+        }
+
         // The inline part of this start offset was taken into account when determining
         // the inline start of the line in `calculate_inline_start_for_current_line` so
         // we do not need to include it in the `start_corner` of the line's main Fragment.
@@ -1446,10 +1492,16 @@ impl InlineFormattingContextLayout<'_> {
     ///
     /// Single-line text controls are left alone, so that a caret is never elided, and so are lines
     /// that exist only to hold a block-level box and phantom lines.
+    ///
+    /// Mercury: line-clamp (ED8). When `clamped_last_line` is true, this is the last line the
+    /// `line-clamp` of the block keeps, and the marker is the clamp's (`line-clamp`'s
+    /// `block-ellipsis`), whether the line overflows or not and whatever `overflow-x` says: the rest
+    /// of the content is dropped after this line, so the line is cut like an overflowing one.
     fn line_elision(
         &self,
         hanging_white_space: Au,
         is_phantom_line: bool,
+        clamped_last_line: bool,
     ) -> Option<line::LineElision> {
         use style::computed_values::overflow_x::T as OverflowX;
         use style::values::specified::text::TextOverflowSide;
@@ -1464,28 +1516,40 @@ impl InlineFormattingContextLayout<'_> {
         }
 
         let style = self.containing_block().style;
-        if style.writing_mode.is_vertical() ||
-            !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip)
-        {
+        if style.writing_mode.is_vertical() {
             return None;
         }
 
-        let text_overflow = &style.get_text().text_overflow;
         let block_is_rtl = !style.writing_mode.is_bidi_ltr();
-        let end_side_value = match end_side(text_overflow.sides_are_logical, block_is_rtl) {
-            Side::First => &text_overflow.first,
-            Side::Second => &text_overflow.second,
-        };
-        let marker = match end_side_value {
-            TextOverflowSide::Clip => return None,
-            TextOverflowSide::Ellipsis => line::LineElisionMarker::Ellipsis,
-            TextOverflowSide::String(string) => {
-                let string: &str = string.as_ref();
-                if string.is_empty() {
-                    return None;
-                }
-                line::LineElisionMarker::String(string.to_owned())
-            },
+        let marker = if clamped_last_line {
+            match self.line_clamp.as_ref().map(|clamp| clamp.marker()) {
+                Some(crate::line_clamp::ClampMarker::Ellipsis) => line::LineElisionMarker::Ellipsis,
+                Some(crate::line_clamp::ClampMarker::String(string)) if !string.is_empty() => {
+                    line::LineElisionMarker::String(string.clone())
+                },
+                // `line-clamp: <integer> none`: the line is cut, nothing stands in for it.
+                _ => return None,
+            }
+        } else {
+            if !matches!(style.get_box().overflow_x, OverflowX::Hidden | OverflowX::Clip) {
+                return None;
+            }
+            let text_overflow = &style.get_text().text_overflow;
+            let end_side_value = match end_side(text_overflow.sides_are_logical, block_is_rtl) {
+                Side::First => &text_overflow.first,
+                Side::Second => &text_overflow.second,
+            };
+            match end_side_value {
+                TextOverflowSide::Clip => return None,
+                TextOverflowSide::Ellipsis => line::LineElisionMarker::Ellipsis,
+                TextOverflowSide::String(string) => {
+                    let string: &str = string.as_ref();
+                    if string.is_empty() {
+                        return None;
+                    }
+                    line::LineElisionMarker::String(string.to_owned())
+                },
+            }
         };
 
         // `inline_position` counts from the start of the room the line has (and includes the
@@ -1493,7 +1557,9 @@ impl InlineFormattingContextLayout<'_> {
         // same measure `calculate_current_line_inline_start_and_justification_adjustment` uses for
         // the length of the line.
         let available_space = self.available_line_space();
-        if self.current_line.inline_position - hanging_white_space <= available_space {
+        if !clamped_last_line &&
+            self.current_line.inline_position - hanging_white_space <= available_space
+        {
             return None;
         }
 
@@ -2421,9 +2487,18 @@ impl InlineFormattingContext {
             white_space_collapse: style_text.white_space_collapse,
             text_wrap_mode: style_text.text_wrap_mode,
             ignore_block_margins_for_stretch,
+            line_clamp: line_clamp_for_style(style),
+            lines_placed: 0,
+            clamped: false,
         };
 
         for item in self.inline_items.iter() {
+            // Mercury: line-clamp (ED8). The rest of the inline content is dropped once the
+            // clamp's last line is placed.
+            if layout.clamped {
+                break;
+            }
+
             // Any new box should flush a pending hard line break.
             if !matches!(item, InlineItem::EndInlineBox(..)) {
                 layout.possibly_flush_deferred_forced_line_break();
@@ -2463,7 +2538,10 @@ impl InlineFormattingContext {
             }
         }
 
-        layout.finish_last_line();
+        // Mercury: line-clamp (ED8). After the clamp's last line there is nothing left to finish.
+        if !layout.clamped {
+            layout.finish_last_line();
+        }
         let (content_block_size, collapsible_margins_in_children, baselines) =
             layout.placement_state.finish();
 
