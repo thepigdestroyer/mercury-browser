@@ -19,7 +19,7 @@ use talaria_core::{
 };
 use talaria_core::{PageRequestAnswer, PageRequestId};
 // media session
-use talaria_core::MediaSessionAction;
+use talaria_core::{MediaSessionAction, VideoAction, VideoFrameSave};
 use url::Url;
 
 use crate::clipboard::TabClipboard;
@@ -30,7 +30,8 @@ use crate::frame_ready::FrameReadySignal;
 use crate::geolocation::WebViewGeolocation;
 // media session
 use crate::media_session::{
-    ActionRoute, agent_key, mute_script, probe_from_js, probe_script, route_action,
+    ActionRoute, agent_key, frame_from_js, frame_script, mute_script, probe_from_js, probe_script,
+    route_action, video_action_script,
 };
 use crate::page_feedback::{DOCUMENT_TITLE_SCRIPT, PageFeedback};
 use crate::page_requests::{ClosesOnDrop, EngineRequest, Navigation, ServoPageRequest};
@@ -444,6 +445,54 @@ impl TalariaWebView for ServoWebView {
                 Err(error) => {
                     log::debug!("tab {}: media probe failed: {error:?}", tab_id.value());
                 }
+            });
+        Ok(())
+    }
+
+    fn video_action(&mut self, action: VideoAction) -> Result<(), Self::Error> {
+        self.run_script(video_action_script(action, &self.origin()), "video action");
+        Ok(())
+    }
+
+    fn save_video_frame(&mut self, path: std::path::PathBuf) -> Result<(), Self::Error> {
+        let tab_id = self.tab_id;
+        let sender = self.browser_event_sender.clone();
+        self.inner
+            .evaluate_javascript(frame_script(&self.origin()), move |result| {
+                let save = match result {
+                    Ok(value) => match frame_from_js(&value) {
+                        Ok(url) => match talaria_core::png_from_data_url(&url) {
+                            Some(bytes) => match std::fs::write(&path, bytes) {
+                                Ok(()) => VideoFrameSave::Saved {
+                                    path: path.display().to_string(),
+                                },
+                                Err(error) => VideoFrameSave::Failed {
+                                    problem: format!("the file could not be written: {error}"),
+                                },
+                            },
+                            None => VideoFrameSave::Failed {
+                                problem: "the frame was not a PNG image".to_owned(),
+                            },
+                        },
+                        Err(problem) => VideoFrameSave::Failed {
+                            problem: problem.to_owned(),
+                        },
+                    },
+                    Err(error) => {
+                        log::debug!(
+                            "tab {}: video frame script failed: {error:?}",
+                            tab_id.value()
+                        );
+                        VideoFrameSave::Failed {
+                            problem: "the page did not answer".to_owned(),
+                        }
+                    }
+                };
+                log::info!("tab {}: video frame save: {save:?}", tab_id.value());
+                let _send_result = sender.send(TabEvent::new(
+                    tab_id,
+                    BrowserEvent::VideoFrameSaved { save },
+                ));
             });
         Ok(())
     }

@@ -15,7 +15,7 @@ use servo::{
 };
 use talaria_core::{
     BrowserEvent, MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction,
-    TabId,
+    TabId, VideoAction,
 };
 
 /// The tab whose page last reported a media-session event the constellation forwarded. Servo
@@ -169,6 +169,34 @@ pub(crate) fn mute_script(muted: bool, origin: &str) -> String {
 
 pub(crate) fn probe_script(origin: &str) -> String {
     agent_script("[\"probe\"]", origin)
+}
+
+/// Runs a video action on the page's video element from script.
+pub(crate) fn video_action_script(action: VideoAction, origin: &str) -> String {
+    let action = match action {
+        VideoAction::PlayPause => "play-pause",
+        VideoAction::Mute => "mute",
+        VideoAction::Loop => "loop",
+        VideoAction::ShowControls => "controls",
+    };
+    agent_script(&format!("[\"video\", \"{action}\"]"), origin)
+}
+
+/// Asks the media helper for the current frame of the page's video, as a PNG data URL.
+pub(crate) fn frame_script(origin: &str) -> String {
+    agent_script("[\"video\", \"frame\"]", origin)
+}
+
+/// Reads the frame script's answer: the PNG data URL, or why there is none.
+pub(crate) fn frame_from_js(value: &JSValue) -> Result<String, &'static str> {
+    match value {
+        JSValue::String(url) if url.starts_with("data:image/png;base64,") => Ok(url.clone()),
+        JSValue::String(reason) if reason == "tainted" => {
+            Err("the video is from another site and does not allow reading its frames")
+        }
+        JSValue::String(_) => Err("the page has no video frame to save"),
+        _ => Err("the page did not answer"),
+    }
 }
 
 /// Reads the probe script's answer; anything else (a page that broke the script's built-ins,
@@ -330,6 +358,54 @@ mod tests {
             probe_script("https://a.test")
                 .trim_end()
                 .ends_with(", [\"probe\"])")
+        );
+    }
+
+    #[test]
+    fn video_scripts_are_given_the_action() {
+        for (action, name) in [
+            (VideoAction::PlayPause, "play-pause"),
+            (VideoAction::Mute, "mute"),
+            (VideoAction::Loop, "loop"),
+            (VideoAction::ShowControls, "controls"),
+        ] {
+            let script = video_action_script(action, "https://a.test");
+            assert!(
+                script
+                    .trim_end()
+                    .ends_with(&format!(", [\"video\", \"{name}\"])")),
+                "{script}"
+            );
+        }
+        assert!(
+            frame_script("https://a.test")
+                .trim_end()
+                .ends_with(", [\"video\", \"frame\"])")
+        );
+    }
+
+    #[test]
+    fn frame_answers_are_read_and_explained() {
+        let url = "data:image/png;base64,iVBORw0KGgo=";
+        assert_eq!(
+            frame_from_js(&JSValue::String(url.to_owned())),
+            Ok(url.to_owned())
+        );
+        assert_eq!(
+            frame_from_js(&JSValue::String("tainted".to_owned())),
+            Err("the video is from another site and does not allow reading its frames")
+        );
+        assert_eq!(
+            frame_from_js(&JSValue::String(String::new())),
+            Err("the page has no video frame to save")
+        );
+        assert_eq!(
+            frame_from_js(&JSValue::Undefined),
+            Err("the page did not answer")
+        );
+        assert_eq!(
+            frame_from_js(&JSValue::Boolean(true)),
+            Err("the page did not answer")
         );
     }
 
