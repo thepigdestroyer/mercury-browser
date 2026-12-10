@@ -430,6 +430,27 @@
       check("databases() lists the database at version 1", mine && mine.version, 1);
     });
 
+    // 9. A query on an index created in the same upgrade sees the records that existed before it.
+    await step("a query on a just-created index in the same upgrade", async () => {
+      const found = {};
+      const upgraded = await new Promise((resolve, reject) => {
+        const open = indexedDB.open(NAME, 2);
+        open.onupgradeneeded = () => {
+          const index = open.transaction.objectStore("message").createIndex("chat_ts2", ["chatId", "ts"]);
+          // The records existed before the index: only its backfill can answer these, and the
+          // requests are made before that backfill has run.
+          index.getAllKeys().onsuccess = (event) => { found.keys = event.target.result; };
+          index.count().onsuccess = (event) => { found.count = event.target.result; };
+        };
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      upgraded.close();
+      // Records 1 and 6 share (alice, 300); 5 was deleted in step 5, 3 was updated to zed.
+      check("getAllKeys() right after createIndex()", found.keys, [1, 6, 2, 4, 3]);
+      check("count() right after createIndex()", found.count, 5);
+    });
+
     // INFO (not counted): what a duplicate unique index key does (it is enforced since STO-1b).
     await step("INFO: a unique index and a duplicate key", async () => {
       db.close();

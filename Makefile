@@ -298,11 +298,15 @@ test-servo-net:
 # so cargo runs it on its own manifest and Cargo.lock, against the published sibling crates except
 # servo-storage-traits, which is patched in from third_party/ (the Web Locks messages are Mercury's, net-1).
 # No GStreamer, no window.
+# The traits crate's own unit tests (record_hash, key order) are in a vendored path crate that
+# servo-storage only uses as a dependency: cargo does not run them from the servo-storage line.
 test-servo-storage:
 	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
 		--manifest-path third_party/servo-storage/Cargo.toml \
 		--config 'patch.crates-io.servo-storage-traits.path="third_party/servo-storage-traits"' \
 		--lib --tests
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+		--manifest-path third_party/servo-storage-traits/Cargo.toml --lib
 
 qa:
 	"$(MAKE)" fmt-check
