@@ -29,7 +29,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::model::{
     ImportError, ImportedNode, ImportedVisit, MAX_IMPORTED_VISITS, MAX_TITLE_CHARS, MAX_URL_BYTES,
@@ -196,7 +196,10 @@ fn read_with_limits(
         total += bytes.len() as u64;
 
         let bookmark_room = limits.bookmarks.saturating_sub(export.bookmarks.len());
-        recognised |= read_entry(&name, &bytes, &mut export, limit, bookmark_room, context)?;
+        let entry_result = read_entry(&name, &bytes, &mut export, limit, bookmark_room, context);
+        // The entry text is still in this buffer, passwords included; wipe it before freeing.
+        bytes.zeroize();
+        recognised |= entry_result?;
     }
     if !recognised {
         return Err(ImportError::Malformed(format!(
@@ -386,10 +389,12 @@ fn read_entry(
         return Ok(true);
     }
     if lower.ends_with(".csv") {
-        let text =
-            String::from_utf8(bytes.to_vec()).map_err(|_| malformed(name, "not UTF-8 text"))?;
+        // Copied straight into the wiped wrapper: no intermediate `String` is left behind,
+        // and a second CSV is wiped when it is dropped instead of kept.
+        let text = std::str::from_utf8(bytes).map_err(|_| malformed(name, "not UTF-8 text"))?;
+        let text = Zeroizing::new(text.to_owned());
         if export.passwords_csv.is_none() {
-            export.passwords_csv = Some(Zeroizing::new(text));
+            export.passwords_csv = Some(text);
         } else {
             log::debug!("{name}: another CSV file; only the first is taken as passwords");
         }
