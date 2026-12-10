@@ -130,6 +130,13 @@ jobs:
       # preference bridge, message types). The vendored crates are not workspace members, so the
       # light-crates step above never runs them; the heavier ones are not run here (servo-net has
       # its own job, "Vendored servo-net tests"; servo-script is run by hand).
+      # servo-layout-api reaches fontique, whose yeslogic-fontconfig-sys builds against
+      # fontconfig on Linux, so this leg needs its pkg-config file (the macOS leg uses CoreText).
+      - name: Install fontconfig for the vendored tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libfontconfig1-dev pkg-config
       - name: Test the vendored crates that need no engine
         run: make vendored-tests
 

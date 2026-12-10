@@ -126,8 +126,10 @@ mod tests {
             size <= EMBEDDER_MSG_SIZE_IN_SERVO_0_8 + size_of::<usize>(),
             "EmbedderMsg is {size} bytes; Servo 0.8.0 had {EMBEDDER_MSG_SIZE_IN_SERVO_0_8}"
         );
-        // The variant itself (a web view id and a message) is far smaller than the largest one.
-        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 32);
+        // The variant itself (a web view id and a message) is far smaller than the largest one:
+        // 12 bytes of `Option<WebViewId>` padded to 16, plus the 24-byte `MercuryEmbedderMsg`
+        // (an 8-byte discriminant and a 16-byte lane payload; see `mercury/net.rs`).
+        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 40);
     }
 
     #[test]

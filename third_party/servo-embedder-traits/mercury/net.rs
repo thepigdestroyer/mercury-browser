@@ -199,16 +199,20 @@ mod tests {
 
     #[test]
     fn the_net_message_did_not_make_the_wrapper_large() {
-        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`; the
-        // scaffold's own test pins 32 bytes for that pair, and each variant (a URL pointer and a
-        // one-byte destination; a URL pointer and a boxed TLS record) has to fit.
+        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`.
+        // `Option<WebViewId>` is 12 bytes, padded to 16 for the message's 8-byte alignment, and
+        // `MercuryEmbedderMsg` is 24: an 8-byte discriminant plus a 16-byte lane payload. A lane
+        // enum's payload is 16 whenever a variant carries an 8-byte value behind its own
+        // discriminant (the text lane's `InputState(Box<_>)`/`InputCleared(u64)`, this file's URL
+        // pointer and destination), so the pair is 40 and boxing one net field would not shrink
+        // it. What matters for the channel is `EmbedderMsg` itself, pinned in `mercury/mod.rs`.
         #[cfg(target_pointer_width = "64")]
         {
             let size = std::mem::size_of::<(
                 Option<servo_base::id::WebViewId>,
                 crate::MercuryEmbedderMsg,
             )>();
-            assert!(size <= 32, "{size} bytes");
+            assert!(size <= 40, "{size} bytes");
         }
     }
 }
