@@ -43,8 +43,8 @@
        the page as an AbortError on the open request, not crash it (#47893 item 2), and a new open must
        upgrade again from version 0;
     8. IDBFactory.databases().
-  Known gap, printed as INFO and not counted: a unique index is not enforced when a record is put (the
-  records of an index are derived in script, see third_party/servo-script/dom/indexeddb/idbindex.rs).
+  A unique index is enforced on put now (STO-1b), and the records of an index come from the backend's
+  index rows; the INFO step at the end only reports what a duplicate key does.
 -->
 <h1>IndexedDB compatibility (the WhatsApp Web sequence)</h1>
 <p class="note">PASS means the engine behaves as the specification says. A step that does not finish in 10 seconds is a FAIL.</p>
@@ -430,7 +430,7 @@
       check("databases() lists the database at version 1", mine && mine.version, 1);
     });
 
-    // Known gap (not counted): unique indexes are not enforced when a record is put.
+    // INFO (not counted): what a duplicate unique index key does (it is enforced since STO-1b).
     await step("INFO: a unique index and a duplicate key", async () => {
       db.close();
       await deleteDatabase(NAME);
