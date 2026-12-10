@@ -1181,6 +1181,26 @@ mod tests {
             palette.get_pinned_bead_letter(),
             slint::Color::from_rgb_u8(0xff, 0xff, 0xff)
         );
+
+        // Both roles are white in every shipped palette, so the value above cannot tell them
+        // apart: pin the binding itself. The bead letter's Text must take its colour from
+        // `pinned-bead-letter`, not from `capture-indicator-glyph` (also white, so reverting
+        // hub-ring.slint's letter would keep every other test green).
+        let source = include_str!("../../../crates/mercury-ui/ui/groups/hub-ring.slint");
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        let letter = lines
+            .iter()
+            .position(|line| *line == "text: root.spec.letter;")
+            .expect("the bead letter's Text");
+        let colour = lines[letter..]
+            .iter()
+            .take_while(|line| **line != "}")
+            .find(|line| line.starts_with("color:"))
+            .expect("the bead letter's colour");
+        assert_eq!(
+            *colour, "color: ChromePalette.pinned-bead-letter;",
+            "the bead letter must not fall back to the capture indicator's glyph colour"
+        );
     }
 
     // --- the move translation -------------------------------------------------------------
