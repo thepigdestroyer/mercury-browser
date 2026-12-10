@@ -485,6 +485,17 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   `an_oversized_image_is_not_copied`); `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo copies rich content itself, or the desktop encodes images.
 
+### 26. `Clipboard.read()` and `write()` with `ClipboardItem` (ED16) — `dom/clipboard/clipboard.rs`, `dom/clipboard/clipboarditem.rs`
+
+- **What:** `read()` asks the embedder through the same gate, origin and reply as `readText`, and builds one
+  `ClipboardItem` with a representation per supported type the delegate returned (`text/plain`, `text/html`,
+  `image/png`; others are skipped). `write(items)` awaits each representation's data promise (a `Blob` or a
+  `DOMString`), turns it into bytes, refuses a type the engine cannot write with `NotAllowedError` (as Chromium
+  does), and sends one `AsyncApi` write. `ClipboardItem` gains a constructor from representations for `read()`.
+- **Why:** ED16: the page needs the item-based methods beside the text ones, with the same origin gate.
+- **Tested by:** `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo implements the async clipboard API's item methods itself.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

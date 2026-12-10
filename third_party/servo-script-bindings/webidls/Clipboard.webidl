@@ -8,9 +8,11 @@ typedef sequence<ClipboardItem> ClipboardItems;
 
 [SecureContext, Exposed=Window, Pref="dom_async_clipboard_enabled"]
 interface Clipboard : EventTarget {
-  // Promise<ClipboardItems> read();
+  // Mercury: read() and write() enabled (lane txt-2, ED16); the pref stays.
+  Promise<ClipboardItems> read();
   Promise<DOMString> readText();
-  // Promise<undefined> write(ClipboardItems data);
+  // Mercury: write() enabled (lane txt-2, ED16).
+  Promise<undefined> write(ClipboardItems data);
   Promise<undefined> writeText(DOMString data);
 };
 

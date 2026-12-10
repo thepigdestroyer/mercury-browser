@@ -67,3 +67,10 @@ or Servo gives capture its own preference.
    `weakReferenceable` for `MediaSource` (the backend's event callback holds a weak reference). The Rust side is
    `third_party/servo-script/dom/mse/`; see `third_party/servo-script/MERCURY.md`. Drop when a Servo release has
    its own MSE (servo/servo#44403).
+
+### txt-2 (9 Dec 2026)
+
+7. **`Clipboard.read()` and `Clipboard.write()`** (ED16): `webidls/Clipboard.webidl` uncomments `read()` and `write()`
+   (the `dom_async_clipboard_enabled` pref stays). The Rust side is `third_party/servo-script/dom/clipboard/`
+   (`clipboard.rs`, `clipboarditem.rs`); see `third_party/servo-script/MERCURY.md`, change 26. Drop when a Servo
+   release implements the item-based async clipboard methods.

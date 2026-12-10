@@ -348,6 +348,93 @@ fn paste_text_into_contenteditable_inserts_it() {
 }
 
 #[test]
+fn write_with_a_clipboard_item_sends_text_and_html() {
+    let test = ClipboardTest::new("<button id=b style='width:400px;height:400px'>x</button>");
+    test.evaluate(
+        "document.getElementById('b').addEventListener('click', () => {\
+           let item = new ClipboardItem({\
+             'text/plain': new Blob(['a'], {type: 'text/plain'}),\
+             'text/html': new Blob(['<b>a</b>'], {type: 'text/html'})});\
+           navigator.clipboard.write([item]).then(\
+             () => window.writeResult = 'resolved', e => window.writeResult = e.name);\
+         })",
+    );
+    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
+    test.servo_test
+        .spin(|| test.recorder.writes.borrow().is_empty());
+    let writes = test.recorder.writes.borrow();
+    let write = writes.first().expect("a write sends one write");
+    assert_eq!(write.source, ClipboardSource::AsyncApi);
+    assert_eq!(item(&write.items, "text/plain").as_deref(), Some("a"));
+    assert_eq!(item(&write.items, "text/html").as_deref(), Some("<b>a</b>"));
+}
+
+#[test]
+fn write_with_an_unsupported_type_rejects() {
+    let test = ClipboardTest::new("<button id=b style='width:400px;height:400px'>x</button>");
+    test.evaluate(
+        "document.getElementById('b').addEventListener('click', () => {\
+           let item = new ClipboardItem({'application/x-foo': new Blob(['x'])});\
+           navigator.clipboard.write([item]).then(\
+             () => window.writeResult = 'resolved', e => window.writeResult = e.name);\
+         })",
+    );
+    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
+    test.servo_test.spin(|| {
+        test.evaluate("window.writeResult === undefined")
+            .eq(&JSValue::Boolean(true))
+    });
+    assert_eq!(
+        test.evaluate("window.writeResult"),
+        JSValue::String("NotAllowedError".into())
+    );
+    assert!(test.recorder.writes.borrow().is_empty());
+}
+
+#[test]
+fn read_returns_the_types_the_delegate_gave() {
+    let test = ClipboardTest::with_recorder(
+        "<button id=b style='width:400px;height:400px'>x</button>",
+        ClipboardRecorder {
+            read_answer: vec![
+                ClipboardItem {
+                    mime: "text/plain".to_owned(),
+                    bytes: b"p".to_vec(),
+                },
+                ClipboardItem {
+                    mime: "text/html".to_owned(),
+                    bytes: b"<i>h</i>".to_vec(),
+                },
+            ],
+            ..ClipboardRecorder::default()
+        },
+    );
+    test.evaluate(
+        "document.getElementById('b').addEventListener('click', () => {\
+           navigator.clipboard.read().then(async items => {\
+             window.readTypes = items[0].types.join(',');\
+             window.readHtml = await (await items[0].getType('text/html')).text();\
+           }, e => window.readError = e.name);\
+         })",
+    );
+    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
+    test.servo_test.spin(|| {
+        test.evaluate("window.readHtml === undefined")
+            .eq(&JSValue::Boolean(true))
+    });
+    let types = test.evaluate("window.readTypes");
+    let JSValue::String(types) = types else {
+        panic!("types should be a string, got {types:?}");
+    };
+    assert!(types.contains("text/plain"), "{types}");
+    assert!(types.contains("text/html"), "{types}");
+    assert_eq!(
+        test.evaluate("window.readHtml"),
+        JSValue::String("<i>h</i>".into())
+    );
+}
+
+#[test]
 fn paste_event_sees_sanitised_html() {
     let test = ClipboardTest::with_recorder(
         "<div contenteditable id=e onpaste=\"window.seen = event.clipboardData.getData('text/html')\">hello</div>",
