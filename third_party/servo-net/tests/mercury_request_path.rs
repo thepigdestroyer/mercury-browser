@@ -21,8 +21,8 @@ use std::time::Duration;
 
 use crossbeam_channel::RecvTimeoutError;
 use embedder_traits::{
-    MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse, WebResourceResponseMsg,
-    WebResourceRewrite,
+    MainFrameTlsInfo, MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse,
+    WebResourceResponseMsg, WebResourceRewrite,
 };
 use http::StatusCode;
 use http::header::{self, HeaderMap, HeaderValue};
@@ -59,6 +59,7 @@ use crate::{
 enum Seen {
     Requested(Option<WebViewId>, WebResourceRequest),
     MixedContentBlocked(Option<WebViewId>, ServoUrl, Destination),
+    SecurityInfo(Option<WebViewId>, ServoUrl, MainFrameTlsInfo),
 }
 
 /// The embedder's thread: it answers each `WebResourceRequested` with the messages `answer` returns and
@@ -107,6 +108,10 @@ where
                     webview_id,
                     MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked { url, destination }),
                 )) => seen.push(Seen::MixedContentBlocked(webview_id, url, destination)),
+                Ok(NetToEmbedderMsg::Mercury(
+                    webview_id,
+                    MercuryEmbedderMsg::Net(NetMsg::SecurityInfo { url, info }),
+                )) => seen.push(Seen::SecurityInfo(webview_id, url, *info)),
                 Ok(_) => {},
                 Err(RecvTimeoutError::Timeout) => {
                     if stopped.load(Ordering::SeqCst) {
@@ -137,6 +142,16 @@ fn reports(seen: &[Seen]) -> Vec<(Option<WebViewId>, String, Destination)> {
             Seen::MixedContentBlocked(webview_id, url, destination) => {
                 Some((*webview_id, url.as_str().to_owned(), *destination))
             },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The TLS facts the embedder received: the web view, the URL and the info.
+fn security_infos(seen: &[Seen]) -> Vec<(Option<WebViewId>, &ServoUrl, &MainFrameTlsInfo)> {
+    seen.iter()
+        .filter_map(|seen| match seen {
+            Seen::SecurityInfo(webview_id, url, info) => Some((*webview_id, url, info)),
             _ => None,
         })
         .collect()
@@ -1278,4 +1293,109 @@ fn a_page_that_is_not_secure_has_no_mixed_content() {
     );
     assert!(!responses[0].is_network_error());
     assert!(reports(&seen).is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// EC26: the TLS facts of a main-frame document
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol() {
+    let (server, tls_url) = make_ssl_server(
+        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *response.body_mut() = make_body(b"secure".to_vec());
+        },
+    );
+    let port = tls_url.url().port().expect("the server has a port");
+    let target = format!("https://localhost:{port}/page");
+    let certificates = server.certificates.clone().unwrap();
+    let (responses, seen) = run(
+        |_| do_not_intercept(),
+        move |context| {
+            for certificate in certificates.iter() {
+                context
+                    .state
+                    .override_manager
+                    .add_override("localhost", certificate)
+                    .expect("localhost is a valid host name");
+            }
+        },
+        vec![navigation(&target, None, false)],
+    );
+    server.close();
+
+    assert!(
+        !responses[0].is_network_error(),
+        "{:?}",
+        responses[0].get_network_error()
+    );
+    let infos = security_infos(&seen);
+    assert_eq!(infos.len(), 1, "{seen:?}");
+    let (webview_id, url, info) = infos[0];
+    assert_eq!(webview_id, Some(TEST_WEBVIEW_ID));
+    assert_eq!(url.as_str(), target);
+    assert!(!info.certificate_chain_der.is_empty());
+    assert!(info.protocol_version.is_some());
+    assert!(info.cipher_suite.is_some());
+}
+
+#[test]
+fn a_subresource_a_nested_frame_and_a_redirect_hop_send_none() {
+    let (server, tls_url) = make_ssl_server(
+        |request: HyperRequest<Incoming>,
+         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            if request.uri().path() == "/start" {
+                *response.status_mut() = StatusCode::FOUND;
+                response
+                    .headers_mut()
+                    .insert(header::LOCATION, HeaderValue::from_static("/final"));
+            } else {
+                *response.body_mut() = make_body(b"final".to_vec());
+            }
+        },
+    );
+    let port = tls_url.url().port().expect("the server has a port");
+    let page = format!("https://localhost:{port}/page");
+    let certificates = server.certificates.clone().unwrap();
+    let (responses, seen) = run(
+        |_| do_not_intercept(),
+        move |context| {
+            for certificate in certificates.iter() {
+                context
+                    .state
+                    .override_manager
+                    .add_override("localhost", certificate)
+                    .expect("localhost is a valid host name");
+            }
+        },
+        vec![
+            // A subresource of a document.
+            document_request(&page, &format!("https://localhost:{port}/image.png"), Destination::Image),
+            // A nested frame's navigation.
+            navigation(&format!("https://localhost:{port}/frame"), Some("https://top.example"), true),
+            // A main-frame navigation that is redirected: only the final document is a document response.
+            navigation(&format!("https://localhost:{port}/start"), None, false),
+        ],
+    );
+    server.close();
+
+    assert_eq!(responses.len(), 3);
+    let infos = security_infos(&seen);
+    assert_eq!(infos.len(), 1, "{seen:?}");
+    assert!(infos[0].1.as_str().ends_with("/final"), "{}", infos[0].1);
+}
+
+#[test]
+fn a_plain_http_document_sends_none() {
+    let (server, url) = make_server(
+        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *response.body_mut() = make_body(b"plain".to_vec());
+        },
+    );
+    let target = url.url().join("page").unwrap();
+    let (responses, seen) = run(|_| do_not_intercept(), |_| {}, vec![navigation(target.as_str(), None, false)]);
+    server.close();
+
+    assert!(!responses[0].is_network_error());
+    assert!(security_infos(&seen).is_empty(), "{seen:?}");
 }

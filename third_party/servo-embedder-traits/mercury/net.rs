@@ -33,6 +33,53 @@ pub enum NetMsg {
         /// What the blocked request was for (script, image, fetch and so on).
         destination: Destination,
     },
+    /// The TLS facts of a main-frame document response (EC26): the shell keeps them per tab and matches
+    /// them to the committed URL for the padlock details. Sent once per main-frame document that has TLS
+    /// information; never for a subresource, a nested frame or a redirect hop.
+    SecurityInfo {
+        /// The URL the facts belong to (the response's final URL).
+        url: ServoUrl,
+        /// Boxed so that the message stays small (see `the_net_message_did_not_make_the_wrapper_large`).
+        info: Box<MainFrameTlsInfo>,
+    },
+}
+
+/// The TLS facts of a main-frame document connection (EC26), a plain serde type (the embedder-traits
+/// crate has no dependency on net-traits, so `servo-net` converts `TlsSecurityInfo` into it).
+///
+/// `Debug` prints the negotiation facts and only the number of certificates: the certificate bytes
+/// never reach a log.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct MainFrameTlsInfo {
+    /// The negotiated TLS version (e.g. `TLS13`).
+    pub protocol_version: Option<String>,
+    /// The negotiated cipher suite (e.g. `TLS13_AES_256_GCM_SHA384`).
+    pub cipher_suite: Option<String>,
+    /// The negotiated key exchange group (e.g. `X25519`).
+    pub key_exchange_group: Option<String>,
+    /// The negotiated ALPN protocol (`h2`, `http/1.1`).
+    pub alpn_protocol: Option<String>,
+    /// Whether the host is on the HSTS list.
+    pub hsts: bool,
+    /// The server certificate chain, DER, leaf first.
+    pub certificate_chain_der: Vec<Vec<u8>>,
+}
+
+impl fmt::Debug for MainFrameTlsInfo {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter
+            .debug_struct("MainFrameTlsInfo")
+            .field("protocol_version", &self.protocol_version)
+            .field("cipher_suite", &self.cipher_suite)
+            .field("key_exchange_group", &self.key_exchange_group)
+            .field("alpn_protocol", &self.alpn_protocol)
+            .field("hsts", &self.hsts)
+            .field(
+                "certificate_chain_der",
+                &format_args!("<{} certificate(s)>", self.certificate_chain_der.len()),
+            )
+            .finish()
+    }
 }
 
 impl fmt::Debug for NetMsg {
@@ -116,6 +163,28 @@ mod tests {
         assert!(!printed.contains("X-Token"), "{printed}");
         assert!(printed.contains("set_headers: 1"), "{printed}");
         assert!(printed.contains("remove_headers: 1"), "{printed}");
+    }
+
+    #[test]
+    fn the_security_info_debug_shows_no_certificate_bytes() {
+        let info = MainFrameTlsInfo {
+            protocol_version: Some("TLS13".to_owned()),
+            cipher_suite: Some("TLS13_AES_256_GCM_SHA384".to_owned()),
+            key_exchange_group: Some("X25519".to_owned()),
+            alpn_protocol: Some("h2".to_owned()),
+            hsts: true,
+            certificate_chain_der: vec![vec![0x30, 0x82, 0xde, 0xad], vec![0x30, 0x01]],
+        };
+        let printed = format!("{info:?}");
+        assert!(!printed.contains("222"), "{printed}");
+        assert!(!printed.contains("[48"), "{printed}");
+        assert!(printed.contains("2 certificate(s)"), "{printed}");
+        assert!(printed.contains("TLS13"), "{printed}");
+        let message = NetMsg::SecurityInfo {
+            url: ServoUrl::parse("https://a.example/").unwrap(),
+            info: Box::new(info),
+        };
+        assert_eq!(format!("{message:?}"), "SecurityInfo");
     }
 
     #[test]

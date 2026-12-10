@@ -98,6 +98,15 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
 - **Tested by:** the unit tests in `mercury/net.rs`, `servo-net/tests/mercury_request_path.rs` and `talaria-servo`'s `net_messages`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
+### `NetMsg::SecurityInfo` and `MainFrameTlsInfo` (EC26) — `mercury/net.rs`
+
+- **What:** `NetMsg::SecurityInfo { url, info: Box<MainFrameTlsInfo> }` and the serde type `MainFrameTlsInfo` (protocol
+  version, cipher suite, key exchange group, ALPN, HSTS, certificate chain DER). Its `Debug` prints the negotiation facts and
+  the number of certificates, never the bytes.
+- **Why:** the padlock details of a main-frame document (EC26); the message is boxed so the wrapper stays small.
+- **Tested by:** the unit tests in `mercury/net.rs` and `servo-net/tests/mercury_request_path.rs`.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

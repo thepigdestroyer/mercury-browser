@@ -402,6 +402,20 @@ when it is evicted from memory, so a short session leaves an empty disk cache, a
 - **Drop when:** the B1 bump: Servo main has `StoreCacheToDisk` and `Servo::store_http_cache_to_disk` (#49033); delete
   `persist_to_disk`, the message and the shell wrapper, and keep `clear_for_sites`.
 
+### 10. The TLS facts of a main-frame document to the embedder (EC26) — `fetch/methods.rs`, `lib.rs`, new `mercury_security_info.rs`
+
+Made by lane net-2. `mercury_security_info.rs` is new, PolyForm Noncommercial, and copies nothing from another project.
+
+- **What:** one hook line in `fetch/methods.rs` beside `send_security_info_to_devtools` calls
+  `notify_main_frame_security_info`: when the request has a web view, is a top-level document (`mercury_rewrite::
+  is_top_level_document`), and the response is not a redirect hop and has `tls_security_info`, it converts the facts to
+  `MainFrameTlsInfo` and sends `NetMsg::SecurityInfo` through the net lane's channel. `lib.rs` declares the module.
+- **Why:** EC26: the shell shows the protocol, cipher and certificate chain of the page's connection.
+- **Tested by:** `tests/mercury_request_path.rs` (a main-frame https document sends it with the chain and protocol; a
+  subresource, a nested frame and a redirect hop send none; a plain http document sends none) and the unit tests of
+  `servo-embedder-traits/mercury/net.rs`.
+- **Drop when:** Servo exposes TLS facts of the document to the embedder itself.
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the
