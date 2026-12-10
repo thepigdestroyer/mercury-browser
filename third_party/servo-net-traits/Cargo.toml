@@ -34,6 +34,7 @@ test-util = []
 [lib]
 name = "net_traits"
 path = "lib.rs"
+# Mercury: run this crate's unit tests (`make test-servo-net-traits`).
 test = true
 doctest = false
 

@@ -208,7 +208,7 @@ impl Document {
         if self.browsing_context().is_none() {
             return false;
         }
-        // Mercury (PERM-1, EC18): Permissions Policy decides (the header, the
+        // Mercury: PERM-1 (EC18): Permissions Policy decides (the header, the
         // iframe `allow` attribute and `allowfullscreen`), not only
         // `allowfullscreen` on the frame element.
         crate::dom::permissionspolicy::allows_policy_feature(
