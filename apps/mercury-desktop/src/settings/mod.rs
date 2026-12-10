@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use mercury_appearance::Metrics;
 use mercury_settings::{
     AppearanceSettings, PrivacySettings, Repair, SearchEngine, Settings, SettingsError,
     SettingsStore, StartupBehavior, Theme,
@@ -606,10 +607,13 @@ fn apply_everywhere(
 /// `palette_dark` for the dark one): Signal (the default), Forest, Abyss or Glacier, the four the
 /// owner chose on 22 Nov 2026. Anything else stored (an id this version lacks, or one of the
 /// palettes that stay in the code but cannot be chosen) shows Signal with one note and is kept in
-/// `settings.json`, never rewritten. The sizes are the roomy preset. A window nobody pushes to
-/// still shows Hermes (the built-in tables), which is the baseline of the pixel gate.
+/// `settings.json`, never rewritten. The sizes are the layout preset (tab row 46, toolbar 52,
+/// the SPEC's numbers). A window nobody pushes to still shows Hermes (the built-in tables), which
+/// is the baseline of the pixel gate.
 fn shipped_look(appearance: &AppearanceSettings) -> (Look, Vec<Repair>) {
-    Look::from_appearance(appearance)
+    let (look, notes) = Look::from_appearance(appearance);
+    // layout-switch: the SPEC's row heights (tab row 46, toolbar 52).
+    (look.with_metrics(Metrics::LAYOUT), notes)
 }
 
 pub(crate) fn chrome_theme(theme: Theme) -> ChromeTheme {
@@ -967,11 +971,14 @@ pub(crate) mod tests {
             window.global::<ChromePalette>().get_window_background(),
             SIGNAL.1
         );
+        // layout-switch: the shipped window has the SPEC's sizes, not Roomy's.
+        assert_eq!(window.global::<ChromeMetrics>().get_tab_row_height(), 46.0);
+        assert_eq!(window.global::<ChromeMetrics>().get_toolbar_height(), 52.0);
         assert_eq!(
-            window.global::<ChromeMetrics>().get_toolbar_height(),
-            60.0,
-            "the sizes are the roomy preset"
+            window.global::<ChromeMetrics>().get_toolbar_padding_y(),
+            7.0
         );
+        assert_eq!(window.global::<ChromeMetrics>().get_address_height(), 38.0);
         assert!(handle.look_notes_logged.borrow().is_empty());
     }
 

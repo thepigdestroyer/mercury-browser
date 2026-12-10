@@ -34,7 +34,7 @@ mod model;
 mod seams;
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::reinstall_when_key;
+pub(crate) use macos::{browser_window, reinstall_when_key};
 use model::{BrowserMenuItem, EditCommand, EditTarget, MenuSnapshot};
 pub(crate) use model::{Document, MenuCommand};
 

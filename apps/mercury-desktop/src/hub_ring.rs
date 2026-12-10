@@ -103,6 +103,9 @@ pub(crate) struct RowStyle {
     /// The ring's key and count colours (`RingColours::from_palette`); sent as
     /// `HubRingInput.colours`.
     pub(crate) ring: RingColours,
+    /// The width of the Classic strip's group label chip: the live
+    /// `TabStripMetrics.group-label-width` (the desktop pushes one constant into it).
+    pub(crate) chip_width: f32,
 }
 
 impl RowStyle {
@@ -119,6 +122,9 @@ impl RowStyle {
             popup_background: appearance_colour(palette.get_popup_background()),
             text: appearance_colour(palette.get_text()),
             ring: RingColours::from_palette(&palette),
+            // The strip's rows set it from the live global (`tab_strip_groups::rows_for`): the
+            // colour style itself does not depend on a width.
+            chip_width: 0.0,
         }
     }
 }
@@ -349,6 +355,24 @@ fn palette_colour(colour: GroupColour) -> PaletteColour {
             PaletteColour::custom(Colour::rgb(rgb.red, rgb.green, rgb.blue))
         }
     }
+}
+
+/// A group colour's swatch as the strip's chip colours (fill, tint, text), for another overlay of
+/// the window (the dial's rest face): the same swatch the ring's group rows show, in the window's
+/// live style.
+pub(crate) fn group_row_colour(colour: GroupColour, style: &RowStyle) -> Color {
+    slint_colour(swatch_for(palette_colour(colour), style).colour)
+}
+
+/// A group colour's whole swatch (fill, tint, text) as Slint colours, for the Classic strip's
+/// label chip: the same three the ring's group rows use.
+pub(crate) fn group_swatch(colour: GroupColour, style: &RowStyle) -> (Color, Color, Color) {
+    let swatch = swatch_for(palette_colour(colour), style);
+    (
+        slint_colour(swatch.colour),
+        slint_colour(swatch.tint),
+        slint_colour(swatch.deep),
+    )
 }
 
 /// The colour of the loose-tabs pseudo group (and of pinned tabs' beads): the slate preset.
@@ -922,6 +946,7 @@ mod tests {
                     count: Color::from_rgb_u8(0x66, 0x66, 0x66),
                     ..RingColours::default()
                 },
+                chip_width: 0.0,
             }
         }
     }

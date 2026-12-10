@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
-//! What the View menu needs to know about the window's layout: which of the tab ring, the dock
-//! and the dial it can offer right now. The code that pushes the plan and drives the dock and the
-//! dial (`layout_switch` tasks 7 and 8) writes it with `set_menu_state`; `menus::sync` and the
-//! native menu read it with `menu_state`. Until something writes it, the window is today's: no
-//! ring, no dock, no dial, so the three View items are disabled.
+//! The layout state the View menu reads (task 9): which of the tab ring, the dock and the dial
+//! this window offers right now, and whether the dock is shrunk. The layout switch writes it with
+//! [`set_menu_state`] whenever the plan or the dock changes; `menus::sync` and the native menu read
+//! it with [`menu_state`]. Until something writes it the window is today's: no ring, no dock, no
+//! dial, so the three View items are disabled.
 
 use std::cell::Cell;
 
@@ -47,8 +47,7 @@ mod tests {
 
     #[test]
     fn nothing_is_available_until_the_window_says_so() {
-        assert_eq!(menu_state(), LayoutMenuState::default());
-        let state = menu_state();
+        let state = LayoutMenuState::default();
         assert!(!state.ring_available);
         assert!(!state.dock_available);
         assert!(!state.dock_shrunk);

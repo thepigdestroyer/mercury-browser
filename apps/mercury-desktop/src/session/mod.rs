@@ -219,6 +219,43 @@ pub(crate) fn observe(window: &MainWindow, controller: &BrowserController) {
     }
 }
 
+/// The dock and dial saved for this window (layout-switch: the layout reads them at start, before
+/// the window pushes its plan).
+pub(crate) fn saved_layout(_window: &MainWindow) -> SavedLayout {
+    SESSION.with(|session| {
+        session
+            .try_borrow()
+            .ok()
+            .and_then(|session| session.as_ref().map(|session| session.tracker.layout()))
+            .unwrap_or_default()
+    })
+}
+
+/// Saves the dock's shrunk state for this window (layout-switch: `shrunk-changed`).
+pub(crate) fn set_dock_shrunk(_window: &MainWindow, shrunk: bool) {
+    with_session(|session| {
+        let layout = session.tracker.layout();
+        if layout.dock_shrunk == Some(shrunk) {
+            return;
+        }
+        session.tracker.set_layout(layout.with_dock_shrunk(shrunk));
+        session.saving.mark_dirty();
+    });
+}
+
+/// Saves the dial's corner for this window, by its stored name (layout-switch:
+/// `corner-changed`).
+pub(crate) fn set_dial_corner(_window: &MainWindow, corner: &str) {
+    with_session(|session| {
+        let layout = session.tracker.layout();
+        if layout.dial_corner.as_deref() == Some(corner) {
+            return;
+        }
+        session.tracker.set_layout(layout.with_dial_corner(corner));
+        session.saving.mark_dirty();
+    });
+}
+
 /// Whether "Reopen closed tab" has a tab to bring back (for the menus).
 pub(crate) fn can_reopen_closed_tab() -> bool {
     peek_session(|session| session.tracker.has_closed_tabs())

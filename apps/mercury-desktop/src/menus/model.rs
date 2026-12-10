@@ -522,7 +522,11 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                     key('b', CONTROL_CMD),
                     Shortcut(A::ToggleDock),
                 ),
-                action("Show Tab Dial", key('e', SHIFT_CMD), Shortcut(A::ToggleDial)),
+                action(
+                    "Show Tab Dial",
+                    key('e', SHIFT_CMD),
+                    Shortcut(A::ToggleDial),
+                ),
                 Separator,
                 // AppKit retitles it "Exit Full Screen" while the window is full screen.
                 action(
@@ -1715,7 +1719,9 @@ mod tests {
             let titled = |wanted: &str| {
                 items
                     .iter()
-                    .position(|item| matches!(item, MenuItem::Action { title, .. } if *title == wanted))
+                    .position(
+                        |item| matches!(item, MenuItem::Action { title, .. } if *title == wanted),
+                    )
                     .expect("the View menu has the title")
             };
 

@@ -44,6 +44,9 @@ pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
                 url: state.url().into(),
                 // media-session lane: the speaker or muted mark on the tab
                 audio: crate::media_session::tab_audio_state(state.audio_indicator()),
+                // layout-switch: the group fields are filled by `tab_strip_groups` (this is the
+                // base row every caller starts from).
+                ..Default::default()
             }
         })
         .collect()
@@ -52,7 +55,7 @@ pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
 /// Updates the window's tabs in place by tab id, so the strip's tab items (and a drag in progress)
 /// survive a sync, tabs opening and closing included.
 pub(crate) fn sync(window: &MainWindow, controller: &BrowserController) {
-    let rows = strip_rows(controller);
+    let rows = crate::tab_strip_groups::rows_for(window, controller);
     let model = window.get_tabs();
     match model.as_any().downcast_ref::<VecModel<BrowserTab>>() {
         // By tab id, never a reset: a drag in progress keeps its tab item.
@@ -228,6 +231,9 @@ pub(crate) fn show_tab_search(window: &MainWindow) {
 }
 
 pub(crate) fn connect(window: &MainWindow, controller: Rc<RefCell<BrowserController>>) {
+    // layout-switch: the chip width of the Classic group labels and the drop index they shift.
+    crate::tab_strip_groups::push_chip_width(window);
+    crate::tab_strip_groups::connect_drop_index(window);
     let move_controller = Rc::clone(&controller);
     let move_window = window.as_weak();
     window.on_move_tab(move |id, index, pinned| {

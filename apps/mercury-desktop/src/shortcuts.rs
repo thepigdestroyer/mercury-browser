@@ -327,12 +327,8 @@ fn dock_shortcut(
         return None;
     }
     let chord = match platform {
-        Platform::MacOs => {
-            modifiers.super_key() && modifiers.control_key() && !modifiers.alt_key()
-        }
-        Platform::Other => {
-            modifiers.control_key() && modifiers.alt_key() && !modifiers.super_key()
-        }
+        Platform::MacOs => modifiers.super_key() && modifiers.control_key() && !modifiers.alt_key(),
+        Platform::Other => modifiers.control_key() && modifiers.alt_key() && !modifiers.super_key(),
     };
     chord.then_some(ShortcutAction::ToggleDock)
 }
@@ -836,7 +832,7 @@ mod tests {
             (Find, false),
             (FindNext, true),
             (FindPrevious, true),
-            (ViewSource, false), // sh-pages
+            (ViewSource, false),  // sh-pages
             (ShowTabRing, false), // layout-switch
             (ToggleDock, false),  // layout-switch
             (ToggleDial, false),  // layout-switch
@@ -1152,8 +1148,14 @@ mod tests {
         assert_eq!(mac(character("b"), CMD | ALT), Some(ShowBookmarksManager));
         assert_eq!(mac(character("a"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(mac(character("m"), CMD | SHIFT), Some(ToggleMute));
-        assert_eq!(other(character("b"), CTRL | SHIFT), Some(ToggleBookmarksBar));
-        assert_eq!(other(character("o"), CTRL | SHIFT), Some(ShowBookmarksManager));
+        assert_eq!(
+            other(character("b"), CTRL | SHIFT),
+            Some(ToggleBookmarksBar)
+        );
+        assert_eq!(
+            other(character("o"), CTRL | SHIFT),
+            Some(ShowBookmarksManager)
+        );
         assert_eq!(other(character("a"), CTRL | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("m"), CTRL), Some(ToggleMute));
         // Cmd+E and Ctrl+E (Use Selection for Find, in a text field) stay with the page.
