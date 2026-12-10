@@ -6,7 +6,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use mercury_ui::{BrowserMenuCommand, BrowserTab, MainWindow, TabMenuCommand, TabSearchRow};
+use mercury_ui::{
+    BrowserMenuCommand, BrowserTab, MainWindow, TabMenuCommand, TabMenuState, TabSearchRow,
+};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use talaria_core::{BrowserController, LoadState, PinnedCloseOutcome, TabId};
 
@@ -41,6 +43,10 @@ pub(crate) fn id_from_ui(id: i32) -> Option<TabId> {
 /// The strip's rows, in strip order.
 pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
     let active_tab_id = controller.active_tab_id();
+    let strip = controller
+        .tabs()
+        .map(|tab| (tab.id(), tab.is_pinned(), tab.group()))
+        .collect::<Vec<_>>();
     controller
         .tabs()
         .map(|tab| {
@@ -49,6 +55,7 @@ pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
                 Some(icon) => (slint_image_from_page_icon(icon), true),
                 None => (Image::default(), false),
             };
+            let actions = talaria_core::menu_actions(&strip, tab.id());
             BrowserTab {
                 title: crate::pdf::tab_title(tab.id(), state.page_title()).into(), // pdf-viewer lane
                 icon,
@@ -64,6 +71,12 @@ pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
                 selected: controller.selection().contains(tab.id()),
                 duplicate: controller.tab_duplicate_of(tab.id()).is_some(),
                 unloaded: tab.is_unloaded(),
+                menu: TabMenuState {
+                    close_left: actions.close_left,
+                    close_right: actions.close_right,
+                    move_left: actions.move_left,
+                    move_right: actions.move_right,
+                },
             }
         })
         .collect()
@@ -93,6 +106,7 @@ pub(crate) fn sync(window: &MainWindow, controller: &BrowserController) {
             .tabs()
             .any(|tab| controller.tab_duplicate_of(tab.id()).is_some()),
     );
+    window.set_has_copyable_links(selected_links_text(controller).is_some());
     sync_browser_menu(window, controller);
     window.invoke_reveal_active_tab();
 }
@@ -215,7 +229,12 @@ pub(crate) fn run_menu_command(
         TabMenuCommand::Reload => {
             changed(controller.queue_command_for(tab_id, talaria_core::BrowserCommand::Reload))
         }
-        TabMenuCommand::Bookmark => MenuOutcome::Bookmark,
+        TabMenuCommand::Bookmark => {
+            // The bookmark flow reads the active page: select the menu's tab first, as
+            // Duplicate does.
+            controller.select_tab(tab_id);
+            MenuOutcome::Bookmark
+        }
         TabMenuCommand::Mute | TabMenuCommand::Unmute => {
             let mute = command == TabMenuCommand::Mute;
             let targets = if bulk {
@@ -423,7 +442,11 @@ pub(crate) fn connect(window: &MainWindow, controller: Rc<RefCell<BrowserControl
                     crate::session::duplicate_tab(&window, &menu_controller);
                 }
             }
-            MenuOutcome::Bookmark => crate::bookmarks::bookmark_this_page(),
+            MenuOutcome::Bookmark => {
+                // The star follows the active tab: sync after the selection above.
+                crate::ui_sync::sync_ui(&window, &menu_controller.borrow());
+                crate::bookmarks::bookmark_this_page();
+            }
             MenuOutcome::CopyLinks => {
                 if let Some(text) = selected_links_text(&menu_controller.borrow()) {
                     write_links_to_pasteboard(&text);
@@ -822,6 +845,56 @@ mod tests {
             Some("Pin Tab".into())
         );
         assert_eq!(entries.row_data(1).map(|entry| entry.enabled), Some(false));
+    }
+
+    #[test]
+    fn the_menu_bookmarks_the_tab_it_opened_on() {
+        let (mut controller, ids) = controller_with_tabs(3);
+        assert_eq!(controller.active_tab_id(), ids[0]);
+        assert_eq!(
+            run_menu_command(&mut controller, ids[2], TabMenuCommand::Bookmark),
+            MenuOutcome::Bookmark
+        );
+        // The bookmark flow reads the active page, so the menu's tab is the active one now.
+        assert_eq!(controller.active_tab_id(), ids[2]);
+    }
+
+    #[test]
+    fn strip_rows_carry_what_the_tab_menu_can_do() {
+        let (mut controller, ids) = controller_with_tabs(4);
+        assert!(controller.set_tab_pinned(ids[0], true));
+        controller
+            .create_group(&[ids[1], ids[2]], None, None, std::time::SystemTime::now())
+            .expect("a group is made");
+
+        let rows = strip_rows(&controller);
+        let row = |id| {
+            rows.iter()
+                .find(|row| row.id == id_for_ui(id))
+                .expect("every tab has a row")
+        };
+
+        // The pinned tab closes nothing (its run never closes) and moves among pinned tabs
+        // only; it is the only pinned tab, so neither move is possible.
+        let pinned = row(ids[0]).menu.clone();
+        assert!(!pinned.close_left && !pinned.close_right);
+        assert!(!pinned.move_left && !pinned.move_right);
+
+        // The first tab of the group: no close-left (its run is right of it), no move-left
+        // (the pinned region is another run), both on the right.
+        let first = row(ids[1]).menu.clone();
+        assert!(!first.close_left && first.close_right);
+        assert!(!first.move_left && first.move_right);
+
+        // The last tab of the group: the reverse, plus close-left.
+        let last = row(ids[2]).menu.clone();
+        assert!(last.close_left && !last.close_right);
+        assert!(last.move_left && !last.move_right);
+
+        // The loose last tab: no close-left (no loose tab before it), no move-right.
+        let loose = row(ids[3]).menu.clone();
+        assert!(!loose.close_left && !loose.close_right);
+        assert!(loose.move_left && !loose.move_right);
     }
 
     #[test]

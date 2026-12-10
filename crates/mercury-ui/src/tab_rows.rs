@@ -99,6 +99,7 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         selected,
         duplicate,
         unloaded,
+        menu,
     } = a;
     let icons_match = (!*has_icon && !b.has_icon) || *icon == b.icon;
     icons_match
@@ -113,6 +114,7 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         && *selected == b.selected
         && *duplicate == b.duplicate
         && *unloaded == b.unloaded
+        && *menu == b.menu
 }
 
 #[cfg(test)]

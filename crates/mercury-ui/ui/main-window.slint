@@ -638,6 +638,7 @@ export component MainWindow inherits Window {
     // tab-organise-1: how many tabs are multi-selected, and whether any repeats an address.
     in property <int> selected-count: 0;
     in property <bool> has-duplicates: false;
+    in property <bool> has-copyable-links: false;
     // The tab search query changed (also called with "" when it opens).
     callback tab-search-edited(string);
     // A tab was chosen in tab search: its id.
@@ -691,6 +692,7 @@ export component MainWindow inherits Window {
                     // tab-organise-1: the multi-select summary and the marks' inputs.
                     selected-count: root.selected-count;
                     has-duplicates: root.has-duplicates;
+                    has-copyable-links: root.has-copyable-links;
                     tab-modifiers-held(index) => {
                         return root.tab-modifiers-held(index);
                     }

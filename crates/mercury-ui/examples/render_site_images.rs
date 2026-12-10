@@ -137,6 +137,7 @@ fn window_for(case: &Case) -> Result<MainWindow, Box<dyn Error>> {
         selected: false,
         duplicate: false,
         unloaded: false,
+        menu: Default::default(),
     }])));
     window.set_is_new_tab(false);
     window.set_address("https://example.com/article".into());

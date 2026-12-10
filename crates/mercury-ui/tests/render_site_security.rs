@@ -73,6 +73,7 @@ fn window(theme: ChromeTheme, address: &str) -> MainWindow {
         selected: false,
         duplicate: false,
         unloaded: false,
+        menu: Default::default(),
     }])));
     window.set_is_new_tab(false);
     window.set_address(address.into());

@@ -995,18 +995,37 @@ fn the_tab_menu_reads_as_a_list_of_commands() {
     let nodes = open_tab_menu(&window, "Slint documentation");
     check("bars-tab-menu", &window, &nodes, &[]);
     assert_inside_first(&nodes);
-    let rows: Vec<(&str, bool, Item)> = nodes[1..]
+    let rows: Vec<(&str, bool)> = nodes[1..]
         .iter()
-        .map(|n| (n.label.as_str(), n.enabled, n.item))
+        .map(|n| (n.label.as_str(), n.enabled))
         .collect();
+    // The full menu, in its order; a row is enabled only when it can act. The tab is the
+    // middle unpinned one, so no move or side close has anything to do (the strip's rows carry
+    // none of that: the desktop computes it).
     assert_eq!(
         rows,
         [
-            ("Pin tab", true, Some((0, 4))),
-            ("Duplicate tab", true, Some((1, 4))),
-            ("Close tab", true, Some((2, 4))),
-            ("Close other tabs", true, Some((3, 4))),
+            ("Reload", true),
+            ("Duplicate tab", true),
+            ("Bookmark this tab", true),
+            ("Mute tab", true),
+            ("Unload tab", true),
+            ("Pin tab", true),
+            ("Move tab left", false),
+            ("Move tab right", false),
+            ("Close tab", true),
+            ("Close other tabs", true),
+            ("Close tabs to the left", false),
+            ("Close tabs to the right", false),
+            ("Close duplicate tabs", false),
+            ("Copy link", false),
+            ("Select all tabs", true),
         ]
+    );
+    // Every row is one item of the same list, in order, enabled or not.
+    assert_eq!(
+        nodes[1..].iter().map(|n| n.item).collect::<Vec<_>>(),
+        (0..15).map(|index| Some((index, 15))).collect::<Vec<_>>()
     );
     // The menu's "Close tab" is a list item, the tab's own is a button: no two controls share
     // role and label while the menu is open over the strip.

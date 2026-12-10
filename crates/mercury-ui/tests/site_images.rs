@@ -50,6 +50,7 @@ fn window_with_popover(images_available: bool, images_blocked: bool) -> MainWind
         selected: false,
         duplicate: false,
         unloaded: false,
+        menu: Default::default(),
     }])));
     window.set_is_new_tab(false);
     window.set_web_view_visible(true);

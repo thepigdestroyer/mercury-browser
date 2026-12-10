@@ -9,6 +9,15 @@ import { MercuryMark } from "../theme/mercury-mark.slint"; // themes
 import { TabAudioButton, TabAudioState } from "../media/tab-audio.slint"; // media-session lane
 import { CaptureTabMark, CaptureView } from "../capture/capture-indicator.slint"; // media-capture
 
+// What the tab menu's position rows can do for one tab (computed by the browser from the
+// tab's run and region: a pinned tab closes nothing, a grouped tab moves inside its run).
+export struct TabMenuState {
+    close-left: bool,
+    close-right: bool,
+    move-left: bool,
+    move-right: bool,
+}
+
 export struct BrowserTab {
     title: string,
     icon: image,
@@ -31,6 +40,8 @@ export struct BrowserTab {
     duplicate: bool,
     // Unloaded: its page is gone, selecting it loads it again.
     unloaded: bool,
+    // What the tab menu's close/move rows can do for this tab.
+    menu: TabMenuState,
 }
 
 export enum TabMenuCommand {
@@ -610,9 +621,11 @@ export component TabStrip inherits Rectangle {
     callback tab-menu-opened(int);
 
     // tab-organise-1: what the menu and the marks need beyond one tab row.
-    // How many tabs are multi-selected, and whether any tab repeats another's address.
+    // How many tabs are multi-selected, whether any tab repeats another's address, and whether
+    // the selection has a link Copy Links would write.
     in property <int> selected-count: 0;
     in property <bool> has-duplicates: false;
+    in property <bool> has-copyable-links: false;
 
     // Layout. Slots are where the tabs sit; a dragged tab follows the pointer instead.
     property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
@@ -655,9 +668,12 @@ export component TabStrip inherits Rectangle {
     // tab-organise-1: the menu tab's state, for the Mute/Unload rows.
     property <bool> menu-muted: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].audio == TabAudioState.muted;
     property <bool> menu-unloaded: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].unloaded;
-    // A tab left/right of the menu tab that a side close would take (pinned tabs are first).
-    property <bool> menu-can-close-left: root.menu-index > root.pinned-count;
-    property <bool> menu-can-close-right: root.menu-index >= 0 && root.menu-index < root.tabs.length - 1 && (root.menu-index >= root.pinned-count || root.tabs.length > root.pinned-count);
+    // What the menu's position rows can do for the menu tab: the browser decides it from the
+    // tab's run and region (a pinned tab has no closeable run; a grouped tab moves in its run).
+    property <bool> menu-can-close-left: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].menu.close-left;
+    property <bool> menu-can-close-right: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].menu.close-right;
+    property <bool> menu-can-move-left: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].menu.move-left;
+    property <bool> menu-can-move-right: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].menu.move-right;
 
     pure function slot-x(index: int) -> length {
         if index < root.pinned-count {
@@ -932,13 +948,13 @@ export component TabStrip inherits Rectangle {
             },
             {
                 title: "Move tab left",
-                enabled: root.menu-index > 0,
+                enabled: root.menu-can-move-left,
                 command: TabMenuCommand.move-left,
                 separator-before: false,
             },
             {
                 title: "Move tab right",
-                enabled: root.menu-index >= 0 && root.menu-index < root.tabs.length - 1,
+                enabled: root.menu-can-move-right,
                 command: TabMenuCommand.move-right,
                 separator-before: false,
             },
@@ -974,7 +990,7 @@ export component TabStrip inherits Rectangle {
             },
             {
                 title: root.selected-count > 1 ? "Copy links of selected tabs" : "Copy link",
-                enabled: root.selected-count > 0,
+                enabled: root.has-copyable-links,
                 command: TabMenuCommand.copy-links,
                 separator-before: true,
             },
