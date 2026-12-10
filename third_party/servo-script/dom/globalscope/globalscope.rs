@@ -1592,18 +1592,6 @@ impl GlobalScope {
 
     /// Get a slice to the inner data of a Blob,
     /// In the case of a File-backed blob, this might incur synchronous read and caching.
-    /// The size of a blob in bytes, from its stored data: a file-backed blob is not read.
-    pub(crate) fn get_blob_size(&self, blob_id: &BlobId) -> u64 {
-        match *self.get_blob_data(blob_id) {
-            BlobData::File(ref file) => file.get_size(),
-            BlobData::Memory(ref bytes) => bytes.len() as u64,
-            BlobData::Sliced(parent, rel_pos) => {
-                let parent_size = self.get_blob_size(&parent);
-                rel_pos.to_abs_range(parent_size as usize).len() as u64
-            },
-        }
-    }
-
     /// Whether a blob's bytes are in the file manager, directly or through a slice's parent.
     pub(crate) fn blob_is_file_backed(&self, blob_id: &BlobId) -> bool {
         match *self.get_blob_data(blob_id) {
