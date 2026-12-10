@@ -141,8 +141,16 @@ impl NewTabModel {
     }
 
     /// Pins a shown most-visited tile: it leaves the frequent source and goes to the end of the
-    /// pinned ones. `false` when no frequent tile has that URL.
+    /// pinned ones. `false` when the tile is not shown (unknown, dismissed, hidden behind
+    /// another tile of its site) or already pinned.
     pub fn pin(&mut self, url: &str) -> bool {
+        let url = display_text(url);
+        let Some(shown) = self.tiles().into_iter().find(|tile| tile.url == url) else {
+            return false;
+        };
+        if shown.source == TileSource::Pinned {
+            return false;
+        }
         let Some(index) = self.frequent.iter().position(|tile| tile.url == url) else {
             return false;
         };
@@ -152,11 +160,25 @@ impl NewTabModel {
         true
     }
 
-    /// Unpins a tile by URL. `false` when no pinned tile has it.
+    /// Unpins a shown pinned tile, which goes back to the most-visited source so it is not
+    /// lost. `false` when the tile is not shown or is not pinned.
     pub fn unpin(&mut self, url: &str) -> bool {
-        let before = self.pinned.len();
-        self.pinned.retain(|tile| tile.url != url);
-        self.pinned.len() != before
+        let url = display_text(url);
+        let Some(shown) = self.tiles().into_iter().find(|tile| tile.url == url) else {
+            return false;
+        };
+        if shown.source != TileSource::Pinned {
+            return false;
+        }
+        let Some(index) = self.pinned.iter().position(|tile| tile.url == url) else {
+            return false;
+        };
+        let mut tile = self.pinned.remove(index);
+        tile.source = TileSource::Frequent;
+        if !self.frequent.iter().any(|tile| tile.url == url) {
+            self.frequent.insert(0, tile);
+        }
+        true
     }
 
     /// Hides a shown tile's site for the rest of the session. `false` when it is not shown
@@ -169,14 +191,25 @@ impl NewTabModel {
         self.dismissed.insert(tile.identity())
     }
 
-    /// Moves a pinned tile. Indices are positions in the pinned list; `false` when either is out
-    /// of bounds.
+    /// Moves a shown pinned tile. Indices are positions in the visible row, so a pinned tile
+    /// beyond [`MAX_TILES`] cannot be moved, and `false` when either is out of bounds.
     pub fn move_pinned(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.pinned.len() || to >= self.pinned.len() {
+        let shown: Vec<String> = self
+            .tiles()
+            .into_iter()
+            .filter(|tile| tile.source == TileSource::Pinned)
+            .map(|tile| tile.url)
+            .collect();
+        if from >= shown.len() || to >= shown.len() {
             return false;
         }
-        let tile = self.pinned.remove(from);
-        self.pinned.insert(to, tile);
+        let from_index = self.pinned.iter().position(|tile| tile.url == shown[from]);
+        let to_index = self.pinned.iter().position(|tile| tile.url == shown[to]);
+        let (Some(from_index), Some(to_index)) = (from_index, to_index) else {
+            return false;
+        };
+        let tile = self.pinned.remove(from_index);
+        self.pinned.insert(to_index, tile);
         true
     }
 }
@@ -381,5 +414,48 @@ mod tests {
                 .all(|tile| tile.host().as_deref() != Some("news.example"))
         );
         assert!(!model.dismiss("https://news.example/three"));
+    }
+
+    #[test]
+    fn pin_and_unpin_act_on_the_shown_row_and_unpinning_keeps_the_tile() {
+        let mut model = NewTabModel::new();
+        model.set_frequent([
+            tile("https://a.example/", "A", TileSource::Frequent),
+            tile("https://a.example/hidden", "A hidden", TileSource::Frequent),
+            tile("https://b.example/", "B", TileSource::Frequent),
+        ]);
+        // The second a.example is not shown (one tile per site), so it cannot be pinned.
+        assert!(!model.pin("https://a.example/hidden"));
+        assert!(model.pin("https://a.example/"));
+        // Already pinned: pinning it again changes nothing.
+        assert!(!model.pin("https://a.example/"));
+        assert_eq!(model.tiles()[0].source, TileSource::Pinned);
+
+        // Unpinning puts it back in the row instead of dropping it.
+        assert!(model.unpin("https://a.example/"));
+        assert!(
+            model
+                .tiles()
+                .iter()
+                .any(|tile| tile.url == "https://a.example/")
+        );
+        assert_eq!(model.tiles()[0].url, "https://a.example/");
+        assert_eq!(model.tiles()[0].source, TileSource::Frequent);
+        assert!(!model.unpin("https://a.example/"));
+    }
+
+    #[test]
+    fn moving_pinned_tiles_respects_the_visible_row_and_max_tiles() {
+        let mut model = NewTabModel::new();
+        let pinned: Vec<NewTabTile> = (0..MAX_TILES + 2)
+            .map(|i| tile(&format!("https://p{i}.example/"), "P", TileSource::Pinned))
+            .collect();
+        model.set_pinned(pinned);
+
+        // Only the first MAX_TILES are shown; the ones past the cap cannot be moved.
+        assert!(model.move_pinned(0, MAX_TILES - 1));
+        assert_eq!(model.tiles()[MAX_TILES - 1].url, "https://p0.example/");
+        assert!(!model.move_pinned(0, MAX_TILES));
+        assert!(!model.move_pinned(MAX_TILES, 0));
     }
 }
