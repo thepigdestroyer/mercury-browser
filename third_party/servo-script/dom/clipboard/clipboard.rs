@@ -234,6 +234,12 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
     fn Write(&self, realm: &mut CurrentRealm, data: Vec<DomRoot<ClipboardItem>>) -> RootedPromise {
         let global = self.global();
         let p = Promise::new_in_realm(realm);
+        // An empty sequence is a TypeError, as Chromium does: nothing is written and the
+        // clipboard is not cleared.
+        if data.is_empty() {
+            p.reject_error(realm, Error::Type(c"Nothing to write".to_owned()));
+            return p;
+        }
         let window = global.as_window();
         // Mercury: the same gate as writeText (EB13, spec D7).
         if !crate::dom::mercury_clipboard::async_gate_passes(window) {

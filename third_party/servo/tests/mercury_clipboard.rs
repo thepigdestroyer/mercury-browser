@@ -481,3 +481,11 @@ fn paste_event_sees_sanitised_html() {
     assert!(!seen.contains("onclick"), "{seen}");
     assert!(!seen.contains("script"), "{seen}");
 }
+
+#[test]
+fn write_of_an_empty_sequence_rejects_with_type_error() {
+    let test = ClipboardTest::new("<body></body>");
+    let result = settle(&test, "navigator.clipboard.write([])");
+    assert_eq!(result, JSValue::String("error:TypeError".into()));
+    assert!(test.recorder.writes.borrow().is_empty());
+}
