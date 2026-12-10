@@ -265,4 +265,23 @@ mod tests {
             Ok(())
         );
     }
+
+    #[test]
+    fn a_full_region_refuses_a_move_from_the_other_region() {
+        // Built directly: the registry has fewer items than the cap. Back is already on the
+        // toolbar, so only the cross-region cap check can refuse this move; without it the
+        // trailing region would hold a 25th item.
+        let mut trailing = vec![ToolbarItem::Space; MAX_ITEMS_PER_REGION - 1];
+        trailing.push(ToolbarItem::BrowserMenu);
+        let mut layout = ToolbarLayout {
+            leading: vec![ToolbarItem::Back],
+            trailing,
+        };
+        assert_eq!(
+            layout.place(ToolbarItem::Back, ToolbarRegion::Trailing, 0),
+            Err(ToolbarEditError::RegionFull)
+        );
+        assert_eq!(layout.trailing().len(), MAX_ITEMS_PER_REGION);
+        assert_eq!(layout.leading(), [ToolbarItem::Back]);
+    }
 }

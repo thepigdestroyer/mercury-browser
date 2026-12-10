@@ -306,13 +306,7 @@ mod tests {
         let mut notes = Vec::new();
         move_leading_menu(&mut leading, &mut trailing, &mut notes);
         assert_eq!(leading, [ToolbarItem::Back]);
-        assert_eq!(
-            trailing,
-            [
-                ToolbarItem::Downloads,
-                ToolbarItem::BrowserMenu
-            ]
-        );
+        assert_eq!(trailing, [ToolbarItem::Downloads, ToolbarItem::BrowserMenu]);
         assert_eq!(notes, [ToolbarNote::BrowserMenuMovedToTrailing]);
     }
 

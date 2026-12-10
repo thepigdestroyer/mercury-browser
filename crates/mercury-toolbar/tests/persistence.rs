@@ -211,6 +211,31 @@ fn a_missing_browser_menu_is_restored_at_the_end() {
 }
 
 #[test]
+fn malformed_json_of_the_wrong_type_is_an_error_not_a_panic() {
+    for text in [
+        r#"{"leading": 1}"#,
+        r#"{"leading": null}"#,
+        r#"{"trailing": 7}"#,
+        r#"{"trailing": {}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<StoredToolbar>(text).is_err(),
+            "{text} should not parse"
+        );
+    }
+
+    #[derive(serde::Deserialize)]
+    struct WithToolbar {
+        #[serde(default)]
+        toolbar: StoredToolbar,
+    }
+
+    assert!(serde_json::from_str::<WithToolbar>(r#"{"toolbar": 7}"#).is_err());
+    let read: WithToolbar = serde_json::from_str("{}").unwrap();
+    assert_eq!(read.toolbar, StoredToolbar::default());
+}
+
+#[test]
 fn every_note_names_a_toolbar_field() {
     let notes = [
         ToolbarNote::UnknownItem {
