@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// The protections part of the settings window's Privacy and security section (protections-ui):
+// the global level, the nine-category table (edited when the level is Custom), Global Privacy
+// Control, third-party cookies, local-network access, the compatibility switches and the
+// reset action. The desktop fills it from `Settings.protection` and applies what the user does.
+
+import { Button, CheckBox, ComboBox } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// One category row of the Custom table.
+export struct ProtectionRow {
+    // The stable id (`ads_and_trackers`…).
+    id: string,
+    // "Ads and trackers"
+    name: string,
+    // 0 Off, 1 Standard, 2 Strict.
+    setting-index: int,
+}
+
+component GroupTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: ChromePalette.text;
+}
+
+component Note inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text.with-alpha(0.62);
+    wrap: word-wrap;
+}
+
+// One of a row's three settings: a radio button with its caption.
+component ChoiceChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 24px;
+    min-width: label.preferred-width + 16px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.selected ? ChromePalette.primary-button-background : ChromePalette.popup-border;
+    background: touch.pressed
+        ? ChromePalette.button-pressed
+        : touch.has-hover ? ChromePalette.button-hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.selected ? ChromePalette.primary-button-text : ChromePalette.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none; // a11y-base: the button's label says this
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component ProtectionsSettings inherits VerticalLayout {
+    in-out property <int> level-index: 0;
+    in property <[ProtectionRow]> rows;
+    in-out property <int> lna-index: 0;
+    in-out property <bool> compat-baseline: true;
+    in-out property <bool> compat-convenience: false;
+    in property <int> week-blocked: 0;
+    in-out property <bool> gpc: true;
+    in-out property <bool> block-cookies: true;
+
+    // The global level (0 Standard, 1 Strict, 2 Custom).
+    callback level-chosen(int);
+    // A category of the Custom table (its id, 0 Off / 1 Standard / 2 Strict).
+    callback category-chosen(string, int);
+    // Local-network access (0 Block, 1 Ask).
+    callback lna-chosen(int);
+    // A compatibility list switch ("baseline" or "convenience").
+    callback compat-changed(string, bool);
+    // Global Privacy Control, and blocking third-party cookies.
+    callback gpc-toggled(bool);
+    callback block-cookies-toggled(bool);
+    // Removes every exception and the blocked counts (the settings keep their level).
+    callback reset-protection-data();
+
+    spacing: 8px;
+
+    GroupTitle {
+        text: "Protections";
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Text {
+            width: 170px;
+            text: "Level";
+            color: ChromePalette.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+
+        ComboBox {
+            horizontal-stretch: 1;
+            accessible-label: "Protection level";
+            model: ["Standard", "Strict", "Custom"];
+            current-index <=> root.level-index;
+            selected => {
+                root.level-chosen(self.current-index);
+            }
+        }
+    }
+
+    Note {
+        text: "Standard blocks third-party ads and trackers; Strict also blocks first-party ones and applies each protection's stricter form.";
+    }
+
+    CheckBox {
+        text: "Send Global Privacy Control";
+        checked <=> root.gpc;
+        toggled => {
+            root.gpc-toggled(self.checked);
+        }
+    }
+
+    CheckBox {
+        text: "Block third-party cookies";
+        checked <=> root.block-cookies;
+        toggled => {
+            root.block-cookies-toggled(self.checked);
+        }
+    }
+
+    // The Custom table: shown (and editable) only when the level is Custom.
+    if root.level-index == 2: VerticalLayout {
+        spacing: 4px;
+
+        for row in root.rows: VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: row.name;
+                color: ChromePalette.text;
+                font-size: 13px;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                for choice[index] in ["Off", "Standard", "Strict"]: ChoiceChip {
+                    text: choice;
+                    selected: row.setting-index == index;
+                    clicked => {
+                        root.category-chosen(row.id, index);
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Text {
+            width: 170px;
+            text: "Local network access";
+            color: ChromePalette.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+
+        ComboBox {
+            horizontal-stretch: 1;
+            accessible-label: "Local network access";
+            model: ["Block", "Ask"];
+            current-index <=> root.lna-index;
+            selected => {
+                root.lna-chosen(self.current-index);
+            }
+        }
+    }
+
+    Note {
+        text: "Whether a page from the internet may reach this computer or your local network. \"Ask\" behaves as Block until the permission prompt exists; the shield's panel can allow one site.";
+    }
+
+    CheckBox {
+        text: "Use the baseline web-compatibility list";
+        checked <=> root.compat-baseline;
+        toggled => {
+            root.compat-changed("baseline", self.checked);
+        }
+    }
+
+    CheckBox {
+        text: "Use the convenience web-compatibility list";
+        checked <=> root.compat-convenience;
+        toggled => {
+            root.compat-changed("convenience", self.checked);
+        }
+    }
+
+    Note {
+        text: "Compatibility lists let one request through on a site where a protection breaks it. The convenience list is broader; it is off by default.";
+    }
+
+    Note {
+        text: ("" + root.week-blocked) + (root.week-blocked == 1 ? " request blocked in the last seven days." : " requests blocked in the last seven days.");
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Button {
+            text: "Reset all protections…";
+            clicked => {
+                root.reset-protection-data();
+            }
+        }
+    }
+
+    Note {
+        text: "Removes every per-site exception and the blocked counts. The level and the switches above stay.";
+    }
+}

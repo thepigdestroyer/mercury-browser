@@ -203,6 +203,8 @@ Persistence lives in `mercury-store`: the protection tables are schema version 2
 
 The gates for the lane are the mutation checks listed in the lane report: removing a classifier arm, unwrapping an embedded IPv4 address, changing the bounce grace comparison, inverting `blocks_ads_for`, or moving the tally day boundary by one. Each must make a test fail.
 
+The protections interface on top of it (the shield in the address bar, its panel, the Settings Privacy block) is tested in `crates/mercury-ui/tests/a11y_shields.rs` and `render_shields.rs` (with `--features test-support`), and the wiring in `apps/mercury-desktop` (`src/protections/`, `src/profile_data/protection.rs`) by `cargo test --release -p mercury-desktop --all-features protections`. The content blocker's use of the table (shields down, first- versus third-party, the local-network check, the counters) is in `crates/talaria-servo/src/protection.rs` and `adblocker.rs`.
+
 ### View source and images per site
 
 All of these tests are Rust. None opens a window, Metal, your profile or the public network; the servers are loopback sockets (`127.0.0.1:0`) started by the test.

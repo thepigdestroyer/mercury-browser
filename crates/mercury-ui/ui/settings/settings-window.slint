@@ -4,6 +4,9 @@ import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView } from "std-w
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { PasswordsSection } from "../passwords/passwords-section.slint";
 import { FilterListsGroup } from "filter-lists.slint";
+// protections-ui
+import { ProtectionRow, ProtectionsSettings } from "protections.slint";
+export { ProtectionRow } from "protections.slint";
 import { AppearanceSection } from "appearance.slint"; // settings-ui
 import { TabGroupsSection } from "tab-groups.slint"; // settings-ui
 
@@ -213,6 +216,24 @@ export component SettingsWindow inherits Window {
     in property <bool> filter-lists-can-update;
     callback update-filter-lists-now();
     // --- end blocklists ---
+
+    // --- protections-ui ---
+    in-out property <int> protection-level-index: 0;
+    in property <[ProtectionRow]> protection-rows;
+    in-out property <int> protection-lna-index: 0;
+    in-out property <bool> protection-compat-baseline: true;
+    in-out property <bool> protection-compat-convenience: false;
+    in property <int> protection-week-blocked: 0;
+    in-out property <bool> protection-gpc: true;
+    in-out property <bool> protection-block-cookies: true;
+    callback protection-level-chosen(int);
+    callback protection-category-chosen(string, int);
+    callback protection-lna-chosen(int);
+    callback protection-compat-changed(string, bool);
+    callback protection-gpc-toggled(bool);
+    callback protection-block-cookies-toggled(bool);
+    callback protection-reset-data();
+    // --- end protections-ui ---
 
     title: "Settings";
     icon: @image-url("../../../../apps/mercury-desktop/resources/mercury-browser.svg");
@@ -633,6 +654,39 @@ export component SettingsWindow inherits Window {
                             }
                             update-now => {
                                 root.update-filter-lists-now();
+                            }
+                        }
+
+                        // protections-ui
+                        ProtectionsSettings {
+                            level-index <=> root.protection-level-index;
+                            rows: root.protection-rows;
+                            lna-index <=> root.protection-lna-index;
+                            compat-baseline <=> root.protection-compat-baseline;
+                            compat-convenience <=> root.protection-compat-convenience;
+                            week-blocked: root.protection-week-blocked;
+                            gpc <=> root.protection-gpc;
+                            block-cookies <=> root.protection-block-cookies;
+                            level-chosen(index) => {
+                                root.protection-level-chosen(index);
+                            }
+                            category-chosen(id, index) => {
+                                root.protection-category-chosen(id, index);
+                            }
+                            lna-chosen(index) => {
+                                root.protection-lna-chosen(index);
+                            }
+                            compat-changed(list, on) => {
+                                root.protection-compat-changed(list, on);
+                            }
+                            gpc-toggled(on) => {
+                                root.protection-gpc-toggled(on);
+                            }
+                            block-cookies-toggled(on) => {
+                                root.protection-block-cookies-toggled(on);
+                            }
+                            reset-protection-data => {
+                                root.protection-reset-data();
                             }
                         }
 

@@ -33,7 +33,21 @@ The lists ship with Mercury as separate files, not inside the program. At start-
 
 Turn blocking off and on in **Settings → Privacy and security → Block ads and trackers**. The change applies to everything loaded afterwards; reload a page to apply it there.
 
-Not available yet: per-site exceptions, hiding page elements (cosmetic filtering) and a count of blocked requests.
+## Protections: levels, the shield and per-site exceptions
+
+The shield before the site-information icon shows how many requests were blocked on the page you are on (the number beside it; none when nothing was). Click it for the protections panel:
+
+- **Protections on this site**: off means everything is off for this site (the shield is slashed) until you turn it back on.
+- **Level**: Standard (the default), Strict or Custom for this site. Standard blocks third-party ads and trackers; Strict also blocks first-party ones and applies each protection's stricter form.
+- **Each protection** (ads and trackers, social trackers, cross-site cookies, fingerprinting, cryptominers, cookie banners, bounce tracking, tracking parameters, local network) with its count on this page. Switch one off for this site, or back on.
+- **Blocked on this page**: the hosts that were blocked, by protection.
+- **Reset this site**: removes everything you set for it.
+
+The panel's count is for the page: it starts again when the page loads a new document. The week's total (the last seven days) is beside it and in the settings.
+
+**Settings → Privacy and security** has the same choices for every site: the level, the nine protections of the Custom level, Global Privacy Control, third-party cookie blocking and local-network access.
+
+Not available yet: hiding page elements (cosmetic filtering) and a protections dashboard of its own.
 
 ## Cookies and tracking signals
 
@@ -44,7 +58,7 @@ Mercury blocks **third-party cookies** by default. A cookie is third party when 
 - **Referrers.** A page cannot make Mercury send more of its address than the origin to another site: the policies `unsafe-url`, `no-referrer-when-downgrade` and `origin-when-cross-origin` are treated as `strict-origin-when-cross-origin`. Stricter policies are kept.
 - **Sign-in prompts.** A page's own `fetch` or `XMLHttpRequest` that gets a 401 from the page's own site now shows the sign-in prompt (at most one at a time, and not again for a minute after you cancel); requests to other sites and proxy sign-ins are answered as before.
 
-Some embedded content stops working while its cookies are blocked: sign-in buttons of other sites, comment systems and some video logins. There is no per-site exception in the interface yet (the engine has one; the Settings switch and the exception list come in a later version), and partitioned cookies (CHIPS) are blocked like others for now. Local storage, IndexedDB and cached files of third-party frames are **not** yet separated by site, so a tracker can still recognise you through them. The settings file has `block_third_party_cookies` (default `true`) and `global_privacy_control` (default `true`) under the privacy section; the Settings page does not show them yet.
+Some embedded content stops working while its cookies are blocked: sign-in buttons of other sites, comment systems and some video logins. Turn **Cross-site cookies** off for one site in the shield's panel (or untick **Block third-party cookies** in Settings) to allow them there. Partitioned cookies (CHIPS) are blocked like others for now, and local storage, IndexedDB and cached files of third-party frames are **not** yet separated by site, so a tracker can still recognise you through them.
 
 ## Pop-ups
 
