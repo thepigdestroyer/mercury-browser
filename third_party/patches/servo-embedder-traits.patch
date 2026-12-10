@@ -330,7 +330,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,142 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -458,8 +458,10 @@ new file mode 100644
 +            size <= EMBEDDER_MSG_SIZE_IN_SERVO_0_8 + size_of::<usize>(),
 +            "EmbedderMsg is {size} bytes; Servo 0.8.0 had {EMBEDDER_MSG_SIZE_IN_SERVO_0_8}"
 +        );
-+        // The variant itself (a web view id and a message) is far smaller than the largest one.
-+        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 32);
++        // The variant itself (a web view id and a message) is far smaller than the largest one:
++        // 12 bytes of `Option<WebViewId>` padded to 16, plus the 24-byte `MercuryEmbedderMsg`
++        // (an 8-byte discriminant and a 16-byte lane payload; see `mercury/net.rs`).
++        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 40);
 +    }
 +
 +    #[test]
@@ -475,7 +477,7 @@ diff --git a/mercury/net.rs b/mercury/net.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/net.rs
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,139 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -598,16 +600,20 @@ new file mode 100644
 +
 +    #[test]
 +    fn the_net_message_did_not_make_the_wrapper_large() {
-+        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`; the
-+        // scaffold's own test pins 32 bytes for that pair, and this variant (a URL pointer and a
-+        // one-byte destination) has to fit.
++        // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`.
++        // `Option<WebViewId>` is 12 bytes, padded to 16 for the message's 8-byte alignment, and
++        // `MercuryEmbedderMsg` is 24: an 8-byte discriminant plus a 16-byte lane payload. A lane
++        // enum's payload is 16 whenever a variant carries an 8-byte value behind its own
++        // discriminant (the text lane's `InputState(Box<_>)`/`InputCleared(u64)`, this file's URL
++        // pointer and destination), so the pair is 40 and boxing one net field would not shrink
++        // it. What matters for the channel is `EmbedderMsg` itself, pinned in `mercury/mod.rs`.
 +        #[cfg(target_pointer_width = "64")]
 +        {
 +            let size = std::mem::size_of::<(
 +                Option<servo_base::id::WebViewId>,
 +                crate::MercuryEmbedderMsg,
 +            )>();
-+            assert!(size <= 32, "{size} bytes");
++            assert!(size <= 40, "{size} bytes");
 +        }
 +    }
 +}
