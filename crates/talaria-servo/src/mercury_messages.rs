@@ -40,6 +40,10 @@ pub(crate) fn handle(tab: Option<TabId>, message: MercuryEmbedderMsg, emit: &dyn
         MercuryEmbedderMsg::Page(message) => unhandled(tab, &message),
         // The text lane (txt-1): `text_messages.rs`.
         MercuryEmbedderMsg::Text(message) => crate::text_messages::handle(message, emit),
+        // The ext lane (ext-engine-a): the bridge and frames. A `Frames` reply is answered in
+        // the servo crate before it ever reaches the delegate; an API call waits for EE24's
+        // extension host.
+        MercuryEmbedderMsg::Ext(message) => unhandled(tab, &message),
     }
 }
 

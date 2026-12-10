@@ -98,6 +98,7 @@ endif
 	test-capture-macos \
 	test-certificate-exceptions-macos \
 	test-a11y-pages \
+	test-ext-engine \
 	test-servo-net \
 	test-servo-storage \
 	run \
@@ -149,6 +150,7 @@ help:
 		'test-capture-macos' 'Check camera and microphone capture with fake devices (needs build-release).' \
 		'test-certificate-exceptions-macos' 'Check that a certificate exception is bound to its host (needs build-release).' \
 		'test-a11y-pages' 'Read the accessibility test pages in a headless Servo (needs a GL context: not on a Mac that cannot render).' \
+		'test-ext-engine' 'Run the user-script engine tests in a headless Servo (needs a GL context: not on a Mac that cannot render).' \
 		'run' 'Run the optimized Mercury Desktop build.' \
 		'run-debug' 'Run Mercury Desktop with development debug information.' \
 		'run-release' 'Alias for the optimized run target.' \
@@ -490,6 +492,13 @@ test-certificate-exceptions-macos:
 # (the default under the disk guard) so that target/release/lib is the one that holds them.
 test-a11y-pages:
 	$(GSTREAMER_ENV) $(TEST_LIBRARY_PATH) "$(CARGO)" test $(CARGO_FLAGS) -p talaria-servo --test a11y_pages --test a11y_actions --test a11y_frames -- --ignored --test-threads=1
+
+# ext-engine-a: user scripts in a headless Servo (crates/talaria-servo/tests/ext_engine.rs). Like the
+# a11y pages they start a Servo on a software rendering context (a GL context), so they are
+# `#[ignore]`d and `make test` skips them; this target runs them, serially on one thread as Servo
+# requires.
+test-ext-engine:
+	$(GSTREAMER_ENV) $(TEST_LIBRARY_PATH) "$(CARGO)" test $(CARGO_FLAGS) -p talaria-servo --test ext_engine -- --ignored --test-threads=1
 
 run:
 	$(if $(COLLECT_GSTREAMER),$(GSTREAMER_ENV) "$(CARGO)" build --package "$(APP_PACKAGE)" --release)

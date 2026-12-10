@@ -294,4 +294,36 @@ mod tests {
             vec![("run-at".to_owned(), "when-i-want".to_owned())]
         );
     }
+
+    /// The spec's deterministic mutation loop (section 9): whatever bytes a manager is fed, the
+    /// parsers neither panic nor hang.
+    #[test]
+    fn a_mutation_loop_never_panics() {
+        // xorshift64: deterministic, no dependency.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let seed = "// ==UserScript==\n// @name X\n// @match https://example.com/*\n// @include *docs*\n// ==/UserScript==\nvoid 0;\n/* ==UserStyle==\n@name S\n==/UserStyle== */\n@-moz-document domain(\"a.example\") { a {} }\n";
+        let mut source: Vec<u8> = seed.bytes().collect();
+        for _ in 0..2_000 {
+            let index = (next() as usize) % source.len();
+            match next() % 3 {
+                0 => source[index] = next() as u8,
+                1 => source.insert(index, next() as u8),
+                _ => {
+                    source.remove(index);
+                }
+            }
+            if source.is_empty() {
+                source.push(b'x');
+            }
+            let text = String::from_utf8_lossy(&source);
+            let _ = parse_script_metadata(&text);
+            let _ = crate::parse_style_metadata(&text);
+        }
+    }
 }
