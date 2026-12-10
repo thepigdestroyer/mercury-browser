@@ -28,10 +28,9 @@ use script::layout_dom::ServoLayoutNode;
 
 use super::accessibility_node::AccessibilityNode;
 use super::accessibility_tree::{
-    AccessibilityTree, AccessibilityUpdate, TreeChange, allocate_node_id,
+    AccessibilityTree, AccessibilityUpdate, TreeChange,
 };
 use super::dom_adapter::{AccDocument, AccNode, document_root};
-use crate::ArcRefCell;
 
 /// The most live-region announcements per second (`mercury_a11y::live::Announcer` budget).
 const MAX_SPEECH_PER_SECOND: u32 = 20;
@@ -175,8 +174,7 @@ fn announce(
     }
     let weak_root = root_ref.downgrade();
     for announcement in announcements {
-        let id = allocate_node_id();
-        let node_ref = ArcRefCell::new(AccessibilityNode::new(id));
+        let (id, node_ref) = tree.create_synthetic_node(update);
         {
             let mut node = node_ref.borrow_mut();
             let (role, live) = if announcement.high {
@@ -187,7 +185,6 @@ fn announce(
             node.set_role(role);
             node.set_live(live, false, Some(&announcement.text));
         }
-        tree.insert_node(node_ref.clone());
         tree.live.announcement_nodes.push(id);
         root_ref.borrow_mut().push_child(&node_ref, weak_root.clone());
         let mut announcement_node = node_ref.borrow_mut();

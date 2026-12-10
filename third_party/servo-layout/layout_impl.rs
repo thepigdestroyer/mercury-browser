@@ -1824,6 +1824,12 @@ impl LayoutThread {
         );
         self.need_containing_block_calculation.set(false)
     }
+
+    // Mercury: A11Y-2 EE6-B. The fragment tree, for the accessibility text-run walk
+    // (`accessibility/text_runs.rs`): one walk per accessibility update that needs text.
+    pub(crate) fn fragment_tree(&self) -> Option<Rc<crate::fragment_tree::FragmentTree>> {
+        self.fragment_tree.borrow().clone()
+    }
 }
 
 fn to_accessibility_damage_map<'dom>(

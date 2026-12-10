@@ -549,6 +549,51 @@ fn widget_text(host: ServoLayoutNode<'_>) -> Option<String> {
     editor.is_element().then(|| own_text(&editor))
 }
 
+/// Mercury: A11Y-2 EE6-B. Whether this element is an `<input>` or a `<textarea>`: a text control
+/// (a password too: it must still drop stale runs when it becomes one).
+pub(super) fn is_text_control(node: &ServoLayoutNode<'_>) -> bool {
+    node.as_html_element().is_some_and(|element| {
+        *element.local_name() == local_name!("input") ||
+            *element.local_name() == local_name!("textarea")
+    })
+}
+
+/// Mercury: A11Y-2 EE6-B. The text nodes of a text control's user-agent widget, flattened (the
+/// widget's wrapper elements are not named), or none for a password (D7) or a non-text control.
+/// `widget_text` reads the same nodes for the control's value; the text-run walk builds the
+/// control's `TextRun` children from their fragments.
+pub(super) fn text_control_text_nodes(host: ServoLayoutNode<'_>) -> Vec<ServoLayoutNode<'_>> {
+    let Some(element) = host.as_element() else {
+        return Vec::new();
+    };
+    let name: &str = element.local_name();
+    if name != "input" && name != "textarea" {
+        return Vec::new();
+    }
+    if name == "input" {
+        let type_ = input_type_of(&element);
+        if type_ == "password" || !is_text_entry(name, &type_) {
+            return Vec::new();
+        }
+    }
+    let Some(first) = host.flat_tree_children().next() else {
+        return Vec::new();
+    };
+    if first.is_text_node() {
+        return vec![first];
+    }
+    let Some(editor) = first.flat_tree_children().next() else {
+        return Vec::new();
+    };
+    if !editor.is_element() {
+        return Vec::new();
+    }
+    editor
+        .flat_tree_children()
+        .filter(|child| child.is_text_node())
+        .collect()
+}
+
 /// The label of an `<option>`: its `label` attribute, else its text with whitespace collapsed.
 fn option_label(option: &ServoLayoutNode<'_>) -> String {
     if let Some(element) = option.as_element() &&
