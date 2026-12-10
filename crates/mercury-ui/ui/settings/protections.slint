@@ -34,6 +34,9 @@ component Note inherits Text {
 // One of a row's three settings: a radio button with its caption.
 component ChoiceChip inherits Rectangle {
     in property <string> text;
+    // The row's category: nine rows repeat "Off", "Standard" and "Strict", so the accessible
+    // name has to say which setting of which category it is.
+    in property <string> category;
     in property <bool> selected: false;
     callback clicked();
 
@@ -46,7 +49,7 @@ component ChoiceChip inherits Rectangle {
         ? ChromePalette.button-pressed
         : touch.has-hover ? ChromePalette.button-hover : transparent;
     accessible-role: radio-button;
-    accessible-label: root.text;
+    accessible-label: root.category + ": " + root.text;
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => {
@@ -160,6 +163,7 @@ export component ProtectionsSettings inherits VerticalLayout {
 
                 for choice[index] in ["Off", "Standard", "Strict"]: ChoiceChip {
                     text: choice;
+                    category: row.name;
                     selected: row.setting-index == index;
                     clicked => {
                         root.category-chosen(row.id, index);
