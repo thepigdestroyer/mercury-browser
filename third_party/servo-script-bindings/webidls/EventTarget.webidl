@@ -5,7 +5,9 @@
  * https://dom.spec.whatwg.org/#interface-eventtarget
  */
 
-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
+// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
+// `AbortSignal` is `Exposed=*`, so every global a child is exposed in must have its parent too.
+[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
 // skip-unless CARGO_FEATURE_DEVTOOLS begin
 ,DebuggerGlobalScope
 // skip-unless CARGO_FEATURE_DEVTOOLS end

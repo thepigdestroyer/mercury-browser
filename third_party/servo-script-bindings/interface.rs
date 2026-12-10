@@ -148,7 +148,12 @@ pub(crate) unsafe fn create_global_object<D: DomTypes>(
     let mut options = RealmOptions::default();
     options.creationOptions_.traceGlobal_ = Some(trace);
     options.creationOptions_.sharedMemoryAndAtomics_ = false;
-    if use_system_compartment {
+    // Mercury: the ext lane's content-script global gets a compartment of its own, never one
+    // shared with the page (EE21, mercury/world.rs).
+    if crate::mercury::world::take_isolated_compartment_request() {
+        options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
+        options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
+    } else if use_system_compartment {
         options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
         options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
     } else {
@@ -673,8 +678,8 @@ pub fn get_desired_proto(
             let global = GetNonCCWObjectGlobal(*new_target);
             let proto_or_iface_cache = get_proto_or_iface_array(global);
             desired_proto.set((*proto_or_iface_cache)[proto_id as usize]);
-            if *new_target != *original_new_target &&
-                !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
+            if *new_target != *original_new_target
+                && !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
             {
                 return Err(());
             }

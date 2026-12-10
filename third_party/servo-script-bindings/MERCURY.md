@@ -67,3 +67,16 @@ or Servo gives capture its own preference.
    `weakReferenceable` for `MediaSource` (the backend's event callback holds a weak reference). The Rust side is
    `third_party/servo-script/dom/mse/`; see `third_party/servo-script/MERCURY.md`. Drop when a Servo release has
    its own MSE (servo/servo#44403).
+
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+7. **The content-script world (EE21).** New `webidls/ContentScriptGlobalScope.webidl`
+   (`[Global=ContentScript, Exposed=ContentScript]`), implemented in `servo-script`'s
+   `dom/contentscriptglobalscope.rs`; `webidls/EventTarget.webidl` gets `ContentScript` in its
+   `Exposed` list (`AbortSignal` is `Exposed=*`, and WebIDL requires the parent wherever the child
+   is); `codegen/Bindings.conf` gives the interface `HasOrigin`. New `mercury/` directory:
+   `mercury/world.rs` holds the thread-local request that makes `create_global_object`
+   (`interface.rs`, one hook line) create the content-script global in a compartment of its own
+   instead of the page's (spec D-E6: a Rust hook, not `useSystemCompartment`, which would also
+   replace the runtime's trusted principals). `lib.rs` declares `pub mod mercury;`.
+   Drop when Servo has content-script worlds.

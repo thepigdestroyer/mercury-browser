@@ -5,7 +5,8 @@
 // This interface is entirely internal to Servo, and should not be accessible to
 // web pages.
 
-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
+// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
+[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
 // skip-unless CARGO_FEATURE_DEVTOOLS begin
 ,DebuggerGlobalScope
 // skip-unless CARGO_FEATURE_DEVTOOLS end

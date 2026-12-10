@@ -17,7 +17,21 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 --- a/codegen/Bindings.conf
 +++ b/codegen/Bindings.conf
-@@ -871,8 +871,9 @@
+@@ -159,6 +159,13 @@
+     'realm': ['Get', 'Store', 'Create', 'PreventSilentAccess'],
+ },
+
++# Mercury: the content-script global of the ext lane (ext-engine-a, EE21). It has its own
++# compartment (chosen by a Rust hook in interface.rs, not `useSystemCompartment`), so that the
++# page can neither see nor reach it; its origin is the page's.
++'ContentScriptGlobalScope': {
++    'additionalTraits': ["crate::interfaces::HasOrigin"],
++},
++
+ 'CSS': {
+     'cx': ['PaintWorklet'],
+ },
+@@ -871,8 +878,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
 
@@ -28,7 +42,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'IDBKeyRange': {
-@@ -918,6 +919,12 @@
+@@ -918,6 +926,12 @@
      'cx': ['Blur', 'Focus'],
  },
 
@@ -41,7 +55,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaDevices': {
      'realm': ['GetUserMedia'],
      'cx': ['EnumerateDevices'],
-@@ -935,6 +942,17 @@
+@@ -935,6 +949,17 @@
      'cx': ['GetMetadata'],
  },
 
@@ -59,7 +73,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaStreamTrack': {
      'cx': ['Clone'],
  },
-@@ -975,9 +993,10 @@
+@@ -975,9 +1000,10 @@
      'realm': ['Disable', 'Enable', 'GetState', 'SetHeaderValue'],
  },
 
@@ -71,7 +85,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'WakeLock': {
-@@ -1520,8 +1539,9 @@
+@@ -1520,8 +1546,9 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'Fetch'],
  },
 
@@ -95,6 +109,108 @@ diff --git a/codegen/codegen.py b/codegen/codegen.py
          elif arg.type.nullable() and arg.optional and not arg.defaultValue:
              expr += ".as_ref().map(Option::as_deref)"
          elif arg.type.nullable() or arg.optional and not arg.defaultValue:
+diff --git a/interface.rs b/interface.rs
+--- a/interface.rs
++++ b/interface.rs
+@@ -148,9 +148,14 @@
+     let mut options = RealmOptions::default();
+     options.creationOptions_.traceGlobal_ = Some(trace);
+     options.creationOptions_.sharedMemoryAndAtomics_ = false;
+-    if use_system_compartment {
++    // Mercury: the ext lane's content-script global gets a compartment of its own, never one
++    // shared with the page (EE21, mercury/world.rs).
++    if crate::mercury::world::take_isolated_compartment_request() {
+         options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
+         options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
++    } else if use_system_compartment {
++        options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
++        options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
+     } else {
+         select_compartment(cx, &mut options);
+     }
+@@ -673,8 +678,8 @@
+             let global = GetNonCCWObjectGlobal(*new_target);
+             let proto_or_iface_cache = get_proto_or_iface_array(global);
+             desired_proto.set((*proto_or_iface_cache)[proto_id as usize]);
+-            if *new_target != *original_new_target &&
+-                !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
++            if *new_target != *original_new_target
++                && !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
+             {
+                 return Err(());
+             }
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -37,6 +37,8 @@
+ pub mod like;
+ mod lock;
+ mod mem;
++// Mercury: the ext lane's hooks (EE21); see mercury/mod.rs.
++pub mod mercury;
+ mod namespace;
+ pub mod num;
+ pub mod observablearray;
+diff --git a/mercury/mod.rs b/mercury/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/mod.rs
+@@ -0,0 +1,14 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EE21). It holds the
++// request that makes a content-script global get its own compartment, so that `interface.rs`
++// needs one hook line and `Bindings.conf` no `useSystemCompartment` (which would also replace
++// the runtime's trusted principals, spec D-E6).
++
++//! The ext lane's hooks into the binding generator's runtime.
++//!
++//! [`world`]: the compartment request a content-script global's creation sets.
++
++pub mod world;
+diff --git a/mercury/world.rs b/mercury/world.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/world.rs
+@@ -0,0 +1,36 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE21). The content-script world's compartment.
++
++use std::cell::Cell;
++
++thread_local! {
++    /// Whether the next global created by `create_global_object` is a content-script global.
++    static ISOLATED_COMPARTMENT_REQUESTED: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Ask `create_global_object` to put the next global in a new compartment of its own.
++/// `servo-script`'s world calls it immediately before wrapping a `ContentScriptGlobalScope`.
++pub fn request_isolated_compartment() {
++    ISOLATED_COMPARTMENT_REQUESTED.with(|requested| requested.set(true));
++}
++
++/// Take the request: true exactly once per [`request_isolated_compartment`].
++pub(crate) fn take_isolated_compartment_request() -> bool {
++    ISOLATED_COMPARTMENT_REQUESTED.with(|requested| requested.replace(false))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_request_is_taken_exactly_once() {
++        assert!(!take_isolated_compartment_request());
++        request_isolated_compartment();
++        assert!(take_isolated_compartment_request());
++        assert!(!take_isolated_compartment_request());
++    }
++}
 diff --git a/root.rs b/root.rs
 --- a/root.rs
 +++ b/root.rs
@@ -117,6 +233,51 @@ diff --git a/root.rs b/root.rs
          let _ = mem::transmute::<Dom<T>, &T>;
          unsafe { &*(self as *const [Dom<T>] as *const [&T]) }
      }
+diff --git a/webidls/ContentScriptGlobalScope.webidl b/webidls/ContentScriptGlobalScope.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/ContentScriptGlobalScope.webidl
+@@ -0,0 +1,13 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file is Mercury's own (lane ext-engine-a, EE21). The content-script world's
++// global: one per (window, extension), in its own compartment of the page's zone
++// (third_party/servo-script/dom/contentscriptglobalscope.rs). Its prototype chain reaches the
++// page window through a cross-compartment wrapper, so `document`, `fetch`, `setTimeout` and
++// every Window-exposed interface work and are created in the page's realm.
++
++[Global=ContentScript, Exposed=ContentScript]
++interface ContentScriptGlobalScope: GlobalScope {
++};
+diff --git a/webidls/EventTarget.webidl b/webidls/EventTarget.webidl
+--- a/webidls/EventTarget.webidl
++++ b/webidls/EventTarget.webidl
+@@ -5,7 +5,9 @@
+  * https://dom.spec.whatwg.org/#interface-eventtarget
+  */
+
+-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
++// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
++// `AbortSignal` is `Exposed=*`, so every global a child is exposed in must have its parent too.
++[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
+ // skip-unless CARGO_FEATURE_DEVTOOLS begin
+ ,DebuggerGlobalScope
+ // skip-unless CARGO_FEATURE_DEVTOOLS end
+diff --git a/webidls/GlobalScope.webidl b/webidls/GlobalScope.webidl
+--- a/webidls/GlobalScope.webidl
++++ b/webidls/GlobalScope.webidl
+@@ -5,7 +5,8 @@
+ // This interface is entirely internal to Servo, and should not be accessible to
+ // web pages.
+
+-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
++// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
++[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
+ // skip-unless CARGO_FEATURE_DEVTOOLS begin
+ ,DebuggerGlobalScope
+ // skip-unless CARGO_FEATURE_DEVTOOLS end
 diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 --- a/webidls/HTMLMediaElement.webidl
 +++ b/webidls/HTMLMediaElement.webidl

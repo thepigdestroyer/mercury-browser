@@ -37,6 +37,8 @@ pub mod js;
 pub mod like;
 mod lock;
 mod mem;
+// Mercury: the ext lane's hooks (EE21); see mercury/mod.rs.
+pub mod mercury;
 mod namespace;
 pub mod num;
 pub mod observablearray;
