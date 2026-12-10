@@ -142,6 +142,20 @@ pub enum RegistryError {
     /// Another profile already has this name.
     #[error("a profile is already named {0}")]
     NameTaken(ProfileName),
+    /// Two entries have the same directory.
+    #[error("two profiles use the directory {0}")]
+    DuplicateDirectory(RelativeDirectory),
+    /// One entry's directory is inside another's.
+    #[error("the profile directory {directory} is inside {parent}")]
+    NestedDirectory {
+        /// The inner directory.
+        directory: RelativeDirectory,
+        /// The directory it is inside.
+        parent: RelativeDirectory,
+    },
+    /// An entry lives at the root that every new profile is created under.
+    #[error("the profile directory {0} is shared by every profile created later")]
+    SharedDirectory(RelativeDirectory),
     /// No entry has this id.
     #[error("there is no profile with the id {0}")]
     UnknownProfile(ProfileId),
@@ -439,6 +453,28 @@ impl Registry {
                 .any(|other| other.name.collides_with(&profile.name))
             {
                 return Err(RegistryError::DuplicateName(profile.name.clone()));
+            }
+            // Every entry owns its directory: two profiles in one directory, or one inside
+            // another, would let removing either delete the other's data.
+            if !profile.id.is_default() && profile.directory.as_str() == PROFILES_DIRECTORY {
+                return Err(RegistryError::SharedDirectory(profile.directory.clone()));
+            }
+            for other in earlier {
+                if profile.directory == other.directory {
+                    return Err(RegistryError::DuplicateDirectory(profile.directory.clone()));
+                }
+                if profile.directory.as_path().starts_with(other.directory.as_path()) {
+                    return Err(RegistryError::NestedDirectory {
+                        directory: profile.directory.clone(),
+                        parent: other.directory.clone(),
+                    });
+                }
+                if other.directory.as_path().starts_with(profile.directory.as_path()) {
+                    return Err(RegistryError::NestedDirectory {
+                        directory: other.directory.clone(),
+                        parent: profile.directory.clone(),
+                    });
+                }
             }
         }
         if !file.default_profile.is_default() {
@@ -788,6 +824,85 @@ mod tests {
 
         let RegistryLoad { problem, .. } = Registry::load(directory.path());
         assert!(matches!(problem, Some(RegistryProblem::Damaged { .. })));
+    }
+
+    fn write_registry(directory: &TestDirectory, profiles: Vec<Profile>) {
+        let default = ProfileId::default_profile();
+        let file = RegistryFile {
+            version: FORMAT_VERSION,
+            default_profile: default.clone(),
+            last_used: default,
+            profiles,
+        };
+        std::fs::write(
+            directory.path().join(REGISTRY_FILE),
+            serde_json::to_vec(&file).expect("the registry JSON"),
+        )
+        .expect("the registry file");
+    }
+
+    fn entry(id: &str, label: &str, directory: &str) -> Profile {
+        Profile {
+            id: ProfileId::parse(id).expect("an id"),
+            name: name(label),
+            colour: ProfileColour::Red,
+            directory: RelativeDirectory::new(directory).expect("a directory"),
+        }
+    }
+
+    #[test]
+    fn duplicate_nested_or_shared_directories_are_damaged() {
+        let hex = "0123456789abcdef0123456789abcdef";
+        let other = "fedcba9876543210fedcba9876543210";
+        for (label, profiles) in [
+            (
+                "duplicate",
+                vec![
+                    Profile::default_profile(),
+                    entry(hex, "Work", DEFAULT_PROFILE_DIRECTORY),
+                ],
+            ),
+            (
+                "nested",
+                vec![
+                    Profile::default_profile(),
+                    entry(hex, "Work", "Profiles/work"),
+                    entry(other, "Home", "Profiles/work/inner"),
+                ],
+            ),
+            (
+                "parent",
+                vec![
+                    Profile::default_profile(),
+                    entry(hex, "Work", "Profiles/work"),
+                    entry(other, "Home", PROFILES_DIRECTORY),
+                ],
+            ),
+            (
+                "root",
+                vec![
+                    Profile::default_profile(),
+                    entry(hex, "Work", PROFILES_DIRECTORY),
+                ],
+            ),
+            (
+                "inside-default",
+                vec![
+                    Profile::default_profile(),
+                    entry(hex, "Work", "Default/servo"),
+                ],
+            ),
+        ] {
+            let directory = TestDirectory::new(label);
+            write_registry(&directory, profiles);
+
+            let RegistryLoad { problem, .. } = Registry::load(directory.path());
+
+            assert!(
+                matches!(problem, Some(RegistryProblem::Damaged { .. })),
+                "{label} should be damaged"
+            );
+        }
     }
 
     #[test]
