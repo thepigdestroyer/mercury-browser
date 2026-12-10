@@ -692,6 +692,28 @@ pub(crate) fn main_window_actions(
     }
 }
 
+#[cfg(test)]
+impl RowStyle {
+    /// A style with fixed colours, for the tests of other modules (no window there).
+    pub(crate) fn test_style(dark: bool) -> Self {
+        let (popup_background, text) = if dark {
+            (Colour::hex(0x0016_1e28), Colour::hex(0x00ed_f4fa))
+        } else {
+            (Colour::hex(0x00ff_ffff), Colour::hex(0x0014_1a21))
+        };
+        Self {
+            dark,
+            popup_background,
+            text,
+            ring: RingColours {
+                key: Color::from_rgb_u8(0xaf, 0x00, 0x62),
+                count: Color::from_rgb_u8(0x66, 0x66, 0x66),
+                ..RingColours::default()
+            },
+        }
+    }
+}
+
 fn refresh(window: &MainWindow, controller: &RefCell<BrowserController>) {
     sync_ui(window, &controller.borrow());
     window.window().request_redraw();

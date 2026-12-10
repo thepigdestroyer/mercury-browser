@@ -18,14 +18,15 @@ use std::time::SystemTime;
 
 use mercury_option_keys::{CardChange, CardView};
 use mercury_settings::{AppearanceSettings, KeyCapture};
+use mercury_ui::hub_ring::HubRing;
 use mercury_ui::key_switcher::{CardInput, HintMode, build_card};
 use mercury_ui::orbit_view::data::{Frame, OrbitModels};
 use mercury_ui::orbit_view::{Key, KeyContext, Mods, Stage};
 use mercury_ui::ring_bands::RingColours;
 use mercury_ui::settings_sections::TAB_GROUP_INTERFACE_LIVE;
 use mercury_ui::window_layout::Layout;
-use mercury_ui::{ChromePalette, MainWindow, OrbitBridge, SwitcherBridge};
-use slint::{ComponentHandle, Global, ModelRc, VecModel};
+use mercury_ui::{ChromePalette, HubRingBridge, MainWindow, OrbitBridge, SwitcherBridge};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use talaria_core::{BrowserController, GroupColour, TabId};
 
 use crate::hub_ring::{self, RowStyle as HubRowStyle};
@@ -75,10 +76,12 @@ impl RowStyle for HubRowStyle {
 impl OrbitWindow for MainWindow {
     fn stage(&self) -> Stage {
         let size = self.window().size();
-        if size.width <= 0.0 || size.height <= 0.0 {
+        let scale = self.window().scale_factor();
+        let (width, height) = (size.width as f32 / scale, size.height as f32 / scale);
+        if width <= 0.0 || height <= 0.0 {
             return Stage::MOCKUP;
         }
-        Stage::new(size.width, size.height)
+        Stage::new(width, height)
     }
 
     fn ring_colours(&self) -> RingColours {
@@ -229,13 +232,13 @@ impl OrbitWindow for MainWindow {
             bridge,
             events,
             on_payload_accepts,
-            |data, kind, id, slot| { events.payload_accepts(&data, &kind, id, slot) }
+            |data, kind, id, slot| events.payload_accepts(&data, &kind, id, slot)
         );
         wire!(
             bridge,
             events,
             on_payload_dropped,
-            |data, kind, id, slot| { events.payload_dropped(&data, &kind, id, slot) }
+            |data, kind, id, slot| events.payload_dropped(&data, &kind, id, slot)
         );
         wire!(bridge, events, on_drag_over, |kind, id, x, y| events
             .drag_over(&kind, id, x, y));
@@ -245,6 +248,80 @@ impl OrbitWindow for MainWindow {
         wire!(bridge, events, on_drag_source_finished, |accepted| {
             events.drag_source_finished(accepted)
         });
+    }
+}
+
+// The controller keeps its window as `Rc<dyn OrbitWindow>` and `MainWindow` is not `Clone`
+// (Slint components are not): a weak handle implements the trait by forwarding to the window's
+// own implementation, which `orbit.rs`'s preview tests use the same way.
+impl OrbitWindow for slint::Weak<MainWindow> {
+    fn stage(&self) -> Stage {
+        self.upgrade()
+            .map_or(Stage::MOCKUP, |window| window.stage())
+    }
+
+    fn ring_colours(&self) -> RingColours {
+        self.upgrade()
+            .map_or_else(RingColours::default, |window| window.ring_colours())
+    }
+
+    fn set_models(&self, models: &OrbitModels) {
+        if let Some(window) = self.upgrade() {
+            window.set_models(models);
+        }
+    }
+
+    fn set_frame(&self, frame: &Frame) {
+        if let Some(window) = self.upgrade() {
+            window.set_frame(frame);
+        }
+    }
+
+    fn set_search_text(&self, text: &str) {
+        if let Some(window) = self.upgrade() {
+            window.set_search_text(text);
+        }
+    }
+
+    fn set_pinch_progress(&self, progress: f32) {
+        if let Some(window) = self.upgrade() {
+            window.set_pinch_progress(progress);
+        }
+    }
+
+    fn focus_search(&self) {
+        if let Some(window) = self.upgrade() {
+            window.focus_search();
+        }
+    }
+
+    fn focus_view(&self) {
+        if let Some(window) = self.upgrade() {
+            window.focus_view();
+        }
+    }
+
+    fn text_field_focused(&self) -> bool {
+        self.upgrade()
+            .is_some_and(|window| window.text_field_focused())
+    }
+
+    fn play_open(&self) {
+        if let Some(window) = self.upgrade() {
+            window.play_open();
+        }
+    }
+
+    fn cancel_ring_drag(&self) {
+        if let Some(window) = self.upgrade() {
+            window.cancel_ring_drag();
+        }
+    }
+
+    fn connect(&self, events: OrbitEvents) {
+        if let Some(window) = self.upgrade() {
+            window.connect(events);
+        }
     }
 }
 
@@ -260,7 +337,6 @@ pub(crate) struct Offered {
     pub(crate) orbit: bool,
     pub(crate) orbit_pinch: bool,
     pub(crate) ring: bool,
-    pub(crate) dial: bool,
     pub(crate) dock: bool,
     /// The tab row is shown (Classic, or Mercury with neither dock nor hub).
     pub(crate) tabs: bool,
@@ -280,7 +356,6 @@ impl Offered {
             orbit: groups.orbit,
             orbit_pinch: groups.orbit_pinch && groups.orbit,
             ring,
-            dial: groups.dial,
             dock,
             tabs: layout == Layout::Classic || (!dock && !ring),
         }
@@ -396,18 +471,16 @@ impl CardHost for CardSeam {
         bridge.set_metrics(card.metrics);
         bridge.set_selected_group(card.selected_group);
         bridge.set_selected_tab(card.selected_tab);
-        bridge.set_chosen_name(card.chosen_name);
-        bridge.set_hint_primary(card.hint_primary);
-        bridge.set_hint_secondary(card.hint_secondary);
-        bridge.set_empty_text(card.empty_text);
+        bridge.set_chosen_name(card.chosen_name.into());
+        bridge.set_hint_primary(card.hint_primary.into());
+        bridge.set_hint_secondary(card.hint_secondary.into());
+        bridge.set_empty_text(card.empty_text.into());
         bridge.set_card_width(card.layout.card_width);
         bridge.set_card_height(card.layout.card_height);
         bridge.set_tiles_left(card.layout.tiles_left);
         bridge.set_tiles_top(card.layout.tiles_top);
     }
 }
-
-use std::cell::RefCell;
 
 thread_local! {
     /// The window's Orbit and hub controllers (kept alive for the run).
@@ -436,7 +509,7 @@ fn refresh_hub(window: &MainWindow, controller: &BrowserController) {
     };
     let style = HubRowStyle::from_window(window);
     let settings = hub_ring::RowSettings {
-        orbit_available: offers_orbit(window),
+        orbit_available: offers_orbit(),
         ..hub_ring::RowSettings::default()
     };
     hub.set_input(hub_ring::rows_with(
@@ -447,13 +520,12 @@ fn refresh_hub(window: &MainWindow, controller: &BrowserController) {
     ));
 }
 
-/// Whether the window's settings offer Orbit (the hub's "See everything").
-fn offers_orbit(window: &MainWindow) -> bool {
-    let _ = window;
+/// Whether the settings offer Orbit (the hub's "See everything").
+fn offers_orbit() -> bool {
     OFFERED.with(|slot| {
         slot.borrow()
             .as_ref()
-            .is_some_and(|o| o.get().live && o.get().orbit)
+            .is_some_and(|offered| orbit_available(offered.get()))
     })
 }
 
@@ -577,7 +649,7 @@ pub(crate) fn connect(
         controller_changed,
         environment,
     });
-    let orbit = Rc::new(OrbitController::new(host, Rc::new(window.clone())));
+    let orbit = Rc::new(OrbitController::new(host, Rc::new(window.as_weak())));
 
     // The card's own callbacks go to input-hooks, which sends them to the ⌥ machine.
     let bridge = window.global::<SwitcherBridge>();
@@ -669,7 +741,7 @@ mod tests {
     use slint::ComponentHandle;
 
     use super::*;
-    use crate::input_hooks::Region;
+    use crate::input_hooks::{FocusHost, Region};
     use crate::layout_switch::focus_host::FocusSeam;
 
     fn window() -> MainWindow {
