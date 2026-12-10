@@ -68,8 +68,8 @@ pub(crate) enum RequestSource {
 struct RequestListener {
     request: Trusted<IDBRequest>,
     iteration_param: Option<IterationParam>,
-    // Mercury: set when this request is an index query or a step of an index cursor, which the
-    // backend cannot answer itself, see `IDBIndex::records_for`.
+    // Mercury: set when this request is an index query, a step of an index cursor or a backfill,
+    // see `IndexQueryParam`.
     index_param: Option<IndexQueryParam>,
     request_id: u64,
 }
@@ -257,39 +257,49 @@ impl RequestListener {
                     answer.handle_mut().set(DoubleValue(count as f64));
                 },
                 IdbResult::Iterate(records) => {
-                    // Mercury: LunarWerxs pr/indexeddb 4b07849e2. An index query arrives here as
-                    // the scan of the whole object store that owns the index, because the backend
-                    // keeps no index entries: derive the records of the index first (see
-                    // `IDBIndex::records_for`). A query that is not a cursor is answered from them
-                    // directly; the records of a cursor step go to `iterate_cursor` below.
+                    // Mercury: an index query gets the records of the index from the backend's own
+                    // index rows (STO-1b); it used to get the whole object store and derive them here
+                    // (LunarWerxs pr/indexeddb 4b07849e2). A backfill is the exception: its records
+                    // are the object store's, scanned to fill a new index. A query that is not a
+                    // cursor is answered from the records directly; the records of a cursor step go
+                    // to `iterate_cursor` below.
                     let mut answered_directly = false;
                     let records: Arc<Vec<IndexedDBRecord>> = match self.index_param.as_ref() {
+                        Some(index_param) if index_param.kind == IndexQueryKind::Backfill => {
+                            let index = index_param.index.root();
+                            if let Err(error) = index.backfill(cx, &global, records) {
+                                Self::handle_async_request_error(
+                                    &global,
+                                    cx,
+                                    request,
+                                    error,
+                                    self.request_id,
+                                );
+                                return;
+                            }
+                            answered_directly = true;
+                            Arc::new(Vec::new())
+                        },
                         Some(index_param) => {
                             // Mercury: a cursor step that has its records already (see
-                            // `IDBCursor::execute_iteration`) does not derive them again; the first step
-                            // derives them and the cursor keeps them (net-1 review, finding 3).
+                            // `IDBCursor::execute_iteration`) does not ask for them again; the first step
+                            // gets them from the index and the cursor keeps them.
                             let records = match index_param.snapshot.as_ref() {
                                 Some(snapshot) => snapshot.clone(),
                                 None => {
-                                    let index = index_param.index.root();
-                                    let mut derived = index.records_for(
-                                        cx,
-                                        &global,
-                                        records,
-                                        index_param.needs_values,
-                                    );
-                                    derived
+                                    let mut records = records;
+                                    records
                                         .retain(|record| index_param.range.contains(&record.key));
-                                    let derived = Arc::new(derived);
-                                    if index_param.kind == IndexQueryKind::Cursor &&
-                                        let Some(param) = self.iteration_param.as_ref()
+                                    let records = Arc::new(records);
+                                    if index_param.kind == IndexQueryKind::Cursor
+                                        && let Some(param) = self.iteration_param.as_ref()
                                     {
                                         param
                                             .cursor
                                             .root()
-                                            .keep_snapshot(index_param.generation, derived.clone());
+                                            .keep_snapshot(index_param.generation, records.clone());
                                     }
-                                    derived
+                                    records
                                 },
                             };
                             if index_param.kind != IndexQueryKind::Cursor {
@@ -589,10 +599,11 @@ impl IDBRequest {
         Self::execute_async_indexed(cx, source, operation_fn, request, iteration_param, None)
     }
 
-    /// As [`execute_async`](Self::execute_async), for a request whose reply has to be reinterpreted
-    /// through an index before script sees it: `index_param` says how (see `IDBIndex::records_for`).
+    /// As [`execute_async`](Self::execute_async), for a request that belongs to an index:
+    /// `index_param` says what the reply means for it (an index query's records, a cursor step's
+    /// kept records, or a backfill of a new index).
     ///
-    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2.
+    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2; the backend's index rows since STO-1b.
     pub fn execute_async_indexed<T, F>(
         cx: &mut JSContext,
         source: &IDBObjectStore,
@@ -690,17 +701,21 @@ impl IDBRequest {
             source.note_write();
         }
 
+        // Mercury: an Iterate is a cursor step, which needs an iteration_param, or the scan of a
+        // backfill, which has an index_param; an IterateIndex is an index query (no
+        // iteration_param) or a cursor step over an index (one).
         if matches!(
             operation,
             AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate { .. })
         ) {
-            // Mercury: an Iterate is a cursor step, which needs an iteration_param, or an index
-            // query, which scans the object store and derives the answer itself (index_param).
             assert!(
                 iteration_param.is_some() || index_param.is_some(),
                 "iteration_param or index_param must be provided for Iterate"
             );
-        } else {
+        } else if !matches!(
+            operation,
+            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex { .. })
+        ) {
             assert!(
                 iteration_param.is_none(),
                 "iteration_param should not be provided for operation other than Iterate"

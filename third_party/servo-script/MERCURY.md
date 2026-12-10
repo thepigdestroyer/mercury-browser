@@ -417,22 +417,21 @@ are already in 0.8); servo/servo#45559 (skyz1, open) hand-ported into `key.rs` f
 multiEntry indexes, `IDBRequest.source` as the `(IDBObjectStore or IDBIndex or IDBCursor)?` union, and every backend failure on
 the paths that were `unwrap()`/`expect()` becomes a DOM exception (`QuotaExceededError`, `AbortError`, `ConstraintError`, else
 `OperationError`; the backend's details are logged, not handed to the page) instead of a panic of the content process.
-**Limits (ED3 is partial; net-1 review, finding 3).** 0.8's SQLite backend creates the index tables but writes only what Mercury now
-sends for *unique* indexes (below), and it cannot evaluate key paths (values are opaque structured-clone blobs), so the records of
-an index are **derived in script from the whole object store**. A query (`get`, `getAll`, `count`, ...) asks the backend for the whole
-store once and reads and sorts every value: linear in the size of the store. An index cursor derives its records on its first step and
-keeps them (`IDBCursor::index_snapshot`, dropped when a request writes to the store, `IDBObjectStore::write_generation`); later steps
-ask the backend for an empty range and read the kept records, so a full walk is one scan and not one per step (it still compares
-keys from the start of the list on every step, which is cheap next to reading values). The cost is paid on the script thread and grows with the number of
-records (every value is read and every key extracted); nothing has been measured, because nothing was run in a window, so the
-size at which a large store (WhatsApp's) makes a query or the first step of a cursor visibly slow is not known. **Unique indexes are enforced
-on `put`/`add`/`cursor.update`**: the script sends the keys of the value in each unique index with the put and the backend refuses a
-duplicate (`ConstraintError`; `servo-storage/MERCURY.md`, "Unique indexes"), except that it does not see records that existed before
-the index (no backfill) or before this change. A real index writer for non-unique indexes and a backfill are not done.
-`IDBTransaction.commit()` already exists in 0.8 and is unchanged apart from its failure paths. Tested by the unit tests in `key.rs`
-(`index_keys_of`, error mapping), `idbindex.rs` (`build_index_records`: order, multiEntry, unique, no value copies) and `idbcursor.rs`
-(the kept records and their generation, the empty range), the engine tests in `servo-storage` (`unique_index_rows.rs`), and the page
-`tests/pages/compat-indexeddb.html`, which replays the WhatsApp sequence (not run in a window).
+**Limits (ED3; net-1 review, finding 3; STO-1b).** 0.8's SQLite backend creates the index tables and cannot evaluate key paths (values
+are opaque structured-clone blobs), so all key extraction stays in script. Mercury sends the keys of every record in every index with
+the put, and the backend keeps them (`servo-storage/MERCURY.md`): non-unique indexes in `index_data`, unique ones in
+`unique_index_data`, so a duplicate unique key is refused on `put`/`add`/`cursor.update` (`ConstraintError`). An index query
+(`get`, `getAll`, `count`, ...) and the first step of an index cursor now ask the backend for the records of that index in the range
+(`AsyncReadOnlyOperation::IterateIndex`; `count` is `CountIndex`): they used to ask for the whole object store and read, extract and
+sort every value in script, which was linear in the size of the store. An index cursor keeps the records of its first step (the
+snapshot, dropped when a request writes to the store), so a full walk is one backend query. `createIndex` also fills the rows of the
+new index for records that already existed (`AsyncSchemaOperation::BackfillIndex`; the script sends the keys and a hash of the stored
+bytes, so a write between the scan and the backfill is not overwritten with stale keys; a duplicate in a unique index aborts the
+upgrade). What remains: a database written before this change has no rows for indexes it already had (recreate the index), and the
+cost of extracting keys in script is still paid on writes. `IDBTransaction.commit()` already exists in 0.8 and is unchanged apart from
+its failure paths. Tested by the unit tests in `key.rs` (`index_keys_of`, error mapping), `idbindex.rs` (the backfill entries), the
+engine tests in `servo-storage` (`index_rows.rs`), and the page `tests/pages/compat-indexeddb.html`, which replays the WhatsApp
+sequence (not run in a window).
 Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 
 ### 22. The network partition key of nested navigations, workers and worklets (EC5, EC6) — `navigation.rs`, `event_loop/script_thread.rs`, `dom/globalscope/globalscope.rs`, `dom/window/window.rs`, `dom/workers/{workerglobalscope,dedicatedworkerglobalscope,sharedworkerglobalscope}.rs`, `dom/worklet/worklet.rs`

@@ -19,7 +19,7 @@ use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel::{GenericSend, GenericSender};
 use storage_traits::indexeddb::{
     self, AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
-    IndexedDBKeyType, IndexedDBThreadMsg, UniqueIndexKeys,
+    IndexKeys, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBThreadMsg,
 };
 
 use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
@@ -40,7 +40,7 @@ use crate::dom::domstringlist::DOMStringList;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbcursor::{IDBCursor, IterationParam, ObjectStoreOrIndex};
 use crate::dom::indexeddb::idbcursorwithvalue::IDBCursorWithValue;
-use crate::dom::indexeddb::idbindex::IDBIndex;
+use crate::dom::indexeddb::idbindex::{IDBIndex, IndexQueryKind, IndexQueryParam};
 use crate::dom::indexeddb::idbrequest::IDBRequest;
 use crate::dom::indexeddb::idbtransaction::IDBTransaction;
 use crate::dom::indexeddb::key::{
@@ -206,13 +206,10 @@ impl IDBObjectStore {
             .set(self.write_generation.get().wrapping_add(1));
     }
 
-    // Mercury: the keys that `value` has in each unique index of this store, for the put that stores it
-    // (net-1 review, finding 3). One entry per unique index, with no keys when the value has none for it.
-    pub(crate) fn unique_index_keys_of(
-        &self,
-        cx: &mut JSContext,
-        value: HandleValue,
-    ) -> Vec<UniqueIndexKeys> {
+    // Mercury: the keys that `value` has in each index of this store, for the put that stores it
+    // (net-1 review, finding 3; every index since STO-1b). One entry per index, with no keys when the
+    // value has none for it.
+    pub(crate) fn index_keys_of(&self, cx: &mut JSContext, value: HandleValue) -> Vec<IndexKeys> {
         let indexes: Vec<DomRoot<IDBIndex>> = self
             .index_set
             .borrow()
@@ -221,8 +218,29 @@ impl IDBObjectStore {
             .collect();
         indexes
             .iter()
-            .filter_map(|index| index.unique_index_keys_of(cx, value))
+            .map(|index| index.index_keys_of(cx, value))
             .collect()
+    }
+
+    /// Queues a schema operation on this store's transaction. Mercury: shared by `createIndex` and
+    /// the backfill of a new index (STO-1b).
+    pub(crate) fn send_schema_operation(&self, operation: AsyncSchemaOperation) -> ErrorResult {
+        if self
+            .get_idb_thread()
+            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+                origin: self.global().origin().immutable().clone(),
+                database_name: self.db_name.to_string(),
+                store_name: self.name.borrow().clone().into(),
+                operation,
+                transaction_serial_number: self.transaction.get_serial_number(),
+            })
+            .is_err()
+        {
+            return Err(Error::Operation(Some(
+                "The storage thread cannot be reached".to_owned(),
+            )));
+        }
+        Ok(())
     }
 
     /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
@@ -509,8 +527,9 @@ impl IDBObjectStore {
         };
         // Step 12. Let operation be an algorithm to run store a record into an object store with
         // store, clone, key, and no-overwrite flag.
-        // Mercury: the keys of the value in each unique index, so that the backend can refuse a duplicate.
-        let unique_index_keys = self.unique_index_keys_of(cx, cloned_js_value.handle());
+        // Mercury: the keys of the value in each index, so that the backend can keep its rows and
+        // refuse a duplicate unique key.
+        let index_keys = self.index_keys_of(cx, cloned_js_value.handle());
         let request = IDBRequest::execute_async(
             cx,
             self,
@@ -521,7 +540,7 @@ impl IDBObjectStore {
                     value: serialized_value,
                     should_overwrite: !no_overwrite,
                     key_generator_current_number: key_generator_current_number_for_put,
-                    unique_index_keys,
+                    index_keys,
                 })
             },
             None,
@@ -642,6 +661,18 @@ impl IDBObjectStore {
 
     pub(crate) fn has_index(&self, name: &TracedDOMString) -> bool {
         self.index_set.borrow().contains_key(name)
+    }
+
+    /// Whether `index` is still an index of this store (it was not deleted, and no index replaced it
+    /// under the same name).
+    ///
+    /// Mercury: a backfill runs after the scan that computed it, and in the meantime the index it
+    /// was computed for can be deleted and another one created with the same name (STO-1b).
+    pub(crate) fn current_index_instance_is(&self, index: &IDBIndex) -> bool {
+        self.index_set
+            .borrow()
+            .values()
+            .any(|current| std::ptr::eq(&**current, index))
     }
 
     /// The caller must ensure that the original index exists.
@@ -1080,23 +1111,37 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
             unique: options.unique,
             multi_entry: options.multiEntry,
         };
-
-        if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: self.name.borrow().clone().into(),
-                operation,
-                transaction_serial_number: self.transaction.get_serial_number(),
-            })
-            .is_err()
-        {
-            return Err(Error::Operation(None));
-        }
+        // Mercury: `send_schema_operation` returns the error instead of a panic (STO-1b refactor).
+        self.send_schema_operation(operation)?;
 
         // Step 12. Add index to this object store handle's index set.
         let index = self.add_index(cx, name, options, key_path);
+
+        // Mercury: an index created on a store that already has records has to see them. The script
+        // cannot derive their keys synchronously, so a scan of the store is queued behind the
+        // CreateIndex operation; its reply sends the keys of the new index for every record
+        // (AsyncSchemaOperation::BackfillIndex, STO-1b). Records written after this get their rows
+        // from their own put; the backfill skips a record that changed meanwhile.
+        IDBRequest::execute_async_indexed(
+            cx,
+            self,
+            |callback| {
+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+                    callback,
+                    key_range: IndexedDBKeyRange::default(),
+                })
+            },
+            None,
+            None,
+            Some(IndexQueryParam {
+                index: Trusted::new(&*index),
+                range: IndexedDBKeyRange::default(),
+                count: None,
+                kind: IndexQueryKind::Backfill,
+                generation: self.write_generation(),
+                snapshot: None,
+            }),
+        )?;
 
         // Step 13. Return a new index handle associated with index and this object store handle.
         Ok(index)

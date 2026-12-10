@@ -10,7 +10,6 @@
 // (IDBIndex.get, getKey, getAll, getAllKeys and count, the records of an index derived in script, the
 // index cursor that keeps asking through its index, no value copies for key-only queries, and `get` and
 // `getKey` requiring a key). Mercury's other changes to this file are marked `Mercury:` where they are.
-use std::cmp::Ordering;
 use std::sync::Arc;
 
 use dom_struct::dom_struct;
@@ -27,8 +26,8 @@ use script_bindings::error::{Error, ErrorResult, Fallible};
 use script_bindings::reflector::{Reflector, reflect_dom_object};
 use script_bindings::str::DOMString;
 use storage_traits::indexeddb::{
-    AsyncOperation, AsyncReadOnlyOperation, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord,
-    UniqueIndexKeys,
+    AsyncOperation, AsyncReadOnlyOperation, AsyncSchemaOperation, IndexBackfillEntry, IndexKeys,
+    IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord, record_hash,
 };
 
 use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
@@ -99,6 +98,14 @@ impl IDBIndex {
 
     pub(crate) fn object_store(&self) -> DomRoot<IDBObjectStore> {
         DomRoot::from_ref(&self.object_store)
+    }
+
+    /// The name of this index, as the backend knows it.
+    ///
+    /// Mercury: for callers outside this module, where the generated `Name()` method's trait is
+    /// not in scope (STO-1b).
+    pub(crate) fn index_name(&self) -> String {
+        self.Name().to_string()
     }
 
     pub(crate) fn verify_not_deleted(&self) -> ErrorResult {
@@ -174,16 +181,14 @@ impl IDBIndex {
             count: None,
         };
 
-        // Mercury: the records of an index are not in the backend (see `records_for`), so it is asked
-        // for the whole object store and the reply handler of the request derives the index's records
-        // and applies `range` to them. The cursor does the same on every step, see `IDBCursor`.
-        // A new cursor has derived nothing yet: this first step scans the store.
+        // Mercury: the records of an index come from the index's own rows in the backend (STO-1b),
+        // in index order and already in `range`; the reply handler keeps them for the later steps
+        // of the cursor (see `IDBCursor`).
         let index_param = IndexQueryParam {
             index: Trusted::new(self),
-            range,
+            range: range.clone(),
             count: None,
             kind: IndexQueryKind::Cursor,
-            needs_values: !key_only,
             generation: self.object_store.write_generation(),
             snapshot: None,
         };
@@ -192,9 +197,12 @@ impl IDBIndex {
             cx,
             &self.object_store,
             |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
                     callback,
-                    key_range: IndexedDBKeyRange::default(),
+                    index_name: self.Name().to_string(),
+                    key_range: range,
+                    count: None,
+                    needs_values: !key_only,
                 })
             },
             None,
@@ -227,11 +235,10 @@ impl IDBIndex {
 
     /// Runs an index query that is not a cursor: get, getKey, getAll, getAllKeys and count.
     ///
-    /// Mercury: Servo's IndexedDB backend keeps no index entries (its `index_data` and
-    /// `unique_index_data` tables are created and cleared but never written) and cannot derive them,
-    /// because it stores values as opaque structured-clone blobs. Until it maintains real indexes the
-    /// records are derived here, in the reply handler of the request (see `records_for`): the backend
-    /// is asked for the whole object store. That is correct but linear in the size of the store.
+    /// Mercury: the backend keeps the rows of every index and answers the query from them
+    /// (STO-1b): the key range and the count are applied in SQL, and the reply handler answers
+    /// with the records it gets. It used to ask for the whole object store and derive the index
+    /// in script, which was linear in the size of the store.
     fn query(
         &self,
         cx: &mut JSContext,
@@ -250,21 +257,49 @@ impl IDBIndex {
 
         let index_param = IndexQueryParam {
             index: Trusted::new(self),
-            range,
+            range: range.clone(),
             count,
             kind,
-            needs_values,
             generation: self.object_store.write_generation(),
             snapshot: None,
         };
+
+        // get() and getKey() want one record: the backend can stop after the first.
+        let backend_count = match kind {
+            IndexQueryKind::Get | IndexQueryKind::GetKey => Some(1),
+            _ => count,
+        };
+
+        if kind == IndexQueryKind::Count {
+            return IDBRequest::execute_async_indexed(
+                cx,
+                &self.object_store,
+                |callback| {
+                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
+                        callback,
+                        index_name: self.Name().to_string(),
+                        key_range: range,
+                    })
+                },
+                None,
+                None,
+                Some(index_param),
+            )
+            .inspect(|request| {
+                request.set_source(Some(RequestSource::Index(Dom::from_ref(self))));
+            });
+        }
 
         IDBRequest::execute_async_indexed(
             cx,
             &self.object_store,
             |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
                     callback,
-                    key_range: IndexedDBKeyRange::default(),
+                    index_name: self.Name().to_string(),
+                    key_range: range,
+                    count: backend_count,
+                    needs_values,
                 })
             },
             None,
@@ -277,17 +312,10 @@ impl IDBIndex {
         })
     }
 
-    // Mercury: the keys that `value` has in this index, when the index is unique (net-1 review, finding 3): one
-    // key, one per member of a multiEntry key, or none when the value has no valid key for it. A value whose key
-    // extraction throws has none either (the exception is not the put's).
-    pub(crate) fn unique_index_keys_of(
-        &self,
-        cx: &mut JSContext,
-        value: HandleValue,
-    ) -> Option<UniqueIndexKeys> {
-        if !self.unique {
-            return None;
-        }
+    // Mercury: the keys that `value` has in this index (net-1 review, finding 3; every index since
+    // STO-1b): one key, one per member of a multiEntry key, or none when the value has no valid key
+    // for it. A value whose key extraction throws has none either (the exception is not the put's).
+    pub(crate) fn index_keys_of(&self, cx: &mut JSContext, value: HandleValue) -> IndexKeys {
         let keys = match extract_key(cx, value, &self.key_path, Some(self.multi_entry)) {
             Ok(ExtractionResult::Key(key)) => index_keys_of(key, self.multi_entry),
             Ok(ExtractionResult::Invalid | ExtractionResult::Failure) => Vec::new(),
@@ -296,28 +324,22 @@ impl IDBIndex {
                 Vec::new()
             },
         };
-        Some(UniqueIndexKeys {
-            index_name: String::from(self.Name()),
+        IndexKeys {
+            index_name: self.Name().to_string(),
             keys,
-        })
+        }
     }
 
-    /// The records of this index, derived from the records of its object store: the key path is
-    /// evaluated over each stored value, a record whose value has no valid key for the index is
-    /// not in it, a multiEntry key gives one record per member, and the result is sorted into
-    /// index order (key, then primary key). A unique index keeps the first record of a key.
-    ///
-    /// `needs_values` is false when only keys are wanted: stored values are then not copied into
-    /// records that nobody reads.
-    ///
-    /// <https://www.w3.org/TR/IndexedDB-3/#index-referenced-value>
-    pub(crate) fn records_for(
+    /// The keys of each stored record in this index: the key path is evaluated over the record's
+    /// value, a record whose value has no valid key for the index is not in it, and a multiEntry key
+    /// gives one key per member. Read by a backfill (`backfill`), which needs the keys of records
+    /// that existed before the index.
+    fn extracted_entries(
         &self,
         cx: &mut JSContext,
         global: &GlobalScope,
         store_records: Vec<IndexedDBRecord>,
-        needs_values: bool,
-    ) -> Vec<IndexedDBRecord> {
+    ) -> Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)> {
         let mut entries = Vec::with_capacity(store_records.len());
 
         for record in store_records {
@@ -347,8 +369,48 @@ impl IDBIndex {
             entries.push((record, keys));
         }
 
-        build_index_records(entries, self.unique, needs_values)
+        entries
     }
+
+    /// Fills the rows of this index for records that existed before it was created (STO-1b): the
+    /// keys of each stored record, with the hash of the stored bytes they came from, are sent to the
+    /// backend, which applies an entry only while the record still has those bytes.
+    ///
+    /// Mercury: called by the reply handler of the upgrade scan that `createIndex` queues.
+    pub(crate) fn backfill(
+        &self,
+        cx: &mut JSContext,
+        global: &GlobalScope,
+        store_records: Vec<IndexedDBRecord>,
+    ) -> Result<(), Error> {
+        // The index was deleted (and maybe another one took its name) since the scan was queued.
+        if !self.object_store.current_index_instance_is(self) {
+            return Ok(());
+        }
+        let entries = backfill_entries_from(self.extracted_entries(cx, global, store_records));
+        let callback = self.object_store.transaction().create_abort_callback()?;
+        self.object_store
+            .send_schema_operation(AsyncSchemaOperation::BackfillIndex {
+                callback,
+                index_name: self.Name().to_string(),
+                entries,
+            })
+    }
+}
+
+/// The backfill entries of one index from the extracted keys of each stored record. Pure, so that
+/// it can be tested without a JavaScript context.
+fn backfill_entries_from(
+    entries: Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)>,
+) -> Vec<IndexBackfillEntry> {
+    entries
+        .into_iter()
+        .map(|(record, keys)| IndexBackfillEntry {
+            primary_key: record.primary_key,
+            keys,
+            value_hash: record_hash(&record.value),
+        })
+        .collect()
 }
 
 /// What an index query hands back once the records of the index have been derived.
@@ -368,6 +430,8 @@ pub(crate) enum IndexQueryKind {
     Count,
     /// The records go to a cursor instead of being the answer.
     Cursor,
+    /// The records are the object store's, scanned to fill a new index's rows (STO-1b).
+    Backfill,
 }
 
 /// Everything the reply handler of an `IDBRequest` needs to turn the scan of an object store into
@@ -380,10 +444,6 @@ pub(crate) struct IndexQueryParam {
     pub(crate) range: IndexedDBKeyRange,
     pub(crate) count: Option<u32>,
     pub(crate) kind: IndexQueryKind,
-    /// False when only keys are wanted (getKey, getAllKeys, count, a key cursor). An index query
-    /// rebuilds its records from a full scan of the object store, and copying every stored value
-    /// into records nobody reads is the difference between a cheap query and an expensive one.
-    pub(crate) needs_values: bool,
     /// The write generation of the object store when the request was made (see
     /// `IDBObjectStore::write_generation`).
     ///
@@ -435,9 +495,9 @@ impl IndexQueryParam {
                 keys.to_jsval(cx, answer);
             },
             IndexQueryKind::Count => answer.set(DoubleValue(records.len() as f64)),
-            IndexQueryKind::Cursor => {
+            IndexQueryKind::Cursor | IndexQueryKind::Backfill => {
                 return Err(Error::InvalidState(Some(
-                    "A cursor query does not answer directly".to_owned(),
+                    "A cursor or backfill query does not answer directly".to_owned(),
                 )));
             },
         }
@@ -462,61 +522,6 @@ fn read_value(
     structuredclone::read(cx, global, data, answer)
         .map(|_ports| ())
         .inspect_err(|_| warn!("indexeddb: index record value failed structured deserialize"))
-}
-
-/// The records of an index, from the stored records and the index keys extracted from each of them,
-/// in index order: by key, then by primary key. A record with no keys is not in the index. A unique
-/// index keeps the first record of each key.
-///
-/// With `needs_values` false the records carry no value; otherwise each carries a copy of the stored
-/// value (the last key of a record takes the stored value itself).
-///
-/// Mercury: the pure part of `IDBIndex::records_for`, split out so that it can be tested without a
-/// JavaScript context.
-fn build_index_records(
-    entries: Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)>,
-    unique: bool,
-    needs_values: bool,
-) -> Vec<IndexedDBRecord> {
-    let mut out: Vec<IndexedDBRecord> = Vec::new();
-
-    for (record, keys) in entries {
-        let IndexedDBRecord {
-            primary_key, value, ..
-        } = record;
-        let mut stored_value = needs_values.then_some(value);
-        let mut keys = keys.into_iter().peekable();
-        while let Some(key) = keys.next() {
-            let copy = if keys.peek().is_some() {
-                stored_value.clone()
-            } else {
-                stored_value.take()
-            };
-            out.push(IndexedDBRecord {
-                key,
-                primary_key: primary_key.clone(),
-                value: copy.unwrap_or_default(),
-            });
-        }
-    }
-
-    // Index order is by index key, then by primary key.
-    out.sort_by(|a, b| {
-        a.key
-            .partial_cmp(&b.key)
-            .unwrap_or(Ordering::Equal)
-            .then_with(|| {
-                a.primary_key
-                    .partial_cmp(&b.primary_key)
-                    .unwrap_or(Ordering::Equal)
-            })
-    });
-
-    // A unique index keeps only the first record for each key.
-    if unique {
-        out.dedup_by(|later, earlier| later.key == earlier.key);
-    }
-    out
 }
 
 impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
@@ -664,12 +669,12 @@ impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
     }
 }
 
-// Mercury: tests for the pure part of deriving the records of an index (no JavaScript context).
+// Mercury: tests for the pure part of a backfill (no JavaScript context).
 #[cfg(test)]
 mod tests {
-    use storage_traits::indexeddb::{IndexedDBKeyType, IndexedDBRecord};
+    use storage_traits::indexeddb::{IndexedDBKeyType, IndexedDBRecord, record_hash};
 
-    use super::build_index_records;
+    use super::backfill_entries_from;
 
     fn number(n: f64) -> IndexedDBKeyType {
         IndexedDBKeyType::Number(n)
@@ -679,137 +684,32 @@ mod tests {
         IndexedDBKeyType::String(s.to_owned())
     }
 
-    /// A stored record with primary key `id` whose value is the bytes of `id`.
-    fn stored(id: u8) -> IndexedDBRecord {
+    /// A stored record with primary key `id` whose stored bytes are `value`.
+    fn stored(id: u8, value: Vec<u8>) -> IndexedDBRecord {
         IndexedDBRecord {
             key: number(f64::from(id)),
             primary_key: number(f64::from(id)),
-            value: vec![id],
+            value,
         }
     }
 
-    /// (index key, primary key) of each record, in order.
-    fn pairs(records: &[IndexedDBRecord]) -> Vec<(IndexedDBKeyType, IndexedDBKeyType)> {
-        records
-            .iter()
-            .map(|record| (record.key.clone(), record.primary_key.clone()))
-            .collect()
+    #[test]
+    fn each_record_becomes_one_entry_with_its_keys_and_the_hash_of_its_stored_bytes() {
+        let entries = backfill_entries_from(vec![
+            (stored(1, vec![10, 11]), vec![string("a"), string("b")]),
+            (stored(2, vec![20]), vec![]),
+        ]);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].primary_key, number(1.0));
+        assert_eq!(entries[0].keys, vec![string("a"), string("b")]);
+        assert_eq!(entries[0].value_hash, record_hash(&[10, 11]));
+        assert_eq!(entries[1].primary_key, number(2.0));
+        assert!(entries[1].keys.is_empty());
+        assert_eq!(entries[1].value_hash, record_hash(&[20]));
     }
 
     #[test]
-    fn records_come_out_in_key_then_primary_key_order() {
-        let entries = vec![
-            (stored(1), vec![string("oslo")]),
-            (stored(2), vec![string("berlin")]),
-            (stored(3), vec![string("oslo")]),
-            (stored(4), vec![string("cairo")]),
-        ];
-        let records = build_index_records(entries, false, true);
-        assert_eq!(
-            pairs(&records),
-            vec![
-                (string("berlin"), number(2.0)),
-                (string("cairo"), number(4.0)),
-                (string("oslo"), number(1.0)),
-                (string("oslo"), number(3.0)),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_multientry_record_is_in_the_index_once_per_key() {
-        // Record 1 has the tags a and b, record 2 has b and c, record 3 has none.
-        let entries = vec![
-            (stored(1), vec![string("a"), string("b")]),
-            (stored(2), vec![string("b"), string("c")]),
-            (stored(3), vec![]),
-        ];
-        let records = build_index_records(entries, false, true);
-        assert_eq!(
-            pairs(&records),
-            vec![
-                (string("a"), number(1.0)),
-                (string("b"), number(1.0)),
-                (string("b"), number(2.0)),
-                (string("c"), number(2.0)),
-            ]
-        );
-    }
-
-    #[test]
-    fn every_key_of_a_record_carries_the_stored_value_when_values_are_wanted() {
-        let entries = vec![(stored(7), vec![string("a"), string("b"), string("c")])];
-        let records = build_index_records(entries, false, true);
-        assert_eq!(records.len(), 3);
-        assert!(records.iter().all(|record| record.value == vec![7]));
-    }
-
-    #[test]
-    fn no_value_is_copied_when_only_keys_are_wanted() {
-        let entries = vec![
-            (stored(1), vec![string("a"), string("b")]),
-            (stored(2), vec![string("a")]),
-        ];
-        let records = build_index_records(entries, false, false);
-        assert_eq!(records.len(), 3);
-        assert!(records.iter().all(|record| record.value.is_empty()));
-    }
-
-    #[test]
-    fn a_unique_index_keeps_the_first_record_of_a_key() {
-        let entries = vec![
-            (stored(3), vec![string("x")]),
-            (stored(1), vec![string("x")]),
-            (stored(2), vec![string("y")]),
-        ];
-        let records = build_index_records(entries, true, true);
-        assert_eq!(
-            pairs(&records),
-            vec![(string("x"), number(1.0)), (string("y"), number(2.0))]
-        );
-    }
-
-    #[test]
-    fn a_unique_multientry_index_keeps_one_record_per_member() {
-        // Record 1 has x and y, record 2 has y and z: y belongs to the record with the smaller primary key.
-        let entries = vec![
-            (stored(1), vec![string("x"), string("y")]),
-            (stored(2), vec![string("y"), string("z")]),
-        ];
-        let records = build_index_records(entries, true, true);
-        assert_eq!(
-            pairs(&records),
-            vec![
-                (string("x"), number(1.0)),
-                (string("y"), number(1.0)),
-                (string("z"), number(2.0)),
-            ]
-        );
-    }
-
-    #[test]
-    fn keys_of_different_types_sort_by_the_specification_order() {
-        // number < date < string < binary < array
-        let entries = vec![
-            (stored(1), vec![IndexedDBKeyType::Array(vec![number(1.0)])]),
-            (stored(2), vec![string("s")]),
-            (stored(3), vec![number(5.0)]),
-            (stored(4), vec![IndexedDBKeyType::Date(1.0)]),
-        ];
-        let records = build_index_records(entries, false, false);
-        let order: Vec<_> = records
-            .iter()
-            .map(|record| record.primary_key.clone())
-            .collect();
-        assert_eq!(
-            order,
-            vec![number(3.0), number(4.0), number(2.0), number(1.0)]
-        );
-    }
-
-    #[test]
-    fn an_empty_store_gives_no_records() {
-        assert!(build_index_records(vec![], false, true).is_empty());
-        assert!(build_index_records(vec![], true, false).is_empty());
+    fn an_empty_scan_gives_no_entries() {
+        assert!(backfill_entries_from(vec![]).is_empty());
     }
 }
