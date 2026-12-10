@@ -425,6 +425,27 @@ impl ServoRuntime {
         self.inner.spin_event_loop();
     }
 
+    // page-1: the page lane's state, for the shell.
+    /// Who the document of `pipeline` is, if it announced itself.
+    pub fn requester(&self, pipeline: servo::PipelineId) -> Option<servo::RequesterInfo> {
+        crate::page_messages::requester(pipeline)
+    }
+
+    /// The last main-document response of `tab`.
+    pub fn main_document_response(&self, tab: TabId) -> Option<servo::MainDocumentResponse> {
+        crate::page_messages::main_document_response(tab)
+    }
+
+    /// The answer to unload question `request_id`, taken once.
+    pub fn take_unload_result(&self, request_id: u64) -> Option<bool> {
+        crate::page_messages::take_unload_result(request_id)
+    }
+
+    /// Whether the last stop of `tab` had a pending navigation.
+    pub fn last_load_stopped(&self, tab: TabId) -> Option<bool> {
+        crate::page_messages::last_load_stopped(tab)
+    }
+
     // tabs opened by pages
     /// Lets pages open tabs (`window.open`, `target=_blank`). Without an allocator, or when it
     /// returns None, such requests are refused.

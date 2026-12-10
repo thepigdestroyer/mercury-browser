@@ -53,15 +53,15 @@ impl<K: Copy + Eq + Hash, V> LruMap<K, V> {
 
     fn insert(&mut self, key: K, value: V) {
         self.ticks += 1;
-        if !self.entries.contains_key(&key) && self.entries.len() >= self.max {
-            if let Some(oldest) = self
+        if !self.entries.contains_key(&key)
+            && self.entries.len() >= self.max
+            && let Some(oldest) = self
                 .entries
                 .iter()
                 .min_by_key(|(_, (_, touched))| *touched)
                 .map(|(key, _)| *key)
-            {
-                self.entries.remove(&oldest);
-            }
+        {
+            self.entries.remove(&oldest);
         }
         self.entries.insert(key, (value, self.ticks));
     }
@@ -129,10 +129,10 @@ pub(crate) fn handle(tab: Option<TabId>, message: PageMsg) {
             request_id,
             allowed,
         } => {
-            if state.unload_results.len() >= MAX_UNLOAD_RESULTS {
-                if let Some(oldest) = state.unload_results.keys().next().copied() {
-                    state.unload_results.remove(&oldest);
-                }
+            if state.unload_results.len() >= MAX_UNLOAD_RESULTS
+                && let Some(oldest) = state.unload_results.keys().next().copied()
+            {
+                state.unload_results.remove(&oldest);
             }
             state.unload_results.insert(request_id, allowed);
         }
