@@ -327,6 +327,12 @@ impl DocumentEmbedderControls {
                     action: ContextMenuAction::CopyImageLink,
                     enabled: true,
                 },
+                // Mercury: the image itself, as pixels (EB13).
+                ContextMenuItem::Item {
+                    label: "Copy Image".into(),
+                    action: ContextMenuAction::CopyImage,
+                    enabled: true,
+                },
                 ContextMenuItem::Separator,
             ]);
         }
@@ -340,9 +346,9 @@ impl DocumentEmbedderControls {
                 .insert(ContextMenuElementInformationFlags::Selection);
         }
 
-        let can_cut = has_selection && editing_context.cutting_enabled();
+        let can_cut = has_selection && editing_context.cutting_enabled(cx);
         let can_copy = has_selection && editing_context.copying_enabled();
-        let can_paste = editing_context.pasting_enabled();
+        let can_paste = editing_context.pasting_enabled(cx);
         if can_paste {
             info.flags
                 .insert(ContextMenuElementInformationFlags::EditableText);
@@ -496,8 +502,24 @@ impl ContextMenuNodes {
                 let editing_context = document.editing_context(cx.no_gc(), &self.node);
                 editing_context.select_all(cx);
             },
-            // Mercury: ignored, as before the text lane. txt-2 T6/T7 fills this.
-            ContextMenuAction::CopyImage | ContextMenuAction::Media(..) => {},
+            // Mercury: the image's pixels go to the clipboard as a rich write (EB13).
+            ContextMenuAction::CopyImage => {
+                let Some(image_element) = &self.image_element else {
+                    return;
+                };
+                let Some(image) = crate::dom::mercury_copy::image_of(image_element) else {
+                    return;
+                };
+                crate::dom::mercury_clipboard::write_user_content(
+                    &window,
+                    embedder_traits::ClipboardSource::ContextMenu,
+                    Vec::new(),
+                    Some(image),
+                    true,
+                );
+            },
+            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
+            ContextMenuAction::Media(..) => {},
         }
     }
 }

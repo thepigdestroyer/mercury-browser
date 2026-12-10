@@ -409,7 +409,7 @@ diff --git a/tests/mercury_clipboard.rs b/tests/mercury_clipboard.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_clipboard.rs
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,378 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -445,6 +445,8 @@ new file mode 100644
 +    inner: Rc<WebViewDelegateImpl>,
 +    writes: RefCell<Vec<ClipboardWrite>>,
 +    reads: RefCell<Vec<ClipboardRead>>,
++    /// What a read is answered with (empty: nothing on the clipboard).
++    read_answer: Vec<ClipboardItem>,
 +    drop_replies: bool,
 +}
 +
@@ -468,7 +470,9 @@ new file mode 100644
 +            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(msg)) => {
 +                self.reads.borrow_mut().push(msg.read.clone());
 +                if !self.drop_replies {
-+                    let _ = msg.reply.send(ClipboardReadReply::Items(Vec::new()));
++                    let _ = msg
++                        .reply
++                        .send(ClipboardReadReply::Items(self.read_answer.clone()));
 +                }
 +            },
 +            other => self.inner.notify_mercury_message(webview, other),
@@ -637,6 +641,152 @@ new file mode 100644
 +    let read = reads.first().expect("a readText sends one read");
 +    assert!(read.origin.same_origin_with_top);
 +    assert!(read.origin.had_transient_activation);
++}
++
++fn item(items: &[ClipboardItem], mime: &str) -> Option<String> {
++    items
++        .iter()
++        .find(|item| item.mime == mime)
++        .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
++}
++
++#[test]
++fn copy_of_bold_text_has_text_html_with_b() {
++    let test = ClipboardTest::new("<p>one <b id=b>two</b> three</p>");
++    test.evaluate("document.getSelection().selectAllChildren(document.getElementById('b'))");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    assert_eq!(item(&write.items, "text/plain").as_deref(), Some("two"));
++    let html = item(&write.items, "text/html").expect("a copy of a selection sends HTML");
++    assert!(html.contains("<b>two</b>"), "{html}");
++    assert!(html.contains("<meta charset"), "{html}");
++}
++
++#[test]
++fn copy_across_inline_markup_keeps_the_markup() {
++    let test = ClipboardTest::new("<p id=p>a<i>b</i>c</p>");
++    test.evaluate("document.getSelection().selectAllChildren(document.getElementById('p'))");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    let html = item(&write.items, "text/html").expect("a copy of a selection sends HTML");
++    assert!(html.contains("<i>b</i>"), "{html}");
++}
++
++#[test]
++fn copy_of_a_text_field_selection_is_text_only() {
++    let test = ClipboardTest::new("<textarea id=t>hello</textarea>");
++    test.evaluate("document.getElementById('t').focus(); document.getElementById('t').select()");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a copy sends one write");
++    assert_eq!(item(&write.items, "text/plain").as_deref(), Some("hello"));
++    assert_eq!(item(&write.items, "text/html"), None);
++}
++
++#[test]
++fn copy_in_a_password_field_sends_nothing() {
++    let test = ClipboardTest::new("<input type=password id=p value=secret>");
++    test.evaluate("document.getElementById('p').focus(); document.getElementById('p').select()");
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
++    test.servo_test
++        .spin(|| !test.recorder.writes.borrow().is_empty());
++    assert!(test.recorder.writes.borrow().is_empty());
++}
++
++fn select_range(test: &ClipboardTest, id: &str, start: u32, end: u32) {
++    test.evaluate(&format!(
++        "(() => {{ let e = document.getElementById('{id}'); e.focus();\
++          let r = document.createRange(); r.setStart(e.firstChild, {start});\
++          r.setEnd(e.firstChild, {end});\
++          let s = document.getSelection(); s.removeAllRanges(); s.addRange(r); }})()"
++    ));
++}
++
++#[test]
++fn cut_in_contenteditable_removes_the_selection() {
++    let test = ClipboardTest::new("<div contenteditable id=e>hello</div>");
++    select_range(&test, "e", 1, 4);
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Cut));
++    test.servo_test
++        .spin(|| test.recorder.writes.borrow().is_empty());
++    let writes = test.recorder.writes.borrow();
++    let write = writes.first().expect("a cut sends one write");
++    assert_eq!(item(&write.items, "text/plain").as_deref(), Some("ell"));
++    drop(writes);
++    assert_eq!(
++        test.evaluate("document.getElementById('e').textContent"),
++        JSValue::String("ho".into())
++    );
++}
++
++#[test]
++fn paste_text_into_contenteditable_inserts_it() {
++    let test = ClipboardTest::with_recorder(
++        "<div contenteditable id=e>hello</div>",
++        ClipboardRecorder {
++            read_answer: vec![ClipboardItem {
++                mime: "text/plain".to_owned(),
++                bytes: b"XY".to_vec(),
++            }],
++            ..ClipboardRecorder::default()
++        },
++    );
++    select_range(&test, "e", 1, 1);
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Paste));
++    test.servo_test
++        .spin(|| test.recorder.reads.borrow().is_empty());
++    test.servo_test.spin(|| {
++        test.evaluate("document.getElementById('e').textContent")
++            .eq(&JSValue::String("hello".into()))
++    });
++    assert_eq!(
++        test.evaluate("document.getElementById('e').textContent"),
++        JSValue::String("hXYello".into())
++    );
++}
++
++#[test]
++fn paste_event_sees_sanitised_html() {
++    let test = ClipboardTest::with_recorder(
++        "<div contenteditable id=e onpaste=\"window.seen = event.clipboardData.getData('text/html')\">hello</div>",
++        ClipboardRecorder {
++            read_answer: vec![ClipboardItem {
++                mime: "text/html".to_owned(),
++                bytes: b"<b onclick=alert(1)>x</b><script>y</script>".to_vec(),
++            }],
++            ..ClipboardRecorder::default()
++        },
++    );
++    select_range(&test, "e", 1, 1);
++    test.webview
++        .notify_input_event(InputEvent::EditingAction(ClipboardAction::Paste));
++    test.servo_test
++        .spin(|| test.recorder.reads.borrow().is_empty());
++    test.servo_test.spin(|| {
++        test.evaluate("window.seen === undefined")
++            .eq(&JSValue::Boolean(true))
++    });
++    let seen = test.evaluate("window.seen");
++    let JSValue::String(seen) = seen else {
++        panic!("the paste handler should have seen a string, got {seen:?}");
++    };
++    assert!(seen.contains("<b>x</b>"), "{seen}");
++    assert!(!seen.contains("onclick"), "{seen}");
++    assert!(!seen.contains("script"), "{seen}");
 +}
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644

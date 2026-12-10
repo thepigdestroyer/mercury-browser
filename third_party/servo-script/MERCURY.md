@@ -470,6 +470,21 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
 
+### 25. Copy puts HTML and images on the clipboard; paste offers text and sanitised HTML (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** a copy or cut of a document selection sends a `text/html` item beside `text/plain`: the range's contents
+  serialised by Servo's own serializer, wrapped in the inline-formatting ancestors of the common ancestor (the Gecko
+  `nsDocumentEncoder` context rule, `wrapper_tags`) under a `<meta charset='utf-8'>`, refused over 1 MiB (`cap_html`).
+  The context menu gains "Copy Image", which sends the image's straight RGBA8 pixels as `RawImage` (16 Mpixel cap)
+  through the clipboard write with `ClipboardSource::ContextMenu`. A page's paste event is offered `text/html` beside
+  `text/plain`, after the Sanitizer's default configuration. A paste or cut in an editing host goes through the same
+  `inserttext`/`delete` execCommand path as the keyboard (its events come from execCommand, not fired twice here).
+- **Why:** a copied word should keep its bold or its link in another app, and a page's paste handler must never see
+  unsanitised HTML from the system clipboard (spec D4-D6).
+- **Tested by:** `dom/mercury_copy.rs` unit tests (`wrapper_tags_*`, `cap_html_refuses_over_a_mebibyte`,
+  `an_oversized_image_is_not_copied`); `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo copies rich content itself, or the desktop encodes images.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in
@@ -494,7 +509,7 @@ lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
 
-### 23. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
+### 24. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
 
 - **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` gain arms for the variants T1 added:
   `DateTimePicker`/`ValidationMessage` (not shown, as before) and `CopyImage`/`Media` (ignored, as before). Each arm is empty,
