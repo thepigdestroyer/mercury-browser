@@ -163,7 +163,9 @@ pub fn png_from_data_url(url: &str) -> Option<Vec<u8>> {
         _ => return None,
     }
     // A PNG always starts with its signature; anything else is not a frame.
-    bytes.starts_with(&[0x89, b'P', b'N', b'G']).then_some(bytes)
+    bytes
+        .starts_with(&[0x89, b'P', b'N', b'G'])
+        .then_some(bytes)
 }
 
 /// One tab in the browser's media controls: a tab whose media is playing, as the panel lists it.
@@ -220,6 +222,11 @@ impl MediaState {
 
     pub const fn is_playing(&self) -> bool {
         matches!(self.playback, MediaPlaybackState::Playing)
+    }
+
+    /// A media session exists: this document's media played, and is playing or paused.
+    pub const fn has_session(&self) -> bool {
+        !matches!(self.playback, MediaPlaybackState::None)
     }
 
     /// Playing, and not shown to be silenced. Only a probe that found playing media, all of it
