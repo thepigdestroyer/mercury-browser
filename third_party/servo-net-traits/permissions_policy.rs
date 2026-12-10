@@ -196,6 +196,24 @@ pub struct PermissionsPolicy {
     pub inherited: FxHashMap<PolicyFeature, bool>,
     /// The declarations of this document's own `Permissions-Policy` header.
     pub declared: FxHashMap<PolicyFeature, Allowlist>,
+    /// The inputs of §9.7 for a frame, kept on the child's policy until its
+    /// response origin is known, so that a redirect can be re-resolved
+    /// against the final origin (PERM-1, EC18).
+    pub frame_resolution: Option<FrameResolution>,
+}
+
+/// The inputs of Permissions Policy §9.7 ("define an inherited policy for
+/// feature in container at origin") for one frame.
+#[derive(Clone, Debug, Default, Deserialize, MallocSizeOf, PartialEq, Serialize)]
+pub struct FrameResolution {
+    /// The parent document's origin, serialized.
+    pub parent_origin: String,
+    /// The parent document's inherited policy map.
+    pub parent_inherited: FxHashMap<PolicyFeature, bool>,
+    /// The parent document's `Permissions-Policy` header declarations.
+    pub parent_declared: FxHashMap<PolicyFeature, Allowlist>,
+    /// The iframe's `allow`/`allowfullscreen` container policy.
+    pub container: FxHashMap<PolicyFeature, Allowlist>,
 }
 
 impl PermissionsPolicy {
@@ -205,7 +223,7 @@ impl PermissionsPolicy {
     /// `origin` is `None` for an opaque origin. `matches_allowlist` decides
     /// whether an allowlist matches an origin; it is a parameter because the
     /// matching needs the URL crate, which lives in servo-script.
-    pub fn is_feature_enabled<O>(
+    pub fn is_feature_enabled<O: ?Sized>(
         &self,
         feature: PolicyFeature,
         origin: Option<&O>,
@@ -243,6 +261,7 @@ mod tests {
         PermissionsPolicy {
             inherited: inherited_map,
             declared,
+            ..Default::default()
         }
     }
 
@@ -252,7 +271,10 @@ mod tests {
             assert_eq!(PolicyFeature::from_token(feature.token()), Some(*feature));
         }
         assert_eq!(PolicyFeature::from_token("xr-spatial-tracking"), None);
-        assert_eq!(PolicyFeature::from_token("CAMERA"), Some(PolicyFeature::Camera));
+        assert_eq!(
+            PolicyFeature::from_token("CAMERA"),
+            Some(PolicyFeature::Camera)
+        );
     }
 
     #[test]
@@ -267,11 +289,7 @@ mod tests {
     fn an_opaque_origin_matches_only_the_special_value() {
         let policy = policy_with(PolicyFeature::Camera, None, None);
         assert!(policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
-        let policy = policy_with(
-            PolicyFeature::Camera,
-            None,
-            Some(Allowlist::default()),
-        );
+        let policy = policy_with(PolicyFeature::Camera, None, Some(Allowlist::default()));
         assert!(!policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
         let policy = policy_with(PolicyFeature::Camera, None, Some(Allowlist::all()));
         assert!(policy.is_feature_enabled::<str>(PolicyFeature::Camera, None, |_, _| false));
@@ -279,11 +297,7 @@ mod tests {
 
     #[test]
     fn a_disabled_inherited_policy_wins_over_a_declaration() {
-        let policy = policy_with(
-            PolicyFeature::Camera,
-            Some(false),
-            Some(Allowlist::all()),
-        );
+        let policy = policy_with(PolicyFeature::Camera, Some(false), Some(Allowlist::all()));
         assert!(!policy.is_feature_enabled(
             PolicyFeature::Camera,
             Some("https://a.example"),

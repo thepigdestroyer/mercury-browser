@@ -23,11 +23,13 @@ use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use html5ever::local_name;
 use http::HeaderMap;
 use hyper_serde::Serde;
-use net_traits::permissions_policy::{Allowlist, PermissionsPolicy, PolicyFeature};
+use net_traits::permissions_policy::{
+    Allowlist, FrameResolution, PermissionsPolicy, PolicyFeature,
+};
 use net_traits::policy_container::PolicyContainer;
 use rustc_hash::FxHashMap;
 use servo_url::ServoUrl;
-use url::Origin;
+use url::{Origin, Url};
 
 use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
 use crate::dom::bindings::inheritance::Castable;
@@ -81,12 +83,40 @@ pub(crate) fn apply_response_policy(
     inherited: &PermissionsPolicy,
 ) {
     let declared = header::parse_header(headers, origin);
+    // The inherited map was resolved for the URL the frame was created for. A
+    // redirect may end at another origin, so re-run §9.7 for the origin of the
+    // final response when the frame's resolution inputs are available.
+    let mut inherited_map = inherited.inherited.clone();
+    if let Some(frame) = &inherited.frame_resolution
+        && let Ok(parent_url) = Url::parse(&frame.parent_origin)
+    {
+        let parent_origin = parent_url.origin();
+        let parent_policy = PermissionsPolicy {
+            inherited: frame.parent_inherited.clone(),
+            declared: frame.parent_declared.clone(),
+            ..Default::default()
+        };
+        for feature in PolicyFeature::ALL {
+            inherited_map.insert(
+                *feature,
+                define_inherited_policy(
+                    *feature,
+                    &parent_policy,
+                    &parent_origin,
+                    &frame.container,
+                    origin,
+                ),
+            );
+        }
+    }
+    let declared: FxHashMap<_, _> = declared
+        .into_iter()
+        .filter(|(feature, _)| inherited_map.get(feature).copied().unwrap_or(true))
+        .collect();
     container.permissions_policy = PermissionsPolicy {
-        inherited: inherited.inherited.clone(),
-        declared: declared
-            .into_iter()
-            .filter(|(feature, _)| inherited.inherited.get(feature).copied().unwrap_or(true))
-            .collect(),
+        inherited: inherited_map,
+        declared,
+        ..Default::default()
     };
 }
 
@@ -121,6 +151,14 @@ pub(crate) fn policy_container_for_iframe(
     policy_container.permissions_policy = PermissionsPolicy {
         inherited,
         declared: Default::default(),
+        // Kept until the response origin is known, so that a redirect is
+        // re-resolved against the final origin (§9.7 again).
+        frame_resolution: Some(FrameResolution {
+            parent_origin: parent_origin.ascii_serialization(),
+            parent_inherited: parent.permissions_policy.inherited.clone(),
+            parent_declared: parent.permissions_policy.declared.clone(),
+            container: container_policy,
+        }),
     };
     Arc::new(policy_container)
 }
