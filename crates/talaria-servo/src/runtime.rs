@@ -423,10 +423,6 @@ impl ServoRuntime {
     pub fn spin_event_loop(&self) {
         self.redraw_waker.acknowledge();
         self.inner.spin_event_loop();
-        // page-1: answer the unload questions the embedder never answered (30 s), as allowed.
-        for (_, web_view, _) in self.page_tabs.adopted.borrow().iter() {
-            web_view.unload_expired();
-        }
     }
 
     // tabs opened by pages

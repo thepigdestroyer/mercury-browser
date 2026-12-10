@@ -265,12 +265,6 @@ impl ServoWebView {
             .load_with_policy(servo::UrlRequest::new(url), scripts_allowed);
         Ok(())
     }
-
-    /// Answers the unload questions that waited more than 30 seconds as allowed. Called from the
-    /// runtime's spin loop; returns their ids.
-    pub fn unload_expired(&self) -> Vec<u64> {
-        self.inner.unload_expired()
-    }
 }
 
 impl TalariaWebView for ServoWebView {

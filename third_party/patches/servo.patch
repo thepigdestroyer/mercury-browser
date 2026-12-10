@@ -169,7 +169,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,115 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -177,29 +177,30 @@ new file mode 100644
 +// Mercury: this file is the page lane's embedder half: the calls the embedding layer makes on a
 +// web view, and the pipeline id of a request. Lane-only; nothing else is edited.
 +
-+use std::cell::RefCell;
-+use std::time::{Duration, Instant};
++use std::cell::Cell;
 +
-+use embedder_traits::{MercuryEmbedderMsg, PageMsg, UnloadReason, UrlRequest};
++use embedder_traits::{UnloadReason, UrlRequest};
 +use servo_base::id::PipelineId;
 +use servo_constellation_traits::{
 +    EmbedderToConstellationMessage, MercuryEmbedderToConstellation, PageEmbedderMsg,
-+    UnloadTracker,
 +};
 +
 +use crate::webview::WebView;
 +use crate::webview_delegate::{NavigationRequest, PermissionRequest, SimpleDialog};
 +
 +thread_local! {
-+    /// The unload questions asked by this thread, by request id, and when they were asked.
-+    static UNLOAD_TRACKER: RefCell<UnloadTracker> = RefCell::new(UnloadTracker::default());
-+    /// The clock of the tracker: every time is a duration since this instant.
-+    static CLOCK_START: Instant = Instant::now();
++    /// The last unload question id handed out by this thread. The constellation keys its
++    /// questions by pipeline and id, so ids only have to increase.
++    static LAST_UNLOAD_REQUEST_ID: Cell<u64> = const { Cell::new(0) };
 +}
 +
-+/// The tracker's clock, now.
-+fn now() -> Duration {
-+    CLOCK_START.with(|start| start.elapsed())
++/// The next unload question id, unique on this thread.
++fn next_unload_request_id() -> u64 {
++    LAST_UNLOAD_REQUEST_ID.with(|last| {
++        let next = last.get().wrapping_add(1).max(1);
++        last.set(next);
++        next
++    })
 +}
 +
 +impl WebView {
@@ -213,10 +214,10 @@ new file mode 100644
 +    }
 +
 +    /// Ask the page whether it may unload, and return the question's id. The answer arrives as
-+    /// `PageMsg::UnloadPermission` with the same id, or as allowed after 30 s through
-+    /// [`Self::unload_expired`].
++    /// `PageMsg::UnloadPermission` with the same id; the constellation answers it as allowed after
++    /// 30 seconds if the page never does.
 +    pub fn permit_unload(&self, reason: UnloadReason) -> u64 {
-+        let request_id = UNLOAD_TRACKER.with_borrow_mut(|tracker| tracker.begin(self.id(), now()));
++        let request_id = next_unload_request_id();
 +        self.servo()
 +            .send_mercury_message(MercuryEmbedderToConstellation::Page(
 +                PageEmbedderMsg::PermitUnload {
@@ -248,23 +249,6 @@ new file mode 100644
 +            ));
 +    }
 +
-+    /// Answers every unload question of this web view that waited more than 30 s as allowed, and
-+    /// returns their ids. The answer goes to the delegate as `PageMsg::UnloadPermission`, exactly
-+    /// like the page's own answer; the embedder calls this from its event loop.
-+    pub fn unload_expired(&self) -> Vec<u64> {
-+        let expired = UNLOAD_TRACKER
-+            .with_borrow_mut(|tracker| tracker.expired_for(self.id(), now()));
-+        for request_id in &expired {
-+            self.delegate().notify_mercury_message(
-+                self.clone(),
-+                MercuryEmbedderMsg::Page(PageMsg::UnloadPermission {
-+                    request_id: *request_id,
-+                    allowed: true,
-+                }),
-+            );
-+        }
-+        expired
-+    }
 +}
 +
 +impl NavigationRequest {
