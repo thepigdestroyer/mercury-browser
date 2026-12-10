@@ -16,11 +16,10 @@
 //! fresh node id each time makes the same text twice two announcements.
 
 use std::fmt;
-use std::ffi::c_void;
 use std::time::Instant;
 
 use accesskit::{Live, NodeId, Role};
-use layout_api::{Announcement, LayoutNode, TrustedNodeAddress};
+use layout_api::{Announcement, LayoutNode};
 use mercury_a11y::features::FEATURES;
 use mercury_a11y::live::{Announcer, LiveState, Politeness};
 use rustc_hash::FxHashSet;
@@ -30,7 +29,7 @@ use super::accessibility_node::AccessibilityNode;
 use super::accessibility_tree::{
     AccessibilityTree, AccessibilityUpdate, TreeChange,
 };
-use super::dom_adapter::{AccDocument, AccNode, document_root};
+use super::dom_adapter::{AccDocument, AccNode, document_root, layout_node_for_opaque};
 
 /// The most live-region announcements per second (`mercury_a11y::live::Announcer` budget).
 const MAX_SPEECH_PER_SECOND: u32 = 20;
@@ -69,17 +68,12 @@ impl fmt::Debug for LiveRegions {
     }
 }
 
-/// The layout node of an accessibility node id, while the update runs. The id was handed out for
-/// this DOM node in this update, so the pointer is valid for `'update`.
-#[expect(unsafe_code)]
+/// The layout node of an accessibility node id, while the update runs.
 fn dom_node_for<'update>(
     tree: &AccessibilityTree,
     id: NodeId,
 ) -> Option<ServoLayoutNode<'update>> {
-    let opaque = tree.opaque_for_id(id)?;
-    let address = TrustedNodeAddress(opaque.0 as *const c_void);
-    // SAFETY: the opaque node is the address of a DOM node that the layout update keeps alive.
-    Some(unsafe { ServoLayoutNode::new(&address) })
+    Some(layout_node_for_opaque(tree.opaque_for_id(id)?))
 }
 
 /// The live state of a node, read from the DOM exactly as `mercury_a11y::live` reads it.
