@@ -25,7 +25,9 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn block(input: &[u8], size: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(size);
+    // Not reserved up to the declared size: a damaged file may declare 64 MiB and hold ten
+    // bytes. The checks below keep the real output within `size`, so growth stays bounded.
+    let mut out = Vec::with_capacity(size.min(1 << 16));
     let mut at = 0;
     while at < input.len() {
         let token = input[at];
