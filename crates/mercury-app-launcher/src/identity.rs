@@ -51,25 +51,25 @@ impl std::fmt::Display for WebAppId {
     }
 }
 
-/// The web app's stable id: the first 128 bits of SHA-256 over its origin and its manifest id
-/// (or start URL).
+/// The web app's stable id: the first 128 bits of SHA-256 over the start URL's origin and the
+/// manifest id resolved against the start URL (the start URL itself when there is no id).
+///
+/// This is the W3C identity: it does not change when the manifest moves to another host, and
+/// `/docs` and `https://site/docs` are the same id.
 pub fn web_app_id(manifest: &WebAppManifest) -> WebAppId {
+    let origin = manifest.start_url.origin().ascii_serialization();
+    let raw = manifest.id.as_deref().unwrap_or(manifest.start_url.as_str());
+    // An id on another origin is ignored, per the manifest spec.
+    let resolved = manifest
+        .start_url
+        .join(raw)
+        .ok()
+        .filter(|id| id.origin() == manifest.start_url.origin())
+        .unwrap_or_else(|| manifest.start_url.clone());
     let mut digest = Sha256::new();
-    digest.update(
-        manifest
-            .manifest_url
-            .origin()
-            .ascii_serialization()
-            .as_bytes(),
-    );
+    digest.update(origin.as_bytes());
     digest.update(b"\n");
-    digest.update(
-        manifest
-            .id
-            .as_deref()
-            .unwrap_or(manifest.start_url.as_str())
-            .as_bytes(),
-    );
+    digest.update(resolved.as_str().as_bytes());
     let bytes = digest.finalize();
     let mut hex = String::with_capacity(32);
     for byte in &bytes[..16] {
@@ -178,6 +178,27 @@ mod tests {
         assert_ne!(web_app_id(&base), web_app_id(&other_id));
         assert_ne!(web_app_id(&base), web_app_id(&other_site));
         assert!(WebAppId::parse(web_app_id(&base).as_str()).is_some());
+    }
+
+    #[test]
+    fn the_id_is_the_w3c_one_however_it_is_written_or_hosted() {
+        let relative = manifest(r#"{"start_url":"/docs","id":"/docs"}"#);
+        let absolute = manifest(r#"{"start_url":"/docs","id":"https://docs.example.com/docs"}"#);
+        assert_eq!(web_app_id(&relative), web_app_id(&absolute));
+
+        // The manifest may be served from another origin; the id follows start_url.
+        let cdn = WebAppManifest::parse(
+            br#"{"start_url":"https://docs.example.com/docs","id":"/docs"}"#,
+            &Url::parse("https://cdn.example.net/manifest.json").expect("a URL"),
+            &Url::parse("https://docs.example.com/page").expect("a URL"),
+        )
+        .expect("a manifest");
+        assert_eq!(web_app_id(&relative), web_app_id(&cdn));
+
+        // An id on another origin is ignored: the start URL is the identity.
+        let foreign = manifest(r#"{"start_url":"/docs","id":"https://elsewhere.test/x"}"#);
+        let no_id = manifest(r#"{"start_url":"/docs"}"#);
+        assert_eq!(web_app_id(&foreign), web_app_id(&no_id));
     }
 
     #[test]
