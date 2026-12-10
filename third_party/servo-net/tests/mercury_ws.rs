@@ -691,6 +691,7 @@ fn a_websocket_handshake_from_a_third_party_frame_sends_the_partitioned_cookie()
     let scope = CookieScope {
         access: CookieAccess::PartitionedOnly,
         partition: Some("localhost".to_owned()),
+        lifetime_cap: None,
     };
     let cookie = ServoCookie::from_cookie_string(
         "sid=1; Secure; Partitioned; SameSite=None",

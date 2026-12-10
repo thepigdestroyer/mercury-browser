@@ -19,6 +19,8 @@
 //! At most [`MAX_PARTITIONS`] partitions exist; a new one over the cap is refused, and the cookie with it, while
 //! the existing partitions keep working.
 
+use std::time::{Duration, SystemTime};
+
 use cookie::Cookie;
 use log::{info, warn};
 use net_traits::CookieSource;
@@ -47,6 +49,8 @@ pub enum CookieAccess {
 pub struct CookieScope {
     pub access: CookieAccess,
     pub partition: Option<SiteKey>,
+    /// EF12: the lifetime cap the policy holds when the scope is made; `None` keeps Servo's clamp.
+    pub lifetime_cap: Option<Duration>,
 }
 
 impl CookieStorage {
@@ -61,6 +65,8 @@ impl CookieStorage {
         if scope.access == CookieAccess::Nothing {
             return;
         }
+        let mut cookie = cookie;
+        cap_lifetime(&mut cookie, scope.lifetime_cap, SystemTime::now());
         if cookie.cookie.partitioned() != Some(true) {
             if scope.access == CookieAccess::Full {
                 self.push(cookie, url, source);
@@ -162,4 +168,25 @@ fn may_be_sent(
     !is_cookie_expired(cookie) &&
         cookie.appropriate_for_url(url, source) &&
         may_send(&cookie.cookie)
+}
+
+/// EF12: shortens a persistent cookie's expiry to at most `cap` from `now`. A session cookie, a
+/// cookie with no cap and an expiry in the past (a deletion) are unchanged: a cap never resurrects one.
+pub fn cap_lifetime(cookie: &mut ServoCookie, cap: Option<Duration>, now: SystemTime) {
+    let Some(cap) = cap else {
+        return;
+    };
+    if !cookie.persistent {
+        return;
+    }
+    let Some(expiry) = cookie.expiry_time else {
+        return;
+    };
+    if expiry <= now {
+        return;
+    }
+    let capped = now + cap;
+    if capped < expiry {
+        cookie.expiry_time = Some(capped);
+    }
 }

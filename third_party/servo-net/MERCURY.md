@@ -425,6 +425,24 @@ browser process cannot read it.
   `the_security_info_debug_shows_no_certificate_bytes` and `the_net_message_did_not_make_the_wrapper_large`.
 - **Drop when:** Servo sends TLS facts to the embedder itself (an `EmbedderMsg` with the security info).
 
+### 10. Cookie lifetime cap (EF12) and the scope that carries it — `mercury_partitions.rs`, `net_policy.rs`, `mercury_cookies.rs`, `lib.rs`
+
+Made by lane net-2 (decision N2-D10 in `.superpowers/sdd/plans/net-2-spec.md`).
+
+- **What:** `NetPolicy::set_cookie_lifetime_cap(Option<Duration>)` / `cookie_lifetime_cap()` (a `RwLock` in `Inner`,
+  `None` in `new()`: Servo 0.8's behaviour). `RequestContext::scope` puts the cap in `CookieScope::lifetime_cap`, and
+  `CookieStorage::push_scoped` calls `cap_lifetime(&mut cookie, scope.lifetime_cap, SystemTime::now())` before it routes
+  the cookie, so the HTTP header path, `document.cookie` and the WebSocket answer are all covered by that one call.
+  `cap_lifetime` shortens only a persistent cookie whose expiry is in the future: `expiry_time = min(expiry_time, now + cap)`.
+  A session cookie, a cookie with no cap and an expiry in the past (a deletion) are unchanged.
+- **Deviations from the plan:** `cap_lifetime` is `pub` (not `pub(crate)`), like the other items of `mercury_partitions.rs`,
+  because the integration tests cannot reach `pub(crate)` items. The loopback test observes the cap end to end (a zero cap expires a persistent
+  cookie, so it is never sent back, while a session cookie is) because `expiry_time` is not reachable from the tests; the exact arithmetic is covered by the pure tests.
+- **Tested by:** `tests/mercury_partitions.rs` (five pure tests: 500-day Max-Age capped to 180 days, a 10-day expiry
+  unchanged, a session cookie unchanged, no cap unchanged, a past expiry still a deletion) and
+  `tests/cookie_policy.rs::a_capped_cookie_is_not_sent_after_the_cap`.
+- **Drop when:** Servo has its own configurable cookie lifetime limit.
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the

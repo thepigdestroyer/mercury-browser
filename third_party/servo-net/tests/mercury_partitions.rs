@@ -8,14 +8,16 @@
 
 use net::cookie::ServoCookie;
 use net::cookie_storage::CookieStorage;
-use net::{CookieAccess, CookieScope, MAX_PARTITIONS};
+use net::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 use net_traits::CookieSource;
+use std::time::{Duration, SystemTime};
 use servo_url::ServoUrl;
 
 fn scope(access: CookieAccess, partition: &str) -> CookieScope {
     CookieScope {
         access,
         partition: Some(partition.to_owned()),
+        lifetime_cap: None,
     }
 }
 
@@ -108,6 +110,7 @@ fn a_partitioned_cookie_needs_secure_and_a_key() {
     let no_key = CookieScope {
         access: CookieAccess::Full,
         partition: None,
+        lifetime_cap: None,
     };
     jar.push_scoped(
         partitioned("sid=2", &url),
@@ -208,4 +211,66 @@ fn a_jar_with_partitions_round_trips_through_json_and_an_old_jar_without_the_fie
     assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---- the lifetime cap (EF12) ----
+
+const CAP: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+
+fn expiring(cookie: &str, url: &ServoUrl) -> ServoCookie {
+    ServoCookie::from_cookie_string(cookie, url, CookieSource::HTTP).unwrap()
+}
+
+#[test]
+fn a_cookie_with_a_five_hundred_day_max_age_is_capped_to_180_days() {
+    let url = ServoUrl::parse("https://a.test/").unwrap();
+    // 500 days; Servo clamps Max-Age to 400 days first, the cap brings it to 180.
+    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
+    let now = SystemTime::now();
+    cap_lifetime(&mut cookie, Some(CAP), now);
+    let expiry = cookie.expiry_time.expect("a persistent cookie keeps an expiry");
+    assert!(expiry <= now + CAP, "{expiry:?} is later than the cap");
+    assert!(
+        expiry > now + CAP - Duration::from_secs(60),
+        "{expiry:?} is the cap, not something shorter"
+    );
+}
+
+#[test]
+fn a_cookie_expiring_in_ten_days_is_unchanged() {
+    let url = ServoUrl::parse("https://a.test/").unwrap();
+    let mut cookie = expiring("sid=1; Max-Age=864000", &url);
+    let before = cookie.expiry_time;
+    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
+    assert_eq!(cookie.expiry_time, before);
+}
+
+#[test]
+fn a_session_cookie_stays_a_session_cookie() {
+    let url = ServoUrl::parse("https://a.test/").unwrap();
+    let mut cookie = expiring("sid=1", &url);
+    assert!(!cookie.persistent);
+    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
+    assert_eq!(cookie.expiry_time, None);
+}
+
+#[test]
+fn no_cap_changes_nothing() {
+    let url = ServoUrl::parse("https://a.test/").unwrap();
+    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
+    let before = cookie.expiry_time;
+    cap_lifetime(&mut cookie, None, SystemTime::now());
+    assert_eq!(cookie.expiry_time, before);
+}
+
+#[test]
+fn an_expires_in_the_past_still_deletes_the_cookie() {
+    let url = ServoUrl::parse("https://a.test/").unwrap();
+    let mut cookie = expiring("sid=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT", &url);
+    assert!(cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()));
+    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
+    assert!(
+        cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()),
+        "a cap must not resurrect a deletion"
+    );
 }
