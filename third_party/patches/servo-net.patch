@@ -5093,7 +5093,7 @@ diff --git a/net_policy.rs b/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/net_policy.rs
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,570 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the network policy handle and the sites of a request (EC5, EC6, EC25, EC14, EC17, EC38 core; decisions
@@ -5331,6 +5331,8 @@ new file mode 100644
 +    referrer_cap: AtomicBool,
 +    /// Top-level sites on which third-party cookies are allowed.
 +    cookies_allowed_on: RwLock<HashSet<SiteKey>>,
++    /// Sign-in exception pairs: (embedded site, top-level site) pairs that keep third-party cookies.
++    signin_pairs: RwLock<HashSet<(SiteKey, SiteKey)>>,
 +    /// Top-level sites on which mixed content is allowed.
 +    mixed_content_allowed_on: RwLock<HashSet<SiteKey>>,
 +    third_party_cookies_blocked: AtomicU64,
@@ -5376,6 +5378,7 @@ new file mode 100644
 +            global_privacy_control: AtomicBool::new(false),
 +            referrer_cap: AtomicBool::new(false),
 +            cookies_allowed_on: RwLock::new(HashSet::new()),
++            signin_pairs: RwLock::new(HashSet::new()),
 +            mixed_content_allowed_on: RwLock::new(HashSet::new()),
 +            third_party_cookies_blocked: AtomicU64::new(0),
 +            auth_limiter: AuthLimiter::default(),
@@ -5474,6 +5477,41 @@ new file mode 100644
 +        }
 +    }
 +
++    /// Allows (or stops allowing) third-party cookies between two sites (a sign-in exception pair, EC5):
++    /// requests **to** `embedded` while the top-level site is `top_level` are first party. Both keys are
++    /// lower-cased; an empty key is ignored.
++    pub fn allow_third_party_cookies_between(
++        &self,
++        embedded: SiteKey,
++        top_level: SiteKey,
++        allow: bool,
++    ) {
++        let embedded = embedded.to_ascii_lowercase();
++        let top_level = top_level.to_ascii_lowercase();
++        if embedded.is_empty() || top_level.is_empty() {
++            return;
++        }
++        let mut pairs = self.0.signin_pairs.write();
++        if allow {
++            pairs.insert((embedded, top_level));
++        } else {
++            pairs.remove(&(embedded, top_level));
++        }
++    }
++
++    /// Whether the sign-in exception pairs cover this request: it goes to the embedded site and its
++    /// top-level site is the paired one. Unknown and opaque top-level sites never match.
++    fn pair_allows(&self, sites: &RequestSites) -> bool {
++        let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
++            return false;
++        };
++        self.0
++            .signin_pairs
++            .read()
++            .iter()
++            .any(|(embedded, paired)| embedded == &sites.request && paired == top_level)
++    }
++
 +    /// Partitioned cookies (CHIPS) in third-party contexts. Off in [`NetPolicy::new`].
 +    pub fn set_chips_enabled(&self, on: bool) {
 +        self.0.chips_enabled.store(on, Ordering::Relaxed);
@@ -5484,8 +5522,10 @@ new file mode 100644
 +    }
 +
 +    /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is
-+    /// counted in [`NetPolicy::stats`]. With third-party blocking on, a third-party request may use the
-+    /// partition of its top-level site when CHIPS is on, and nothing when its top-level site is unknown.
++    /// counted in [`NetPolicy::stats`]. A request is first party when it is not cross site, when its
++    /// top-level site is on the allow list, or when a sign-in exception pair covers it. With third-party
++    /// blocking on, a third-party request may use the partition of its top-level site when CHIPS is on, and
++    /// nothing when its top-level site is unknown.
 +    pub fn cookie_access(&self, sites: &RequestSites) -> CookieAccess {
 +        if !self.block_third_party_cookies() || sites.party == Party::First {
 +            return CookieAccess::Full;
@@ -5518,11 +5558,6 @@ new file mode 100644
 +    /// [`NetPolicy::stats`].
 +    pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
 +        self.cookie_access(sites) == CookieAccess::Full
-+    }
-+
-+    // Mercury: the sign-in exception (EC7 pairs) is added in NET-2 task 3; until then no pair allows cookies.
-+    fn pair_allows(&self, _sites: &RequestSites) -> bool {
-+        false
 +    }
 +
 +    /// Enforce the `SameSite` attribute (see `mercury_cookies.rs`). Off in [`NetPolicy::new`].
@@ -6927,7 +6962,7 @@ diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/cookie_policy.rs
-@@ -0,0 +1,1842 @@
+@@ -0,0 +1,1875 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for third-party cookies blocked, SameSite enforced and Sec-GPC sent; see net_policy.rs and
@@ -8727,6 +8762,39 @@ new file mode 100644
 +    run(&mut context, builder);
 +    assert_eq!(probe.only("/unknown").cookie, None);
 +    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++}
++
++#[test]
++fn a_signin_pair_gives_the_embedded_site_its_cookies_only_under_the_paired_top_level_site() {
++    let probe = Probe::new();
++    let mut context = blocking();
++    context.state.net_policy.allow_third_party_cookies_between(
++        "127.0.0.1".to_owned(),
++        "a.test".to_owned(),
++        true,
++    );
++
++    // 127.0.0.1 is embedded in a.test: the pair makes it first party, so its cookie is stored and sent.
++    let page_a = "http://a.test:1/";
++    let set = probe.loopback(&sets("/paired", &["pair=1"]));
++    run(&mut context, in_page(&set, page_a));
++    run(&mut context, in_page(&probe.loopback("/read"), page_a));
++    assert_eq!(probe.only("/read").cookie.as_deref(), Some("pair=1"));
++
++    // The same embed under another top-level site gets nothing.
++    run(
++        &mut context,
++        in_page(&probe.loopback("/other"), "http://c.test:1/"),
++    );
++    assert_eq!(probe.only("/other").cookie, None);
++
++    // The pair is one-directional: a.test embedded in 127.0.0.1 is not covered, so localhost's cookie stays home.
++    seed(&context, &probe.localhost("/"), &["own=1"]);
++    run(
++        &mut context,
++        in_page(&probe.localhost("/reverse"), PAGE_LOOPBACK),
++    );
++    assert_eq!(probe.only("/reverse").cookie, None);
 +}
 +
 +// ---------------------------------------------------------------------------------------------------
@@ -12344,7 +12412,7 @@ diff --git a/tests/net_policy.rs b/tests/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/net_policy.rs
-@@ -0,0 +1,959 @@
+@@ -0,0 +1,1039 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the network policy handle and the sites of a request; see net_policy.rs.
@@ -13303,6 +13371,86 @@ new file mode 100644
 +    assert_eq!(policy.stats().third_party_cookies_blocked, 1);
 +    assert!(!policy.cookies_allowed(&third));
 +    assert_eq!(policy.stats().third_party_cookies_blocked, 2);
++}
++
++// ---- sign-in exception pairs (EC5 owner row) ---------------------------------------------------------------
++
++#[test]
++fn a_signin_pair_allows_cookies_between_its_two_sites_in_one_direction_only() {
++    let policy = blocking_policy();
++    let embedded_in_a = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://a.example/",
++        ),
++    );
++    let embedded_in_c = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://c.example/",
++        ),
++    );
++    let a_in_b = sites(
++        &policy,
++        subresource(
++            "https://a.example/x",
++            "https://a.example/",
++            "https://b.example/",
++        ),
++    );
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
++    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
++    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
++
++    // Case is folded: the data list is lower case, but the method does not rely on it.
++    policy.allow_third_party_cookies_between("B.example".to_owned(), "A.EXAMPLE".to_owned(), true);
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
++    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
++    // The pair is (embedded, top level): a.example embedded in b.example is not covered.
++    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
++
++    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), false);
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
++}
++
++#[test]
++fn an_empty_or_unknown_top_level_never_matches_a_pair() {
++    let policy = blocking_policy();
++    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), true);
++    // Empty keys are ignored when a pair is added.
++    policy.allow_third_party_cookies_between(String::new(), "a.example".to_owned(), true);
++    policy.allow_third_party_cookies_between("b.example".to_owned(), String::new(), true);
++    let embedded_in_a = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://a.example/",
++        ),
++    );
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
++
++    // A request with no top-level site is unknown: the pair does not apply.
++    let unknown = sites(
++        &policy,
++        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
++            .origin(origin_of("https://b.example/")),
++    );
++    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
++
++    // Nor does it for an opaque top-level origin (the empty site key).
++    let opaque = RequestSites {
++        top_level: Some(String::new()),
++        request: "b.example".to_owned(),
++        initiator: None,
++        top_level_navigation: false,
++        party: Party::Unknown,
++    };
++    assert_eq!(policy.cookie_access(&opaque), CookieAccess::Nothing);
 +}
 diff --git a/websocket_loader.rs b/websocket_loader.rs
 --- a/websocket_loader.rs

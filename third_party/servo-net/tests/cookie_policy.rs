@@ -1799,6 +1799,39 @@ fn cookie_access_is_nothing_when_the_top_level_site_is_unknown_and_blocking_is_o
     assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
 }
 
+#[test]
+fn a_signin_pair_gives_the_embedded_site_its_cookies_only_under_the_paired_top_level_site() {
+    let probe = Probe::new();
+    let mut context = blocking();
+    context.state.net_policy.allow_third_party_cookies_between(
+        "127.0.0.1".to_owned(),
+        "a.test".to_owned(),
+        true,
+    );
+
+    // 127.0.0.1 is embedded in a.test: the pair makes it first party, so its cookie is stored and sent.
+    let page_a = "http://a.test:1/";
+    let set = probe.loopback(&sets("/paired", &["pair=1"]));
+    run(&mut context, in_page(&set, page_a));
+    run(&mut context, in_page(&probe.loopback("/read"), page_a));
+    assert_eq!(probe.only("/read").cookie.as_deref(), Some("pair=1"));
+
+    // The same embed under another top-level site gets nothing.
+    run(
+        &mut context,
+        in_page(&probe.loopback("/other"), "http://c.test:1/"),
+    );
+    assert_eq!(probe.only("/other").cookie, None);
+
+    // The pair is one-directional: a.test embedded in 127.0.0.1 is not covered, so localhost's cookie stays home.
+    seed(&context, &probe.localhost("/"), &["own=1"]);
+    run(
+        &mut context,
+        in_page(&probe.localhost("/reverse"), PAGE_LOOPBACK),
+    );
+    assert_eq!(probe.only("/reverse").cookie, None);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // The guard: a cookie is attached and stored only behind the policy check.
 // ---------------------------------------------------------------------------------------------------

@@ -235,6 +235,8 @@ struct Inner {
     referrer_cap: AtomicBool,
     /// Top-level sites on which third-party cookies are allowed.
     cookies_allowed_on: RwLock<HashSet<SiteKey>>,
+    /// Sign-in exception pairs: (embedded site, top-level site) pairs that keep third-party cookies.
+    signin_pairs: RwLock<HashSet<(SiteKey, SiteKey)>>,
     /// Top-level sites on which mixed content is allowed.
     mixed_content_allowed_on: RwLock<HashSet<SiteKey>>,
     third_party_cookies_blocked: AtomicU64,
@@ -280,6 +282,7 @@ impl NetPolicy {
             global_privacy_control: AtomicBool::new(false),
             referrer_cap: AtomicBool::new(false),
             cookies_allowed_on: RwLock::new(HashSet::new()),
+            signin_pairs: RwLock::new(HashSet::new()),
             mixed_content_allowed_on: RwLock::new(HashSet::new()),
             third_party_cookies_blocked: AtomicU64::new(0),
             auth_limiter: AuthLimiter::default(),
@@ -378,6 +381,41 @@ impl NetPolicy {
         }
     }
 
+    /// Allows (or stops allowing) third-party cookies between two sites (a sign-in exception pair, EC5):
+    /// requests **to** `embedded` while the top-level site is `top_level` are first party. Both keys are
+    /// lower-cased; an empty key is ignored.
+    pub fn allow_third_party_cookies_between(
+        &self,
+        embedded: SiteKey,
+        top_level: SiteKey,
+        allow: bool,
+    ) {
+        let embedded = embedded.to_ascii_lowercase();
+        let top_level = top_level.to_ascii_lowercase();
+        if embedded.is_empty() || top_level.is_empty() {
+            return;
+        }
+        let mut pairs = self.0.signin_pairs.write();
+        if allow {
+            pairs.insert((embedded, top_level));
+        } else {
+            pairs.remove(&(embedded, top_level));
+        }
+    }
+
+    /// Whether the sign-in exception pairs cover this request: it goes to the embedded site and its
+    /// top-level site is the paired one. Unknown and opaque top-level sites never match.
+    fn pair_allows(&self, sites: &RequestSites) -> bool {
+        let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
+            return false;
+        };
+        self.0
+            .signin_pairs
+            .read()
+            .iter()
+            .any(|(embedded, paired)| embedded == &sites.request && paired == top_level)
+    }
+
     /// Partitioned cookies (CHIPS) in third-party contexts. Off in [`NetPolicy::new`].
     pub fn set_chips_enabled(&self, on: bool) {
         self.0.chips_enabled.store(on, Ordering::Relaxed);
@@ -388,8 +426,10 @@ impl NetPolicy {
     }
 
     /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is
-    /// counted in [`NetPolicy::stats`]. With third-party blocking on, a third-party request may use the
-    /// partition of its top-level site when CHIPS is on, and nothing when its top-level site is unknown.
+    /// counted in [`NetPolicy::stats`]. A request is first party when it is not cross site, when its
+    /// top-level site is on the allow list, or when a sign-in exception pair covers it. With third-party
+    /// blocking on, a third-party request may use the partition of its top-level site when CHIPS is on, and
+    /// nothing when its top-level site is unknown.
     pub fn cookie_access(&self, sites: &RequestSites) -> CookieAccess {
         if !self.block_third_party_cookies() || sites.party == Party::First {
             return CookieAccess::Full;
@@ -422,11 +462,6 @@ impl NetPolicy {
     /// [`NetPolicy::stats`].
     pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
         self.cookie_access(sites) == CookieAccess::Full
-    }
-
-    // Mercury: the sign-in exception (EC7 pairs) is added in NET-2 task 3; until then no pair allows cookies.
-    fn pair_allows(&self, _sites: &RequestSites) -> bool {
-        false
     }
 
     /// Enforce the `SameSite` attribute (see `mercury_cookies.rs`). Off in [`NetPolicy::new`].
