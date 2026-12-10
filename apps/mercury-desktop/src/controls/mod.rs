@@ -739,6 +739,16 @@ fn open_popup(
                 sheet: Rc::default(),
             }
         }
+        // txt-2 T6/T7: this branch has no date-time picker or validation bubble UI. The
+        // requests are not sent by servo-script yet; if one arrives, dismiss it so the engine
+        // does not wait for an answer forever.
+        ControlRequest::DateTime { .. } | ControlRequest::ValidationMessage { .. } => {
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let _slint = crate::callback_scope::InSlintCallback::enter();
+                with_controls(|controls| controls.reject(tab_id, id));
+            });
+            Popup::None
+        }
     }
 }
 
