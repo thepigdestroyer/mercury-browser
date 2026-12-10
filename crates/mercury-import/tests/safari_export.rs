@@ -235,6 +235,49 @@ fn the_visit_limit_keeps_the_newest() {
 }
 
 #[test]
+fn each_history_file_is_trimmed_before_the_next_is_merged() {
+    // Sixteen history files, each with more visits than the limit. Trimming only once, at the
+    // end, would let the merged list hold 16 * limit visits and grow its capacity with them;
+    // trimming after every file keeps it near the limit.
+    let limit = 10;
+    let files: Vec<(String, Vec<u8>)> = (0..16)
+        .map(|file| {
+            let entries = (0..limit)
+                .map(|index| {
+                    format!(
+                        r#"{{"url":"https://example.com/{file}/{index}","time_usec":{}}}"#,
+                        1_700_000_000_000_000u64 + (file * limit + index) as u64
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            (
+                format!("History {file}.json"),
+                history_file(&entries).into_bytes(),
+            )
+        })
+        .collect();
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("export.zip");
+    std::fs::write(&path, zip_bytes(&entries)).unwrap();
+    let copies = root.path().join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+
+    let export = read_safari_export(&path, limit, &ReadContext::new(copies)).unwrap();
+
+    assert_eq!(export.history.len(), limit);
+    assert!(
+        export.history.capacity() <= 4 * limit,
+        "the merged history kept room for {} visits; it should be trimmed after each file",
+        export.history.capacity()
+    );
+}
+
+#[test]
 fn bookmarks_keep_their_tree_and_refused_addresses_are_left_out() {
     let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <DL><p>
