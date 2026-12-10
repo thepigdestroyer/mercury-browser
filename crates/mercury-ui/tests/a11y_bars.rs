@@ -1540,6 +1540,10 @@ fn downloads() -> Vec<DownloadRow> {
         },
         DownloadRow {
             failed: true,
+            warning: false,
+            can_drag: false,
+            can_keep: false,
+            can_discard: false,
             can_retry: true,
             can_remove: true,
             ..download("g3", "setup.dmg", "Failed: no space left", -1.0)
