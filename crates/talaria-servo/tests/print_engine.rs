@@ -336,7 +336,7 @@ fn finish_capture(browser: &Browser, capture: &mut FullPageCapture) -> CaptureOu
 
 fn view_size(browser: &Browser) -> (u32, u32) {
     let size = browser.context.size2d();
-    (size.width as u32, size.height as u32)
+    (size.width, size.height)
 }
 
 #[test]

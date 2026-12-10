@@ -367,6 +367,9 @@ mod tests {
 
     use super::*;
 
+    /// A held engine callback, named by the step it answers (a script, "settle" or "screenshot").
+    type HeldAnswer = (String, Box<dyn FnOnce()>);
+
     /// A page that is `page_css_height` CSS pixels tall, scrolled to 0.
     struct FakeEngine {
         log: Rc<RefCell<Vec<String>>>,
@@ -374,7 +377,7 @@ mod tests {
         viewport: Cell<(u32, u32)>,
         /// When false, callbacks are kept (by name) in `held` for the test to call.
         answer_at_once: bool,
-        held: Rc<RefCell<Vec<(String, Box<dyn FnOnce()>)>>>,
+        held: Rc<RefCell<Vec<HeldAnswer>>>,
     }
 
     impl FakeEngine {
@@ -459,7 +462,7 @@ mod tests {
     }
 
     /// Answers the held step named `name` (a script, "settle" or "screenshot").
-    fn answer_held(held: &Rc<RefCell<Vec<(String, Box<dyn FnOnce()>)>>>, name: &str) {
+    fn answer_held(held: &Rc<RefCell<Vec<HeldAnswer>>>, name: &str) {
         let answer = {
             let mut held = held.borrow_mut();
             let index = held

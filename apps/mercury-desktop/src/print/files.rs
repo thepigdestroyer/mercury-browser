@@ -93,6 +93,37 @@ pub(crate) fn write_private(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf
     Ok(path)
 }
 
+/// The system's save panel for a print's file: an `NSSavePanel`, run modally on the main
+/// thread. (The print window's own sheet would need the flow to wait for it; the panel is
+/// modal instead, and the user's answer is the return value.)
+pub(crate) struct SystemFilePicker;
+
+#[cfg(target_os = "macos")]
+impl FilePicker for SystemFilePicker {
+    fn save(&self, suggested: &str, dir: &Path) -> Option<PathBuf> {
+        use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+        use objc2_foundation::{MainThreadMarker, NSString, NSURL};
+
+        let main_thread = MainThreadMarker::new()?;
+        let panel = NSSavePanel::savePanel(main_thread);
+        panel.setNameFieldStringValue(&NSString::from_str(suggested));
+        let directory = NSURL::fileURLWithPath(&NSString::from_str(&dir.display().to_string()));
+        panel.setDirectoryURL(Some(&directory));
+        if panel.runModal() != NSModalResponseOK {
+            return None;
+        }
+        panel.URL()?.to_file_path()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl FilePicker for SystemFilePicker {
+    fn save(&self, _suggested: &str, _dir: &Path) -> Option<PathBuf> {
+        log::warn!("print: no save panel on this platform yet");
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,36 +177,5 @@ mod tests {
         let fresh = write_private(&dir, b"y").unwrap();
         assert!(!stale.exists());
         assert!(fresh.exists());
-    }
-}
-
-/// The system's save panel for a print's file: an `NSSavePanel`, run modally on the main
-/// thread. (The print window's own sheet would need the flow to wait for it; the panel is
-/// modal instead, and the user's answer is the return value.)
-pub(crate) struct SystemFilePicker;
-
-#[cfg(target_os = "macos")]
-impl FilePicker for SystemFilePicker {
-    fn save(&self, suggested: &str, dir: &Path) -> Option<PathBuf> {
-        use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
-        use objc2_foundation::{MainThreadMarker, NSString, NSURL};
-
-        let main_thread = MainThreadMarker::new()?;
-        let panel = NSSavePanel::savePanel(main_thread);
-        panel.setNameFieldStringValue(&NSString::from_str(suggested));
-        let directory = NSURL::fileURLWithPath(&NSString::from_str(&dir.display().to_string()));
-        panel.setDirectoryURL(Some(&directory));
-        if panel.runModal() != NSModalResponseOK {
-            return None;
-        }
-        panel.URL()?.to_file_path()
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-impl FilePicker for SystemFilePicker {
-    fn save(&self, _suggested: &str, _dir: &Path) -> Option<PathBuf> {
-        log::warn!("print: no save panel on this platform yet");
-        None
     }
 }

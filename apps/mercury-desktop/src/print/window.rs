@@ -81,7 +81,7 @@ impl PrintWindowUi {
         if self.pages_seen != pages.len() {
             self.pages_seen = pages.len();
         }
-        let selection = selected_pages(&window.get_pages_text(), pages.len());
+        let selection = selected_pages(controller.selection_text(), pages.len());
         let thumbs: Vec<PrintThumb> = pages
             .iter()
             .enumerate()

@@ -174,10 +174,13 @@ enum HostWork {
     Cancel,
 }
 
+/// The rows of a screenshot, shared with the sink that writes them.
+type ScreenshotRows = Rc<RefCell<Vec<(u32, RgbaImage)>>>;
+
 /// The running capture of the session.
 struct CaptureSession {
     pages: Rc<RefCell<Vec<PageImage>>>,
-    screenshot_rows: Option<Rc<RefCell<Vec<(u32, RgbaImage)>>>>,
+    screenshot_rows: Option<ScreenshotRows>,
 }
 
 /// One print session's controller: the flow, the seams and the captured pages.
