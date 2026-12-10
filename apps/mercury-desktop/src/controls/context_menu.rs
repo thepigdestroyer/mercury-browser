@@ -8,7 +8,10 @@
 //! (`request_create_new`); here they become "Open … in new tab" through the browser's own new
 //! tab path instead, and its copy items keep Servo's action under the browser's wording.
 
-use talaria_core::{ContextMenuAction, ContextMenuEntry};
+use std::cell::RefCell;
+
+use mercury_ui::MainWindow;
+use talaria_core::{BrowserController, ContextMenuAction, ContextMenuEntry};
 
 /// Row heights in logical pixels; `ui/controls/context-menu.slint` uses the same values.
 pub(crate) const ITEM_HEIGHT: f32 = 26.0;
@@ -25,10 +28,10 @@ pub(crate) enum MenuCommand {
     ShowLogins,
     /// Fills saved login number `n` of that list; the engine's menu is dismissed.
     FillLogin(usize),
-    // sh-pages
-    /// "View page source": the page's source in a new tab next to it; the engine's menu is
-    /// dismissed (`view_source.rs`).
-    ViewSource,
+    // nav-basics
+    /// An entry of `REGISTRY`: its id and the payload it was built with (the selection text,
+    /// for the search). The engine's menu is dismissed; `run` decides what happens then.
+    Registered { id: &'static str, payload: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,45 +109,242 @@ pub(crate) fn with_login_chooser(
     }
 }
 
+// sh-pages / nav-basics
+/// What the browser's own entries see of the page the menu belongs to.
+pub(crate) struct ContextTarget<'a> {
+    // Other lanes' entries read it (the page an entry acts on); this lane's two do not.
+    #[allow(dead_code, reason = "read by the entries other lanes add to REGISTRY")]
+    pub(crate) page_url: &'a str,
+    pub(crate) link_url: Option<&'a str>,
+    pub(crate) image_url: Option<&'a str>,
+    /// Servo's Copy entry is enabled: there may be a selection (or editable text).
+    pub(crate) has_selection: bool,
+    /// The selection text, once the page has answered the read.
+    pub(crate) selected_text: Option<&'a str>,
+    /// The page has a source to view (`view_source::can_view_source`).
+    pub(crate) viewable_source: bool,
+}
+
+/// What the browser's own entries may need from the settings.
+pub(crate) struct ContextEnv<'a> {
+    /// The engine address-bar searches go to, by the name the user sees.
+    pub(crate) search_engine_name: &'a str,
+}
+
+/// Where an entry goes in the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Before every row.
+    Top,
+    /// Right after the editing group (Select all, or the rows before its separator).
+    AfterEditGroup,
+    /// After every row.
+    Bottom,
+}
+
+/// What running a registered entry may need besides its payload.
+pub(crate) struct ContextRun<'a> {
+    pub(crate) window: &'a MainWindow,
+    pub(crate) controller: &'a RefCell<BrowserController>,
+}
+
+/// One browser-owned context-menu entry: another lane adds a line to `REGISTRY`.
+pub(crate) struct ContextEntry {
+    pub(crate) id: &'static str,
+    pub(crate) place: Place,
+    pub(crate) build: fn(&ContextTarget<'_>, &ContextEnv<'_>) -> Option<MenuRow>,
+    /// Runs the entry; `Some(address)` is opened in a background tab (the menu is dismissed).
+    pub(crate) run: fn(&str, &ContextRun<'_>) -> Option<String>,
+}
+
 // sh-pages
-/// Puts "View page source" right after "Reload" in a page-level menu: one with no link and no
-/// image under the pointer (`link_url` and `image_url` are `None`), for a page that has a source
-/// to view (`viewable`, from `view_source::can_view_source`: an `http(s)` page that is not an
-/// error page). A menu without a Reload row is left as it is.
-///
-/// A separate step after `build_menu`, which stays as it was: its rows are Servo's items under the
-/// browser's wording, and this one is the browser's own.
-pub(crate) fn with_view_source(
-    model: MenuModel,
-    link_url: Option<&str>,
-    image_url: Option<&str>,
-    viewable: bool,
-) -> MenuModel {
-    if !viewable || link_url.is_some() || image_url.is_some() {
-        return model;
-    }
-    let reload = model.rows.iter().position(|row| {
-        matches!(
-            row,
-            MenuRow::Item {
-                command: MenuCommand::Engine(ContextMenuAction::Reload),
-                ..
-            }
-        )
-    });
-    let Some(reload) = reload else {
-        return model;
-    };
-    let mut rows = model.rows;
-    rows.insert(
-        reload + 1,
+fn build_view_source(target: &ContextTarget<'_>, _env: &ContextEnv<'_>) -> Option<MenuRow> {
+    (target.viewable_source && target.link_url.is_none() && target.image_url.is_none()).then(|| {
         MenuRow::Item {
             label: "View page source".to_owned(),
             enabled: true,
-            command: MenuCommand::ViewSource,
+            command: MenuCommand::Registered {
+                id: "view-source",
+                payload: String::new(),
+            },
+        }
+    })
+}
+
+// sh-pages
+fn run_view_source(_payload: &str, run: &ContextRun<'_>) -> Option<String> {
+    crate::view_source::open_source_of_active_tab(run.window, run.controller);
+    None
+}
+
+// nav-basics
+/// The selection searched is cut here (in characters); the row's label is cut shorter.
+const SEARCH_SELECTION_MAX_CHARS: usize = 2_000;
+/// The label shows at most this many characters of the selection.
+const SEARCH_SELECTION_LABEL_CHARS: usize = 60;
+
+fn search_selection_label(engine: &str, text: &str) -> String {
+    let mut shown = text
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(SEARCH_SELECTION_LABEL_CHARS)
+        .collect::<String>();
+    if text.chars().count() > SEARCH_SELECTION_LABEL_CHARS {
+        shown.push('…');
+    }
+    format!("Search {engine} for “{shown}”")
+}
+
+fn build_search_selection(target: &ContextTarget<'_>, env: &ContextEnv<'_>) -> Option<MenuRow> {
+    if !target.has_selection {
+        return None;
+    }
+    let text = target
+        .selected_text
+        .filter(|text| !text.trim().is_empty())?;
+    let payload = text.chars().take(SEARCH_SELECTION_MAX_CHARS).collect();
+    Some(MenuRow::Item {
+        label: search_selection_label(env.search_engine_name, text),
+        enabled: true,
+        command: MenuCommand::Registered {
+            id: "search-selection",
+            payload,
         },
-    );
-    MenuModel { rows, ..model }
+    })
+}
+
+fn run_search_selection(payload: &str, run: &ContextRun<'_>) -> Option<String> {
+    match run.controller.borrow().resolve_address(payload) {
+        Ok(url) => Some(url.to_string()),
+        Err(error) => {
+            log::info!("could not search the selection: {error}");
+            None
+        }
+    }
+}
+
+/// The browser's own entries; other lanes add theirs here, one line each.
+pub(crate) const REGISTRY: &[ContextEntry] = &[
+    // sh-pages: after Reload, as before the registry existed
+    ContextEntry {
+        id: "view-source",
+        place: Place::Bottom,
+        build: build_view_source,
+        run: run_view_source,
+    },
+    // nav-basics: after Select all
+    ContextEntry {
+        id: "search-selection",
+        place: Place::AfterEditGroup,
+        build: build_search_selection,
+        run: run_search_selection,
+    },
+];
+
+/// Adds the registry's entries to a built menu.
+pub(crate) fn with_registry(
+    mut model: MenuModel,
+    target: &ContextTarget<'_>,
+    env: &ContextEnv<'_>,
+) -> MenuModel {
+    model.rows = with_entries(model.rows, REGISTRY, target, env);
+    model
+}
+
+fn with_entries(
+    rows: Vec<MenuRow>,
+    entries: &[ContextEntry],
+    target: &ContextTarget<'_>,
+    env: &ContextEnv<'_>,
+) -> Vec<MenuRow> {
+    let mut rows = rows;
+    for place in [Place::Top, Place::AfterEditGroup, Place::Bottom] {
+        let added = entries
+            .iter()
+            .filter(|entry| entry.place == place)
+            .filter_map(|entry| (entry.build)(target, env))
+            .collect::<Vec<_>>();
+        if added.is_empty() {
+            continue;
+        }
+        match place {
+            Place::Top => {
+                rows.splice(0..0, added);
+            }
+            Place::AfterEditGroup => {
+                let at = after_edit_group(&rows);
+                rows.splice(at..at, added);
+            }
+            Place::Bottom => rows.extend(added),
+        }
+    }
+    clean_separators(rows)
+}
+
+/// The index after the editing group: after Select all, else before the separator that ends
+/// the editing rows, else at the end.
+fn after_edit_group(rows: &[MenuRow]) -> usize {
+    let is_select_all = |row: &MenuRow| {
+        matches!(
+            row,
+            MenuRow::Item {
+                command: MenuCommand::Engine(ContextMenuAction::SelectAll),
+                ..
+            }
+        )
+    };
+    if let Some(index) = rows.iter().position(is_select_all) {
+        return index + 1;
+    }
+    let is_edit = |row: &MenuRow| {
+        matches!(
+            row,
+            MenuRow::Item {
+                command: MenuCommand::Engine(
+                    ContextMenuAction::Cut | ContextMenuAction::Copy | ContextMenuAction::Paste
+                ),
+                ..
+            }
+        )
+    };
+    if let Some(first) = rows.iter().position(is_edit) {
+        let separator = rows[first..]
+            .iter()
+            .position(|row| *row == MenuRow::Separator)
+            .map(|offset| first + offset);
+        if let Some(separator) = separator {
+            return separator;
+        }
+    }
+    rows.len()
+}
+
+/// No separator leads, trails or repeats (as `build_menu` leaves them).
+fn clean_separators(rows: Vec<MenuRow>) -> Vec<MenuRow> {
+    let mut cleaned: Vec<MenuRow> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let after_separator = matches!(cleaned.last(), None | Some(MenuRow::Separator));
+        if row == MenuRow::Separator && after_separator {
+            continue;
+        }
+        cleaned.push(row);
+    }
+    if cleaned.last() == Some(&MenuRow::Separator) {
+        cleaned.pop();
+    }
+    cleaned
+}
+
+/// Runs a registered entry: what happens after the engine's menu is dismissed.
+pub(crate) fn run_registered(id: &str, payload: &str, run: &ContextRun<'_>) -> Option<String> {
+    let entry = REGISTRY.iter().find(|entry| entry.id == id)?;
+    (entry.run)(payload, run)
 }
 
 /// `page_url` is the address of the page the menu belongs to.
@@ -261,7 +461,7 @@ fn browser_item(
     })
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct MenuModel {
     rows: Vec<MenuRow>,
     highlighted: Option<usize>,
@@ -284,6 +484,24 @@ impl MenuModel {
 
     pub(crate) fn highlighted(&self) -> Option<usize> {
         self.highlighted
+    }
+
+    /// The command of the highlighted row, to find that row again after the rows change.
+    pub(crate) fn highlighted_command(&self) -> Option<&MenuCommand> {
+        match self.rows.get(self.highlighted?)? {
+            MenuRow::Item { command, .. } => Some(command),
+            MenuRow::Separator => None,
+        }
+    }
+
+    /// Highlights the enabled row running `command`, if it is still there.
+    pub(crate) fn highlight_matching(&mut self, command: Option<&MenuCommand>) {
+        let Some(command) = command else {
+            return;
+        };
+        self.highlighted = self.rows.iter().position(|row| {
+            matches!(row, MenuRow::Item { enabled: true, command: row_command, .. } if row_command == command)
+        });
     }
 
     pub(crate) fn key(&mut self, key: MenuKey) -> MenuOutcome {
@@ -768,11 +986,38 @@ mod tests {
         MenuModel::new(build_menu(&servo_items_for_the_page(), None, None, PAGE))
     }
 
+    fn env() -> ContextEnv<'static> {
+        ContextEnv {
+            search_engine_name: "DuckDuckGo",
+        }
+    }
+
+    fn target(page_url: &str) -> ContextTarget<'_> {
+        ContextTarget {
+            page_url,
+            link_url: None,
+            image_url: None,
+            has_selection: false,
+            selected_text: None,
+            viewable_source: false,
+        }
+    }
+
+    fn viewable() -> ContextTarget<'static> {
+        ContextTarget {
+            viewable_source: true,
+            ..target(PAGE)
+        }
+    }
+
     fn view_source_row() -> MenuRow {
         MenuRow::Item {
             label: "View page source".to_owned(),
             enabled: true,
-            command: MenuCommand::ViewSource,
+            command: MenuCommand::Registered {
+                id: "view-source",
+                payload: String::new(),
+            },
         }
     }
 
@@ -795,7 +1040,7 @@ mod tests {
             "build_menu itself adds nothing"
         );
 
-        let model = with_view_source(page_menu(), None, None, true);
+        let model = with_registry(page_menu(), &viewable(), &env());
 
         assert_eq!(
             labels(model.rows()),
@@ -827,45 +1072,47 @@ mod tests {
             |link_url, image_url| MenuModel::new(build_menu(&items, link_url, image_url, PAGE));
         for (link_url, image_url) in [(link, None), (None, image), (link, image)] {
             let before = labels(menu_for(link_url, image_url).rows());
-            let after = with_view_source(menu_for(link_url, image_url), link_url, image_url, true);
+            let target = ContextTarget {
+                link_url,
+                image_url,
+                viewable_source: true,
+                ..target(PAGE)
+            };
+            let after = with_registry(menu_for(link_url, image_url), &target, &env());
             assert_eq!(labels(after.rows()), before, "{link_url:?} {image_url:?}");
         }
 
         // Not viewable: an error page, a source page, a page that is not a web page.
         let before = labels(page_menu().rows());
-        let after = with_view_source(page_menu(), None, None, false);
-        assert_eq!(labels(after.rows()), before);
-
-        // No Reload row to put it after (a menu of another shape).
-        let entries = vec![
-            item("Cut", ContextMenuAction::Cut, false),
-            item("Paste", ContextMenuAction::Paste, true),
-        ];
-        let model = MenuModel::new(build_menu(&entries, None, None, PAGE));
-        let before = labels(model.rows());
-        let after = with_view_source(model, None, None, true);
+        let after = with_registry(page_menu(), &target(PAGE), &env());
         assert_eq!(labels(after.rows()), before);
     }
 
     // sh-pages
     #[test]
     fn view_page_source_runs_from_the_mouse_and_the_keyboard() {
-        let mut model = with_view_source(page_menu(), None, None, true);
+        let mut model = with_registry(page_menu(), &viewable(), &env());
         assert_eq!(
             model.click(8),
-            MenuOutcome::Close(Some(MenuCommand::ViewSource))
+            MenuOutcome::Close(Some(MenuCommand::Registered {
+                id: "view-source",
+                payload: String::new(),
+            }))
         );
 
-        let mut model = with_view_source(page_menu(), None, None, true);
+        let mut model = with_registry(page_menu(), &viewable(), &env());
         model.key(MenuKey::End);
         assert_eq!(model.highlighted(), Some(8));
         assert_eq!(
             model.key(MenuKey::Return),
-            MenuOutcome::Close(Some(MenuCommand::ViewSource))
+            MenuOutcome::Close(Some(MenuCommand::Registered {
+                id: "view-source",
+                payload: String::new(),
+            }))
         );
 
         // Hovering it highlights it like any enabled row.
-        let mut model = with_view_source(page_menu(), None, None, true);
+        let mut model = with_registry(page_menu(), &viewable(), &env());
         model.hover(8);
         assert_eq!(model.highlighted(), Some(8));
     }
@@ -875,7 +1122,7 @@ mod tests {
     fn view_page_source_goes_with_the_login_chooser() {
         // A password field's menu on a web page: "Fill login…" first, the rest as before.
         let model = with_login_chooser(
-            with_view_source(page_menu(), None, None, true),
+            with_registry(page_menu(), &viewable(), &env()),
             "Fill a login for a.test",
             &["alice".to_owned()],
         );
@@ -883,5 +1130,224 @@ mod tests {
         let shown = labels(model.rows());
         assert_eq!(shown[0], "Fill login…");
         assert_eq!(shown.last().map(String::as_str), Some("View page source"));
+    }
+
+    // nav-basics
+    fn fixture_entry(
+        id: &'static str,
+        place: Place,
+        build: fn(&ContextTarget<'_>, &ContextEnv<'_>) -> Option<MenuRow>,
+    ) -> ContextEntry {
+        ContextEntry {
+            id,
+            place,
+            build,
+            run: |_, _| None,
+        }
+    }
+
+    fn fixture_row(label: &str) -> MenuRow {
+        MenuRow::Item {
+            label: label.to_owned(),
+            enabled: true,
+            command: MenuCommand::Registered {
+                id: "fixture",
+                payload: String::new(),
+            },
+        }
+    }
+
+    fn always(label: &'static str) -> fn(&ContextTarget<'_>, &ContextEnv<'_>) -> Option<MenuRow> {
+        // The label is baked in by a closure-like trick: one function per label.
+        match label {
+            "top" => |_, _| Some(fixture_row("top")),
+            "middle" => |_, _| Some(fixture_row("middle")),
+            "bottom" => |_, _| Some(fixture_row("bottom")),
+            _ => |_, _| None,
+        }
+    }
+
+    #[test]
+    fn the_registry_places_entries_and_keeps_their_order() {
+        let entries = [
+            fixture_entry("bottom", Place::Bottom, always("bottom")),
+            fixture_entry("middle", Place::AfterEditGroup, always("middle")),
+            fixture_entry("top", Place::Top, always("top")),
+        ];
+        let rows = with_entries(page_menu().rows().to_vec(), &entries, &target(PAGE), &env());
+        assert_eq!(
+            labels(&rows),
+            vec![
+                "top",
+                "Cut",
+                "Copy",
+                "Paste",
+                "Select all",
+                "middle",
+                "—",
+                "Back",
+                "Forward",
+                "Reload",
+                "bottom",
+            ]
+        );
+
+        // Two entries in one place keep REGISTRY order.
+        let entries = [
+            fixture_entry("first", Place::Top, always("top")),
+            fixture_entry("second", Place::Top, always("middle")),
+        ];
+        let rows = with_entries(page_menu().rows().to_vec(), &entries, &target(PAGE), &env());
+        assert_eq!(labels(&rows)[..2], ["top", "middle"]);
+    }
+
+    #[test]
+    fn an_entry_whose_build_returns_none_is_left_out() {
+        let entries = [fixture_entry("nothing", Place::Top, |_, _| None)];
+        let rows = with_entries(page_menu().rows().to_vec(), &entries, &target(PAGE), &env());
+        assert_eq!(rows, page_menu().rows());
+    }
+
+    #[test]
+    fn a_second_lanes_entry_is_one_added_line() {
+        // The registry is one table: this lane's two entries, in order.
+        assert_eq!(
+            REGISTRY.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            ["view-source", "search-selection"]
+        );
+    }
+
+    // nav-basics
+    fn selection_target(selected_text: Option<&str>) -> ContextTarget<'_> {
+        ContextTarget {
+            has_selection: true,
+            selected_text,
+            ..target(PAGE)
+        }
+    }
+
+    #[test]
+    fn the_selection_is_offered_to_the_search_after_select_all() {
+        let model = with_registry(page_menu(), &selection_target(Some("rust lang")), &env());
+        assert_eq!(
+            labels(model.rows()),
+            vec![
+                "Cut",
+                "Copy",
+                "Paste",
+                "Select all",
+                "Search DuckDuckGo for “rust lang”",
+                "—",
+                "Back",
+                "Forward",
+                "Reload",
+            ]
+        );
+        assert_eq!(
+            model.rows()[4],
+            MenuRow::Item {
+                label: "Search DuckDuckGo for “rust lang”".to_owned(),
+                enabled: true,
+                command: MenuCommand::Registered {
+                    id: "search-selection",
+                    payload: "rust lang".to_owned(),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn a_long_selection_is_cut_in_the_label_but_kept_for_the_search() {
+        let long = "x".repeat(3_000);
+        let model = with_registry(page_menu(), &selection_target(Some(&long)), &env());
+        let MenuRow::Item { label, command, .. } = &model.rows()[4] else {
+            panic!("the search row");
+        };
+        assert!(label.contains('…'), "{label}");
+        assert!(label.ends_with('”'), "{label}");
+        assert!(
+            label.chars().filter(|&c| c == 'x').count() <= SEARCH_SELECTION_LABEL_CHARS,
+            "{}",
+            label.len()
+        );
+        let MenuCommand::Registered { payload, .. } = command else {
+            panic!("registered");
+        };
+        assert_eq!(
+            payload.chars().count(),
+            SEARCH_SELECTION_MAX_CHARS,
+            "the payload is cut at 2,000 characters"
+        );
+    }
+
+    #[test]
+    fn no_search_row_without_selection_text_or_for_whitespace() {
+        let without_text = with_registry(page_menu(), &selection_target(None), &env());
+        assert_eq!(without_text.rows(), page_menu().rows());
+        let whitespace = with_registry(page_menu(), &selection_target(Some(" \n ")), &env());
+        assert_eq!(whitespace.rows(), page_menu().rows());
+        // No selection at all (Servo's Copy disabled): no row, whatever text is held.
+        let no_selection = ContextTarget {
+            has_selection: false,
+            ..selection_target(Some("old text"))
+        };
+        let model = with_registry(page_menu(), &no_selection, &env());
+        assert_eq!(model.rows(), page_menu().rows());
+    }
+
+    #[test]
+    fn a_password_fields_menu_gets_no_search_row() {
+        let entries = vec![
+            item("Cut", ContextMenuAction::Cut, false),
+            item("Paste", ContextMenuAction::Paste, true),
+        ];
+        let base = MenuModel::new(build_menu(&entries, None, None, PAGE));
+        let password = ContextTarget {
+            has_selection: false,
+            ..target(PAGE)
+        };
+        // The chooser replaces the rows, so the registry goes first.
+        let model = with_login_chooser(
+            with_registry(base, &password, &env()),
+            "Fill a login for a.test",
+            &["alice".to_owned()],
+        );
+        assert!(
+            !labels(model.rows())
+                .iter()
+                .any(|label| label.starts_with("Search ")),
+            "{:?}",
+            labels(model.rows())
+        );
+    }
+
+    #[test]
+    fn running_the_search_returns_the_address_to_open() {
+        crate::settings::tests::init_slint();
+        let controller = RefCell::new(BrowserController::default());
+        controller
+            .borrow_mut()
+            .set_search_url_builder(talaria_core::SearchUrlBuilder::new(|query| {
+                url::Url::parse(&format!("https://search.test/?q={query}"))
+                    .map_err(|error| error.to_string())
+            }));
+        let model = with_registry(page_menu(), &selection_target(Some("rust lang")), &env());
+        let MenuRow::Item {
+            command: MenuCommand::Registered { id, payload },
+            ..
+        } = &model.rows()[4]
+        else {
+            panic!("the search row");
+        };
+        let run = ContextRun {
+            window: &MainWindow::new().expect("the testing backend"),
+            controller: &controller,
+        };
+        assert_eq!(
+            run_registered(id, payload, &run),
+            Some("https://search.test/?q=rust%20lang".to_owned())
+        );
+        // An id the registry does not have runs nothing.
+        assert_eq!(run_registered("unknown", "", &run), None);
     }
 }

@@ -35,9 +35,9 @@ use talaria_core::{
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
-use self::context_menu::with_view_source; // sh-pages
 use self::context_menu::{
-    MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow, build_menu, with_login_chooser,
+    ContextEnv, ContextRun, ContextTarget, MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow,
+    build_menu, run_registered, with_login_chooser, with_registry,
 };
 use self::geometry::{Rect, element_in_window, place_at_point, place_beside};
 use self::select::{SelectKey, SelectModel, SelectRow};
@@ -228,6 +228,8 @@ enum Popup {
     Menu {
         model: MenuModel,
         anchor: ControlRect,
+        /// nav-basics: the selection read behind the "Search …" row.
+        selection: Option<MenuSelection>,
     },
     /// The native file panel is open, or about to be; the sheet is filled in once it is.
     File {
@@ -349,6 +351,32 @@ impl Controls {
                 set_input_method_area(window, area);
             }
         }
+        // nav-basics: ask the page for the selection once (a context menu with Servo's Copy
+        // enabled), and add the row when the answer arrives, as the login chooser does.
+        let request_selection = match &mut current.popup {
+            Popup::Menu {
+                selection: Some(selection),
+                ..
+            } if !selection.sent => {
+                selection.sent = true;
+                selection.request_id
+            }
+            _ => None,
+        };
+        let rebuilt = apply_selection_read(&mut current.popup, state.selection_read());
+        drop(current);
+        if let Some(request_id) = request_selection {
+            let controller = Rc::clone(&self.controller);
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let _slint = crate::callback_scope::InSlintCallback::enter();
+                controller
+                    .borrow_mut()
+                    .queue_command(talaria_core::BrowserCommand::ReadSelection { request_id });
+            });
+        }
+        if let Some(model) = rebuilt {
+            menu_rows_replaced(window, &model);
+        }
     }
 
     fn key(&self, event: &KeyEvent) -> bool {
@@ -362,7 +390,7 @@ impl Controls {
         state.taken_keys.take(event.physical_key);
         let mut closing = None;
         let mut fill_login = None; // passwords-ui
-        let mut view_source = false; // sh-pages
+        let mut registered = None; // nav-basics
         match &mut state.popup {
             Popup::Select { model, rows, .. } => {
                 if let Some(key) = select_key(&event.logical_key) {
@@ -389,7 +417,7 @@ impl Controls {
                     match model.key(key) {
                         MenuOutcome::Close(command) => {
                             fill_login = login_to_fill(command.as_ref()); // passwords-ui
-                            view_source = view_source_chosen(command.as_ref()); // sh-pages
+                            registered = registered_chosen(command.as_ref()); // nav-basics
                             closing = Some(menu_answer(command));
                         }
                         MenuOutcome::Stay => {
@@ -415,9 +443,15 @@ impl Controls {
                 }
             });
         }
-        // sh-pages: after the engine's menu was dismissed
-        if view_source {
-            self.open_source();
+        // nav-basics: after the engine's menu was dismissed, the registry entry runs
+        if let Some((id, payload)) = registered {
+            let context = ContextRun {
+                window: &window,
+                controller: &self.controller,
+            };
+            if let Some(address) = run_registered(id, &payload, &context) {
+                open_in_background(&window, &self.controller, &address);
+            }
         }
         true
     }
@@ -428,7 +462,7 @@ impl Controls {
         };
         let mut state = self.state.borrow_mut();
         let mut fill_login = None; // passwords-ui
-        let mut view_source = false; // sh-pages
+        let mut registered = None; // nav-basics
         let closing = match &mut state.popup {
             Popup::Select { model, rows, .. } => match model.click(row) {
                 Outcome::Close(answer) => Some((answer, None)),
@@ -440,7 +474,7 @@ impl Controls {
             Popup::Menu { model, .. } => match model.click(row) {
                 MenuOutcome::Close(command) => {
                     fill_login = login_to_fill(command.as_ref()); // passwords-ui
-                    view_source = view_source_chosen(command.as_ref()); // sh-pages
+                    registered = registered_chosen(command.as_ref()); // nav-basics
                     Some(menu_answer(command))
                 }
                 MenuOutcome::Stay => None,
@@ -465,18 +499,15 @@ impl Controls {
                 }
             });
         }
-        // sh-pages: after the engine's menu was dismissed
-        if view_source {
-            self.open_source();
-        }
-    }
-
-    // sh-pages
-    /// "View page source": the page's source in a new tab, once the engine's menu is dismissed.
-    fn open_source(&self) {
-        if let Some(window) = self.window.upgrade() {
-            crate::view_source::open_source_of_active_tab(&window, &self.controller);
-            window.window().request_redraw();
+        // nav-basics: after the engine's menu was dismissed, the registry entry runs
+        if let Some((id, payload)) = registered {
+            let context = ContextRun {
+                window: &window,
+                controller: &self.controller,
+            };
+            if let Some(address) = run_registered(id, &payload, &context) {
+                open_in_background(&window, &self.controller, &address);
+            }
         }
     }
 
@@ -635,12 +666,9 @@ impl Controls {
                 // tabs lane: mark user activation for this tab
             }
             controller.answer_control(id, answer);
-            if let Some(address) = new_tab
-                && let Err(error) =
-                    controller.open_tab_with(Some(&address), TabActivation::Background)
-            {
-                log::warn!("could not open the link in a new tab: {error}");
-            }
+        }
+        if let Some(address) = new_tab {
+            open_in_background(&window, &self.controller, &address);
         }
         sync_ui(&window, &self.controller.borrow());
         window.window().request_redraw();
@@ -693,23 +721,34 @@ fn open_popup(
             link_url,
             image_url,
         } => {
-            let mut model = MenuModel::new(build_menu(
-                entries,
-                link_url.as_deref(),
-                image_url.as_deref(),
+            // nav-basics: Servo has enabled Copy: there may be a selection to offer searching.
+            let has_selection = entries.iter().any(|entry| {
+                matches!(
+                    entry,
+                    talaria_core::ContextMenuEntry::Item {
+                        action: talaria_core::ContextMenuAction::Copy,
+                        enabled: true,
+                        ..
+                    }
+                )
+            });
+            let target = ContextTarget {
                 page_url,
-            ));
-            // sh-pages: "View page source" after Reload, in a menu for the page itself
-            model = with_view_source(
-                model,
-                link_url.as_deref(),
-                image_url.as_deref(),
-                view_source,
-            );
-            // passwords-ui: "Fill login…" over the focused password field
-            if let Some(fill) = password_field
-                .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url))
-            {
+                link_url: link_url.as_deref(),
+                image_url: image_url.as_deref(),
+                has_selection,
+                selected_text: None,
+                viewable_source: view_source,
+            };
+            let login = password_field
+                .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
+            let base_rows =
+                build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url);
+            let mut model =
+                with_env(|env| with_registry(MenuModel::new(base_rows.clone()), &target, env));
+            // passwords-ui: "Fill login…" over the focused password field, after the registry
+            // (the chooser replaces the rows)
+            if let Some(fill) = &login {
                 model = with_login_chooser(model, &fill.heading, &fill.usernames);
             }
             set_menu_rows(window, &model);
@@ -717,6 +756,20 @@ fn open_popup(
             Popup::Menu {
                 model,
                 anchor: *rect,
+                selection: has_selection.then(|| MenuSelection {
+                    request_id: Some(next_selection_id()),
+                    sent: false,
+                    applied: false,
+                    target: OwnedTarget {
+                        page_url: page_url.to_owned(),
+                        link_url: link_url.clone(),
+                        image_url: image_url.clone(),
+                        has_selection,
+                        viewable_source: view_source,
+                    },
+                    base_rows,
+                    login: login.map(|fill| (fill.heading, fill.usernames)),
+                }),
             }
         }
         ControlRequest::File {
@@ -746,12 +799,6 @@ fn login_to_fill(command: Option<&MenuCommand>) -> Option<usize> {
         Some(MenuCommand::FillLogin(index)) => Some(*index),
         _ => None,
     }
-}
-
-// sh-pages
-/// Whether the menu was closed by "View page source".
-fn view_source_chosen(command: Option<&MenuCommand>) -> bool {
-    matches!(command, Some(MenuCommand::ViewSource))
 }
 
 // passwords-ui: the menu became the list of logins; its height changed, so it is placed again
@@ -817,7 +864,7 @@ fn show_popup(window: &MainWindow, popup: &Popup, page: Rect, zoom: u16, opened:
                 )),
             )
         }
-        Popup::Menu { model, anchor } => {
+        Popup::Menu { model, anchor, .. } => {
             let point = element_in_window(*anchor, page, zoom);
             (
                 POPUP_MENU,
@@ -918,9 +965,129 @@ fn menu_answer(command: Option<MenuCommand>) -> (ControlAnswer, Option<String>) 
         Some(MenuCommand::ShowLogins | MenuCommand::FillLogin(_)) | None => {
             (ControlAnswer::Dismiss, None)
         }
-        // sh-pages: the new tab follows the dismissed menu (`key`, `row_clicked`).
-        Some(MenuCommand::ViewSource) => (ControlAnswer::Dismiss, None),
+        // nav-basics: the registry entry runs after the menu is dismissed (`key`, `row_clicked`).
+        Some(MenuCommand::Registered { .. }) => (ControlAnswer::Dismiss, None),
     }
+}
+
+// nav-basics
+fn registered_chosen(command: Option<&MenuCommand>) -> Option<(&'static str, String)> {
+    match command {
+        Some(MenuCommand::Registered { id, payload }) => Some((id, payload.clone())),
+        _ => None,
+    }
+}
+
+/// Opens `address` in a background tab (the "Open link in new tab" path).
+fn open_in_background(window: &MainWindow, controller: &RefCell<BrowserController>, address: &str) {
+    if let Err(error) = controller
+        .borrow_mut()
+        .open_tab_with(Some(address), TabActivation::Background)
+    {
+        log::warn!("could not open {address} in a new tab: {error}");
+        return;
+    }
+    sync_ui(window, &controller.borrow());
+    window.window().request_redraw();
+}
+
+/// The context a context menu was built from, kept so its rows can be rebuilt with the
+/// selection once the page answers.
+struct MenuSelection {
+    request_id: Option<u64>,
+    /// The read command was queued.
+    sent: bool,
+    /// The answer was added to the rows.
+    applied: bool,
+    target: OwnedTarget,
+    base_rows: Vec<MenuRow>,
+    /// passwords-ui: the chooser's heading and logins, applied again on a rebuild.
+    login: Option<(String, Vec<String>)>,
+}
+
+/// `ContextTarget` without its borrows (the menu outlives the request).
+struct OwnedTarget {
+    page_url: String,
+    link_url: Option<String>,
+    image_url: Option<String>,
+    has_selection: bool,
+    viewable_source: bool,
+}
+
+/// Read selections start far above any find request id (find counts from 1 per tab).
+const FIRST_SELECTION_ID: u64 = 1 << 40;
+
+thread_local! {
+    static NEXT_SELECTION_ID: Cell<u64> = const { Cell::new(FIRST_SELECTION_ID) };
+}
+
+fn next_selection_id() -> u64 {
+    NEXT_SELECTION_ID.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
+}
+
+/// Runs `action` with the registry's environment (the search engine's name).
+fn with_env<T>(action: impl FnOnce(&ContextEnv<'_>) -> T) -> T {
+    let name = search_engine_name();
+    action(&ContextEnv {
+        search_engine_name: &name,
+    })
+}
+
+thread_local! {
+    /// nav-basics: the default search engine's name, kept current by the navigation module.
+    static SEARCH_ENGINE_NAME: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The name the "Search …" row shows.
+pub(crate) fn search_engine_name() -> String {
+    SEARCH_ENGINE_NAME.with(|name| name.borrow().clone())
+}
+
+/// Sets the engine name the "Search …" row shows (from the settings).
+pub(crate) fn set_search_engine_name(name: &str) {
+    SEARCH_ENGINE_NAME.with(|stored| *stored.borrow_mut() = name.to_owned());
+}
+
+/// Adds the "Search …" row when the selection answer has arrived: the rows are rebuilt from
+/// the menu's base rows, and the highlighted row is kept by its command.
+fn apply_selection_read(popup: &mut Popup, selection: Option<(u64, &str)>) -> Option<MenuModel> {
+    let Popup::Menu {
+        model,
+        selection: Some(context),
+        ..
+    } = popup
+    else {
+        return None;
+    };
+    if context.applied {
+        return None;
+    }
+    let request_id = context.request_id?;
+    let (answered_id, text) = selection?;
+    if answered_id != request_id {
+        return None;
+    }
+    context.applied = true;
+    let target = ContextTarget {
+        page_url: &context.target.page_url,
+        link_url: context.target.link_url.as_deref(),
+        image_url: context.target.image_url.as_deref(),
+        has_selection: context.target.has_selection,
+        selected_text: Some(text),
+        viewable_source: context.target.viewable_source,
+    };
+    let mut rebuilt =
+        with_env(|env| with_registry(MenuModel::new(context.base_rows.clone()), &target, env));
+    if let Some((heading, usernames)) = &context.login {
+        rebuilt = with_login_chooser(rebuilt, heading, usernames);
+    }
+    rebuilt.highlight_matching(model.highlighted_command());
+    *model = rebuilt.clone();
+    Some(rebuilt)
 }
 
 /// Where the input method's candidate window goes (txt-1): the caret of the focused editable
@@ -1455,22 +1622,29 @@ mod tests {
         assert_eq!(input_method_area(&state, page, 100), None);
     }
 
-    // sh-pages
+    // nav-basics
     #[test]
-    fn view_page_source_dismisses_the_engines_menu_and_opens_the_source_after_it() {
-        // The engine's menu is dismissed (it has no such action); the new tab is the browser's.
+    fn a_registered_command_dismisses_the_engines_menu_and_runs_after_it() {
+        // The engine's menu is dismissed (it has no such action); the registry entry runs after.
+        let view_source = MenuCommand::Registered {
+            id: "view-source",
+            payload: String::new(),
+        };
         assert_eq!(
-            menu_answer(Some(MenuCommand::ViewSource)),
+            menu_answer(Some(view_source.clone())),
             (ControlAnswer::Dismiss, None)
         );
-        assert!(view_source_chosen(Some(&MenuCommand::ViewSource)));
-        assert!(!view_source_chosen(None));
-        assert!(!view_source_chosen(Some(&MenuCommand::ShowLogins)));
-        assert!(!view_source_chosen(Some(&MenuCommand::OpenInNewTab(
-            "https://a.test/".to_owned()
-        ))));
-        assert!(!view_source_chosen(Some(&MenuCommand::Engine(
-            talaria_core::ContextMenuAction::Reload
-        ))));
+        assert_eq!(
+            registered_chosen(Some(&view_source)),
+            Some(("view-source", String::new()))
+        );
+        assert_eq!(registered_chosen(None), None);
+        assert_eq!(registered_chosen(Some(&MenuCommand::ShowLogins)), None);
+        assert_eq!(
+            registered_chosen(Some(&MenuCommand::OpenInNewTab(
+                "https://a.test/".to_owned()
+            ))),
+            None
+        );
     }
 }
