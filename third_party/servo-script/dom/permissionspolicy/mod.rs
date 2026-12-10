@@ -483,7 +483,10 @@ mod tests {
         ];
         let mut container = PolicyContainer::default();
         for feature in denied {
-            container.permissions_policy.inherited.insert(feature, false);
+            container
+                .permissions_policy
+                .inherited
+                .insert(feature, false);
         }
 
         // A reload carries the current policy container in its load data.
