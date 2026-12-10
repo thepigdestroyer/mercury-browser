@@ -183,6 +183,49 @@ diff --git a/dom/characterdata/characterdata.rs b/dom/characterdata/characterdat
      }
 
      /// Returns the rendered text for this [`CharacterData`].
+diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
+--- a/dom/clipboard/clipboard.rs
++++ b/dom/clipboard/clipboard.rs
+@@ -17,6 +17,7 @@
+ use crate::dom::bindings::codegen::Bindings::ClipboardBinding::{
+     ClipboardMethods, PresentationStyle,
+ };
++use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+ use crate::dom::bindings::error::Error;
+ use crate::dom::bindings::refcounted::TrustedPromise;
+ use crate::dom::bindings::reflector::DomGlobal;
+@@ -104,6 +105,15 @@
+         // Step 2 Let p be a new promise in realm.
+         let p = Promise::new_in_realm(realm);
+
++        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
++        if !crate::dom::permissionspolicy::allows_policy_feature(
++            &global.as_window().Document(),
++            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
++        ) {
++            p.reject_error(realm, Error::NotAllowed(None));
++            return p;
++        }
++
+         // Step 3 Run the following steps in parallel:
+
+         // TODO Step 3.1 Let r be the result of running check clipboard read permission.
+@@ -131,6 +141,15 @@
+         // Step 2 Let p be a new promise in realm.
+         let p = Promise::new_in_realm(realm);
+
++        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
++        if !crate::dom::permissionspolicy::allows_policy_feature(
++            &global.as_window().Document(),
++            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
++        ) {
++            p.reject_error(realm, Error::NotAllowed(None));
++            return p;
++        }
++
+         // Step 3 Run the following steps in parallel:
+
+         // TODO write permission could be removed from spec
 diff --git a/dom/document/accessibility_actions.rs b/dom/document/accessibility_actions.rs
 new file mode 100644
 --- /dev/null
@@ -1122,7 +1165,21 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
  use net_traits::image_cache::ImageCache;
  use net_traits::policy_container::PolicyContainer;
  use net_traits::pub_domains::{Site, is_pub_domain};
-@@ -625,6 +626,8 @@
+@@ -336,7 +337,12 @@
+         {
+             return;
+         }
+-        let load_data = window.load_data_for_document(self.url, window.pipeline_id());
++        let mut load_data = window.load_data_for_document(self.url, window.pipeline_id());
++        // Mercury: PERM-1 (EC18): a meta refresh keeps the document's inherited policy.
++        load_data.policy_container =
++            crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                &window.Document().policy_container(),
++            );
+         navigate(
+             cx,
+             window,
+@@ -625,6 +631,8 @@
      has_pending_animated_image_update: Cell<bool>,
      /// <https://w3c.github.io/slection-api/#dfn-selection>
      selection: MutNullableDom<Selection>,
@@ -1131,7 +1188,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      /// A timeline for animations which is used for synchronizing animations.
      /// <https://drafts.csswg.org/web-animations/#timeline>
      timeline: Dom<DocumentTimeline>,
-@@ -882,6 +885,10 @@
+@@ -882,6 +890,10 @@
 
          self.clean_up_media_elements(cx.no_gc());
 
@@ -1142,7 +1199,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 3. For each WebTransport object transport whose relevant global object is window, run the context cleanup steps given transport.
          // TODO
 
-@@ -1158,6 +1165,12 @@
+@@ -1158,6 +1170,12 @@
          self.selection.get()
      }
 
@@ -1155,7 +1212,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn set_activity(&self, cx: &mut JSContext, activity: DocumentActivity) {
          // This function should only be called on documents with a browsing context
          assert!(self.has_browsing_context);
-@@ -2531,6 +2544,8 @@
+@@ -2531,6 +2549,8 @@
      }
 
      /// Step 9 of <https://html.spec.whatwg.org/multipage/#the-end>
@@ -1164,7 +1221,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      fn queue_document_completion(&self, cx: &mut JSContext) {
          // The initial about:blank document passes through
          // https://html.spec.whatwg.org/multipage/#creating-a-new-browsing-context
-@@ -3429,6 +3444,8 @@
+@@ -3429,6 +3449,8 @@
          }
 
          let (reflow_phases, statistics) = self.window().reflow(cx, ReflowGoal::UpdateTheRendering);
@@ -1173,7 +1230,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let phases = phases.union(reflow_phases);
 
          self.window().paint_api().update_epoch(
-@@ -3605,7 +3622,7 @@
+@@ -3605,7 +3627,7 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#allowed-to-use>
@@ -1182,7 +1239,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3619,9 +3636,10 @@
+@@ -3619,9 +3641,10 @@
          // Step 3. If the result of running is feature enabled in document for origin on
          // feature, document, and document's origin is "Enabled", then return true.
          // Step 4. Return false.
@@ -1196,7 +1253,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      }
 
      /// Add an [`IntersectionObserver`] to the [`Document`], to be processed in the [`Document`]'s event loop.
-@@ -4333,6 +4351,8 @@
+@@ -4333,6 +4356,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1205,7 +1262,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5153,8 @@
+@@ -5133,6 +5158,8 @@
              .collect()
      }
 
@@ -1214,7 +1271,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6815,18 @@
+@@ -6793,11 +6820,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1234,7 +1291,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6851,18 @@
+@@ -6822,11 +6856,18 @@
              vec![]
          };
 
@@ -4037,6 +4094,50 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
              );
              let event = event.upcast::<Event>();
              event.set_trusted(true);
+diff --git a/dom/fullscreen/lib.rs b/dom/fullscreen/lib.rs
+--- a/dom/fullscreen/lib.rs
++++ b/dom/fullscreen/lib.rs
+@@ -12,7 +12,6 @@
+ use crate::dom::bindings::codegen::Bindings::NodeBinding::GetRootNodeOptions;
+ use crate::dom::bindings::codegen::Bindings::NodeBinding::Node_Binding::NodeMethods;
+ use crate::dom::bindings::codegen::Bindings::ShadowRootBinding::ShadowRootMethods;
+-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+ use crate::dom::bindings::error::Error;
+ use crate::dom::bindings::inheritance::Castable;
+ use crate::dom::bindings::refcounted::{Trusted, TrustedPromise};
+@@ -205,22 +204,17 @@
+
+     pub(crate) fn get_allow_fullscreen(&self) -> bool {
+         // https://html.spec.whatwg.org/multipage/#allowed-to-use
+-        match self.browsing_context() {
+-            // Step 1
+-            None => false,
+-            Some(_) => {
+-                // Step 2
+-                let window = self.window();
+-                if window.is_top_level() {
+-                    true
+-                } else {
+-                    // Step 3
+-                    window
+-                        .GetFrameElement()
+-                        .is_some_and(|el| el.has_attribute(&local_name!("allowfullscreen")))
+-                }
+-            },
++        // Step 1
++        if self.browsing_context().is_none() {
++            return false;
+         }
++        // Mercury (PERM-1, EC18): Permissions Policy decides (the header, the
++        // iframe `allow` attribute and `allowfullscreen`), not only
++        // `allowfullscreen` on the frame element.
++        crate::dom::permissionspolicy::allows_policy_feature(
++            self,
++            net_traits::permissions_policy::PolicyFeature::Fullscreen,
++        )
+     }
+ }
+
 diff --git a/dom/gamepad/gamepad.rs b/dom/gamepad/gamepad.rs
 --- a/dom/gamepad/gamepad.rs
 +++ b/dom/gamepad/gamepad.rs
@@ -4648,7 +4749,23 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
      }
 
      /// <https://html.spec.whatwg.org/multipage/#concept-media-load-algorithm>
-@@ -1641,8 +1669,23 @@
+@@ -1633,16 +1661,37 @@
+             !document.has_active_sandboxing_flag(
+                 SandboxingFlagSet::SANDBOXED_AUTOMATIC_FEATURES_BROWSING_CONTEXT_FLAG,
+             )
+-        }
++        } &&
+
+         // its node document is allowed to use the "autoplay" feature.
+-        // TODO: Feature policy: https://html.spec.whatwg.org/iframe-embed-object.html#allowed-to-use
++        // Mercury (PERM-1, EC18): Permissions Policy decides.
++        {
++            crate::dom::permissionspolicy::allows_policy_feature(
++                &self.owner_document(),
++                net_traits::permissions_policy::PolicyFeature::Autoplay,
++            )
++        }
+     }
 
      /// <https://html.spec.whatwg.org/multipage/#concept-media-load-resource>
      fn resource_fetch_algorithm(&self, cx: &JSContext, resource: Resource) {
@@ -4672,7 +4789,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              self.resource_selection_algorithm_failure_steps(cx);
              return;
          }
-@@ -1703,9 +1746,13 @@
+@@ -1703,9 +1752,13 @@
                  // Steps 5.remote.2-5.remote.8
                  self.fetch_request(cx, None, None);
              },
@@ -4686,7 +4803,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                          SrcObject::Blob(blob) => {
                              let blob_url = URL::CreateObjectURL(&self.global(), blob);
                              *self.blob_url.borrow_mut() =
-@@ -1793,10 +1840,14 @@
+@@ -1793,10 +1846,14 @@
              }));
      }
 
@@ -4702,7 +4819,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
      /// <https://html.spec.whatwg.org/multipage/#potentially-playing>
      fn is_potentially_playing(&self) -> bool {
          // > A media element is said to be potentially playing when
-@@ -2199,6 +2250,10 @@
+@@ -2199,6 +2256,10 @@
          // Step 11. Set the current playback position to the new playback position.
          self.current_playback_position.set(time);
 
@@ -4713,7 +4830,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          if let Some(ref player) = *self.player.borrow() &&
              let Err(error) = player.lock().unwrap().seek(time)
          {
-@@ -2262,6 +2317,8 @@
+@@ -2262,6 +2323,8 @@
                  if let Some(ref src_object) = *self.src_object.borrow() {
                      match src_object {
                          SrcObject::MediaStream(_) => StreamType::Stream,
@@ -4722,7 +4839,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                          _ => StreamType::Seekable,
                      }
                  } else {
-@@ -2268,6 +2325,8 @@
+@@ -2268,6 +2331,8 @@
                      return Err(());
                  }
              },
@@ -4731,7 +4848,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              _ => StreamType::Seekable,
          };
 
-@@ -2329,19 +2388,39 @@
+@@ -2329,19 +2394,39 @@
              Box::new(window.get_player_context()),
          );
 
@@ -4775,7 +4892,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              {
                  warn!("Could not set download buffering: {error:?}");
              }
-@@ -2386,6 +2465,9 @@
+@@ -2386,6 +2471,9 @@
          }
 
          *self.player.borrow_mut() = None;
@@ -4785,7 +4902,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          self.video_renderer.lock().unwrap().reset();
          *self.event_handler.borrow_mut() = None;
 
-@@ -2557,6 +2639,12 @@
+@@ -2557,6 +2645,12 @@
          cx: &mut JSContext,
          metadata: &servo_media::player::metadata::Metadata,
      ) {
@@ -4798,7 +4915,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          // The following steps should be run once on the initial `metadata` signal from the media
          // engine.
          if self.ready_state.get() != ReadyState::HaveNothing {
-@@ -2797,6 +2885,12 @@
+@@ -2797,6 +2891,12 @@
      }
 
      fn playback_duration_changed(&self, duration: Option<Duration>) {
@@ -4811,7 +4928,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let duration = duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64());
 
          if self.duration.get() == duration {
-@@ -2958,16 +3052,22 @@
+@@ -2958,16 +3058,22 @@
 
      fn playback_state_changed(&self, cx: &mut JSContext, state: &PlaybackState) {
          let mut media_session_playback_state = MediaSessionPlaybackState::None_;
@@ -4836,7 +4953,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                      self.change_ready_state(cx, ReadyState::HaveEnoughData);
                  }
              },
-@@ -2990,6 +3090,11 @@
+@@ -2990,6 +3096,11 @@
      }
 
      fn seekable(&self) -> TimeRangesContainer {
@@ -4848,7 +4965,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let mut seekable = TimeRangesContainer::default();
          if let Some(ref player) = *self.player.borrow() {
              let ranges = player.lock().unwrap().seekable();
-@@ -3374,19 +3479,23 @@
+@@ -3374,19 +3485,23 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
@@ -4876,7 +4993,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          *self.src_object.borrow_mut() = value.map(|value| value.into());
          self.media_element_load_algorithm(cx);
      }
-@@ -3608,7 +3717,12 @@
+@@ -3608,7 +3723,12 @@
      /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
      fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
          let mut buffered = TimeRangesContainer::default();
@@ -4890,7 +5007,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              let ranges = player.lock().unwrap().buffered();
              for range in ranges {
                  let _ = buffered.add(range.start, range.end);
-@@ -3885,6 +3999,10 @@
+@@ -3885,6 +4005,10 @@
  enum Resource {
      Object,
      Url(ServoUrl),
@@ -4901,7 +5018,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
  }
 
  #[derive(Debug, MallocSizeOf, PartialEq)]
-@@ -4418,7 +4536,11 @@
+@@ -4418,7 +4542,11 @@
              },
              PlayerEvent::NeedData => element.playback_need_data(),
              PlayerEvent::PositionChanged(position) => {
@@ -4929,12 +5046,17 @@ diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_c
 diff --git a/dom/html/form_controls/htmlformelement.rs b/dom/html/form_controls/htmlformelement.rs
 --- a/dom/html/form_controls/htmlformelement.rs
 +++ b/dom/html/form_controls/htmlformelement.rs
-@@ -896,6 +896,8 @@
+@@ -896,6 +896,13 @@
              target_document.has_trustworthy_ancestor_origin(),
              target_document.creation_sandboxing_flag_set_considering_parent_iframe(),
          );
 +        // Mercury: PERM-1 (EC19): a form submission is checked against `form-action`.
 +        load_data.is_form_submission = true;
++        // Mercury: PERM-1 (EC18): the navigated document keeps its inherited policy.
++        load_data.policy_container =
++            crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                &target_document.policy_container(),
++            );
 
          // Step 26. Select the appropriate row in the table below based on scheme as given by the first cell of each row.
          // Then, select the appropriate cell on that row based on method as given in the first cell of each column.
@@ -11396,7 +11518,7 @@ diff --git a/dom/permissionspolicy/mod.rs b/dom/permissionspolicy/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/permissionspolicy/mod.rs
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,537 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -11422,11 +11544,13 @@ new file mode 100644
 +use html5ever::local_name;
 +use http::HeaderMap;
 +use hyper_serde::Serde;
-+use net_traits::permissions_policy::{Allowlist, PermissionsPolicy, PolicyFeature};
++use net_traits::permissions_policy::{
++    Allowlist, FrameResolution, PermissionsPolicy, PolicyFeature,
++};
 +use net_traits::policy_container::PolicyContainer;
 +use rustc_hash::FxHashMap;
 +use servo_url::ServoUrl;
-+use url::Origin;
++use url::{Origin, Url};
 +
 +use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
 +use crate::dom::bindings::inheritance::Castable;
@@ -11453,12 +11577,9 @@ new file mode 100644
 +    })
 +}
 +
-+/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
-+/// document for origin?").
-+pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
-+    let Some(feature) = policy_feature(feature) else {
-+        return true;
-+    };
++/// Whether `document` may use `feature`, for entry points that have no
++/// `PermissionName` (fullscreen, autoplay, clipboard).
++pub(crate) fn allows_policy_feature(document: &Document, feature: PolicyFeature) -> bool {
 +    let origin = document.origin().immutable().clone().into_url_origin();
 +    let container = document.policy_container();
 +    let policy = &container.permissions_policy;
@@ -11468,6 +11589,15 @@ new file mode 100644
 +        None
 +    };
 +    policy.is_feature_enabled(feature, origin, allowlist_matches)
++}
++
++/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
++/// document for origin?").
++pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
++    let Some(feature) = policy_feature(feature) else {
++        return true;
++    };
++    allows_policy_feature(document, feature)
 +}
 +
 +/// Apply a response's `Permissions-Policy` header to its document's policy
@@ -11480,13 +11610,63 @@ new file mode 100644
 +    inherited: &PermissionsPolicy,
 +) {
 +    let declared = header::parse_header(headers, origin);
++    // The inherited map was resolved for the URL the frame was created for. A
++    // redirect may end at another origin, so re-run §9.7 for the origin of the
++    // final response when the frame's resolution inputs are available.
++    let mut inherited_map = inherited.inherited.clone();
++    if let Some(frame) = &inherited.frame_resolution
++        && let Ok(parent_url) = Url::parse(&frame.parent_origin)
++    {
++        let parent_origin = parent_url.origin();
++        let parent_policy = PermissionsPolicy {
++            inherited: frame.parent_inherited.clone(),
++            declared: frame.parent_declared.clone(),
++            ..Default::default()
++        };
++        for feature in PolicyFeature::ALL {
++            inherited_map.insert(
++                *feature,
++                define_inherited_policy(
++                    *feature,
++                    &parent_policy,
++                    &parent_origin,
++                    &frame.container,
++                    origin,
++                ),
++            );
++        }
++    }
++    let declared: FxHashMap<_, _> = declared
++        .into_iter()
++        .filter(|(feature, _)| inherited_map.get(feature).copied().unwrap_or(true))
++        .collect();
 +    container.permissions_policy = PermissionsPolicy {
-+        inherited: inherited.inherited.clone(),
-+        declared: declared
-+            .into_iter()
-+            .filter(|(feature, _)| inherited.inherited.get(feature).copied().unwrap_or(true))
-+            .collect(),
++        inherited: inherited_map,
++        declared,
++        ..Default::default()
 +    };
++}
++
++/// The policy container a document keeps when it navigates its own browsing
++/// context (reload, `location`, form submission, meta refresh): the current
++/// document's inherited policy.
++///
++/// `LoadData::new` leaves `policy_container` empty, and an empty policy means
++/// every feature is enabled, so without this a frame that was denied camera,
++/// microphone or geolocation could regain them by navigating itself. The
++/// document's own `Permissions-Policy` header is re-applied from the new
++/// response; only the inherited map has to survive.
++pub(crate) fn policy_container_for_self_navigation(
++    container: &PolicyContainer,
++) -> Option<Arc<PolicyContainer>> {
++    Some(Arc::new(PolicyContainer {
++        permissions_policy: PermissionsPolicy {
++            inherited: container.permissions_policy.inherited.clone(),
++            declared: Default::default(),
++            ..Default::default()
++        },
++        ..container.clone()
++    }))
 +}
 +
 +/// The policy container a child document loads with: the parent's, with the
@@ -11520,6 +11700,14 @@ new file mode 100644
 +    policy_container.permissions_policy = PermissionsPolicy {
 +        inherited,
 +        declared: Default::default(),
++        // Kept until the response origin is known, so that a redirect is
++        // re-resolved against the final origin (§9.7 again).
++        frame_resolution: Some(FrameResolution {
++            parent_origin: parent_origin.ascii_serialization(),
++            parent_inherited: parent.permissions_policy.inherited.clone(),
++            parent_declared: parent.permissions_policy.declared.clone(),
++            container: container_policy,
++        }),
 +    };
 +    Arc::new(policy_container)
 +}
@@ -11693,10 +11881,12 @@ new file mode 100644
 +    fn permissionspolicy_a_restricted_parent_cannot_be_regranted() {
 +        let parent = origin("https://a.example");
 +        let cross = origin("https://b.example");
++        // The parent declares the child's origin, so the child-origin check
++        // passes; only the parent-origin check (§9.7 step 3) can deny.
 +        let parent_policy = declaration(
 +            PolicyFeature::Camera,
 +            Allowlist {
-+                self_origin: Some(parent.ascii_serialization()),
++                expressions: vec!["https://b.example".to_owned()],
 +                ..Allowlist::default()
 +            },
 +        );
@@ -11752,6 +11942,93 @@ new file mode 100644
 +            &container,
 +            &opaque
 +        ));
++    }
++
++    #[test]
++    fn permissionspolicy_a_redirect_is_rechecked_against_the_final_origin() {
++        let parent_origin = origin("https://parent.example");
++        let declared_child = origin("https://frame.example");
++        let redirected = origin("https://evil.example");
++        let parent_policy = PermissionsPolicy::default();
++        let container =
++            attribute::parse_allow_attribute("camera", &parent_origin, Some(&declared_child));
++
++        let mut inherited = FxHashMap::default();
++        for feature in PolicyFeature::ALL {
++            inherited.insert(
++                *feature,
++                define_inherited_policy(
++                    *feature,
++                    &parent_policy,
++                    &parent_origin,
++                    &container,
++                    &declared_child,
++                ),
++            );
++        }
++        let mut policy_container = PolicyContainer::default();
++        policy_container.permissions_policy = PermissionsPolicy {
++            inherited,
++            frame_resolution: Some(FrameResolution {
++                parent_origin: parent_origin.ascii_serialization(),
++                parent_inherited: parent_policy.inherited.clone(),
++                parent_declared: parent_policy.declared.clone(),
++                container,
++            }),
++            ..Default::default()
++        };
++        let inherited = policy_container.permissions_policy.clone();
++        assert!(inherited.is_feature_enabled(
++            PolicyFeature::Camera,
++            Some(&declared_child),
++            allowlist_matches
++        ));
++
++        // The response is for another origin after a redirect: the `allow`
++        // attribute no longer matches, so camera must be denied.
++        apply_response_policy(&mut policy_container, &None, &redirected, &inherited);
++        assert!(!policy_container.permissions_policy.is_feature_enabled(
++            PolicyFeature::Camera,
++            Some(&redirected),
++            allowlist_matches
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_a_denied_frame_cannot_regain_features_by_navigating_itself() {
++        let frame_origin = origin("https://frame.example");
++        let denied = [
++            PolicyFeature::Camera,
++            PolicyFeature::Microphone,
++            PolicyFeature::Geolocation,
++        ];
++        let mut container = PolicyContainer::default();
++        for feature in denied {
++            container.permissions_policy.inherited.insert(feature, false);
++        }
++
++        // A reload carries the current policy container in its load data.
++        let carried = policy_container_for_self_navigation(&container)
++            .expect("a self-navigation must carry the current policy container");
++        let mut reloaded = (*carried).clone();
++        // The reload's response has no Permissions-Policy header.
++        apply_response_policy(
++            &mut reloaded,
++            &None,
++            &frame_origin,
++            &carried.permissions_policy,
++        );
++
++        for feature in denied {
++            assert!(
++                !reloaded.permissions_policy.is_feature_enabled(
++                    feature,
++                    Some(&frame_origin),
++                    allowlist_matches
++                ),
++                "{feature:?} was regained by a self-navigation"
++            );
++        }
 +    }
 +
 +    #[test]
@@ -13218,6 +13495,42 @@ new file mode 100644
 +        assert_eq!(client_action(false, false), ClientAction::Deliver);
 +    }
 +}
+diff --git a/dom/window/location.rs b/dom/window/location.rs
+--- a/dom/window/location.rs
++++ b/dom/window/location.rs
+@@ -118,6 +118,11 @@
+             .as_window()
+             .load_data_for_document(url, incumbent_global.pipeline_id());
+         load_data.about_base_url = navigable_document.about_base_url();
++        // Mercury: PERM-1 (EC18): the navigated document keeps its inherited policy.
++        load_data.policy_container =
++            crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                &navigable_document.policy_container(),
++            );
+         // Step 3. If location's relevant Document is not yet completely loaded,
+         // and the incumbent global object does not have transient activation, then set historyHandling to "replace".
+         //
+@@ -189,7 +194,7 @@
+
+         // Initiate navigation
+         // TODO: rethrow exceptions, set exceptions enabled flag.
+-        let load_data = LoadData::new(
++        let mut load_data = LoadData::new(
+             LoadOrigin::Script(load_origin),
+             url,
+             source_document.about_base_url(),
+@@ -201,6 +206,11 @@
+             source_document.has_trustworthy_ancestor_origin(),
+             source_document.creation_sandboxing_flag_set_considering_parent_iframe(),
+         );
++        // Mercury: PERM-1 (EC18): a reload keeps the navigated document's inherited policy.
++        load_data.policy_container =
++            crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                &window.Document().policy_container(),
++            );
+         navigate(cx, window, history_handling, reload_triggered, load_data);
+     }
+
 diff --git a/dom/window/window.rs b/dom/window/window.rs
 --- a/dom/window/window.rs
 +++ b/dom/window/window.rs
@@ -13656,7 +13969,15 @@ diff --git a/navigation.rs b/navigation.rs
  use net_traits::request::{
      CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode,
      RequestBuilder, RequestClient, RequestMode,
-@@ -219,7 +220,15 @@
+@@ -44,6 +45,7 @@
+ use crate::dom::element::Element;
+ use crate::dom::html::htmliframeelement::HTMLIFrameElement;
+ use crate::dom::node::node::NodeTraits;
++use crate::dom::security::csp::CspReporting;
+ use crate::dom::window::Window;
+ use crate::dom::windowproxy::WindowProxy;
+ use crate::event_loop::script_thread::ScriptThread;
+@@ -219,7 +221,15 @@
          self.webview_state.id
      }
 
@@ -13673,7 +13994,7 @@ diff --git a/navigation.rs b/navigation.rs
          let client_origin = match self.load_data.load_origin {
              LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
              _ => ImmutableOrigin::new_opaque(),
-@@ -240,7 +249,10 @@
+@@ -240,7 +250,10 @@
              is_nested_browsing_context: self.parent_info.is_some(),
              insecure_requests_policy,
              has_trustworthy_ancestor_origin: self.load_data.has_trustworthy_ancestor_origin,
@@ -13685,6 +14006,30 @@ diff --git a/navigation.rs b/navigation.rs
          };
 
          let mut request_builder = RequestBuilder::new(
+@@ -531,6 +544,23 @@
+     // fetch quota for navigable's container given url's origin.
+     // TODO: Implement this.
+
++    // Mercury: PERM-1 (EC19): the CSP pre-navigation check for a form
++    // submission, so that `form-action` applies to http(s) forms too. The
++    // `javascript:` branch above runs the same check when it evaluates the URL.
++    if load_data.is_form_submission {
++        let initiator = load_data.creator_pipeline_id.and_then(ScriptThread::find_window);
++        let initiator_global = match initiator.as_deref() {
++            Some(initiator) => initiator.as_global_scope(),
++            None => window.as_global_scope(),
++        };
++        if initiator_global
++            .get_csp_list()
++            .should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
++        {
++            return;
++        }
++    }
++
+     // Step 24. In parallel, run these steps:
+     //
+     // TODO: in parallel
 diff --git a/tasks/task_manager.rs b/tasks/task_manager.rs
 --- a/tasks/task_manager.rs
 +++ b/tasks/task_manager.rs
