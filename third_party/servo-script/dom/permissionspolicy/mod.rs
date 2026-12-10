@@ -135,6 +135,11 @@ pub(crate) fn apply_response_policy(
 /// microphone or geolocation could regain them by navigating itself. The
 /// document's own `Permissions-Policy` header is re-applied from the new
 /// response; only the inherited map has to survive.
+///
+/// The §9.7 inputs ([`FrameResolution`]) are kept too: the navigated document
+/// may have another origin, so `apply_response_policy` re-resolves the
+/// inherited map for it (a same-origin frame that goes cross-origin loses its
+/// grants, and the reverse regains them) exactly as it does for a redirect.
 pub(crate) fn policy_container_for_self_navigation(
     container: &PolicyContainer,
 ) -> Option<Arc<PolicyContainer>> {
@@ -142,7 +147,7 @@ pub(crate) fn policy_container_for_self_navigation(
         permissions_policy: PermissionsPolicy {
             inherited: container.permissions_policy.inherited.clone(),
             declared: Default::default(),
-            ..Default::default()
+            frame_resolution: container.permissions_policy.frame_resolution.clone(),
         },
         ..container.clone()
     }))
@@ -511,6 +516,96 @@ mod tests {
                 "{feature:?} was regained by a self-navigation"
             );
         }
+    }
+
+    #[test]
+    fn permissionspolicy_self_navigation_re_resolves_for_the_new_origin() {
+        let parent_origin = origin("https://parent.example");
+        let cross_origin = origin("https://frame.example");
+        let parent_policy = PermissionsPolicy::default();
+        let empty_container = FxHashMap::default();
+
+        // The policy container of a frame whose inherited policy was resolved
+        // for `initial_origin`, with the §9.7 inputs kept for the next origin.
+        let frame_container = |initial_origin: &Origin| {
+            let mut inherited = FxHashMap::default();
+            for feature in PolicyFeature::ALL {
+                inherited.insert(
+                    *feature,
+                    define_inherited_policy(
+                        *feature,
+                        &parent_policy,
+                        &parent_origin,
+                        &empty_container,
+                        initial_origin,
+                    ),
+                );
+            }
+            let mut container = PolicyContainer::default();
+            container.permissions_policy = PermissionsPolicy {
+                inherited,
+                frame_resolution: Some(FrameResolution {
+                    parent_origin: parent_origin.ascii_serialization(),
+                    parent_inherited: parent_policy.inherited.clone(),
+                    parent_declared: parent_policy.declared.clone(),
+                    container: empty_container.clone(),
+                }),
+                ..Default::default()
+            };
+            container
+        };
+
+        // Same-origin frame (camera allowed by the 'self' default) navigates
+        // cross-origin: the carried policy is re-resolved and camera is lost.
+        let carried = policy_container_for_self_navigation(&frame_container(&parent_origin))
+            .expect("a self-navigation must carry the current policy container");
+        let mut navigated = (*carried).clone();
+        apply_response_policy(
+            &mut navigated,
+            &None,
+            &cross_origin,
+            &carried.permissions_policy,
+        );
+        assert!(
+            frame_container(&parent_origin)
+                .permissions_policy
+                .is_feature_enabled(
+                    PolicyFeature::Camera,
+                    Some(&parent_origin),
+                    allowlist_matches
+                )
+        );
+        assert!(!navigated.permissions_policy.is_feature_enabled(
+            PolicyFeature::Camera,
+            Some(&cross_origin),
+            allowlist_matches
+        ));
+
+        // The reverse: a cross-origin frame that was denied navigates to the
+        // parent's origin and regains camera.
+        let carried = policy_container_for_self_navigation(&frame_container(&cross_origin))
+            .expect("a self-navigation must carry the current policy container");
+        let mut navigated = (*carried).clone();
+        apply_response_policy(
+            &mut navigated,
+            &None,
+            &parent_origin,
+            &carried.permissions_policy,
+        );
+        assert!(
+            !frame_container(&cross_origin)
+                .permissions_policy
+                .is_feature_enabled(
+                    PolicyFeature::Camera,
+                    Some(&cross_origin),
+                    allowlist_matches
+                )
+        );
+        assert!(navigated.permissions_policy.is_feature_enabled(
+            PolicyFeature::Camera,
+            Some(&parent_origin),
+            allowlist_matches
+        ));
     }
 
     #[test]
