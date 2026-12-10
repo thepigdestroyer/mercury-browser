@@ -59,6 +59,12 @@ impl NewTabTile {
         self
     }
 
+    /// What identifies the tile's site: its [`host`](Self::host), else its URL. Two tiles with
+    /// the same identity are one tile, and dismissing one dismisses the site.
+    fn identity(&self) -> String {
+        self.host().unwrap_or_else(|| self.url.clone())
+    }
+
     /// The site the tile belongs to (the host, lower-cased, without a trailing dot), or `None`
     /// for a URL that has no host (`about:newtab`) or does not parse at all. Tiles of one site
     /// are one tile.
@@ -119,10 +125,10 @@ impl NewTabModel {
         let mut seen = HashSet::new();
         let mut tiles = Vec::new();
         for tile in self.pinned.iter().chain(&self.frequent) {
-            if self.dismissed.contains(&tile.url) {
+            let identity = tile.identity();
+            if self.dismissed.contains(&identity) {
                 continue;
             }
-            let identity = tile.host().unwrap_or_else(|| tile.url.clone());
             if !seen.insert(identity) {
                 continue;
             }
@@ -153,13 +159,14 @@ impl NewTabModel {
         self.pinned.len() != before
     }
 
-    /// Hides a shown tile for the rest of the session. `false` when it is not shown (already
-    /// dismissed, or unknown).
+    /// Hides a shown tile's site for the rest of the session. `false` when it is not shown
+    /// (already dismissed, or unknown).
     pub fn dismiss(&mut self, url: &str) -> bool {
-        if !self.tiles().iter().any(|tile| tile.url == url) {
+        let url = display_text(url);
+        let Some(tile) = self.tiles().into_iter().find(|tile| tile.url == url) else {
             return false;
-        }
-        self.dismissed.insert(url.to_owned())
+        };
+        self.dismissed.insert(tile.identity())
     }
 
     /// Moves a pinned tile. Indices are positions in the pinned list; `false` when either is out
@@ -351,5 +358,28 @@ mod tests {
         // The bidi override cannot hide the real host either.
         assert_eq!(tile.host().as_deref(), Some("a.example"));
         assert_eq!(tile.initial(), "E");
+    }
+
+    #[test]
+    fn dismissing_a_site_hides_it_under_another_url() {
+        let mut model = NewTabModel::new();
+        model.set_frequent([
+            tile("https://news.example/one", "One", TileSource::Frequent),
+            tile("https://other.example/", "Other", TileSource::Frequent),
+        ]);
+        assert!(model.dismiss("https://news.example/one"));
+        // The same site under a different URL stays away: dismissal is per site, like
+        // de-duplication.
+        model.set_frequent([
+            tile("https://news.example/two", "Two", TileSource::Frequent),
+            tile("https://other.example/", "Other", TileSource::Frequent),
+        ]);
+        assert!(
+            model
+                .tiles()
+                .iter()
+                .all(|tile| tile.host().as_deref() != Some("news.example"))
+        );
+        assert!(!model.dismiss("https://news.example/three"));
     }
 }
