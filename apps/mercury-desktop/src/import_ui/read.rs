@@ -8,7 +8,7 @@
 
 use mercury_import::{
     ImportError, MAX_IMPORTED_VISITS, ReadContext, read_chromium_bookmarks, read_chromium_history,
-    read_firefox_bookmarks, read_firefox_history,
+    read_firefox_bookmarks, read_firefox_history, read_safari_export,
 };
 use mercury_store::BookmarkImport;
 
@@ -63,10 +63,41 @@ pub(crate) fn read_profile(
         );
         describe_error(browser, &error)
     };
+    if profile.family == Family::Safari {
+        // One read of the ZIP gives both kinds; a failure is reported for each kind chosen.
+        let (bookmarks, history) =
+            match read_safari_export(&profile.path, MAX_IMPORTED_VISITS, context) {
+                Ok(export) => (
+                    choice.bookmarks.then(|| {
+                        bookmarks_for_store(export.bookmarks, &mut crate::profile_data::new_guid)
+                        .map_err(|_| {
+                            "the system's random source is unavailable, so no bookmark could be \
+                             added."
+                                .to_owned()
+                        })
+                    }),
+                    choice
+                        .history
+                        .then(|| Ok(visits_for_store(export.history, now_ms))),
+                ),
+                Err(error) => {
+                    let message = failed("browsing data", error);
+                    (
+                        choice.bookmarks.then(|| Err(message.clone())),
+                        choice.history.then_some(Err(message)),
+                    )
+                }
+            };
+        return Prepared { bookmarks, history };
+    }
     let bookmarks = choice.bookmarks.then(|| {
         let read = match profile.family {
             Family::Firefox => read_firefox_bookmarks(&profile.path, context),
             Family::Chromium => read_chromium_bookmarks(&profile.path, context),
+            // Read as a whole above; kept so a later change cannot silently read nothing.
+            Family::Safari => Err(mercury_import::ImportError::Malformed(
+                "a Safari export is read as a whole".to_owned(),
+            )),
         };
         let nodes = read.map_err(|error| failed("bookmarks", error))?;
         bookmarks_for_store(nodes, &mut crate::profile_data::new_guid).map_err(|_| {
@@ -77,6 +108,10 @@ pub(crate) fn read_profile(
         let read = match profile.family {
             Family::Firefox => read_firefox_history(&profile.path, MAX_IMPORTED_VISITS, context),
             Family::Chromium => read_chromium_history(&profile.path, MAX_IMPORTED_VISITS, context),
+            // Read as a whole above; kept so a later change cannot silently read nothing.
+            Family::Safari => Err(mercury_import::ImportError::Malformed(
+                "a Safari export is read as a whole".to_owned(),
+            )),
         };
         read.map(|visits| visits_for_store(visits, now_ms))
             .map_err(|error| failed("history", error))
@@ -189,5 +224,50 @@ mod tests {
             prepared.history.unwrap().unwrap_err(),
             "the files are not in a form this version of Firefox is known to write."
         );
+    }
+
+    #[test]
+    fn a_safari_export_zip_is_read_and_converted() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = crate::import_ui::sources::safari_export_profile(
+            fixtures::safari_export_zip(root.path()),
+        );
+        assert_eq!(profile.label(), "Safari — Safari export.zip");
+
+        let prepared = read_profile(
+            &profile,
+            Choice {
+                bookmarks: true,
+                history: true,
+            },
+        );
+
+        let bookmarks = prepared.bookmarks.unwrap().unwrap();
+        assert_eq!(
+            crate::import_ui::convert::bookmark_count(&bookmarks.items),
+            1
+        );
+        let visits = prepared.history.unwrap().unwrap();
+        assert_eq!(visits.items.len(), 2);
+        assert_eq!(visits.items[0].url, "https://visited.example/");
+    }
+
+    #[test]
+    fn a_safari_export_that_is_not_a_zip_is_reported_for_each_kind() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("broken.zip");
+        std::fs::write(&path, b"not a zip").unwrap();
+        let profile = crate::import_ui::sources::safari_export_profile(path);
+
+        let prepared = read_profile(
+            &profile,
+            Choice {
+                bookmarks: true,
+                history: true,
+            },
+        );
+
+        assert!(prepared.bookmarks.unwrap().is_err());
+        assert!(prepared.history.unwrap().is_err());
     }
 }

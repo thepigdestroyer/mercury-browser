@@ -4,6 +4,7 @@
 # Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support a11y
 text | No other browser was found | |
 text | Mercury Browser looked for Firefox, Chrome, Chromium, Edge, Brave, Vivaldi, Arc, LibreWolf, Waterfox, Floorp and Zen, and found no profile with bookmarks or history. You can still import bookmarks that another browser saved to a file. | |
-text | Safari is not supported: its files can only be read with Full Disk Access. | |
+text | Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here. | |
 button | Import bookmarks from a file… | |
+button | Import from a Safari export… | |
 button | Close | |

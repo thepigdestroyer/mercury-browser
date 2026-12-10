@@ -297,6 +297,10 @@ fn import_log(window: &ImportWindow) -> Log {
         let log = Rc::clone(&log);
         move || log.borrow_mut().push("import-from-file".into())
     });
+    window.on_import_safari_export({
+        let log = Rc::clone(&log);
+        move || log.borrow_mut().push("import-safari-export".into())
+    });
     window.on_close_window({
         let log = Rc::clone(&log);
         move || log.borrow_mut().push("close-window".into())
@@ -443,8 +447,31 @@ fn the_import_window_with_no_browser_offers_a_file_and_closing() {
     assert!(find(&nodes, Role::Button, "Import bookmarks from a file…").enabled);
     let log = import_log(&window);
     press(&window, Role::Button, "Import bookmarks from a file…");
+    press(&window, Role::Button, "Import from a Safari export…");
     press(&window, Role::Button, "Close");
-    assert_eq!(entries(&log), ["import-from-file", "close-window"]);
+    assert_eq!(
+        entries(&log),
+        ["import-from-file", "import-safari-export", "close-window"]
+    );
+}
+
+#[test]
+fn the_safari_export_button_does_what_a_click_does_unless_disabled() {
+    let window = import_window(ImportPage::Choose);
+    let log = import_log(&window);
+
+    press(&window, Role::Button, "Import from a Safari export…");
+    assert_eq!(entries(&log), ["import-safari-export"]);
+
+    window.set_can_import_safari_export(false);
+    let nodes = a11y::reading_order(&window);
+    assert!(!find(&nodes, Role::Button, "Import from a Safari export…").enabled);
+    press(&window, Role::Button, "Import from a Safari export…");
+    assert_eq!(
+        entries(&log),
+        ["import-safari-export"],
+        "a disabled button does nothing"
+    );
 }
 
 #[test]

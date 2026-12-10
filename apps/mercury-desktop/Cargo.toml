@@ -153,6 +153,8 @@ tempfile.workspace = true
 # downloads-ui lane: a headless window for the quit question's keyboard test. Dev-only, so the
 # application's Slint features are unchanged.
 slint = { workspace = true, features = ["renderer-software"] }
+# import-plus lane: builds Safari export ZIPs in tests (the same crate mercury-import reads them with).
+zip = { version = "9", default-features = false }
 
 [features]
 # `--exit-by logout`: the browser sends itself the quit Apple event of a log-out. For tests

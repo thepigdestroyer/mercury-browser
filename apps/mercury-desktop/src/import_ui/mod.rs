@@ -20,6 +20,7 @@ mod convert;
 mod copies;
 #[cfg(feature = "diagnostics")]
 mod diagnostic;
+mod file_dialog;
 #[cfg(test)]
 mod fixtures;
 mod marker;
@@ -144,6 +145,7 @@ fn open_window() {
     connect(&window);
     window.set_page(ImportPage::Looking);
     window.set_can_import_from_file(seams::IMPORT_FROM_FILE_AVAILABLE);
+    window.set_can_import_safari_export(cfg!(target_os = "macos"));
     let search = window_search();
     let context = new_read();
     let generation = with(|ui| {
@@ -184,6 +186,10 @@ fn connect(window: &ImportWindow) {
             seams::import_bookmarks_from_file(&window);
         }
     });
+    window.on_import_safari_export(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        choose_safari_export();
+    });
     window.on_close_window(close_later);
     window.window().on_close_requested(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
@@ -207,17 +213,7 @@ fn discovered(generation: u64, found: Vec<FoundProfile>) {
     let Some(window) = window else {
         return;
     };
-    let rows = found
-        .iter()
-        .map(|profile| ImportProfileRow {
-            browser: profile.browser.clone().into(),
-            name: profile.name.clone().into(),
-            holds: profile.holds().into(),
-            bookmarks: profile.bookmarks,
-            history: profile.history,
-        })
-        .collect::<Vec<_>>();
-    window.set_profiles(ModelRc::new(VecModel::from(rows)));
+    show_found(&window, &found);
     if let Some(first) = found.first() {
         window.set_selected(0);
         window.set_import_bookmarks(first.bookmarks);
@@ -234,6 +230,69 @@ fn discovered(generation: u64, found: Vec<FoundProfile>) {
     });
     #[cfg(feature = "diagnostics")]
     diagnostic::after_discovery();
+}
+
+/// Puts `found` in the window's list, keeping the selection the caller sets afterwards.
+fn show_found(window: &ImportWindow, found: &[FoundProfile]) {
+    let rows = found
+        .iter()
+        .map(|profile| ImportProfileRow {
+            browser: profile.browser.clone().into(),
+            name: profile.name.clone().into(),
+            holds: profile.holds().into(),
+            bookmarks: profile.bookmarks,
+            history: profile.history,
+        })
+        .collect::<Vec<_>>();
+    window.set_profiles(ModelRc::new(VecModel::from(rows)));
+}
+
+/// "Import from a Safari export…": asks for the ZIP, then adds it to the list as a row.
+fn choose_safari_export() {
+    if with(|ui| ui.run.is_some()) {
+        return;
+    }
+    let Some(window) = current_window() else {
+        return;
+    };
+    file_dialog::choose_safari_export(
+        window.window(),
+        Box::new(|path| {
+            let Some(path) = path else {
+                return;
+            };
+            // Back out of the panel's own callback before changing the window.
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let _slint = crate::callback_scope::InSlintCallback::enter();
+                safari_export_chosen(path);
+            });
+        }),
+    );
+}
+
+/// Adds the chosen Safari export as a row (or reuses the row already there) and selects it.
+fn safari_export_chosen(path: PathBuf) {
+    let Some(window) = current_window() else {
+        return;
+    };
+    let profile = sources::safari_export_profile(path);
+    let (found, index) = with(|ui| {
+        let index = ui
+            .found
+            .iter()
+            .position(|known| known.path == profile.path)
+            .unwrap_or_else(|| {
+                ui.found.push(profile);
+                ui.found.len() - 1
+            });
+        (ui.found.clone(), index)
+    });
+    show_found(&window, &found);
+    window.set_selected(index as i32);
+    window.set_import_bookmarks(true);
+    window.set_import_history(true);
+    window.set_unfinished_notice(Default::default());
+    window.set_page(ImportPage::Choose);
 }
 
 /// The first unfinished import whose profile is among those found, and what it imported.
