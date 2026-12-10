@@ -156,6 +156,10 @@ export component SettingsWindow inherits Window {
     in-out property <int> theme-index;
     in-out property <bool> show-home-button;
     in-out property <bool> show-bookmarks-bar;
+    // nav-basics
+    in-out property <bool> command-click-opens-tab;
+    in-out property <bool> new-tab-becomes-active;
+    in-out property <bool> warn-before-quitting;
 
     // Privacy and security
     in-out property <bool> block-ads-and-trackers;
@@ -595,6 +599,33 @@ export component SettingsWindow inherits Window {
                             checked <=> root.show-bookmarks-bar;
                             toggled => {
                                 root.toggled("show-bookmarks-bar", self.checked);
+                            }
+                        }
+
+                        // nav-basics
+                        CheckBox {
+                            text: "Open links in a new tab with ⌘-click";
+                            checked <=> root.command-click-opens-tab;
+                            toggled => {
+                                root.toggled("command-click-opens-tab", self.checked);
+                            }
+                        }
+
+                        // nav-basics
+                        CheckBox {
+                            text: "Make a new tab active when it opens";
+                            checked <=> root.new-tab-becomes-active;
+                            toggled => {
+                                root.toggled("new-tab-becomes-active", self.checked);
+                            }
+                        }
+
+                        // nav-basics
+                        CheckBox {
+                            text: "Warn before quitting with several tabs";
+                            checked <=> root.warn-before-quitting;
+                            toggled => {
+                                root.toggled("warn-before-quitting", self.checked);
                             }
                         }
 

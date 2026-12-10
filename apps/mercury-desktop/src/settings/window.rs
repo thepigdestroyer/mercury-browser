@@ -136,6 +136,10 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
     window.set_theme_index(index_of(&edit::THEME_CHOICES, &settings.appearance.theme));
     window.set_show_home_button(settings.appearance.show_home_button);
     window.set_show_bookmarks_bar(settings.appearance.show_bookmarks_bar);
+    // nav-basics
+    window.set_command_click_opens_tab(settings.navigation.command_click_opens_tab);
+    window.set_new_tab_becomes_active(settings.navigation.new_tab_becomes_active);
+    window.set_warn_before_quitting(settings.navigation.warn_before_quitting);
 
     window.set_block_ads_and_trackers(settings.privacy.block_ads_and_trackers);
     // blocklists

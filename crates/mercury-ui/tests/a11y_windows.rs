@@ -918,11 +918,30 @@ fn the_appearance_section_is_frozen_and_its_boxes_toggle() {
     let log = settings_log(&window);
     press(&window, Role::Checkbox, "Show the home button");
     press(&window, Role::Checkbox, "Show the bookmarks bar");
+    // nav-basics
+    press(
+        &window,
+        Role::Checkbox,
+        "Open links in a new tab with ⌘-click",
+    );
+    press(
+        &window,
+        Role::Checkbox,
+        "Make a new tab active when it opens",
+    );
+    press(
+        &window,
+        Role::Checkbox,
+        "Warn before quitting with several tabs",
+    );
     assert_eq!(
         entries(&log),
         [
             "toggled show-home-button true",
-            "toggled show-bookmarks-bar false"
+            "toggled show-bookmarks-bar false",
+            "toggled command-click-opens-tab true",
+            "toggled new-tab-becomes-active true",
+            "toggled warn-before-quitting true",
         ]
     );
 }

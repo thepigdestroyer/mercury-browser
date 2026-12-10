@@ -6,7 +6,7 @@
 //!
 //! Each submodule has one `install`, called from here, so the shared files only get one line.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use mercury_ui::MainWindow;
@@ -16,14 +16,18 @@ mod click_open;
 mod file_open;
 mod history_popup;
 mod modifiers;
-mod quit_warning;
+pub(crate) mod quit_warning;
+
+pub(crate) use click_open::pointer_button as pointer_down_opens_a_tab;
+pub(crate) use file_open::file_dropped;
+pub(crate) use file_open::open_file_panel;
+pub(crate) use history_popup::show as show_history_popup;
 
 /// What every submodule's `install` may need.
 pub(crate) struct Context<'a> {
     pub(crate) window: &'a MainWindow,
     pub(crate) controller: &'a Rc<RefCell<BrowserController>>,
     pub(crate) settings: &'a Rc<crate::settings::SettingsHandle>,
-    pub(crate) web_view_focused: &'a Rc<Cell<bool>>,
     /// `--exit-after`, `--screenshot` and other diagnostics: no prompts, no panels.
     pub(crate) automated: bool,
 }

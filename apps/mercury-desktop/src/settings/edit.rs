@@ -72,6 +72,10 @@ pub(crate) fn zoom_choices(current: u16) -> Vec<u16> {
 pub(crate) fn apply_toggle(settings: &mut Settings, name: &str, on: bool) -> bool {
     let field = match name {
         "show-home-button" => &mut settings.appearance.show_home_button,
+        // nav-basics
+        "command-click-opens-tab" => &mut settings.navigation.command_click_opens_tab,
+        "new-tab-becomes-active" => &mut settings.navigation.new_tab_becomes_active,
+        "warn-before-quitting" => &mut settings.navigation.warn_before_quitting,
         "show-bookmarks-bar" => &mut settings.appearance.show_bookmarks_bar,
         "block-ads-and-trackers" => &mut settings.privacy.block_ads_and_trackers,
         // blocklists
@@ -324,6 +328,16 @@ mod tests {
                 (|s: &Settings| s.appearance.show_home_button) as fn(&Settings) -> bool,
             ),
             ("show-bookmarks-bar", |s| s.appearance.show_bookmarks_bar),
+            // nav-basics
+            ("command-click-opens-tab", |s| {
+                s.navigation.command_click_opens_tab
+            }),
+            ("new-tab-becomes-active", |s| {
+                s.navigation.new_tab_becomes_active
+            }),
+            ("warn-before-quitting", |s| {
+                s.navigation.warn_before_quitting
+            }),
             ("block-ads-and-trackers", |s| {
                 s.privacy.block_ads_and_trackers
             }),

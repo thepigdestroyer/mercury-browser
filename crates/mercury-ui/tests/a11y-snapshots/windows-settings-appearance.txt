@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 # Reading order of the interface, one element per line: role | label | description | flags.
-# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support a11y
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
 tab-list | Settings sections | |
 tab | General | | unselected, item 0 of 7
 tab | Appearance | | selected, item 1 of 7
@@ -17,6 +17,12 @@ checkbox | Show the home button | | unchecked
 text | Show the home button | |
 checkbox | Show the bookmarks bar | | checked
 text | Show the bookmarks bar | |
+checkbox | Open links in a new tab with ⌘-click | | unchecked
+text | Open links in a new tab with ⌘-click | |
+checkbox | Make a new tab active when it opens | | unchecked
+text | Make a new tab active when it opens | |
+checkbox | Warn before quitting with several tabs | | unchecked
+text | Warn before quitting with several tabs | |
 text | These choices are saved, but the tab-group interface they control arrives in a later version. Until then they change nothing you see. | |
 text | Layout | |
 radio-button | Mercury (default) | Toolbar on top, group dock at the bottom | checked, item 0 of 2

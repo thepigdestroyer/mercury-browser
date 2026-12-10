@@ -311,7 +311,6 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         window: &window,
         controller: &controller,
         settings: &settings,
-        web_view_focused: &web_view_focused,
         automated: options.is_automated(),
     });
     bookmarks::connect(&window, Rc::clone(&controller), &settings); // bookmarks lane

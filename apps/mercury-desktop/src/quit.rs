@@ -38,6 +38,8 @@ pub(crate) fn quit_when_the_window_is_closed(window: &MainWindow) {
 /// Starts the diagnostic `--exit-after` timer. The returned timer must be kept alive while the
 /// event loop runs.
 pub(crate) fn start_exit_request(window: &MainWindow, request: ExitRequest) -> Timer {
+    // nav-basics: a diagnostic exit never asks (the quit warning).
+    crate::nav::quit_warning::mark_diagnostic_exit();
     let weak_window = window.as_weak();
     let timer = Timer::default();
     timer.start(TimerMode::SingleShot, request.after, move || {

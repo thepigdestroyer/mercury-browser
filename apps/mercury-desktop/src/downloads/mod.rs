@@ -121,8 +121,6 @@ struct Downloads {
     /// How many records were asked of the database, and whether it had more.
     records_asked: Cell<u32>,
     more_records: Cell<bool>,
-    /// What to do once the user agrees to quit.
-    pending_quit: RefCell<Option<Box<dyn FnOnce()>>>,
     /// pdf-viewer: PDFs go to the viewer, the system's PDF app or the rules above.
     pdf: pdf_handoff::PdfHandoff,
     /// Whether the page has the keyboard (shared with the window's input handling).
@@ -446,30 +444,32 @@ pub(crate) fn sync_tab(controller: &BrowserController) {
 /// `quit` only if the user agrees; without, runs `quit` at once. The downloads themselves are
 /// stopped by `shut_down`, keeping what can be resumed.
 pub(crate) fn confirm_quit(quit: impl FnOnce() + 'static) {
-    let Some(downloads) = current() else {
-        quit();
-        return;
-    };
-    let active = downloads.list.borrow().active_count();
-    let Some(prompt) = quit::quit_prompt(active) else {
-        quit();
-        return;
-    };
-    // Without a window there is nobody to ask.
-    let Some(window) = downloads.window.upgrade() else {
-        quit();
-        return;
-    };
-    *downloads.pending_quit.borrow_mut() = Some(Box::new(quit));
-    downloads.take_keyboard();
-    {
-        window.set_quit_prompt_title(prompt.title.into());
-        window.set_quit_prompt_body(prompt.body.into());
-        window.set_quit_prompt_confirm_label(prompt.confirm.into());
-        window.set_quit_prompt_keep_label(prompt.keep.into());
-        window.set_quit_prompt_open(true);
-        window.window().request_redraw();
+    // nav-basics: the tabs warning shares this sheet (see `nav::quit_warning::decide`).
+    crate::nav::quit_warning::confirm_or_quit(quit);
+}
+
+/// The keyboard is taken for the shared quit sheet (downloads held it before).
+pub(crate) fn take_keyboard_for_quit_sheet() {
+    if let Some(downloads) = current() {
+        downloads.take_keyboard();
     }
+}
+
+/// The keyboard goes back after the shared quit sheet closed (kept while it is still open).
+pub(crate) fn give_keyboard_back_after_quit_sheet() {
+    if let Some(downloads) = current() {
+        downloads.give_keyboard_back();
+    }
+}
+
+/// The downloads prompt for `active` running downloads (see `quit::quit_prompt`).
+pub(crate) fn quit_prompt_for(active: usize) -> Option<crate::downloads::quit::QuitPrompt> {
+    quit::quit_prompt(active)
+}
+
+/// How many downloads are running now (0 when the downloads list was not started).
+pub(crate) fn active_count() -> usize {
+    current().map_or(0, |downloads| downloads.list.borrow().active_count())
 }
 
 /// Escape closes the question (keep downloading), the popover or the list. Return and Tab
@@ -489,7 +489,7 @@ pub(crate) fn handle_key(event: &winit::event::KeyEvent) -> bool {
         return false;
     };
     if window.get_quit_prompt_open() {
-        downloads.answer_quit(false);
+        crate::nav::quit_warning::answer(false);
         return true;
     }
     if downloads.popover_open.get() {
@@ -541,7 +541,6 @@ impl Downloads {
             attention: Cell::new(false),
             records_asked: Cell::new(0),
             more_records: Cell::new(false),
-            pending_quit: RefCell::new(None),
             pdf: pdf_handoff::PdfHandoff::new(
                 pdf_handoff::configured(),
                 Box::new(PdfOpener),
@@ -1010,20 +1009,6 @@ impl Downloads {
         self.list.borrow_mut().refresh_file_presence(file_facts);
     }
 
-    fn answer_quit(&self, confirmed: bool) {
-        if let Some(window) = self.window.upgrade() {
-            window.set_quit_prompt_open(false);
-            window.window().request_redraw();
-        }
-        if !confirmed {
-            self.give_keyboard_back();
-        }
-        let quit = self.pending_quit.borrow_mut().take();
-        if confirmed && let Some(quit) = quit {
-            quit();
-        }
-    }
-
     fn act(&self, guid: &str, action: DownloadAction) {
         let item = self.list.borrow().item(guid).cloned();
         let Some(item) = item else {
@@ -1209,14 +1194,8 @@ fn connect_callbacks(window: &MainWindow) {
         let _slint = InSlintCallback::enter();
         with_downloads(|downloads| downloads.set_panel_open(false));
     });
-    window.on_quit_prompt_confirm(|| {
-        let _slint = InSlintCallback::enter();
-        with_downloads(|downloads| downloads.answer_quit(true));
-    });
-    window.on_quit_prompt_keep(|| {
-        let _slint = InSlintCallback::enter();
-        with_downloads(|downloads| downloads.answer_quit(false));
-    });
+    // The quit question's buttons go to the nav-basics quit warning, which owns the sheet
+    // (`nav::quit_warning::install` connects them); it runs the waiting quit.
     window.on_download_offer_download(|| {
         let _slint = InSlintCallback::enter();
         with_downloads(|downloads| {

@@ -150,6 +150,18 @@ pub(crate) fn connect_ui_callbacks(
     let pointer_button_window = window.as_weak();
     window.on_web_view_pointer_button(move |button, pressed, x, y| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
+        // nav-basics: a ⌘-click or middle-click on a link opens it in a tab, and is then not
+        // given to the page.
+        if let Some(window) = pointer_button_window.upgrade()
+            && crate::nav::pointer_down_opens_a_tab(
+                &window,
+                &pointer_button_controller,
+                pointer_button_from_ui(button),
+                pressed,
+            )
+        {
+            return;
+        }
         let tab_id = pointer_button_controller.borrow().active_tab_id();
         if crate::activation::is_activating_pointer_event(pressed) {
             crate::activation::note_user_activation(tab_id, std::time::Instant::now()); // activation (tabs lane)
