@@ -1301,17 +1301,13 @@ impl TextControlElement for HTMLInputElement {
     }
 
     fn handle_text_content_changed(&self, cx: &mut JSContext) {
-<<<<<<< ours
+        *self.internal_value.safe_borrow_mut(cx.no_gc()) =
+            self.text_input.borrow().get_content().traced();
         // Mercury: a11y-1 item 4: the text a user typed is the value of the control.
         crate::dom::document::accessibility_attributes::damage_for_value_change(
             self.upcast::<Node>(),
             cx.no_gc(),
         );
-||||||| original
-=======
-        *self.internal_value.safe_borrow_mut(cx.no_gc()) =
-            self.text_input.borrow().get_content().traced();
->>>>>>> theirs
         self.update_placeholder_shown_state(cx.no_gc());
         self.upcast::<Node>()
             .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
@@ -2436,20 +2432,14 @@ impl HTMLInputElement {
         self.update_user_valid_state(cx.no_gc());
     }
 
-<<<<<<< ours
-    fn value_changed(&self, cx: &mut JSContext) {
+    fn value_changed(&self, cx: &mut JSContext, changed_by_user: bool) {
+        self.changed_by_user_while_focused
+            .set(changed_by_user && self.upcast::<Element>().focus_state());
         // Mercury: a11y-1 item 4: the value (a range's number, a number's text, ...) is an accessibility property.
         crate::dom::document::accessibility_attributes::damage_for_value_change(
             self.upcast::<Node>(),
             cx.no_gc(),
         );
-||||||| original
-    fn value_changed(&self, cx: &mut JSContext) {
-=======
-    fn value_changed(&self, cx: &mut JSContext, changed_by_user: bool) {
-        self.changed_by_user_while_focused
-            .set(changed_by_user && self.upcast::<Element>().focus_state());
->>>>>>> theirs
         self.maybe_update_shared_selection();
         self.update_related_validity_states(cx);
         if self.upcast::<Node>().is_connected() {
@@ -2546,19 +2536,13 @@ impl HTMLInputElement {
         if *event_type == *"blur" && !matches!(&*self.input_type(), InputType::File(..)) {
             document
                 .embedder_controls()
-<<<<<<< ours
-                .hide_embedder_control(self.upcast());
+                .hide_embedder_control_for_element(self.upcast());
             // Mercury: a composition does not survive the loss of focus; the text stays (EB11).
             self.text_input_mut().abandon_composition();
             self.maybe_update_composition_highlights();
             document
                 .event_handler()
                 .flush_text_input_state_after_input(cx);
-||||||| original
-                .hide_embedder_control(self.upcast());
-=======
-                .hide_embedder_control_for_element(self.upcast());
->>>>>>> theirs
         } else if *event_type == *"focus" {
             let input_type = &*self.input_type();
             let Ok(mut input_method_type) = input_type.try_into() else {

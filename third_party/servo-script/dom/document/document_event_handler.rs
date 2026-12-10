@@ -273,14 +273,10 @@ pub(crate) struct DocumentEventHandler {
     /// The current drag gesture, if one exists. Events that affect this drag
     /// gesture will be forwarded to it.
     drag_gesture: DomRefCell<Option<DragGesture>>,
-<<<<<<< ours
     // Mercury: the IME composition and the text state message of this document (EB11).
     ime: ImeState,
-||||||| original
-=======
 
     last_tooltip: DomRefCell<Option<String>>,
->>>>>>> theirs
 }
 
 impl DocumentEventHandler {
@@ -304,12 +300,8 @@ impl DocumentEventHandler {
             pending_pointer_capture: Default::default(),
             pointer_capture_target: Default::default(),
             drag_gesture: Default::default(),
-<<<<<<< ours
             ime: Default::default(),
-||||||| original
-=======
             last_tooltip: Default::default(),
->>>>>>> theirs
         }
     }
 
@@ -1797,14 +1789,7 @@ impl DocumentEventHandler {
             TouchEventType::Cancel => "touchcancel",
         };
 
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
         let touches = TouchList::new(cx, window, self.active_touch_points.borrow().as_ref_slice());
-||||||| original
-        let touches = TouchList::new(cx, window, self.active_touch_points.borrow().r());
-=======
-        let touches = TouchList::new(cx, window, self.active_touch_points.borrow().as_ref_slice());
->>>>>>> theirs
         let changed_touches = TouchList::new(cx, window, from_ref(&&*changed_touch));
         let target_touches = TouchList::new(cx, window, target_touches.as_ref_slice());
 
@@ -2011,11 +1996,6 @@ impl DocumentEventHandler {
         self.run_default_keydown_handler(cx, target, &keyboard_event, flags.into())
     }
 
-<<<<<<< ours
-    // Mercury: backport of servo/servo#49400 (13fbe153e): `ImeEvent::Commit`, and the composition
-    // handling moves into `handle_ime_composition`. Drop at the bump that has it.
-||||||| original
-=======
     /// <https://html.spec.whatwg.org/multipage/#close-request-steps>
     ///
     /// `event` is the event to fire for this close request, along with its target, if any.
@@ -2067,11 +2047,9 @@ impl DocumentEventHandler {
         // interpreting it as a close request.
     }
 
->>>>>>> theirs
     fn handle_ime_event(&self, cx: &mut JSContext, event: ImeEvent) -> InputEventResult {
         match event {
             ImeEvent::Dismissed => {
-<<<<<<< ours
                 // Mercury: an open composition ends first, its text stays (EB11).
                 self.ime.dismiss(cx, &self.window.Document());
                 self.window.Document().focus_handler().focus(
@@ -2081,7 +2059,6 @@ impl DocumentEventHandler {
                 );
                 Default::default()
             },
-            ImeEvent::Commit(text) => self.handle_ime_commit(cx, text),
             // Mercury: marked text and insertions from the system (EB11).
             ImeEvent::SetMarkedText {
                 text,
@@ -2099,55 +2076,26 @@ impl DocumentEventHandler {
             ImeEvent::InsertText { text, replacement } => {
                 self.ime
                     .insert_text(cx, &self.window.Document(), text, replacement)
-||||||| original
-                document
-                    .focus_handler()
-                    .focus(cx, &FocusableArea::Viewport, FocusTrigger::Script);
-                return Default::default();
-=======
-                self.window.Document().focus_handler().focus(
-                    cx,
-                    &FocusableArea::Viewport,
-                    FocusTrigger::Script,
-                );
-                Default::default()
->>>>>>> theirs
             },
-<<<<<<< ours
-            ImeEvent::Composition(composition_event) => {
-                self.handle_ime_composition(cx, composition_event)
-            },
-        }
-    }
-||||||| original
-            ImeEvent::Composition(composition_event) => composition_event,
-        };
-=======
             ImeEvent::Commit(text) => self.handle_ime_commit(cx, text),
             ImeEvent::Composition(composition_event) => {
                 self.handle_ime_composition(cx, composition_event)
             },
         }
     }
->>>>>>> theirs
 
-<<<<<<< ours
-    // Mercury: backport of servo/servo#49400 (13fbe153e): the former body of `handle_ime_event`.
     fn handle_ime_composition(
         &self,
         cx: &mut JSContext,
         composition_event: keyboard_types::CompositionEvent,
     ) -> InputEventResult {
         let document = self.window.Document();
-||||||| original
-=======
     fn handle_ime_composition(
         &self,
         cx: &mut JSContext,
         composition_event: keyboard_types::CompositionEvent,
     ) -> InputEventResult {
         let document = self.window.Document();
->>>>>>> theirs
         // spec: https://w3c.github.io/uievents/#compositionstart
         // spec: https://w3c.github.io/uievents/#compositionupdate
         // spec: https://w3c.github.io/uievents/#compositionend
@@ -2190,9 +2138,6 @@ impl DocumentEventHandler {
         composition_event_result
     }
 
-<<<<<<< ours
-    // Mercury: backport of servo/servo#49400 (13fbe153e): text committed by an input method, with or
-    // without a composition.
     fn handle_ime_commit(&self, cx: &mut JSContext, text: String) -> InputEventResult {
         let document = self.window.Document();
         // Mercury: with a composition open the text replaces the marked text and ends it (EB11).
@@ -2211,23 +2156,6 @@ impl DocumentEventHandler {
         Default::default()
     }
 
-||||||| original
-=======
-    fn handle_ime_commit(&self, cx: &mut JSContext, text: String) -> InputEventResult {
-        let document = self.window.Document();
-        let focused_area = document.focus_handler().focused_area();
-        let Some(focused_element) = focused_area.element() else {
-            // Event is only dispatched if there is a focused element.
-            return Default::default();
-        };
-        let editing_host = document.editing_context(cx.no_gc(), focused_element.upcast());
-        if editing_host.perform_editing_action(cx, EditingAction::InsertText(text)) {
-            return InputEventResult::Consumed;
-        }
-        Default::default()
-    }
-
->>>>>>> theirs
     fn handle_wheel_event(
         &self,
         cx: &mut JSContext,

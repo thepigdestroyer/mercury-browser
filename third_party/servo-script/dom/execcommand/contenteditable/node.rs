@@ -25,14 +25,7 @@ use crate::dom::bindings::inheritance::NodeTypeId;
 use crate::dom::bindings::root::{DomRoot, DomSlice, UnrootedDom};
 use crate::dom::bindings::str::DOMString;
 use crate::dom::characterdata::CharacterData;
-<<<<<<< ours
-// Mercury: backport of servo/servo#47459 (189034510). Drop at the bump that has it.
 use crate::dom::element::{AdjacentPosition, Element};
-||||||| original
-use crate::dom::element::Element;
-=======
-use crate::dom::element::{AdjacentPosition, Element};
->>>>>>> theirs
 use crate::dom::execcommand::basecommand::{CommandName, CssPropertyName};
 use crate::dom::execcommand::commands::forecolor::serialize_to_simple_color;
 use crate::dom::html::htmlanchorelement::HTMLAnchorElement;
@@ -160,14 +153,7 @@ fn is_element_with_inline_contents(element: &Node) -> bool {
 }
 
 /// <https://w3c.github.io/editing/docs/execCommand/#preserving-ranges>
-<<<<<<< ours
-// Mercury: hand-port of servo/servo#49920 (d9656e7a2). Drop at the bump that has it.
 pub(crate) fn move_preserving_ranges<Move, Return>(cx: &mut JSContext, node: &Node, mut move_: Move)
-||||||| original
-pub(crate) fn move_preserving_ranges<Move>(cx: &mut JSContext, node: &Node, mut move_: Move)
-=======
-pub(crate) fn move_preserving_ranges<Move, Return>(cx: &mut JSContext, node: &Node, mut move_: Move)
->>>>>>> theirs
 where
     Move: FnMut(&mut JSContext) -> Fallible<Return>,
 {
@@ -1775,80 +1761,6 @@ impl Node {
         restore_the_values(cx, values);
     }
 
-<<<<<<< ours
-    /// <https://w3c.github.io/editing/docs/execCommand/#normalize-sublists>
-    pub(crate) fn normalize_sublists(&self, cx: &mut JSContext) {
-        let item_element = self
-            .downcast::<Element>()
-            .expect("item should be an element.");
-
-        // Step 1. If item is not an li or it is not editable or its parent is not editable, abort these steps.
-        if !self.is::<HTMLLIElement>() ||
-            !self.is_editable() ||
-            !self
-                .GetParentElement()
-                .is_some_and(|parent| parent.upcast::<Node>().is_editable())
-        {
-            return;
-        }
-
-        // Step 2. Let new item be null.
-        let mut new_item: Option<DomRoot<Element>> = None;
-
-        // Step 3. While item has an ol or ul child:
-        while self
-            .child_elements()
-            .any(|child| child.is::<HTMLOListElement>() || child.is::<HTMLUListElement>())
-        {
-            // Step 3.1. Let child be the last child of item.
-            let child = self.GetLastChild().expect("Must have a last child here.");
-
-            // Step 3.2. If child is an ol or ul, or new item is null and child is a Text node whose data consists of zero of more space characters:
-            if child.is::<HTMLOListElement>() ||
-                child.is::<HTMLUListElement>() ||
-                (new_item.is_none() &&
-                    child
-                        .downcast::<Text>()
-                        .is_some_and(|text| text.data().bytes().all(|byte| byte == b' ')))
-            {
-                // Step 3.2.1. Set new item to null.
-                new_item = None;
-
-                // Step 3.2.2. Insert child into the parent of item immediately following item, preserving ranges.
-                move_preserving_ranges(cx, &child, |cx| {
-                    item_element
-                        .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
-                        .map(|elem| elem.expect("Should have inserted"))
-                });
-
-                continue;
-            }
-            // Step 3.3. Otherwise:
-            // Step 3.3.1. If new item is null,
-            //             let new item be the result of calling createElement("li") on the ownerDocument of item,
-            //             then insert new item into the parent of item immediately after item.
-            if new_item.is_none() {
-                new_item = Some(self.owner_document().create_element(cx, "li"));
-                item_element
-                    .insert_adjacent(cx, AdjacentPosition::AfterEnd, &child)
-                    .expect("Insertion should always work here.");
-            }
-
-            // Step 3.3.2. Insert child into new item as its first child, preserving ranges.
-            move_preserving_ranges(cx, &child, |cx| {
-                new_item
-                    .as_ref()
-                    .expect("Must have new item here")
-                    .downcast::<Element>()
-                    .expect("New item must be able to support children")
-                    .insert_adjacent(cx, AdjacentPosition::AfterBegin, &child)
-                    .map(|elem| elem.expect("Should have inserted"))
-            });
-        }
-    }
-
-||||||| original
-=======
     /// <https://w3c.github.io/editing/docs/execCommand/#normalize-sublists>
     pub(crate) fn normalize_sublists(&self, cx: &mut JSContext) {
         let item_element = self
@@ -1920,26 +1832,12 @@ impl Node {
         }
     }
 
->>>>>>> theirs
     /// <https://w3c.github.io/editing/docs/execCommand/#collapsed-block-prop>
     pub(crate) fn is_collapsed_block_prop(&self, cx: &mut JSContext) -> bool {
         // > A collapsed block prop is either a collapsed line break that is not an extraneous line break,
-<<<<<<< ours
-        // Mercury: backport of servo/servo#49797 (8d0f0d77f). Drop at the bump that has it.
-        if self.is_collapsed_line_break(no_gc) &&
-            self.downcast::<HTMLBRElement>()
-                .is_some_and(|br| !br.is_extraneous_line_break())
-||||||| original
-
-        // TODO: Check for collapsed line break
-        if self
-            .downcast::<HTMLBRElement>()
-            .is_some_and(|br| !br.is_extraneous_line_break())
-=======
         if self.is_collapsed_line_break(cx) &&
             self.downcast::<HTMLBRElement>()
                 .is_some_and(|br| !br.is_extraneous_line_break(cx))
->>>>>>> theirs
         {
             return true;
         }
@@ -2428,14 +2326,7 @@ impl Node {
             self.remove_self(cx);
         } else {
             rooted_vec!(let children <- self.children().map(|child| DomRoot::as_traced(&child)));
-<<<<<<< ours
-            // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
             split_the_parent(cx, children.as_ref_slice());
-||||||| original
-            split_the_parent(cx, children.r());
-=======
-            split_the_parent(cx, children.as_ref_slice());
->>>>>>> theirs
         }
     }
 

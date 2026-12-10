@@ -2397,27 +2397,15 @@ impl HTMLMediaElement {
                 self.media_type_id(),
                 HTMLMediaElementTypeId::HTMLVideoElement
             );
-<<<<<<< ours
             let should_enable_download_buffering = stream_type != StreamType::MediaSource &&
-                (is_video || self.Loop()) &&
-                self.Preload() == "auto";
+                if is_video {
+                    self.Preload() == "auto"
+                } else {
+                    self.Loop()
+                };
             if stream_type != StreamType::MediaSource &&
                 let Err(error) =
                     player_guard.set_download_buffering_enabled(should_enable_download_buffering)
-||||||| original
-            let should_enable_download_buffering =
-                (is_video || self.Loop()) && self.Preload() == "auto";
-            if let Err(error) =
-                player_guard.set_download_buffering_enabled(should_enable_download_buffering)
-=======
-            let should_enable_download_buffering = if is_video {
-                self.Preload() == "auto"
-            } else {
-                self.Loop()
-            };
-            if let Err(error) =
-                player_guard.set_download_buffering_enabled(should_enable_download_buffering)
->>>>>>> theirs
             {
                 warn!("Could not set download buffering: {error:?}");
             }

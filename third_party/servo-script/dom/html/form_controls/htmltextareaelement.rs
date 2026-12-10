@@ -187,17 +187,11 @@ impl HTMLTextAreaElement {
         if *event_type == *"blur" {
             document
                 .embedder_controls()
-<<<<<<< ours
-                .hide_embedder_control(self.upcast());
+                .hide_embedder_control_for_element(self.upcast());
+            self.set_user_validity(cx.no_gc(), self.changed_by_user_while_focused.get());
             // Mercury: a composition does not survive the loss of focus; the text stays (EB11).
             self.text_input_mut().abandon_composition();
             self.maybe_update_composition_highlights();
-||||||| original
-                .hide_embedder_control(self.upcast());
-=======
-                .hide_embedder_control_for_element(self.upcast());
-            self.set_user_validity(cx.no_gc(), self.changed_by_user_while_focused.get());
->>>>>>> theirs
         } else if *event_type == *"focus" {
             // If there is a Document selection collapse it. This isn't really specified
             // and there are quite a few open specification issues about the interaction
@@ -383,20 +377,12 @@ impl TextControlElement for HTMLTextAreaElement {
     }
 
     fn handle_text_content_changed(&self, cx: &mut JSContext) {
-<<<<<<< ours
         // Mercury: a11y-1 item 4: the text a user typed is the value of the control.
         crate::dom::document::accessibility_attributes::damage_for_value_change(
             self.upcast::<Node>(),
             cx.no_gc(),
         );
-        self.validity_state(cx)
-            .perform_validation_and_update(cx, ValidationFlags::all());
-||||||| original
-        self.validity_state(cx)
-            .perform_validation_and_update(cx, ValidationFlags::all());
-=======
         self.update_related_validity_states(cx);
->>>>>>> theirs
 
         let placeholder_shown =
             self.text_input.borrow().is_empty() && !self.placeholder.borrow().is_empty();
@@ -414,7 +400,6 @@ impl TextControlElement for HTMLTextAreaElement {
         match action {
             KeyReaction::TriggerDefaultAction => (),
             KeyReaction::DispatchInput(text, input_type) => {
-<<<<<<< ours
                 // Mercury: a composition update fires `input` now, after the update; the others
                 // are queued as before (EB11).
                 let fire_now = input_type.is_composing();
@@ -424,12 +409,7 @@ impl TextControlElement for HTMLTextAreaElement {
                     self.queue_input_event(text, input_type);
                     None
                 };
-||||||| original
-                self.queue_input_event(text, input_type);
-=======
-                self.queue_input_event(text, input_type);
                 self.changed_by_user_while_focused.set(true);
->>>>>>> theirs
                 self.value_dirty.set(true);
                 self.handle_text_content_changed(cx);
                 self.maybe_update_shared_selection();
