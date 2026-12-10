@@ -32,12 +32,18 @@ thread_local! {
     static WAKE_LOCKS: RefCell<WakeLockLedger> = RefCell::new(WakeLockLedger::default());
 }
 
-/// Acquires the screen wake lock of `pipeline_id` when it is the first lock of all pipelines.
+/// Acquires the screen wake lock of `pipeline_id` when it is the first lock of all pipelines and
+/// the pipeline is still alive. A late acquire from a pipeline that has exited is ignored: no
+/// message will ever release it again.
 fn acquire_screen_wake_lock(
     ledger: &mut WakeLockLedger,
     provider: &dyn WakeLockDelegate,
     pipeline_id: PipelineId,
+    pipeline_alive: bool,
 ) {
+    if !pipeline_alive {
+        return warn!("{pipeline_id}: screen wake lock acquired after the pipeline exited");
+    }
     if ledger.acquire(pipeline_id) &&
         let Err(error) = provider.acquire(WakeLockType::Screen)
     {
@@ -184,11 +190,13 @@ where
 
     /// Count a screen wake lock of `pipeline_id`.
     pub(crate) fn mercury_wake_lock_acquire(&mut self, pipeline_id: PipelineId) {
+        let pipeline_alive = self.pipelines.contains_key(&pipeline_id);
         WAKE_LOCKS.with(|ledger| {
             acquire_screen_wake_lock(
                 &mut ledger.borrow_mut(),
                 &*self.wake_lock_provider,
                 pipeline_id,
+                pipeline_alive,
             );
         });
     }
@@ -373,8 +381,8 @@ mod tests {
         let mut ledger = WakeLockLedger::default();
         let [a, b] = pipelines();
 
-        acquire_screen_wake_lock(&mut ledger, &provider, a);
-        acquire_screen_wake_lock(&mut ledger, &provider, b);
+        acquire_screen_wake_lock(&mut ledger, &provider, a, true);
+        acquire_screen_wake_lock(&mut ledger, &provider, b, true);
         assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
 
         release_screen_wake_lock(&mut ledger, &provider, a);
@@ -383,6 +391,23 @@ mod tests {
         assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
         // A stale release does not release the provider again.
         release_screen_wake_lock(&mut ledger, &provider, b);
+        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
+        assert_eq!(ledger.total(), 0);
+    }
+
+    #[test]
+    fn a_late_acquire_after_the_pipeline_exited_is_ignored() {
+        let provider = FakeWakeLock::default();
+        let mut ledger = WakeLockLedger::default();
+        let [a] = pipelines();
+
+        acquire_screen_wake_lock(&mut ledger, &provider, a, true);
+        release_screen_wake_locks_of_pipeline(&mut ledger, &provider, a);
+        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
+
+        // The pipeline-exit message was handled before its queued acquire arrived.
+        acquire_screen_wake_lock(&mut ledger, &provider, a, false);
+        assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
         assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
         assert_eq!(ledger.total(), 0);
     }
