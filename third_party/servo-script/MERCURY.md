@@ -475,6 +475,7 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   inheritance matrix), run by `make engine-tests` (`cargo test -p servo-script --lib`); the test page
   `tests/pages/permissions-policy.html` (a real window, `deferred-hands-on.md`).
 - **Drop when:** Servo implements Permissions Policy.
+- **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
 
 ### 13. CSP navigation checks (EC19) — `dom/security/csp.rs`, new `dom/security/mercury_csp_navigation.rs`, `dom/security/mod.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/servoparser/mod.rs`
 
@@ -491,6 +492,7 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   `LoadData::new`), `servoparser/mod.rs` (`should_navigation_response_to_navigation_request_be_blocked`).
 - **Tested by:** `mercury_csp_navigation.rs`'s unit test; the existing CSP tests unchanged.
 - **Drop when:** upstream fills the same TODOs.
+- **Mercury:** PERM-1 (EC19), lane `lane/perm-1`.
 
 ## Warnings
 Cargo does not cap lints for path dependencies, so compiling this crate in

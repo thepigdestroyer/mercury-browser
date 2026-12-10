@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// Mercury: Permissions Policy for documents (PERM-1, EC18).
+
 //! Permissions Policy (PERM-1, EC18) in `servo-script`.
 //!
 //! <https://w3c.github.io/webappsec-permissions-policy/>

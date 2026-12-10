@@ -142,7 +142,7 @@ impl CspReporting for Option<CspList> {
         };
         let mut request = Request {
             url: load_data.url.clone().into_url(),
-            // Mercury (PERM-1, EC19): at request time nothing has been redirected yet,
+            // Mercury: PERM-1 (EC19): at request time nothing has been redirected yet,
             // so request's current URL is its URL and the redirect count is 0. The
             // response-phase check in `servoparser/mod.rs` uses the response's final URL.
             current_url: load_data.url.clone().into_url(),
@@ -151,14 +151,14 @@ impl CspReporting for Option<CspList> {
                 _ => Origin::new_opaque(),
             },
             redirect_count: 0,
-            // Mercury (PERM-1, EC19): the navigation's destination, not `Destination::None`.
+            // Mercury: PERM-1 (EC19): the navigation's destination, not `Destination::None`.
             destination: load_data.destination,
             initiator: Initiator::None,
             nonce: String::new(),
             integrity_metadata: String::new(),
             parser_metadata: ParserMetadata::None,
         };
-        // Mercury (PERM-1, EC19): `form-action` applies to a form submission only.
+        // Mercury: PERM-1 (EC19): `form-action` applies to a form submission only.
         let navigation_check_type =
             crate::dom::security::mercury_csp_navigation::navigation_check_type(
                 load_data.is_form_submission,

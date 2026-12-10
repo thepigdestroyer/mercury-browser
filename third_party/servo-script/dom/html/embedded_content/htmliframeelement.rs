@@ -406,7 +406,7 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
-        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
         load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
             self,
             &window.as_global_scope().policy_container(),
@@ -532,7 +532,7 @@ impl HTMLIFrameElement {
             self.sandboxing_flag_set(),
         );
         load_data.destination = Destination::IFrame;
-        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
         load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
             self,
             &window.as_global_scope().policy_container(),
@@ -597,7 +597,7 @@ impl HTMLIFrameElement {
         );
         load_data.is_initial_about_blank = true;
         load_data.destination = Destination::IFrame;
-        // Mercury (PERM-1, EC18): the container policy of this iframe (Permissions Policy).
+        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
         load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
             self,
             &window.as_global_scope().policy_container(),

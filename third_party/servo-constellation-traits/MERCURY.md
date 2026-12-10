@@ -20,6 +20,7 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
   submission, so that `form-action` applies (`NavigationCheckType::FormSubmission`).
 - **Tested by:** `servo-script`'s `dom/security/mercury_csp_navigation.rs` unit test.
 - **Drop when:** Servo carries the navigation type on `LoadData` itself.
+- **Mercury:** PERM-1 (EC19), lane `lane/perm-1`.
 
 Changes made by lane K0 (engine base, 19 Nov 2026), part of the Mercury message scaffold (R14 section 3.4).
 

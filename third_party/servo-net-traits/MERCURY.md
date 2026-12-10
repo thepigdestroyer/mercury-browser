@@ -54,6 +54,7 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** `servo-script`'s unit tests in `dom/permissionspolicy/` (run by `make engine-tests`), which build
   and match these types.
 - **Drop when:** Servo implements Permissions Policy itself.
+- **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
 
 ## Removing this directory
 

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// Mercury: the CSP navigation check kind (PERM-1, EC19).
+
 //! Mercury's part of the Content Security Policy navigation checks (PERM-1,
 //! EC19). The check itself is in `csp.rs`; this file decides its kind, so the
 //! decision can be unit-tested without a document.

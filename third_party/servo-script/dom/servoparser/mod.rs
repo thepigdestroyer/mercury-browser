@@ -1065,7 +1065,7 @@ impl ParserContext {
             embedder_policy: Default::default(),
             // Step 5. Set result's referrer policy to the result of parsing the `Referrer-Policy` header given response. [REFERRERPOLICY]
             referrer_policy: ReferrerPolicy::parse_header_for_response(&metadata.headers),
-            // Mercury (PERM-1, EC18): the response's Permissions Policy is applied
+            // Mercury: PERM-1 (EC18): the response's Permissions Policy is applied
             // once the document's origin is known (see `apply_response_policy`).
             permissions_policy: Default::default(),
         }
@@ -1460,7 +1460,7 @@ impl ParserContext {
             self.source_origin.clone(),
         );
 
-        // Mercury (PERM-1, EC18): the Permissions Policy of the response header and of
+        // Mercury: PERM-1 (EC18): the Permissions Policy of the response header and of
         // the container this document is loaded in (PP 9.1, 9.2, 9.6).
         crate::dom::permissionspolicy::apply_response_policy(
             &mut policy_container,
@@ -1506,7 +1506,7 @@ impl ParserContext {
         policy_container.csp_list.should_navigation_response_to_navigation_request_be_blocked(
             cx,
             window,
-            // Mercury (PERM-1, EC19): the response's final URL after redirects, not the
+            // Mercury: PERM-1 (EC19): the response's final URL after redirects, not the
             // URL the navigation started from.
             metadata
                 .as_ref()

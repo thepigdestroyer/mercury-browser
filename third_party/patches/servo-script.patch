@@ -14,7 +14,18 @@ diff --git a/Cargo.toml b/Cargo.toml
  features = [
      "intl",
      "libz-sys",
-@@ -499,3 +500,9 @@
+@@ -343,6 +344,10 @@
+ version = "1.0"
+ features = ["preserve_order"]
+
++# Mercury: structured field values for the Permissions-Policy header (PERM-1, EC18).
++[dependencies.sfv]
++version = "0.16.1"
++
+ [dependencies.servo-background-hang-monitor-api]
+ version = "=0.8.0"
+
+@@ -499,3 +504,9 @@
      "cfg(llvm_pgo)",
      "cfg(ohos_mock)",
  ]
@@ -1171,27 +1182,21 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          // Step 1. If document's browsing context is null, then return false.
          if !self.has_browsing_context {
              return false;
-@@ -3621,6 +3638,19 @@
+@@ -3619,9 +3636,10 @@
+         // Step 3. If the result of running is feature enabled in document for origin on
+         // feature, document, and document's origin is "Enabled", then return true.
          // Step 4. Return false.
-         // TODO: All features are currently enabled for `Document`s because we do not
-         // implement the Permissions Policy specification.
+-        // TODO: All features are currently enabled for `Document`s because we do not
+-        // implement the Permissions Policy specification.
+-        true
 +        //
-+        // Mercury: except camera and microphone, which get their default allowlist `'self'`:
-+        // the top-level document and documents same origin with it. `allow=` on an iframe is
-+        // not honoured. Servo labels every permission request with the top-level origin, so
-+        // this also keeps a cross-origin frame from asking in its embedder's name.
-+        if matches!(feature, PermissionName::Camera | PermissionName::Microphone) &&
-+            !self.window.is_top_level()
-+        {
-+            return self
-+                .window
-+                .top_level_document_if_local()
-+                .is_some_and(|top| top.origin().same_origin(&self.origin()));
-+        }
-         true
++        // Mercury: PERM-1 (EC18): Permissions Policy decides (header and iframe `allow`),
++        // instead of "all features are enabled".
++        crate::dom::permissionspolicy::allows(self, feature)
      }
 
-@@ -4333,6 +4363,8 @@
+     /// Add an [`IntersectionObserver`] to the [`Document`], to be processed in the [`Document`]'s event loop.
+@@ -4333,6 +4351,8 @@
              dirty_canvases: DomRefCell::new(Default::default()),
              has_pending_animated_image_update: Cell::new(false),
              selection: MutNullableDom::new(None),
@@ -1200,7 +1205,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
              timeline: Dom::from_ref(timeline),
              animation_manager: AnimationManager::new(),
              dirty_root: Default::default(),
-@@ -5133,6 +5165,8 @@
+@@ -5133,6 +5153,8 @@
              .collect()
      }
 
@@ -1209,7 +1214,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
      pub(crate) fn advance_animation_timeline_for_testing(&self, delta: TimeDuration) {
          self.timeline.advance_specific(delta);
          let current_timeline_value = self.current_animation_timeline_value();
-@@ -6793,11 +6827,18 @@
+@@ -6793,11 +6815,18 @@
          let url = self.url();
          let (tx, rx) =
              profile_generic_channel::channel(self.global().time_profiler_chan().clone()).unwrap();
@@ -1229,7 +1234,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
          let cookies = rx.recv().unwrap();
          Ok(cookies.map_or(DOMString::new(), DOMString::from))
      }
-@@ -6822,11 +6863,18 @@
+@@ -6822,11 +6851,18 @@
              vec![]
          };
 
@@ -4495,7 +4500,49 @@ diff --git a/dom/html/embedded_content/htmliframeelement.rs b/dom/html/embedded_
                  with_script_thread(|script_thread| {
                      script_thread.spawn_pipeline(cx, new_pipeline_info);
                  });
-@@ -642,6 +647,10 @@
+@@ -401,7 +406,12 @@
+             self.sandboxing_flag_set(),
+         );
+         load_data.destination = Destination::IFrame;
+-        load_data.policy_container = Some(window.as_global_scope().policy_container());
++        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
++        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
++            self,
++            &window.as_global_scope().policy_container(),
++            &load_data.url,
++        ));
+         load_data.srcdoc = String::from(
+             self.upcast::<Element>()
+                 .get_string_attribute(&local_name!("srcdoc")),
+@@ -522,7 +532,12 @@
+             self.sandboxing_flag_set(),
+         );
+         load_data.destination = Destination::IFrame;
+-        load_data.policy_container = Some(window.as_global_scope().policy_container());
++        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
++        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
++            self,
++            &window.as_global_scope().policy_container(),
++            &load_data.url,
++        ));
+         if propagate_encoding_to_child_document {
+             load_data.container_document_encoding = Some(document.encoding());
+         }
+@@ -582,7 +597,12 @@
+         );
+         load_data.is_initial_about_blank = true;
+         load_data.destination = Destination::IFrame;
+-        load_data.policy_container = Some(window.as_global_scope().policy_container());
++        // Mercury: PERM-1 (EC18): the container policy of this iframe (Permissions Policy).
++        load_data.policy_container = Some(crate::dom::permissionspolicy::policy_container_for_iframe(
++            self,
++            &window.as_global_scope().policy_container(),
++            &load_data.url,
++        ));
+
+         // Step 7. Let navigable be a new navigable.
+         let browsing_context_id = BrowsingContextId::new();
+@@ -642,6 +662,10 @@
          }
 
          self.pipeline_id.set(Some(new_pipeline_id));
@@ -4879,6 +4926,18 @@ diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_c
  use script_bindings::error::Fallible;
  use servo_media::player::video::VideoFrame;
  use servo_url::ServoUrl;
+diff --git a/dom/html/form_controls/htmlformelement.rs b/dom/html/form_controls/htmlformelement.rs
+--- a/dom/html/form_controls/htmlformelement.rs
++++ b/dom/html/form_controls/htmlformelement.rs
+@@ -896,6 +896,8 @@
+             target_document.has_trustworthy_ancestor_origin(),
+             target_document.creation_sandboxing_flag_set_considering_parent_iframe(),
+         );
++        // Mercury: PERM-1 (EC19): a form submission is checked against `form-action`.
++        load_data.is_form_submission = true;
+
+         // Step 26. Select the appropriate row in the table below based on scheme as given by the first cell of each row.
+         // Then, select the appropriate cell on that row based on method as given in the first cell of each column.
 diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls/htmlinputelement.rs
 --- a/dom/html/form_controls/htmlinputelement.rs
 +++ b/dom/html/form_controls/htmlinputelement.rs
@@ -8894,7 +8953,16 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +363,9 @@
+@@ -297,6 +303,8 @@
+ pub(crate) use self::performance::*;
+ pub(crate) mod permission;
+ pub(crate) use self::permission::*;
++// Mercury: Permissions Policy (PERM-1, EC18).
++pub(crate) mod permissionspolicy;
+ pub(crate) mod promise;
+ pub(crate) use self::promise::*;
+ pub(crate) mod quotaexceedederror;
+@@ -357,6 +365,9 @@
  pub(crate) mod gpucanvascontext;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
@@ -10796,6 +10864,921 @@ diff --git a/dom/permission/permissions.rs b/dom/permission/permissions.rs
      // Step 4. If there exists a policy-controlled feature for feature and settings'
      // relevant global object has an associated Document run the following step:
      //   1. Let document be settings' relevant global object's associated Document.
+diff --git a/dom/permissionspolicy/allowlist.rs b/dom/permissionspolicy/allowlist.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/permissionspolicy/allowlist.rs
+@@ -0,0 +1,213 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: allowlist matching for Permissions Policy (PERM-1, EC18).
++
++//! Allowlist matching for Permissions Policy.
++//!
++//! <https://w3c.github.io/webappsec-permissions-policy/#allowlists>
++
++use net_traits::permissions_policy::Allowlist;
++use url::{Origin, Url};
++
++/// Whether an allowlist matches an origin (Permissions Policy §4.7).
++pub(crate) fn allowlist_matches(allowlist: &Allowlist, origin: &Origin) -> bool {
++    // Step 1: the special value `*` matches every origin.
++    if allowlist.all {
++        return true;
++    }
++    // "If origin is an opaque origin, return false."
++    if !origin.is_tuple() {
++        return false;
++    }
++    // Steps 2-3: `'self'` and `'src'` are stored resolved.
++    let serialized = origin.ascii_serialization();
++    if allowlist.self_origin.as_deref() == Some(serialized.as_str())
++        || allowlist.src_origin.as_deref() == Some(serialized.as_str())
++    {
++        return true;
++    }
++    // Steps 5-8: every source expression.
++    allowlist
++        .expressions
++        .iter()
++        .any(|expression| matches_source_expression(expression, origin))
++}
++
++/// Whether one source expression (`https:`, `https://*.example.com:8443`,
++/// or a serialized origin) matches an origin.
++pub(crate) fn matches_source_expression(expression: &str, origin: &Origin) -> bool {
++    if !origin.is_tuple() {
++        return false;
++    }
++    let Ok(url) = Url::parse(&origin.ascii_serialization()) else {
++        return false;
++    };
++    matches_expression_url(expression, &url)
++}
++
++fn scheme_matches(expression_scheme: &str, url: &Url) -> bool {
++    if expression_scheme.eq_ignore_ascii_case(url.scheme()) {
++        return true;
++    }
++    // A CSP source expression of `http:` also matches `https` (an upgrade).
++    expression_scheme.eq_ignore_ascii_case("http") && url.scheme() == "https"
++}
++
++fn host_matches(expression_host: &str, url_host: &str) -> bool {
++    if expression_host == "*" {
++        return true;
++    }
++    if let Some(suffix) = expression_host.strip_prefix('*') {
++        if suffix.starts_with('.') {
++            // `*.example.com` matches subdomains only, not `example.com`
++            // (the Permissions Policy specification says so explicitly).
++            return url_host.ends_with(suffix) && url_host.len() > suffix.len();
++        }
++        return url_host.ends_with(suffix);
++    }
++    expression_host.eq_ignore_ascii_case(url_host)
++}
++
++fn port_matches(expression_port: Option<&str>, url: &Url) -> bool {
++    match expression_port {
++        None => url.port().is_none(),
++        Some("*") => true,
++        Some(port) => port
++            .parse::<u16>()
++            .ok()
++            .is_some_and(|port| url.port_or_known_default() == Some(port)),
++    }
++}
++
++fn matches_expression_url(expression: &str, url: &Url) -> bool {
++    // A scheme source: `https:` (no `//`).
++    if let Some(scheme) = expression.strip_suffix(':')
++        && !scheme.contains("//")
++    {
++        return scheme_matches(scheme, url);
++    }
++
++    let (scheme, rest) = match expression.find("://") {
++        Some(index) => (Some(&expression[..index]), &expression[index + 3..]),
++        None => (None, expression),
++    };
++    if let Some(scheme) = scheme {
++        if !scheme_matches(scheme, url) {
++            return false;
++        }
++    } else if !matches!(url.scheme(), "http" | "https") {
++        // Without a scheme the expression only matches the network schemes.
++        return false;
++    }
++
++    let (authority, path) = match rest.find('/') {
++        Some(index) => (&rest[..index], &rest[index..]),
++        None => (rest, ""),
++    };
++    let (host, port) = match authority.rfind(':') {
++        Some(index) if !authority[index..].contains(']') => {
++            (&authority[..index], Some(&authority[index + 1..]))
++        }
++        _ => (authority, None),
++    };
++    if !host_matches(host, url.host_str().unwrap_or("")) {
++        return false;
++    }
++    if !port_matches(port, url) {
++        return false;
++    }
++    // An origin serialises with the path `/`, so only an empty or `/` path in
++    // the expression can match an origin.
++    path.is_empty() || path == "/"
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn origin(url: &str) -> Origin {
++        Url::parse(url).unwrap().origin()
++    }
++
++    #[test]
++    fn permissionspolicy_the_special_value_matches_everything_including_opaque_origins() {
++        let allowlist = Allowlist::all();
++        assert!(allowlist_matches(&allowlist, &origin("https://a.example")));
++        assert!(allowlist_matches(&allowlist, &Origin::new_opaque()));
++    }
++
++    #[test]
++    fn permissionspolicy_self_never_matches_an_opaque_origin() {
++        let allowlist = Allowlist {
++            self_origin: Some(origin("https://a.example").ascii_serialization()),
++            ..Allowlist::default()
++        };
++        assert!(allowlist_matches(&allowlist, &origin("https://a.example")));
++        assert!(!allowlist_matches(&allowlist, &origin("https://b.example")));
++        assert!(!allowlist_matches(&allowlist, &Origin::new_opaque()));
++    }
++
++    #[test]
++    fn permissionspolicy_a_wildcard_host_covers_subdomains_only() {
++        let expression = "https://*.example.com";
++        assert!(matches_source_expression(
++            expression,
++            &origin("https://a.example.com")
++        ));
++        assert!(matches_source_expression(
++            expression,
++            &origin("https://a.b.example.com")
++        ));
++        assert!(!matches_source_expression(
++            expression,
++            &origin("https://example.com")
++        ));
++        assert!(!matches_source_expression(
++            expression,
++            &origin("http://a.example.com")
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_ports_and_schemes_follow_the_source_expression_rules() {
++        assert!(!matches_source_expression(
++            "https://example.com:8443",
++            &origin("https://example.com")
++        ));
++        assert!(matches_source_expression(
++            "https://example.com:8443",
++            &origin("https://example.com:8443")
++        ));
++        assert!(matches_source_expression(
++            "https://example.com:*",
++            &origin("https://example.com:8443")
++        ));
++        assert!(matches_source_expression(
++            "https:",
++            &origin("https://example.com")
++        ));
++        // `http:` also matches an https origin (an upgrade).
++        assert!(matches_source_expression(
++            "http:",
++            &origin("https://example.com")
++        ));
++        assert!(!matches_source_expression(
++            "https:",
++            &origin("http://example.com")
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_an_exact_origin_expression_matches_only_that_origin() {
++        assert!(matches_source_expression(
++            "https://a.example",
++            &origin("https://a.example")
++        ));
++        assert!(!matches_source_expression(
++            "https://a.example",
++            &origin("https://a.example:8443")
++        ));
++    }
++}
+diff --git a/dom/permissionspolicy/attribute.rs b/dom/permissionspolicy/attribute.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/permissionspolicy/attribute.rs
+@@ -0,0 +1,125 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the iframe `allow` attribute (PERM-1, EC18).
++
++//! The `allow` attribute of an iframe element.
++//!
++//! <https://w3c.github.io/webappsec-permissions-policy/#parse-policy-directive>
++
++use net_traits::permissions_policy::{Allowlist, PolicyFeature};
++use rustc_hash::FxHashMap;
++use url::{Origin, Url};
++
++/// Parse a serialized permissions policy (the `allow` attribute, PP §9.3)
++/// into a policy directive. `container` is the origin of the document that
++/// holds the element; `target` is the declared origin of the frame.
++pub(crate) fn parse_allow_attribute(
++    value: &str,
++    container: &Origin,
++    target: Option<&Origin>,
++) -> FxHashMap<PolicyFeature, Allowlist> {
++    let mut directive = FxHashMap::default();
++    for declaration in value.split(';') {
++        let mut tokens = declaration.split_ascii_whitespace();
++        let Some(feature_name) = tokens.next() else {
++            continue;
++        };
++        let Some(feature) = PolicyFeature::from_token(feature_name) else {
++            continue;
++        };
++        // "If directive[feature] exists, then continue."
++        if directive.contains_key(&feature) {
++            continue;
++        }
++        let targetlist: Vec<&str> = tokens.collect();
++        let mut allowlist = Allowlist::default();
++        if targetlist.iter().any(|element| *element == "*") {
++            allowlist = Allowlist::all();
++        } else {
++            if targetlist.is_empty()
++                && let Some(target) = target
++            {
++                allowlist.src_origin = Some(target.ascii_serialization());
++            }
++            for element in targetlist {
++                if element.eq_ignore_ascii_case("'self'") {
++                    allowlist.self_origin = Some(container.ascii_serialization());
++                    continue;
++                }
++                if element.eq_ignore_ascii_case("'src'")
++                    && let Some(target) = target
++                {
++                    allowlist.src_origin = Some(target.ascii_serialization());
++                    continue;
++                }
++                let Ok(url) = Url::parse(element) else {
++                    continue;
++                };
++                if url.scheme() == "blob" || !url.username().is_empty() || url.password().is_some()
++                {
++                    continue;
++                }
++                let origin = url.origin();
++                if origin.is_tuple() {
++                    allowlist.expressions.push(origin.ascii_serialization());
++                }
++            }
++        }
++        directive.insert(feature, allowlist);
++    }
++    directive
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn origin(url: &str) -> Origin {
++        Url::parse(url).unwrap().origin()
++    }
++
++    #[test]
++    fn permissionspolicy_a_bare_feature_allows_the_frames_own_origin() {
++        let container = origin("https://parent.example");
++        let target = origin("https://child.example");
++        let directive = parse_allow_attribute("camera", &container, Some(&target));
++        let camera = &directive[&PolicyFeature::Camera];
++        assert_eq!(camera.src_origin.as_deref(), Some("https://child.example"));
++        assert!(camera.self_origin.is_none());
++        assert!(!camera.all);
++    }
++
++    #[test]
++    fn permissionspolicy_self_is_the_container_document() {
++        let container = origin("https://parent.example");
++        let target = origin("https://child.example");
++        let directive = parse_allow_attribute("camera 'self'", &container, Some(&target));
++        assert_eq!(
++            directive[&PolicyFeature::Camera].self_origin.as_deref(),
++            Some("https://parent.example")
++        );
++    }
++
++    #[test]
++    fn permissionspolicy_star_and_none() {
++        let container = origin("https://parent.example");
++        let directive = parse_allow_attribute("camera *; microphone", &container, None);
++        assert!(directive[&PolicyFeature::Camera].all);
++        // No target origin: a bare feature has no `'src'` to resolve.
++        assert!(directive[&PolicyFeature::Microphone].src_origin.is_none());
++        assert!(!directive[&PolicyFeature::Microphone].all);
++        let none = parse_allow_attribute("camera 'none'", &container, None);
++        assert_eq!(none[&PolicyFeature::Camera], Allowlist::default());
++    }
++
++    #[test]
++    fn permissionspolicy_duplicates_keep_the_first_and_unknown_features_are_skipped() {
++        let container = origin("https://parent.example");
++        let directive =
++            parse_allow_attribute("camera *; camera; xr-spatial-tracking *", &container, None);
++        assert!(directive[&PolicyFeature::Camera].all);
++        assert_eq!(directive.len(), 1);
++    }
++}
+diff --git a/dom/permissionspolicy/header.rs b/dom/permissionspolicy/header.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/permissionspolicy/header.rs
+@@ -0,0 +1,175 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the Permissions-Policy header (PERM-1, EC18).
++
++//! The `Permissions-Policy` HTTP header.
++//!
++//! <https://w3c.github.io/webappsec-permissions-policy/#process-response-policy>
++
++use http::HeaderMap;
++use hyper_serde::Serde;
++use net_traits::permissions_policy::{Allowlist, PolicyFeature};
++use rustc_hash::FxHashMap;
++use sfv::{BareItem, Dictionary, ListEntry, Parser};
++use url::Origin;
++
++/// Parse the `Permissions-Policy` header of a response into a declared policy
++/// (Permissions Policy §9.1 and §9.2). `origin` resolves the `self` keyword.
++///
++/// A header that is not a valid structured field dictionary is ignored, as
++/// the specification's "get a structured field value" returns null.
++pub(crate) fn parse_header(
++    headers: &Option<Serde<HeaderMap>>,
++    origin: &Origin,
++) -> FxHashMap<PolicyFeature, Allowlist> {
++    let mut declarations = FxHashMap::default();
++    let Some(headers) = headers else {
++        return declarations;
++    };
++    let mut dictionary = Dictionary::new();
++    for value in headers.get_all("permissions-policy").iter() {
++        let Ok(value) = value.to_str() else {
++            return declarations;
++        };
++        let Ok(parsed) = Parser::new(value).parse_dictionary::<Dictionary>() else {
++            return declarations;
++        };
++        dictionary.extend(parsed);
++    }
++    for (key, entry) in dictionary {
++        let Some(feature) = PolicyFeature::from_token(key.as_str()) else {
++            continue;
++        };
++        if let Some(allowlist) = allowlist_from_entry(&entry, origin) {
++            declarations.insert(feature, allowlist);
++        }
++    }
++    declarations
++}
++
++fn token_text(item: &BareItem) -> Option<String> {
++    match item {
++        BareItem::Token(token) => Some(token.clone().into()),
++        _ => None,
++    }
++}
++
++fn string_text(item: &BareItem) -> Option<String> {
++    match item {
++        BareItem::String(string) => Some(string.clone().into()),
++        _ => None,
++    }
++}
++
++fn push_expression(allowlist: &mut Allowlist, expression: &str) {
++    if expression.is_empty() || expression.contains('@') {
++        return;
++    }
++    allowlist.expressions.push(expression.to_owned());
++}
++
++fn allowlist_from_entry(entry: &ListEntry, origin: &Origin) -> Option<Allowlist> {
++    match entry {
++        ListEntry::Item(item) => {
++            if let Some(token) = token_text(&item.bare_item) {
++                match token.as_str() {
++                    "*" => return Some(Allowlist::all()),
++                    "self" => {
++                        return Some(Allowlist {
++                            self_origin: Some(origin.ascii_serialization()),
++                            ..Allowlist::default()
++                        });
++                    }
++                    _ => {}
++                }
++            }
++            let mut allowlist = Allowlist::default();
++            let expression =
++                string_text(&item.bare_item).or_else(|| token_text(&item.bare_item))?;
++            push_expression(&mut allowlist, &expression);
++            Some(allowlist)
++        }
++        ListEntry::InnerList(inner) => {
++            let mut allowlist = Allowlist::default();
++            for item in &inner.items {
++                if token_text(&item.bare_item).as_deref() == Some("*") {
++                    return Some(Allowlist::all());
++                }
++                if token_text(&item.bare_item).as_deref() == Some("self") {
++                    allowlist.self_origin = Some(origin.ascii_serialization());
++                    continue;
++                }
++                if let Some(expression) =
++                    string_text(&item.bare_item).or_else(|| token_text(&item.bare_item))
++                {
++                    push_expression(&mut allowlist, &expression);
++                }
++            }
++            Some(allowlist)
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use http::header::HeaderValue;
++    use url::Url;
++
++    use super::*;
++
++    fn origin(url: &str) -> Origin {
++        Url::parse(url).unwrap().origin()
++    }
++
++    fn headers(values: &[&'static str]) -> Option<Serde<HeaderMap>> {
++        let mut map = HeaderMap::new();
++        for value in values {
++            map.append("permissions-policy", HeaderValue::from_static(value));
++        }
++        Some(Serde(map))
++    }
++
++    #[test]
++    fn permissionspolicy_self_star_and_empty_allowlists() {
++        let origin = origin("https://doc.example");
++        let parsed = parse_header(
++            &headers(&[r#"camera=(self "https://a.example"), microphone=*, geolocation=()"#]),
++            &origin,
++        );
++        let camera = &parsed[&PolicyFeature::Camera];
++        assert_eq!(camera.self_origin.as_deref(), Some("https://doc.example"));
++        assert_eq!(camera.expressions, vec!["https://a.example".to_owned()]);
++        assert!(parsed[&PolicyFeature::Microphone].all);
++        assert_eq!(parsed[&PolicyFeature::Geolocation], Allowlist::default());
++    }
++
++    #[test]
++    fn permissionspolicy_unknown_features_and_non_text_members_are_ignored() {
++        let origin = origin("https://doc.example");
++        let parsed = parse_header(
++            &headers(&["xr-spatial-tracking=*, fullscreen, camera=1"]),
++            &origin,
++        );
++        assert!(parsed.is_empty());
++    }
++
++    #[test]
++    fn permissionspolicy_a_malformed_header_is_ignored_whole() {
++        let origin = origin("https://doc.example");
++        assert!(parse_header(&headers(&["camera=("]), &origin).is_empty());
++        assert!(parse_header(&None, &origin).is_empty());
++    }
++
++    #[test]
++    fn permissionspolicy_several_header_lines_merge() {
++        let origin = origin("https://doc.example");
++        let parsed = parse_header(&headers(&["camera=*", "microphone=(self)"]), &origin);
++        assert!(parsed[&PolicyFeature::Camera].all);
++        assert_eq!(
++            parsed[&PolicyFeature::Microphone].self_origin.as_deref(),
++            Some("https://doc.example")
++        );
++    }
++}
+diff --git a/dom/permissionspolicy/mod.rs b/dom/permissionspolicy/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/permissionspolicy/mod.rs
+@@ -0,0 +1,382 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: Permissions Policy for documents (PERM-1, EC18).
++
++//! Permissions Policy (PERM-1, EC18) in `servo-script`.
++//!
++//! <https://w3c.github.io/webappsec-permissions-policy/>
++//!
++//! The policy data lives in `servo-net-traits`' `PolicyContainer` (it travels
++//! with `LoadData` across processes); this module parses the header and the
++//! iframe `allow` attribute, matches allowlists, and answers
++//! `Document::allowed_to_use_feature`.
++
++mod allowlist;
++mod attribute;
++mod header;
++
++use std::sync::Arc;
++
++use content_security_policy::sandboxing_directive::SandboxingFlagSet;
++use html5ever::local_name;
++use http::HeaderMap;
++use hyper_serde::Serde;
++use net_traits::permissions_policy::{Allowlist, PermissionsPolicy, PolicyFeature};
++use net_traits::policy_container::PolicyContainer;
++use rustc_hash::FxHashMap;
++use servo_url::ServoUrl;
++use url::Origin;
++
++use crate::dom::bindings::codegen::Bindings::PermissionStatusBinding::PermissionName;
++use crate::dom::bindings::inheritance::Castable;
++use crate::dom::document::Document;
++use crate::dom::element::Element;
++use crate::dom::html::embedded_content::htmliframeelement::HTMLIFrameElement;
++use crate::dom::node::NodeTraits;
++
++pub(crate) use self::allowlist::allowlist_matches;
++
++/// The policy-controlled feature a `PermissionName` names, if Mercury gates
++/// it. Features not listed here keep today's behaviour (allowed).
++pub(crate) fn policy_feature(feature: PermissionName) -> Option<PolicyFeature> {
++    Some(match feature {
++        PermissionName::Camera => PolicyFeature::Camera,
++        PermissionName::Microphone => PolicyFeature::Microphone,
++        PermissionName::Geolocation => PolicyFeature::Geolocation,
++        PermissionName::Midi => PolicyFeature::Midi,
++        PermissionName::Bluetooth => PolicyFeature::Bluetooth,
++        PermissionName::Gamepad => PolicyFeature::Gamepad,
++        PermissionName::Screen_wake_lock => PolicyFeature::ScreenWakeLock,
++        PermissionName::Speaker => PolicyFeature::SpeakerSelection,
++        _ => return None,
++    })
++}
++
++/// Whether `document` may use `feature` (PP §9.10, "is feature enabled in
++/// document for origin?").
++pub(crate) fn allows(document: &Document, feature: PermissionName) -> bool {
++    let Some(feature) = policy_feature(feature) else {
++        return true;
++    };
++    let origin = document.origin().immutable().clone().into_url_origin();
++    let container = document.policy_container();
++    let policy = &container.permissions_policy;
++    let origin = if origin.is_tuple() {
++        Some(&origin)
++    } else {
++        None
++    };
++    policy.is_feature_enabled(feature, origin, allowlist_matches)
++}
++
++/// Apply a response's `Permissions-Policy` header to its document's policy
++/// container (PP §9.1, §9.2 and §9.6). Only features enabled by the inherited
++/// policy can be declared.
++pub(crate) fn apply_response_policy(
++    container: &mut PolicyContainer,
++    headers: &Option<Serde<HeaderMap>>,
++    origin: &Origin,
++    inherited: &PermissionsPolicy,
++) {
++    let declared = header::parse_header(headers, origin);
++    container.permissions_policy = PermissionsPolicy {
++        inherited: inherited.inherited.clone(),
++        declared: declared
++            .into_iter()
++            .filter(|(feature, _)| inherited.inherited.get(feature).copied().unwrap_or(true))
++            .collect(),
++    };
++}
++
++/// The policy container a child document loads with: the parent's, with the
++/// inherited policy resolved against the iframe's `allow`/`allowfullscreen`
++/// attributes and the child's origin (PP §9.4 and §9.7).
++pub(crate) fn policy_container_for_iframe(
++    iframe: &HTMLIFrameElement,
++    parent: &PolicyContainer,
++    child_url: &ServoUrl,
++) -> Arc<PolicyContainer> {
++    let document = iframe.owner_document();
++    let parent_origin = document.origin().immutable().clone().into_url_origin();
++    let child_origin = declared_origin(iframe, child_url);
++    let container_policy = container_policy_for_element(iframe, &parent_origin, &child_origin);
++
++    let mut inherited = FxHashMap::default();
++    for feature in PolicyFeature::ALL {
++        inherited.insert(
++            *feature,
++            define_inherited_policy(
++                *feature,
++                &parent.permissions_policy,
++                &parent_origin,
++                &container_policy,
++                &child_origin,
++            ),
++        );
++    }
++
++    let mut policy_container = parent.clone();
++    policy_container.permissions_policy = PermissionsPolicy {
++        inherited,
++        declared: Default::default(),
++    };
++    Arc::new(policy_container)
++}
++
++/// The origin the frame is expected to load (PP §7.2, "declared origin").
++fn declared_origin(iframe: &HTMLIFrameElement, url: &ServoUrl) -> Origin {
++    let document = iframe.owner_document();
++    let parent_origin = document.origin().immutable().clone().into_url_origin();
++    if iframe
++        .sandboxing_flag_set()
++        .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
++    {
++        return Origin::new_opaque();
++    }
++    if matches!(url.scheme(), "about" | "javascript") {
++        return parent_origin;
++    }
++    url.origin().into_url_origin()
++}
++
++/// PP §9.4, "process permissions policy attributes".
++fn container_policy_for_element(
++    element: &HTMLIFrameElement,
++    container: &Origin,
++    target: &Origin,
++) -> FxHashMap<PolicyFeature, Allowlist> {
++    let element = element.upcast::<Element>();
++    let allow = element.get_string_attribute(&local_name!("allow"));
++    let allow = allow.str();
++    let allowfullscreen = element.has_attribute(&local_name!("allowfullscreen"));
++    container_policy(&allow, allowfullscreen, container, target)
++}
++
++fn container_policy(
++    allow: &str,
++    allowfullscreen: bool,
++    container: &Origin,
++    target: &Origin,
++) -> FxHashMap<PolicyFeature, Allowlist> {
++    let mut policy = attribute::parse_allow_attribute(allow, container, Some(target));
++    if allowfullscreen && !policy.contains_key(&PolicyFeature::Fullscreen) {
++        policy.insert(PolicyFeature::Fullscreen, Allowlist::all());
++    }
++    policy
++}
++
++/// PP §9.7, "define an inherited policy for feature in container at origin".
++fn define_inherited_policy(
++    feature: PolicyFeature,
++    parent_policy: &PermissionsPolicy,
++    parent_origin: &Origin,
++    container_policy: &FxHashMap<PolicyFeature, Allowlist>,
++    origin: &Origin,
++) -> bool {
++    // The container is never null in this call path (a document has an
++    // iframe element or it is top-level, where this is not called).
++    //
++    // Steps 2-3: the parent document's policy must allow both the origin that
++    // will be loaded and the parent's own origin.
++    if !get_feature_value(feature, parent_policy, origin) {
++        return false;
++    }
++    if !get_feature_value(feature, parent_policy, parent_origin) {
++        return false;
++    }
++    // Steps 4-5: the container policy (the `allow` attribute).
++    if let Some(allowlist) = container_policy.get(&feature) {
++        return allowlist_matches(allowlist, origin);
++    }
++    // Steps 6-8: the default allowlist.
++    if feature.default_allowlist_is_all() {
++        return true;
++    }
++    origin == parent_origin
++}
++
++/// PP §9.8, "get feature value for origin".
++fn get_feature_value(feature: PolicyFeature, policy: &PermissionsPolicy, origin: &Origin) -> bool {
++    if !policy.inherited.get(&feature).copied().unwrap_or(true) {
++        return false;
++    }
++    match policy.declared.get(&feature) {
++        Some(allowlist) => allowlist_matches(allowlist, origin),
++        None => true,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use url::Url;
++
++    fn origin(url: &str) -> Origin {
++        Url::parse(url).unwrap().origin()
++    }
++
++    fn declaration(feature: PolicyFeature, allowlist: Allowlist) -> PermissionsPolicy {
++        let mut policy = PermissionsPolicy::default();
++        policy.declared.insert(feature, allowlist);
++        policy
++    }
++
++    #[test]
++    fn permissionspolicy_permission_names_map_to_their_features() {
++        assert_eq!(
++            policy_feature(PermissionName::Camera),
++            Some(PolicyFeature::Camera)
++        );
++        assert_eq!(
++            policy_feature(PermissionName::Geolocation),
++            Some(PolicyFeature::Geolocation)
++        );
++        assert_eq!(policy_feature(PermissionName::Notifications), None);
++        assert_eq!(policy_feature(PermissionName::Push), None);
++    }
++
++    #[test]
++    fn permissionspolicy_cross_origin_frames_get_the_self_default() {
++        let parent = origin("https://a.example");
++        let same = origin("https://a.example");
++        let cross = origin("https://b.example");
++        let empty = FxHashMap::default();
++        let default = PermissionsPolicy::default();
++        assert!(define_inherited_policy(
++            PolicyFeature::Camera,
++            &default,
++            &parent,
++            &empty,
++            &same
++        ));
++        assert!(!define_inherited_policy(
++            PolicyFeature::Camera,
++            &default,
++            &parent,
++            &empty,
++            &cross
++        ));
++        // `sync-xhr` keeps its `*` default.
++        assert!(define_inherited_policy(
++            PolicyFeature::SyncXhr,
++            &default,
++            &parent,
++            &empty,
++            &cross
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_allow_grants_the_frames_own_origin_only() {
++        let parent = origin("https://a.example");
++        let cross = origin("https://b.example");
++        let container = attribute::parse_allow_attribute("camera", &parent, Some(&cross));
++        assert!(define_inherited_policy(
++            PolicyFeature::Camera,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &cross
++        ));
++        let other = origin("https://c.example");
++        assert!(!define_inherited_policy(
++            PolicyFeature::Camera,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &other
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_a_restricted_parent_cannot_be_regranted() {
++        let parent = origin("https://a.example");
++        let cross = origin("https://b.example");
++        let parent_policy = declaration(
++            PolicyFeature::Camera,
++            Allowlist {
++                self_origin: Some(parent.ascii_serialization()),
++                ..Allowlist::default()
++            },
++        );
++        let container = attribute::parse_allow_attribute("camera", &parent, Some(&cross));
++        assert!(!define_inherited_policy(
++            PolicyFeature::Camera,
++            &parent_policy,
++            &parent,
++            &container,
++            &cross
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_allowfullscreen_grants_fullscreen_and_allow_wins() {
++        let parent = origin("https://a.example");
++        let cross = origin("https://b.example");
++        let container = container_policy("", true, &parent, &cross);
++        assert!(define_inherited_policy(
++            PolicyFeature::Fullscreen,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &cross
++        ));
++        let container = container_policy("fullscreen 'self'", true, &parent, &cross);
++        assert!(!define_inherited_policy(
++            PolicyFeature::Fullscreen,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &cross
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_an_opaque_origin_matches_only_the_special_value() {
++        let parent = origin("https://a.example");
++        let opaque = Origin::new_opaque();
++        let container = attribute::parse_allow_attribute("camera *", &parent, Some(&opaque));
++        assert!(define_inherited_policy(
++            PolicyFeature::Camera,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &opaque
++        ));
++        let container = attribute::parse_allow_attribute("camera 'self'", &parent, Some(&opaque));
++        assert!(!define_inherited_policy(
++            PolicyFeature::Camera,
++            &PermissionsPolicy::default(),
++            &parent,
++            &container,
++            &opaque
++        ));
++    }
++
++    #[test]
++    fn permissionspolicy_the_response_header_cannot_widen_the_inherited_policy() {
++        let mut container = PolicyContainer::default();
++        let inherited = PermissionsPolicy {
++            inherited: FxHashMap::from_iter([(PolicyFeature::Camera, false)]),
++            ..PermissionsPolicy::default()
++        };
++        let mut headers = HeaderMap::new();
++        headers.insert("permissions-policy", "camera=*".parse().unwrap());
++        apply_response_policy(
++            &mut container,
++            &Some(Serde(headers)),
++            &origin("https://a.example"),
++            &inherited,
++        );
++        assert!(container.permissions_policy.declared.is_empty());
++        assert_eq!(
++            container
++                .permissions_policy
++                .inherited
++                .get(&PolicyFeature::Camera),
++            Some(&false)
++        );
++    }
++}
 diff --git a/dom/range/range.rs b/dom/range/range.rs
 --- a/dom/range/range.rs
 +++ b/dom/range/range.rs
@@ -10840,6 +11823,113 @@ diff --git a/dom/range/range.rs b/dom/range/range.rs
                  range.set_end_without_reporting(
                      node,
                      end_offset + added_code_units() - removed_code_units,
+diff --git a/dom/security/csp.rs b/dom/security/csp.rs
+--- a/dom/security/csp.rs
++++ b/dom/security/csp.rs
+@@ -9,9 +9,8 @@
+ /// Used to report CSP violations in Fetch handlers
+ pub use content_security_policy::Violation;
+ use content_security_policy::{
+-    CheckResult, CspList, Destination, Element as CspElement, Initiator, NavigationCheckType,
+-    Origin, ParserMetadata, PolicyDisposition, PolicySource, Request, Response as CspResponse,
+-    ViolationResource,
++    CheckResult, CspList, Element as CspElement, Initiator, Origin, ParserMetadata,
++    PolicyDisposition, PolicySource, Request, Response as CspResponse, ViolationResource,
+ };
+ use http::header::{HeaderMap, HeaderValue, ValueIter};
+ use hyper_serde::Serde;
+@@ -143,24 +142,30 @@
+         };
+         let mut request = Request {
+             url: load_data.url.clone().into_url(),
+-            // TODO: Figure out how to propagate redirect data from LoadData into here
++            // Mercury: PERM-1 (EC19): at request time nothing has been redirected yet,
++            // so request's current URL is its URL and the redirect count is 0. The
++            // response-phase check in `servoparser/mod.rs` uses the response's final URL.
+             current_url: load_data.url.clone().into_url(),
+             origin: match &load_data.load_origin {
+                 LoadOrigin::Script(origin) => origin.immutable().clone().into_url_origin(),
+                 _ => Origin::new_opaque(),
+             },
+-            // TODO: populate this field correctly
+             redirect_count: 0,
+-            destination: Destination::None,
++            // Mercury: PERM-1 (EC19): the navigation's destination, not `Destination::None`.
++            destination: load_data.destination,
+             initiator: Initiator::None,
+             nonce: String::new(),
+             integrity_metadata: String::new(),
+             parser_metadata: ParserMetadata::None,
+         };
+-        // TODO: set correct navigation check type for form submission if applicable
++        // Mercury: PERM-1 (EC19): `form-action` applies to a form submission only.
++        let navigation_check_type =
++            crate::dom::security::mercury_csp_navigation::navigation_check_type(
++                load_data.is_form_submission,
++            );
+         let (result, violations) = csp_list.should_navigation_request_be_blocked(
+             &mut request,
+-            NavigationCheckType::Other,
++            navigation_check_type,
+             |script_source| {
+                 // Step 4. Let convertedScriptSource be the result of executing
+                 // Process value with a default policy algorithm, with the following arguments:
+diff --git a/dom/security/mercury_csp_navigation.rs b/dom/security/mercury_csp_navigation.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/security/mercury_csp_navigation.rs
+@@ -0,0 +1,39 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: the CSP navigation check kind (PERM-1, EC19).
++
++//! Mercury's part of the Content Security Policy navigation checks (PERM-1,
++//! EC19). The check itself is in `csp.rs`; this file decides its kind, so the
++//! decision can be unit-tested without a document.
++
++use content_security_policy::NavigationCheckType;
++
++/// The pre-navigation check kind of a navigation (CSP §6.6.2.4,
++/// "directive pre-navigation check").
++///
++/// A form submission is checked against `form-action`; every other navigation
++/// is not. The `LoadData` of a submission is marked in
++/// `HTMLFormElement::submit`.
++pub(crate) fn navigation_check_type(is_form_submission: bool) -> NavigationCheckType {
++    if is_form_submission {
++        NavigationCheckType::FormSubmission
++    } else {
++        NavigationCheckType::Other
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn permissionspolicy_a_form_submission_is_checked_against_form_action() {
++        assert_eq!(
++            navigation_check_type(true),
++            NavigationCheckType::FormSubmission
++        );
++        assert_eq!(navigation_check_type(false), NavigationCheckType::Other);
++    }
++}
+diff --git a/dom/security/mod.rs b/dom/security/mod.rs
+--- a/dom/security/mod.rs
++++ b/dom/security/mod.rs
+@@ -5,6 +5,8 @@
+ pub(crate) mod csp;
+ pub(crate) mod csppolicyviolationreport;
+ pub(crate) mod cspviolationreporttask;
++// Mercury: the CSP navigation check kind (PERM-1, EC19).
++pub(crate) mod mercury_csp_navigation;
+ pub(crate) mod sanitizer;
+ pub(crate) mod securitypolicyviolationevent;
+ pub(crate) mod xframeoptions;
 diff --git a/dom/selection.rs b/dom/selection.rs
 --- a/dom/selection.rs
 +++ b/dom/selection.rs
@@ -11046,6 +12136,61 @@ diff --git a/dom/serviceworker/notification.rs b/dom/serviceworker/notification.
          for (request, resource_type) in pending_requests {
              self.fetch_and_show_when_ready(request, resource_type);
          }
+diff --git a/dom/servoparser/mod.rs b/dom/servoparser/mod.rs
+--- a/dom/servoparser/mod.rs
++++ b/dom/servoparser/mod.rs
+@@ -1065,6 +1065,9 @@
+             embedder_policy: Default::default(),
+             // Step 5. Set result's referrer policy to the result of parsing the `Referrer-Policy` header given response. [REFERRERPOLICY]
+             referrer_policy: ReferrerPolicy::parse_header_for_response(&metadata.headers),
++            // Mercury: PERM-1 (EC18): the response's Permissions Policy is applied
++            // once the document's origin is known (see `apply_response_policy`).
++            permissions_policy: Default::default(),
+         }
+     }
+
+@@ -1416,7 +1419,7 @@
+         // Step 21.9. Set responsePolicyContainer to the result of creating a
+         // policy container from a fetch response given response and request's
+         // reserved client.
+-        let (policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
++        let (mut policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
+             metadata
+                 .as_ref()
+                 .map(|metadata| {
+@@ -1457,6 +1460,17 @@
+             self.source_origin.clone(),
+         );
+
++        // Mercury: PERM-1 (EC18): the Permissions Policy of the response header and of
++        // the container this document is loaded in (PP 9.1, 9.2, 9.6).
++        crate::dom::permissionspolicy::apply_response_policy(
++            &mut policy_container,
++            &metadata
++                .as_ref()
++                .and_then(|metadata| metadata.headers.clone()),
++            &origin.immutable().clone().into_url_origin(),
++            &self.navigation_params.policy_container.permissions_policy,
++        );
++
+         let Some(document) = script_thread.handle_page_headers_available(
+             cx,
+             self.webview_id,
+@@ -1492,7 +1506,13 @@
+         policy_container.csp_list.should_navigation_response_to_navigation_request_be_blocked(
+             cx,
+             window,
+-            self.url.clone().into_url(),
++            // Mercury: PERM-1 (EC19): the response's final URL after redirects, not the
++            // URL the navigation started from.
++            metadata
++                .as_ref()
++                .map(|metadata| metadata.final_url.clone())
++                .unwrap_or_else(|| self.url.clone())
++                .into_url(),
+             &origin.immutable().clone().into_url_origin(),
+         )
+         // navigationParams's reserved environment is non-null and the result of
 diff --git a/dom/url/url.rs b/dom/url/url.rs
 --- a/dom/url/url.rs
 +++ b/dom/url/url.rs
@@ -12416,7 +13561,24 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -4170,7 +4172,8 @@
+@@ -4156,7 +4158,7 @@
+         }
+
+         let source_origin = origin_from_snapshot();
+-        let context = ParserContext::new(
++        let mut context = ParserContext::new(
+             incomplete.webview_id(),
+             incomplete.pipeline_id,
+             incomplete.load_data.url.clone(),
+@@ -4165,12 +4167,16 @@
+             incomplete.target_snapshot_params,
+             source_origin,
+         );
++        // Mercury: PERM-1 (EC18): the container policy travels in the load data, so the
++        // response's Permissions Policy can be combined with it.
++        context.set_policy_container(incomplete.load_data.policy_container.clone());
+         self.incomplete_parser_contexts
+             .0
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -12426,7 +13588,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4313,17 @@
+@@ -4310,6 +4316,17 @@
          }
      }
 
@@ -12444,7 +13606,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4346,8 @@
+@@ -4332,7 +4349,8 @@
                  metadata.final_url.clone(),
              ));
 

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// Mercury: the Permissions-Policy header (PERM-1, EC18).
+
 //! The `Permissions-Policy` HTTP header.
 //!
 //! <https://w3c.github.io/webappsec-permissions-policy/#process-response-policy>

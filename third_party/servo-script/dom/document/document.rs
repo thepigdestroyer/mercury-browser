@@ -3637,7 +3637,7 @@ impl Document {
         // feature, document, and document's origin is "Enabled", then return true.
         // Step 4. Return false.
         //
-        // Mercury (PERM-1, EC18): Permissions Policy decides (header and iframe `allow`),
+        // Mercury: PERM-1 (EC18): Permissions Policy decides (header and iframe `allow`),
         // instead of "all features are enabled".
         crate::dom::permissionspolicy::allows(self, feature)
     }

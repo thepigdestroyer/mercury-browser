@@ -150,7 +150,7 @@ pub struct LoadData {
     /// <https://fetch.spec.whatwg.org/#concept-request-history-navigation-flag>
     /// A request has an associated history-navigation flag. Unless stated otherwise, it is unset.
     pub history_navigation: bool,
-    /// Mercury (PERM-1, EC19): this navigation is a form submission, so the
+    /// Mercury: PERM-1 (EC19): this navigation is a form submission, so the
     /// Content Security Policy pre-navigation check is a form-submission check
     /// (`form-action`).
     pub is_form_submission: bool,
