@@ -136,6 +136,21 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
     window.set_theme_index(index_of(&edit::THEME_CHOICES, &settings.appearance.theme));
     window.set_show_home_button(settings.appearance.show_home_button);
     window.set_show_bookmarks_bar(settings.appearance.show_bookmarks_bar);
+    // tab-organise-1: the Tabs section
+    window.set_new_tab_index(
+        edit::NEW_TAB_CHOICES
+            .iter()
+            .position(|&choice| choice == settings.tabs.new_tab_position)
+            .map_or(0, to_i32),
+    );
+    window.set_tabs_switch_to_new(settings.tabs.switch_to_new_tab);
+    window.set_tabs_return_to_opener(settings.tabs.return_to_opener);
+    window.set_auto_close_index(
+        edit::AUTO_CLOSE_CHOICES
+            .iter()
+            .position(|&choice| choice == settings.tabs.auto_close_after)
+            .map_or(0, to_i32),
+    );
 
     window.set_block_ads_and_trackers(settings.privacy.block_ads_and_trackers);
     // blocklists

@@ -258,23 +258,27 @@ fn the_tab_menu_pins_and_closes(theme: ChromeTheme, name: &str) {
     right_click(window.window(), tab_x(0));
     let pixels = window.window().take_snapshot().expect("the window renders");
     save(&pixels, &format!("tab-menu-{name}.png"));
-    // "Pin tab" is the first row; Return chooses it.
+    // The menu starts unhighlighted: Down goes to the first row, Reload.
     key(window.window(), Key::DownArrow);
     key(window.window(), Key::Return);
 
-    // On a pinned tab the first row unpins it; the last row closes the others.
+    // On a pinned tab, Up from the first row lands on the last, "Select all tabs".
     right_click(window.window(), pinned_x(1));
     key(window.window(), Key::UpArrow);
     key(window.window(), Key::Return);
+
+    // Unload is disabled on a pinned tab, so the walk skips it and stops on Unpin.
     right_click(window.window(), pinned_x(0));
-    key(window.window(), Key::DownArrow);
+    for _ in 0..5 {
+        key(window.window(), Key::DownArrow);
+    }
     key(window.window(), Key::Return);
 
     assert_eq!(
         *chosen.borrow(),
         [
-            (3, TabMenuCommand::Pin),
-            (2, TabMenuCommand::CloseOthers),
+            (3, TabMenuCommand::Reload),
+            (2, TabMenuCommand::SelectAll),
             (1, TabMenuCommand::Unpin)
         ],
         "{name}"

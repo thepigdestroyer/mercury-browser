@@ -53,6 +53,8 @@ pub struct Settings {
     pub web: WebSettings,
     /// The user-interface language as a BCP 47 tag; `None` follows the system.
     pub language: Option<String>,
+    /// Tab strip behaviour (R13 W2-4).
+    pub tabs: TabSettings,
 }
 
 /// What the browser shows when it starts.
@@ -488,6 +490,32 @@ impl Settings {
             self.language = None;
         }
 
+        // tab-organise-1: saved group presets are capped, name-bounded and unique by name.
+        let saved = std::mem::take(&mut self.tabs.saved_group_presets);
+        let saved_count = saved.len();
+        let mut kept: Vec<SavedGroupPreset> = Vec::new();
+        for mut preset in saved {
+            preset.name = preset.name.trim().to_owned();
+            if preset.name.is_empty()
+                || preset.name.len() > MAX_GROUP_PRESET_NAME_BYTES
+                || kept.iter().any(|other| other.name == preset.name)
+                || kept.len() == MAX_SAVED_GROUP_PRESETS
+            {
+                continue;
+            }
+            kept.push(preset);
+        }
+        if kept.len() != saved_count {
+            repairs.push(Repair {
+                field: "tabs.saved_group_presets",
+                reason: format!(
+                    "at most {MAX_SAVED_GROUP_PRESETS} groups with a unique non-empty name of \
+                     at most {MAX_GROUP_PRESET_NAME_BYTES} bytes; the rest dropped"
+                ),
+            });
+        }
+        self.tabs.saved_group_presets = kept;
+
         (self, repairs)
     }
 }
@@ -637,4 +665,90 @@ pub fn canonical_origin(entry: &str) -> Option<String> {
         && url.fragment().is_none()
         && url.host().is_some();
     plain.then(|| url.origin().ascii_serialization())
+}
+
+// tab-organise-1
+
+/// The most saved tab groups a window keeps.
+pub const MAX_SAVED_GROUP_PRESETS: usize = 16;
+
+/// The longest saved group name, in bytes.
+pub const MAX_GROUP_PRESET_NAME_BYTES: usize = 40;
+
+/// Tab strip behaviour (R13 W2-4 MA44, MA48): where a new tab goes, whether it is selected at
+/// once, whether closing the active tab returns to its opener, and when idle tabs close.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabSettings {
+    /// Where a new tab is inserted.
+    pub new_tab_position: NewTabPosition,
+    /// Whether a tab opened in the background is selected at once.
+    pub switch_to_new_tab: bool,
+    /// Whether closing the active tab returns to the tab that opened it.
+    pub return_to_opener: bool,
+    /// How old a tab must be before it closes itself; `None` never.
+    pub auto_close_after: Option<AutoCloseAfter>,
+    /// Saved tab groups, oldest first; at most [`MAX_SAVED_GROUP_PRESETS`].
+    pub saved_group_presets: Vec<SavedGroupPreset>,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self {
+            new_tab_position: NewTabPosition::End,
+            switch_to_new_tab: false,
+            return_to_opener: false,
+            auto_close_after: None,
+            saved_group_presets: Vec::new(),
+        }
+    }
+}
+
+/// Where a new tab goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewTabPosition {
+    /// Right after the pinned tabs.
+    Start,
+    /// Right after the tab that opened it.
+    AfterOpener,
+    /// At the end of the strip.
+    #[default]
+    End,
+}
+
+/// How long an idle tab lives before it closes itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoCloseAfter {
+    /// One day.
+    Day,
+    /// One week.
+    Week,
+    /// Thirty days.
+    Month,
+}
+
+impl AutoCloseAfter {
+    /// The age after which a tab closes.
+    pub const fn duration(self) -> std::time::Duration {
+        let days = match self {
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+        };
+        std::time::Duration::from_secs(days * 24 * 60 * 60)
+    }
+}
+
+/// A tab group saved to be made again later (R13 MA25): its name, colour and key, as the group
+/// book writes them (`"blue"`, `"A"`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedGroupPreset {
+    /// The group's name, 1 to [`MAX_GROUP_PRESET_NAME_BYTES`] bytes.
+    pub name: String,
+    /// The stored colour: a preset's name (`"blue"`) or `"#rrggbb"`.
+    pub colour: String,
+    /// The group key (`"A"`), when it had one.
+    pub key: Option<String>,
 }

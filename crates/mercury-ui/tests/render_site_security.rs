@@ -69,6 +69,10 @@ fn window(theme: ChromeTheme, address: &str) -> MainWindow {
         pinned: false,
         url: "https://example.com/".into(),
         audio: TabAudioState::Silent,
+        // tab-organise-1
+        selected: false,
+        duplicate: false,
+        unloaded: false,
     }])));
     window.set_is_new_tab(false);
     window.set_address(address.into());

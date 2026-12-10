@@ -183,6 +183,14 @@ export component SettingsWindow inherits Window {
     in-out property <string> language;
     in-out property <string> language-problem;
 
+    // Tabs (tab-organise-1)
+    in property <[string]> new-tab-choices: ["At the end", "Next to the opener", "At the start"];
+    in-out property <int> new-tab-index;
+    in-out property <bool> tabs-switch-to-new;
+    in-out property <bool> tabs-return-to-opener;
+    in property <[string]> auto-close-choices: ["Never", "After a day", "After a week", "After a month"];
+    in-out property <int> auto-close-index;
+
     // Shown at the top while the settings cannot be saved (newer file, or unreadable).
     in property <string> save-problem;
 
@@ -239,6 +247,7 @@ export component SettingsWindow inherits Window {
         "Downloads",
         "Passwords",
         "Advanced",
+        "Tabs",
     ];
 
     // Without a menu bar of its own, Slint's winit backend installs its default macOS
@@ -861,6 +870,57 @@ export component SettingsWindow inherits Window {
 
                         Note {
                             text: "Kept for later: Mercury Browser is only in English for now.";
+                        }
+                    }
+
+                    // tab-organise-1: the Tabs section (appended last so no section moves)
+                    if root.section == 7: VerticalLayout {
+                        spacing: 12px;
+
+                        LabelledRow {
+                            label: "Open new tabs";
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                accessible-label: "Open new tabs";
+                                model: root.new-tab-choices;
+                                current-index <=> root.new-tab-index;
+                                selected => {
+                                    root.chosen("new-tab-position", self.current-index);
+                                }
+                            }
+                        }
+
+                        CheckBox {
+                            text: "Switch to a new tab at once";
+                            checked <=> root.tabs-switch-to-new;
+                            toggled => {
+                                root.toggled("switch-to-new-tab", self.checked);
+                            }
+                        }
+
+                        CheckBox {
+                            text: "Return to the opener when a tab closes";
+                            checked <=> root.tabs-return-to-opener;
+                            toggled => {
+                                root.toggled("return-to-opener", self.checked);
+                            }
+                        }
+
+                        LabelledRow {
+                            label: "Close idle tabs";
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                accessible-label: "Close idle tabs";
+                                model: root.auto-close-choices;
+                                current-index <=> root.auto-close-index;
+                                selected => {
+                                    root.chosen("auto-close-after", self.current-index);
+                                }
+                            }
+                        }
+
+                        Note {
+                            text: "Pinned, active, audible and grouped tabs are kept, and so are tabs with a form open. A tab's age starts when it was last active in this run.";
                         }
                     }
                 }

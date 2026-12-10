@@ -95,6 +95,10 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         pinned,
         url,
         audio,
+        // tab-organise-1
+        selected,
+        duplicate,
+        unloaded,
     } = a;
     let icons_match = (!*has_icon && !b.has_icon) || *icon == b.icon;
     icons_match
@@ -106,6 +110,9 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         && *pinned == b.pinned
         && *url == b.url
         && *audio == b.audio
+        && *selected == b.selected
+        && *duplicate == b.duplicate
+        && *unloaded == b.unloaded
 }
 
 #[cfg(test)]

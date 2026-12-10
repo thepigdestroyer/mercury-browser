@@ -24,6 +24,13 @@ export struct BrowserTab {
     url: string,
     // media-session lane: whether the tab plays sound or is muted (the speaker button).
     audio: TabAudioState,
+    // tab-organise-1
+    // Multi-selected in the strip (the menu's bulk actions act on the selection).
+    selected: bool,
+    // Another tab earlier in the strip has the same address.
+    duplicate: bool,
+    // Unloaded: its page is gone, selecting it loads it again.
+    unloaded: bool,
 }
 
 export enum TabMenuCommand {
@@ -32,6 +39,19 @@ export enum TabMenuCommand {
     close,
     close-others,
     duplicate,
+    // tab-organise-1
+    reload,
+    bookmark,
+    mute,
+    unmute,
+    unload,
+    move-left,
+    move-right,
+    close-left,
+    close-right,
+    close-duplicates,
+    copy-links,
+    select-all,
 }
 
 // The tab strip's measurements, shared with the window.
@@ -85,6 +105,9 @@ component TabButton inherits Rectangle {
     out property <bool> hovered: touch.has-hover;
     callback selected;
     callback closed;
+    // tab-organise-1: a left press on this tab, for multi-select. Returns whether the press
+    // should also select and activate the tab (no modifier held).
+    callback tab-clicked(int) -> bool;
     // The speaker (or the badge on a pinned tab) was clicked: mute or unmute the tab. It is a
     // button of its own inside the tab's touch area: a press on it does not select the tab, start
     // a drag or touch the strip's pointer state.
@@ -119,9 +142,12 @@ component TabButton inherits Rectangle {
     property <bool> show-close: root.tab.active || touch.has-hover || (!root.compact-audio && root.width >= 150px);
 
     border-radius: ChromeMetrics.tab-radius;
+    // tab-organise-1: the selection colour wins over the hover one; an unloaded tab is dimmed.
     background: root.dragged ? transparent : root.tab.active || root.ghost
         ? ChromePalette.tab-active
+        : root.tab.selected ? ChromePalette.item-selected
         : touch.has-hover ? ChromePalette.tab-hover : transparent;
+    opacity: root.tab.unloaded ? 0.55 : 1.0;
     border-width: root.dragged ? 1px : 0px;
     border-color: ChromePalette.separator;
     drop-shadow-blur: root.ghost ? 8px : 0px;
@@ -137,7 +163,8 @@ component TabButton inherits Rectangle {
     accessible-label: root.tab.title == "" ? "Untitled tab" : root.tab.title;
     accessible-description: root.join(
         root.join(root.tab.pinned ? "Pinned tab" : "", root.tab.loading ? "Loading" : ""),
-        root.tab.audio == TabAudioState.playing ? "Playing sound" : root.tab.audio == TabAudioState.muted ? "Muted" : "");
+        root.join(root.tab.audio == TabAudioState.playing ? "Playing sound" : root.tab.audio == TabAudioState.muted ? "Muted" : "",
+            root.join(root.tab.duplicate ? "Duplicate address" : "", root.tab.unloaded ? "Unloaded" : "")));
     accessible-item-selectable: true;
     accessible-item-selected: root.tab.active;
     accessible-item-index: root.index;
@@ -154,6 +181,17 @@ component TabButton inherits Rectangle {
         background: ChromePalette.accent;
     }
 
+    // tab-organise-1: another tab earlier in the strip has this address.
+    if root.tab.duplicate: Rectangle {
+        x: parent.width - 8px;
+        y: 4px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: ChromePalette.accent;
+        accessible-role: none;
+    }
+
     touch := TouchArea {
         enabled: !root.ghost;
         pointer-event(event) => {
@@ -163,8 +201,12 @@ component TabButton inherits Rectangle {
                 } else if event.button == PointerEventButton.left {
                     root.left-pressed = true;
                     root.press-x = self.mouse-x;
-                    // Selected on press, like other browsers: a dragged tab is the active one.
-                    root.selected();
+                    // tab-organise-1: the selection is resolved in the browser (the real
+                    // modifier state is a winit fact, not a Slint one); a plain press also
+                    // selects and activates as before (a dragged tab is the active one).
+                    if root.tab-clicked(root.index) {
+                        root.selected();
+                    }
                 }
             } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
                 if root.drag-active {
@@ -411,11 +453,23 @@ export component TabMenu inherits PopupWindow {
         if root.entries.length == 0 {
             return -1;
         }
-        // The menu has at most one disabled row, so two steps always find an enabled one.
-        if root.entries[Math.mod(from + step + root.entries.length, root.entries.length)].enabled {
-            return Math.mod(from + step + root.entries.length, root.entries.length);
-        }
-        Math.mod(from + 2 * step + 2 * root.entries.length, root.entries.length)
+        // A bounded walk: Slint has no loops, and a self-call reads as a binding loop, so the
+        // probes are written out. Six consecutive disabled rows do not happen in this menu;
+        // the first probe is the fallback (a disabled row is drawn highlighted, and Return on
+        // it does nothing).
+        let first = Math.mod(from + step, root.entries.length);
+        if root.entries[first].enabled { return first; }
+        let second = Math.mod(first + step, root.entries.length);
+        if root.entries[second].enabled { return second; }
+        let third = Math.mod(second + step, root.entries.length);
+        if root.entries[third].enabled { return third; }
+        let fourth = Math.mod(third + step, root.entries.length);
+        if root.entries[fourth].enabled { return fourth; }
+        let fifth = Math.mod(fourth + step, root.entries.length);
+        if root.entries[fifth].enabled { return fifth; }
+        let sixth = Math.mod(fifth + step, root.entries.length);
+        if root.entries[sixth].enabled { return sixth; }
+        first
     }
 
     close-policy: close-on-click-outside;
@@ -549,6 +603,16 @@ export component TabStrip inherits Rectangle {
     callback move-tab(int, int, bool);
     callback tab-menu-activated(int, TabMenuCommand);
     callback show-all-tabs;
+    // tab-organise-1: a left press on a tab (index); true if a modifier is held (the browser
+    // then only changes the selection). Unconnected, it is false and the press activates.
+    callback tab-modifiers-held(int) -> bool;
+    // tab-organise-1: the tab menu opened for this index (the selection follows it).
+    callback tab-menu-opened(int);
+
+    // tab-organise-1: what the menu and the marks need beyond one tab row.
+    // How many tabs are multi-selected, and whether any tab repeats another's address.
+    in property <int> selected-count: 0;
+    in property <bool> has-duplicates: false;
 
     // Layout. Slots are where the tabs sit; a dragged tab follows the pointer instead.
     property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
@@ -588,6 +652,12 @@ export component TabStrip inherits Rectangle {
     // Captured when the menu opens, so its rows describe that tab even if the strip changes.
     property <bool> menu-pinned;
     property <bool> menu-can-close-others;
+    // tab-organise-1: the menu tab's state, for the Mute/Unload rows.
+    property <bool> menu-muted: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].audio == TabAudioState.muted;
+    property <bool> menu-unloaded: root.menu-index >= 0 && root.menu-index < root.tabs.length && root.tabs[root.menu-index].unloaded;
+    // A tab left/right of the menu tab that a side close would take (pinned tabs are first).
+    property <bool> menu-can-close-left: root.menu-index > root.pinned-count;
+    property <bool> menu-can-close-right: root.menu-index >= 0 && root.menu-index < root.tabs.length - 1 && (root.menu-index >= root.pinned-count || root.tabs.length > root.pinned-count);
 
     pure function slot-x(index: int) -> length {
         if index < root.pinned-count {
@@ -640,6 +710,8 @@ export component TabStrip inherits Rectangle {
         root.menu-can-close-others = root.unpinned-count - (root.tabs[index].pinned ? 0 : 1) > 0;
         root.preview-suppressed = index;
         root.menu-x = root.slot-x(index) + root.shown-scroll + x;
+        // tab-organise-1: a right-click outside the multi-selection selects that tab only.
+        root.tab-menu-opened(index);
         tab-menu.show();
     }
 
@@ -723,6 +795,12 @@ export component TabStrip inherits Rectangle {
                         root.preview-suppressed = index;
                         root.pointer-down = true;
                         root.select-tab(index);
+                    }
+                    tab-clicked => {
+                        // A modifier press only changes the selection; the browser resolves it
+                        // (the real modifier state is a winit fact, not a Slint one). With no
+                        // modifier the press also activates, as before.
+                        return !root.tab-modifiers-held(index);
                     }
                     released => {
                         root.pointer-down = false;
@@ -815,10 +893,11 @@ export component TabStrip inherits Rectangle {
         x: Math.min(root.menu-x, root.width - self.width);
         y: root.height;
         entries: [
+            // tab-organise-1: the full tab menu of R13 MA33, in the order other browsers use.
             {
-                title: root.menu-pinned ? "Unpin tab" : "Pin tab",
+                title: "Reload",
                 enabled: true,
-                command: root.menu-pinned ? TabMenuCommand.unpin : TabMenuCommand.pin,
+                command: TabMenuCommand.reload,
                 separator-before: false,
             },
             {
@@ -828,7 +907,43 @@ export component TabStrip inherits Rectangle {
                 separator-before: false,
             },
             {
-                title: "Close tab",
+                title: "Bookmark this tab",
+                enabled: true,
+                command: TabMenuCommand.bookmark,
+                separator-before: false,
+            },
+            {
+                title: root.menu-muted ? "Unmute tab" : "Mute tab",
+                enabled: true,
+                command: root.menu-muted ? TabMenuCommand.unmute : TabMenuCommand.mute,
+                separator-before: true,
+            },
+            {
+                title: root.menu-unloaded ? "Tab already unloaded" : "Unload tab",
+                enabled: !root.menu-unloaded && !root.menu-pinned,
+                command: TabMenuCommand.unload,
+                separator-before: false,
+            },
+            {
+                title: root.menu-pinned ? "Unpin tab" : "Pin tab",
+                enabled: true,
+                command: root.menu-pinned ? TabMenuCommand.unpin : TabMenuCommand.pin,
+                separator-before: true,
+            },
+            {
+                title: "Move tab left",
+                enabled: root.menu-index > 0,
+                command: TabMenuCommand.move-left,
+                separator-before: false,
+            },
+            {
+                title: "Move tab right",
+                enabled: root.menu-index >= 0 && root.menu-index < root.tabs.length - 1,
+                command: TabMenuCommand.move-right,
+                separator-before: false,
+            },
+            {
+                title: root.selected-count > 1 ? "Close selected tabs" : "Close tab",
                 enabled: true,
                 command: TabMenuCommand.close,
                 separator-before: true,
@@ -837,6 +952,36 @@ export component TabStrip inherits Rectangle {
                 title: "Close other tabs",
                 enabled: root.menu-can-close-others,
                 command: TabMenuCommand.close-others,
+                separator-before: false,
+            },
+            {
+                title: "Close tabs to the left",
+                enabled: root.menu-can-close-left,
+                command: TabMenuCommand.close-left,
+                separator-before: false,
+            },
+            {
+                title: "Close tabs to the right",
+                enabled: root.menu-can-close-right,
+                command: TabMenuCommand.close-right,
+                separator-before: false,
+            },
+            {
+                title: "Close duplicate tabs",
+                enabled: root.has-duplicates,
+                command: TabMenuCommand.close-duplicates,
+                separator-before: false,
+            },
+            {
+                title: root.selected-count > 1 ? "Copy links of selected tabs" : "Copy link",
+                enabled: root.selected-count > 0,
+                command: TabMenuCommand.copy-links,
+                separator-before: true,
+            },
+            {
+                title: "Select all tabs",
+                enabled: root.tabs.length > 1,
+                command: TabMenuCommand.select-all,
                 separator-before: false,
             },
         ];

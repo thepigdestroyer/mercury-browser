@@ -107,11 +107,7 @@ pub struct AutoCloseTab {
 /// The tabs to close for age: older than `after`, except the ones the user would miss (pinned,
 /// active, audible, grouped) or that are busy (a pending request). Exactly at `after` a tab is
 /// kept; it closes only once strictly older.
-pub fn auto_close_targets(
-    tabs: &[AutoCloseTab],
-    after: Duration,
-    now: SystemTime,
-) -> Vec<TabId> {
+pub fn auto_close_targets(tabs: &[AutoCloseTab], after: Duration, now: SystemTime) -> Vec<TabId> {
     tabs.iter()
         .filter(|tab| {
             !tab.pinned
@@ -174,20 +170,11 @@ mod tests {
             (id(5), false, None),
             (id(6), false, group(8)),
         ];
-        assert_eq!(
-            close_side_targets(&tabs, id(3), CloseSide::Left),
-            [id(2)]
-        );
-        assert_eq!(
-            close_side_targets(&tabs, id(3), CloseSide::Right),
-            [id(4)]
-        );
+        assert_eq!(close_side_targets(&tabs, id(3), CloseSide::Left), [id(2)]);
+        assert_eq!(close_side_targets(&tabs, id(3), CloseSide::Right), [id(4)]);
         // Ungrouped target: only the ungrouped tabs on that side.
         assert_eq!(close_side_targets(&tabs, id(5), CloseSide::Left), []);
-        assert_eq!(
-            close_side_targets(&tabs, id(5), CloseSide::Right),
-            []
-        );
+        assert_eq!(close_side_targets(&tabs, id(5), CloseSide::Right), []);
         // A pinned target has no run left of it but keeps everything.
         assert_eq!(close_side_targets(&tabs, id(1), CloseSide::Right), []);
         assert!(close_side_targets(&tabs, id(99), CloseSide::Left).is_empty());
@@ -201,10 +188,7 @@ mod tests {
             (id(3), false, group(1)),
             (id(4), false, None),
         ];
-        assert_eq!(
-            close_side_targets(&tabs, id(2), CloseSide::Right),
-            [id(4)]
-        );
+        assert_eq!(close_side_targets(&tabs, id(2), CloseSide::Right), [id(4)]);
     }
 
     #[test]
@@ -253,11 +237,26 @@ mod tests {
         };
         assert_eq!(auto_close_targets(&[old], after, now), [id(1)]);
         for exempt in [
-            AutoCloseTab { pinned: true, ..old },
-            AutoCloseTab { active: true, ..old },
-            AutoCloseTab { audible: true, ..old },
-            AutoCloseTab { grouped: true, ..old },
-            AutoCloseTab { has_pending_request: true, ..old },
+            AutoCloseTab {
+                pinned: true,
+                ..old
+            },
+            AutoCloseTab {
+                active: true,
+                ..old
+            },
+            AutoCloseTab {
+                audible: true,
+                ..old
+            },
+            AutoCloseTab {
+                grouped: true,
+                ..old
+            },
+            AutoCloseTab {
+                has_pending_request: true,
+                ..old
+            },
         ] {
             assert!(
                 auto_close_targets(&[exempt], after, now).is_empty(),

@@ -76,6 +76,8 @@ struct Session {
     controller: Rc<RefCell<BrowserController>>,
     window: slint::Weak<MainWindow>,
     final_save_begun: bool,
+    // tab-organise-1: read at start; a change applies at the next start, like launch options.
+    auto_close_after: Option<mercury_settings::AutoCloseAfter>,
 }
 
 /// Begins the run: call once, after the profile is open and locked, the settings loaded, the
@@ -160,6 +162,7 @@ pub(crate) fn start(
             controller: Rc::clone(controller),
             window: window.as_weak(),
             final_save_begun: false,
+            auto_close_after: settings.settings().tabs.auto_close_after,
         });
     });
     Some(timer)
@@ -533,6 +536,21 @@ impl Session {
             return;
         }
         let now = now_ms();
+        // tab-organise-1: stamp the active tab, then close the tabs idle for too long. A tab
+        // restored from a session has no stamp yet and is kept until it is first active.
+        if let Some(after) = self.auto_close_after {
+            let sweep = std::time::SystemTime::now();
+            if let Ok(mut controller) = self.controller.try_borrow_mut() {
+                controller.stamp_activity(sweep);
+                let closed = controller.auto_close_idle_tabs(after.duration(), sweep);
+                if !closed.is_empty() {
+                    drop(controller);
+                    if let Some(window) = self.window.upgrade() {
+                        crate::ui_sync::sync_ui(&window, &self.controller.borrow());
+                    }
+                }
+            }
+        }
         if let Some(window) = self.window.upgrade() {
             self.observe_window(&window);
         }

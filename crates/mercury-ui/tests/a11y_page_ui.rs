@@ -55,6 +55,10 @@ fn page_window() -> MainWindow {
         pinned: false,
         url: "https://example.com/".into(),
         audio: TabAudioState::Silent,
+        // tab-organise-1
+        selected: false,
+        duplicate: false,
+        unloaded: false,
     }])));
     window.set_is_new_tab(false);
     window.set_web_view_visible(true);

@@ -116,7 +116,8 @@ impl TabSelection {
     }
 
     fn sort_by_strip(&mut self, strip: &[TabId]) {
-        self.ids.sort_by_key(|id| strip.iter().position(|tab| tab == id));
+        self.ids
+            .sort_by_key(|id| strip.iter().position(|tab| tab == id));
     }
 }
 
@@ -159,10 +160,7 @@ mod tests {
             [TabId::new(2), TabId::new(3), TabId::new(4)]
         );
         selection.click(TabId::new(1), false, true, &strip);
-        assert_eq!(
-            selection.ids(),
-            [TabId::new(1), TabId::new(2)]
-        );
+        assert_eq!(selection.ids(), [TabId::new(1), TabId::new(2)]);
     }
 
     #[test]

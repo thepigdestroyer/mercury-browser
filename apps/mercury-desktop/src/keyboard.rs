@@ -45,6 +45,12 @@ pub(crate) fn connect_native_keyboard_input(
                     modifiers = changed.state();
                     // controls: Control-click opens the context menu on macOS.
                     crate::controls::set_control_key(modifiers.control_key());
+                    // tab-organise-1: the real Command/Shift state for tab multi-select
+                    // (Slint swaps Command and Control on Apple platforms).
+                    crate::tab_strip::set_tab_modifiers(
+                        modifiers.super_key(),
+                        modifiers.shift_key(),
+                    );
                 }
                 WindowEvent::KeyboardInput {
                     event,

@@ -86,6 +86,11 @@ pub use settings::{
     SearchSettings, Settings, StartupBehavior, Theme, WebSettings, canonical_origin, homepage_url,
     is_plausible_language_tag,
 };
+// tab-organise-1
+pub use settings::{
+    AutoCloseAfter, MAX_GROUP_PRESET_NAME_BYTES, MAX_SAVED_GROUP_PRESETS, NewTabPosition,
+    SavedGroupPreset, TabSettings,
+};
 // sh-pages
 pub use site_images::{
     MAX_SITE_IMAGE_HOSTS, MAX_SITE_IMAGES_FILE_BYTES, SITE_IMAGES_FORMAT_VERSION, SiteImagesFile,

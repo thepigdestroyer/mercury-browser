@@ -82,7 +82,11 @@ fn close_side_respects_pinned_and_settles_groups() {
 #[test]
 fn duplicates_keep_the_first_and_close_the_rest() {
     let (mut controller, ids) = controller_with_tabs(3);
-    for (id, url) in [(ids[0], "https://a.test/x"), (ids[1], "https://b.test/"), (ids[2], "https://a.test/x#frag")] {
+    for (id, url) in [
+        (ids[0], "https://a.test/x"),
+        (ids[1], "https://b.test/"),
+        (ids[2], "https://a.test/x#frag"),
+    ] {
         assert!(controller.handle_event(id, BrowserEvent::AddressChanged { url: url.into() }));
     }
     assert_eq!(controller.tab_duplicate_of(ids[2]), Some(ids[0]));
@@ -97,18 +101,26 @@ fn unload_keeps_the_row_and_reloads_on_select() {
     let (mut controller, ids) = controller_with_tabs(2);
     assert!(controller.handle_event(
         ids[1],
-        BrowserEvent::AddressChanged { url: "https://a.test/".into() }
+        BrowserEvent::AddressChanged {
+            url: "https://a.test/".into()
+        }
     ));
     assert!(controller.unload_tab(ids[1]));
     assert!(controller.is_tab_unloaded(ids[1]));
     assert!(controller.is_load_deferred(ids[1]));
     // The row still reads the address and title.
-    let tab = controller.tabs().find(|tab| tab.id() == ids[1]).expect("the tab stays");
+    let tab = controller
+        .tabs()
+        .find(|tab| tab.id() == ids[1])
+        .expect("the tab stays");
     assert_eq!(tab.state().url(), "https://a.test/");
     // Selecting it brings the page back.
     assert!(controller.select_tab(ids[1]));
     assert!(!controller.is_tab_unloaded(ids[1]));
-    assert_eq!(controller.take_initial_url(ids[1]), Some("https://a.test/".to_owned()));
+    assert_eq!(
+        controller.take_initial_url(ids[1]),
+        Some("https://a.test/".to_owned())
+    );
 }
 
 #[test]

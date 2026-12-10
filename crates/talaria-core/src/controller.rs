@@ -10,10 +10,10 @@ use crate::visits::{NavigationOrigin, VisitTracker, VisitUpdate};
 // media-capture
 use crate::CaptureAccess;
 use crate::{
-    ColorScheme, ControlAnswer, ControlId, ControlRequest, DEFAULT_ZOOM_PERCENT, RestoredTab, Tab,
-    TabActivation, TabCommand, TabId, TabSelection, ZOOM_STEPS,
-    AutoCloseTab, CloseSide, NewTabPosition, TabAudio, auto_close_targets, close_side_targets,
-    duplicate_targets, insertion_index, same_page,
+    AutoCloseTab, CloseSide, ColorScheme, ControlAnswer, ControlId, ControlRequest,
+    DEFAULT_ZOOM_PERCENT, NewTabPosition, RestoredTab, Tab, TabActivation, TabAudio, TabCommand,
+    TabId, TabSelection, ZOOM_STEPS, auto_close_targets, close_side_targets, duplicate_targets,
+    insertion_index, same_page,
 };
 use crate::{
     PageRequestAnswer, PageRequestId, PageRequestReply, PendingPageRequest, PermissionDecisions,

@@ -6,7 +6,7 @@
 use mercury_settings::{
     ClearOnExit, SearchSettings, Settings, SettingsError, StartupBehavior, Theme, WebSettings,
 };
-use talaria_core::{BrowserController, ColorScheme, SearchUrlBuilder};
+use talaria_core::{BrowserController, ColorScheme, NewTabPosition, SearchUrlBuilder};
 use talaria_servo::{ExitClearing, NEW_TAB_URL};
 
 use crate::cli::LaunchOptions;
@@ -96,6 +96,19 @@ pub(crate) fn apply_to_controller(controller: &mut BrowserController, settings: 
     controller.set_group_key_sequence(super::groups_panel::key_sequence(
         &settings.appearance.tab_groups.keys,
     ));
+    // tab-organise-1: the Tabs section
+    controller.set_new_tab_position(new_tab_position(settings.tabs.new_tab_position));
+    controller.set_switch_to_new_tab(settings.tabs.switch_to_new_tab);
+    controller.set_return_to_opener(settings.tabs.return_to_opener);
+}
+
+/// The Tabs setting's position, as the controller's rule.
+pub(crate) fn new_tab_position(position: mercury_settings::NewTabPosition) -> NewTabPosition {
+    match position {
+        mercury_settings::NewTabPosition::Start => NewTabPosition::Start,
+        mercury_settings::NewTabPosition::AfterOpener => NewTabPosition::AfterOpener,
+        mercury_settings::NewTabPosition::End => NewTabPosition::End,
+    }
 }
 
 #[cfg(test)]

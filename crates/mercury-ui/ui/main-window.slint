@@ -631,6 +631,13 @@ export component MainWindow inherits Window {
     callback move-tab(int, int, bool);
     // A command from a tab's menu, for the tab with this id.
     callback tab-menu-activated(int, TabMenuCommand);
+    // tab-organise-1: a left press on a tab (index); true if a modifier is held.
+    callback tab-modifiers-held(int) -> bool;
+    // tab-organise-1: the tab menu opened for this index (the selection follows it).
+    callback tab-menu-opened(int);
+    // tab-organise-1: how many tabs are multi-selected, and whether any repeats an address.
+    in property <int> selected-count: 0;
+    in property <bool> has-duplicates: false;
     // The tab search query changed (also called with "" when it opens).
     callback tab-search-edited(string);
     // A tab was chosen in tab search: its id.
@@ -681,6 +688,15 @@ export component MainWindow inherits Window {
                     // media-capture: what each tab's page may capture, in the order of `tabs`.
                     capture-tabs: root.capture-tabs;
                     pinned-count: root.pinned-tab-count;
+                    // tab-organise-1: the multi-select summary and the marks' inputs.
+                    selected-count: root.selected-count;
+                    has-duplicates: root.has-duplicates;
+                    tab-modifiers-held(index) => {
+                        return root.tab-modifiers-held(index);
+                    }
+                    tab-menu-opened(index) => {
+                        root.tab-menu-opened(index);
+                    }
                     select-tab(index) => {
                         root.select-tab(index);
                     }

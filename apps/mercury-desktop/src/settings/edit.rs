@@ -7,8 +7,9 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, PdfAction, SearchEngine, Settings,
-    SettingsError, StartupBehavior, Theme, homepage_url, is_plausible_language_tag,
+    AutoCloseAfter, DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, NewTabPosition,
+    PdfAction, SearchEngine, Settings, SettingsError, StartupBehavior, Theme, homepage_url,
+    is_plausible_language_tag,
 };
 use talaria_core::ZOOM_STEPS;
 
@@ -23,6 +24,18 @@ pub(crate) const PDF_CHOICES: [PdfAction; 3] = [
     PdfAction::OpenInMercury,
     PdfAction::OpenInSystemViewer,
     PdfAction::Download,
+];
+// tab-organise-1: the order of the Tabs section's two lists
+pub(crate) const NEW_TAB_CHOICES: [NewTabPosition; 3] = [
+    NewTabPosition::End,
+    NewTabPosition::AfterOpener,
+    NewTabPosition::Start,
+];
+pub(crate) const AUTO_CLOSE_CHOICES: [Option<AutoCloseAfter>; 4] = [
+    None,
+    Some(AutoCloseAfter::Day),
+    Some(AutoCloseAfter::Week),
+    Some(AutoCloseAfter::Month),
 ];
 
 /// The text fields of the window, by name.
@@ -85,6 +98,9 @@ pub(crate) fn apply_toggle(settings: &mut Settings, name: &str, on: bool) -> boo
         "offer-to-save-passwords" => &mut settings.passwords.offer_to_save,
         "experimental-web-features" => &mut settings.web.experimental_web_features,
         "gpu-canvas" => &mut settings.web.gpu_canvas,
+        // tab-organise-1
+        "switch-to-new-tab" => &mut settings.tabs.switch_to_new_tab,
+        "return-to-opener" => &mut settings.tabs.return_to_opener,
         _ => return false,
     };
     *field = on;
@@ -116,6 +132,15 @@ pub(crate) fn apply_choice(settings: &mut Settings, name: &str, index: usize) ->
         "default-zoom" => zoom_choices(settings.appearance.default_zoom_percent)
             .get(index)
             .map(|&zoom| settings.appearance.default_zoom_percent = zoom)
+            .is_some(),
+        // tab-organise-1
+        "new-tab-position" => NEW_TAB_CHOICES
+            .get(index)
+            .map(|&choice| settings.tabs.new_tab_position = choice)
+            .is_some(),
+        "auto-close-after" => AUTO_CLOSE_CHOICES
+            .get(index)
+            .map(|&choice| settings.tabs.auto_close_after = choice)
             .is_some(),
         _ => false,
     }

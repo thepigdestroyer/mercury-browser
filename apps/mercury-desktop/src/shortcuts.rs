@@ -92,6 +92,12 @@ pub(crate) enum ShortcutAction {
     /// Cmd+Option+U on macOS, Ctrl+U elsewhere: the page's source in a new tab
     /// (`view_source::shortcut`).
     ViewSource,
+    // tab-organise-1
+    /// Cmd+A (Ctrl+A off macOS) when neither the page nor a text field has focus: selects
+    /// every unpinned tab in the strip.
+    SelectAllTabs,
+    /// Escape: clears the strip's multi-selection.
+    ClearTabSelection,
 }
 
 impl ShortcutAction {
@@ -240,6 +246,8 @@ pub(crate) fn shortcut_action(
             (Some(","), false) => Some(ShowSettings),
             // tabs-plus
             (Some("a"), true) => Some(SearchTabs),
+            // tab-organise-1
+            (Some("a"), false) => Some(SelectAllTabs),
             // media-session lane
             (Some("m"), true) if platform == Platform::MacOs => Some(ToggleMute),
             (Some("m"), false) if platform == Platform::Other => Some(ToggleMute),
@@ -296,6 +304,8 @@ pub(crate) fn shortcut_action(
         (Key::Named(NamedKey::ArrowRight), _, true) => Some(Forward),
         (_, Some("d"), true) => Some(FocusAddressBar),
         (Key::Named(NamedKey::F5), _, false) => Some(Reload),
+        // tab-organise-1: Escape clears the strip's selection (the page keeps it when focused)
+        (Key::Named(NamedKey::Escape), _, false) => Some(ClearTabSelection),
         _ => None,
     }
 }
@@ -361,9 +371,18 @@ pub(crate) fn handle_browser_shortcut(
             let platform = Platform::current();
             let page_fullscreen = controller.borrow().active_state().is_fullscreen();
             let action = browser_action(&event.logical_key, modifiers, platform, page_fullscreen)
-                .filter(|_| {
-                    !(yields_to_focused_text(&event.logical_key, platform)
-                        && (web_view_focused.get() || window.get_text_input_focused()))
+                .filter(|action| {
+                    let focused_text = web_view_focused.get() || window.get_text_input_focused();
+                    // tab-organise-1: the strip's select-all and Escape never take these keys
+                    // from the page or a text field.
+                    if matches!(
+                        action,
+                        ShortcutAction::SelectAllTabs | ShortcutAction::ClearTabSelection
+                    ) && focused_text
+                    {
+                        return false;
+                    }
+                    !(yields_to_focused_text(&event.logical_key, platform) && focused_text)
                 });
             shortcut_keys.press(event.physical_key, event.repeat, action)
         }
@@ -503,6 +522,27 @@ pub(crate) fn run_shortcut(
         // sh-pages
         ShortcutAction::ViewSource => {
             crate::view_source::open_source_of_active_tab(window, controller)
+        }
+        // tab-organise-1
+        ShortcutAction::SelectAllTabs => {
+            let mut controller = controller.borrow_mut();
+            let unpinned = controller
+                .tabs()
+                .filter(|tab| !tab.is_pinned())
+                .map(|tab| tab.id())
+                .collect::<Vec<_>>();
+            let mut selection = controller.selection().clone();
+            selection.select_all(&unpinned);
+            controller.set_selection(selection);
+            sync_ui(window, &controller);
+        }
+        ShortcutAction::ClearTabSelection => {
+            let mut controller = controller.borrow_mut();
+            if controller.selection().is_empty() {
+                return;
+            }
+            controller.set_selection(talaria_core::TabSelection::new());
+            sync_ui(window, &controller);
         }
     }
 }
@@ -796,6 +836,9 @@ mod tests {
             (FindNext, true),
             (FindPrevious, true),
             (ViewSource, false), // sh-pages
+            // tab-organise-1
+            (SelectAllTabs, false),
+            (ClearTabSelection, false),
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -834,6 +877,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
+                SelectAllTabs | ClearTabSelection => {} // tab-organise-1
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }

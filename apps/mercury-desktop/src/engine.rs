@@ -481,6 +481,27 @@ impl EngineState {
         self.web_views.retain(|tab_id, _| tab_ids.contains(tab_id));
         self.event_receivers
             .retain(|tab_id, _| tab_ids.contains(tab_id));
+        // tab-organise-1: an unloaded tab keeps its row but loses its web view; the same
+        // cleanup as for a closed tab, so activation, snapshots, a11y and page tabs forget it.
+        let unloaded = {
+            let controller = self.controller.borrow();
+            self.web_views
+                .keys()
+                .copied()
+                .filter(|tab_id| controller.is_tab_unloaded(*tab_id))
+                .collect::<Vec<_>>()
+        };
+        for tab_id in unloaded {
+            crate::activation::forget_tab(tab_id);
+            crate::tab_snapshots::forget_tab(tab_id);
+            crate::page_tabs::forget_tab(tab_id);
+            crate::accessibility::tab_closed(&self.web_views, tab_id);
+            self.web_views.remove(&tab_id);
+            self.event_receivers.remove(&tab_id);
+            if self.visible_tab_id == Some(tab_id) {
+                self.visible_tab_id = None;
+            }
+        }
         for tab_id in tab_ids {
             // session: a restored tab gets its web view when it is first selected
             if self.controller.borrow().is_load_deferred(tab_id) {
