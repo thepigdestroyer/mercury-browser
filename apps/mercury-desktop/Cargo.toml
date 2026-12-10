@@ -44,6 +44,8 @@ mercury-proxy = { path = "../../crates/mercury-proxy" }
 # passwords-ui
 mercury-password-manager = { path = "../../crates/mercury-password-manager" }
 mercury-passwords = { path = "../../crates/mercury-passwords" }
+# print: the print session, the PDF writer and the page model (`src/print/`).
+mercury-print = { path = "../../crates/mercury-print" }
 mercury-settings = { path = "../../crates/mercury-settings" }
 mercury-store = { path = "../../crates/mercury-store" }
 # a11y-1: the page node of the window grafts the page's tree through the patched Slint backend's own API (`slint::winit_030`
@@ -106,7 +108,19 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSSavePanel",
     "NSView",
     "NSWindow",
+    # print: the system print panel (`src/print/macos.rs`).
+    "NSGraphicsContext",
+    "NSPrintInfo",
+    "NSPrintOperation",
+    "NSPrintPanel",
     "block2",
+] }
+# print: the PDF pages the print panel draws (`src/print/macos.rs`).
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGContext",
+    "CGPDFDocument",
+    "CGPDFPage",
 ] }
 objc2-foundation = { workspace = true, features = [
     "std",
@@ -115,6 +129,9 @@ objc2-foundation = { workspace = true, features = [
     "NSDictionary",
     "NSEnumerator",
     "NSString",
+    # print: the page rectangles of the print panel.
+    "NSGeometry",
+    "NSRange",
     "NSURL",
     "NSValue",
 ] }

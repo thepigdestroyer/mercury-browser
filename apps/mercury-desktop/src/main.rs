@@ -73,6 +73,8 @@ mod platform_macos;
 mod post_run;
 mod profile;
 mod profile_data;
+// print: the Print window, the full-page capture and the print panel
+mod print;
 mod quit;
 mod rendering;
 mod screen_metrics;
@@ -227,6 +229,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         profile.paths.as_ref().map(|paths| paths.root.clone()),
         options.profile_dir.is_none() && !options.is_automated(),
     ); // import-ui lane
+    // print: where the temporary PDFs go, and the paper default of the locale (A4 without one).
+    print::configure(
+        profile.paths.as_ref().map(|paths| paths.root.clone()),
+        &std::env::var("LANG").unwrap_or_default(),
+    );
     // session: begin the run, restore the saved tabs if asked to, and start saving
     let session_timer = session::start(
         &window,

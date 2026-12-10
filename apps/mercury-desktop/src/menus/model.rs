@@ -467,6 +467,13 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 Separator,
                 // import-ui: other browsers' bookmarks and history.
                 action("Import…", None, ImportBrowserData),
+                // print: the Print window, and the whole page as a PNG.
+                action("Print…", key('p', CMD), Shortcut(A::Print)),
+                action(
+                    "Save Full-Page Screenshot…",
+                    None,
+                    Shortcut(A::SaveFullPageScreenshot),
+                ),
             ],
         },
         Menu {

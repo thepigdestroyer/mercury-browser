@@ -181,7 +181,7 @@ export component PrintWindow inherits Window {
                         accessible-label: "Destination";
                         model: root.destinations;
                         current-index <=> root.destination-index;
-                        selected(_value) => {
+                        selected => {
                             root.destination-changed(self.current-index);
                         }
                     }
@@ -214,7 +214,7 @@ export component PrintWindow inherits Window {
                         accessible-label: "Paper size";
                         model: root.paper-names;
                         current-index <=> root.paper-index;
-                        selected(_value) => {
+                        selected => {
                             root.setup-changed();
                         }
                     }
@@ -224,7 +224,7 @@ export component PrintWindow inherits Window {
                         accessible-label: "Orientation";
                         model: root.orientation-names;
                         current-index <=> root.orientation-index;
-                        selected(_value) => {
+                        selected => {
                             root.setup-changed();
                         }
                     }
@@ -234,7 +234,7 @@ export component PrintWindow inherits Window {
                         accessible-label: "Margins";
                         model: root.margins-names;
                         current-index <=> root.margins-index;
-                        selected(_value) => {
+                        selected => {
                             root.setup-changed();
                         }
                     }

@@ -438,6 +438,8 @@ impl EngineState {
         }
         crate::profile_data::record_visits(&mut self.controller.borrow_mut()); // history lane
         crate::downloads::take_download_offers(&self.controller); // downloads-ui lane
+        crate::print::take_requests(&self.controller); // print
+        crate::print::pump(&self.controller, &mut self.web_views); // print
         let active_became_ready = !ready_before && {
             let controller = self.controller.borrow();
             is_engine_ready(&controller, controller.active_tab_id())
@@ -476,6 +478,7 @@ impl EngineState {
             crate::activation::forget_tab(*closed);
             crate::tab_snapshots::forget_tab(*closed); // tab-snapshots
             crate::page_tabs::forget_tab(*closed);
+            crate::print::tab_closed(*closed); // print
             crate::accessibility::tab_closed(&self.web_views, *closed); // a11y-1
         }
         self.web_views.retain(|tab_id, _| tab_ids.contains(tab_id));
@@ -589,7 +592,9 @@ impl EngineState {
             self.controller.borrow_mut().queue_command(pointer_move);
         }
 
-        if (active_tab_changed || self.current_viewport_size != Some(viewport_size))
+        // print: a capture sets its own size, scale and zoom.
+        if !crate::print::capture_active()
+            && (active_tab_changed || self.current_viewport_size != Some(viewport_size))
             && let Some(active_web_view) = self.web_views.get(&active_tab_id)
         {
             // Each Servo WebView owns its resize notification. Resizing the shared
@@ -629,6 +634,10 @@ impl EngineState {
 
     /// Paints the visible tab's latest Servo frame into the window. Only runs inside a render.
     fn present(&mut self, window: &MainWindow) {
+        // print: the capture is resizing the shared context; the last frame stays.
+        if crate::print::capture_active() {
+            return;
+        }
         let (Some(rendering_context), Some(device), Some(visible_tab_id)) = (
             self.rendering_context.as_ref(),
             self.wgpu_device.as_ref(),

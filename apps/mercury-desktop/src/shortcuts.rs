@@ -88,6 +88,11 @@ pub(crate) enum ShortcutAction {
     Find,
     FindNext,
     FindPrevious,
+    // print
+    /// Cmd+P (Ctrl+P): the Print window for the active tab.
+    Print,
+    /// File ▸ "Save Full-Page Screenshot…": the whole page as a PNG. No shortcut.
+    SaveFullPageScreenshot,
     // sh-pages
     /// Cmd+Option+U on macOS, Ctrl+U elsewhere: the page's source in a new tab
     /// (`view_source::shortcut`).
@@ -236,6 +241,7 @@ pub(crate) fn shortcut_action(
             (Some("0"), false) => Some(ZoomReset),
             (Some("9"), false) => Some(SelectLastTab),
             (Some("s"), false) => Some(SavePage), // downloads-ui lane
+            (Some("p"), false) => Some(Print),    // print
             // settings-ui
             (Some(","), false) => Some(ShowSettings),
             // tabs-plus
@@ -455,6 +461,18 @@ pub(crate) fn run_shortcut(
         ShortcutAction::ExitFullscreen => controller
             .borrow_mut()
             .queue_command(BrowserCommand::ExitFullscreen),
+        // print
+        ShortcutAction::Print => {
+            // pdf-viewer: a PDF open in Mercury's viewer prints as itself.
+            if !crate::pdf::print_active() {
+                let tab = controller.borrow().active_tab_id();
+                crate::print::request(tab);
+            }
+        }
+        ShortcutAction::SaveFullPageScreenshot => {
+            let tab = controller.borrow().active_tab_id();
+            crate::print::screenshot(tab);
+        }
         // downloads-ui lane
         ShortcutAction::SavePage => crate::downloads::save_page(controller),
         ShortcutAction::ShowDownloads => crate::downloads::show_list(),
@@ -796,6 +814,8 @@ mod tests {
             (FindNext, true),
             (FindPrevious, true),
             (ViewSource, false), // sh-pages
+            (Print, false),      // print
+            (SaveFullPageScreenshot, false),
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -834,6 +854,7 @@ mod tests {
                 | FindPrevious => {}
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
+                Print | SaveFullPageScreenshot => {} // print
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1303,6 +1324,8 @@ mod tests {
             row("MoveTabLeft", &[], &["ctrl+shift+pageup"]),
             row("MoveTabRight", &[], &["ctrl+shift+pagedown"]),
             row("ShowBrowserMenu", &[], &["alt+f", "alt+e", "f10"]),
+            // print
+            row("Print", &["cmd+p"], &["ctrl+p"]),
             // history
             row("ShowHistory", &["cmd+y"], &["ctrl+h"]),
             row(

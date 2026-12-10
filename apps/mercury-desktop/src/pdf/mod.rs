@@ -978,6 +978,22 @@ pub(crate) fn handle_edit(copy: bool) -> bool {
     true
 }
 
+/// print: ⌘P while a PDF is in front prints the original file (never a picture of the viewer):
+/// the viewer hands its path to the print lane and returns true. False when no PDF is in front.
+pub(crate) fn print_active() -> bool {
+    if !keyboard_is_in_viewer() {
+        return false;
+    }
+    let Some(pdf) = current() else {
+        return false;
+    };
+    let Some(path) = pdf.shown_document(|session| session.file().path.clone()) else {
+        return false;
+    };
+    crate::print::print_pdf_file(path);
+    true
+}
+
 // ----- the window's callbacks -------------------------------------------------------------------------
 
 fn connect_callbacks(window: &MainWindow) {
