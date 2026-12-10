@@ -161,11 +161,16 @@ pub(crate) fn parse_debounce_rules(text: &str) -> Result<Vec<DebounceRule>, Data
                 Some(scheme @ ("http" | "https")) => Some(scheme.to_owned()),
                 Some(_) => return Err(DataError::Rule(name, "has an unknown prepend_scheme")),
             };
+            let de_amp = match rule.pref.as_deref() {
+                None => false,
+                Some(DE_AMP_PREF) => true,
+                Some(_) => return Err(DataError::Rule(name, "has an unknown pref")),
+            };
             Ok(DebounceRule {
                 scope: Scope::parse(&rule.include, &rule.exclude)?,
                 action,
                 prepend_scheme,
-                de_amp: rule.pref.as_deref() == Some(DE_AMP_PREF),
+                de_amp,
             })
         })
         .collect()

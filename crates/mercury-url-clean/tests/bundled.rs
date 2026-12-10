@@ -407,6 +407,17 @@ fn encoded(text: &str) -> String {
 }
 
 #[test]
+fn an_unknown_debounce_pref_is_an_error_not_another_bounce_rule() {
+    let sources = Sources {
+        debounce: r#"[{"include": ["*://a.example/*"], "exclude": [], "action": "redirect", "param": "u", "pref": "brave.something_else"}]"#,
+        scoped: "[]",
+        general: "[]",
+        copy: "[]",
+    };
+    assert!(Cleaner::from_sources(&sources).is_err());
+}
+
+#[test]
 fn data_files_parse_and_compile() {
     let sources = Sources {
         debounce: include_str!("../data/debounce.json"),
