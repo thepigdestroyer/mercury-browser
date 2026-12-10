@@ -43,8 +43,10 @@ pub(crate) fn connect_native_keyboard_input(
             match event {
                 WindowEvent::ModifiersChanged(changed) => {
                     modifiers = changed.state();
-                    // controls: Control-click opens the context menu on macOS.
+                    // controls: Control-click opens the context menu on macOS, and Alt-click
+                    // downloads the link under the pointer.
                     crate::controls::set_control_key(modifiers.control_key());
+                    crate::controls::set_alt_key(modifiers.alt_key());
                 }
                 WindowEvent::KeyboardInput {
                     event,

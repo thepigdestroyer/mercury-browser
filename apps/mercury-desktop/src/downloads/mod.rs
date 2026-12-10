@@ -21,6 +21,7 @@
 //! - `handle_key` for Escape while the list or the question is open;
 //! - `shut_down` once the event loop has ended, before `profile_data::shut_down`.
 
+mod drag;
 mod engine_access;
 mod format;
 mod location;
@@ -41,6 +42,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mercury_downloads::action::{FileAction, action_for};
+use mercury_downloads::safety::{Assessment, Danger, NoLists, SafetyLists, assess};
 use mercury_downloads::{DownloadManager, ResumeFrom, remove_partial_file};
 use mercury_ui::{DownloadAction, DownloadRow, MainWindow};
 use slint::winit_030::winit;
@@ -51,7 +54,7 @@ use url::Url;
 use self::model::{DownloadList, FileFacts, NewItem, RecordOp, file_still_matches};
 use self::offers::{BarWatch, Decision, Navigations, OfferFacts, OfferPolicy, Refusal};
 pub(crate) use self::request::SaveError;
-use self::request::{RequestContext, build_request, referrer_for, savable_url};
+use self::request::{RequestContext, action_rules, build_request, referrer_for, savable_url};
 use self::stop::Inbox;
 use self::view::item_view;
 use crate::callback_scope::InSlintCallback;
@@ -65,6 +68,23 @@ const DIAGNOSTIC_ANSWER_DELAY: Duration = Duration::from_millis(1500);
 
 thread_local! {
     static DOWNLOADS: RefCell<Option<Rc<Downloads>>> = const { RefCell::new(None) };
+    /// The service lists the safety rules consult (the online-services lane installs them).
+    static LISTS: RefCell<Rc<dyn SafetyLists>> = RefCell::new(Rc::new(NoLists));
+}
+
+/// Installs the service lists the safety rules consult (the online-services lane calls this,
+/// with the client it builds).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the online-services lane installs the lists")
+)]
+pub(crate) fn install_lists(lists: Rc<dyn SafetyLists>) {
+    LISTS.with(|current| *current.borrow_mut() = lists);
+}
+
+/// The safety rules' answer for one download, with the lists installed in this browser.
+fn safety_of(url: &Url, file_name: &str, mime_type: Option<&str>) -> Assessment {
+    LISTS.with(|lists| assess(url, file_name, mime_type, &**lists.borrow()))
 }
 
 /// The diagnostic answer to a download bar, `--download-offer-answer`.
@@ -101,6 +121,36 @@ struct PendingOffer {
     watch: BarWatch,
     /// The tab was opened by a page only for this file: it closes once the bar is answered.
     close_tab_after: bool,
+    /// What the safety rules said about the file.
+    assessment: Assessment,
+}
+
+impl PendingOffer {
+    /// Whether keeping it needs an explicit answer (the bar offers Keep and Discard).
+    fn dangerous(&self) -> bool {
+        self.assessment.danger.is_some()
+    }
+
+    /// What is wrong with the file, for the bar; empty when nothing is.
+    fn warning(&self) -> String {
+        let mut parts = Vec::new();
+        match &self.assessment.danger {
+            Some(Danger::Executable) => parts.push(
+                "This file can run code. Keep it only if you trust where it came from.".to_owned(),
+            ),
+            Some(Danger::Listed(reason)) => {
+                parts.push(format!("This file may be dangerous: {reason}."));
+            }
+            None => {}
+        }
+        if self.assessment.insecure {
+            parts.push(
+                "It comes from an insecure (http) site, where it could be changed on the way."
+                    .to_owned(),
+            );
+        }
+        parts.join(" ")
+    }
 }
 
 struct Downloads {
@@ -167,6 +217,8 @@ pub(crate) fn start(
     DOWNLOADS.with(|current| *current.borrow_mut() = Some(Rc::clone(&downloads)));
     window.set_downloads_show_label(show_label().into());
     connect_callbacks(window);
+    // Queued before the records are read, so the list shows what is left.
+    downloads.prune_finished();
     downloads.load_records(RECORDS_PAGE);
 
     if let Some(address) = options.url {
@@ -236,11 +288,14 @@ pub(crate) fn save_url(
     if let Some(tab) = tab {
         log::info!("tab {}: saving a file", tab.value());
     }
+    let name = mercury_downloads::file_name_for(None, &url, None, suggested_name);
+    let assessment = safety_of(&url, &name, None);
     downloads.start_download(
         url,
         referrer_for(page.as_ref()),
         suggested_name.map(str::to_owned),
         false,
+        assessment,
     );
     Ok(())
 }
@@ -516,6 +571,19 @@ pub(crate) fn shut_down(deadline: Instant) {
     };
     let ops = stop::finish_transfers(manager, &downloads.list, &downloads.inbox, deadline);
     send_ops(ops);
+    // "When Mercury Browser quits": the finished entries go, but interrupted downloads stay,
+    // so they can still be resumed next time.
+    if crate::settings::download_settings().keep_finished == mercury_settings::KeepFinished::OnQuit
+        && let Some(data) = crate::profile_data::handle()
+    {
+        data.clear_finished_downloads_before(
+            crate::profile_data::now_ms(),
+            |result| match result {
+                Ok(partials) => discard_partials(partials),
+                Err(error) => log::debug!("clearing finished downloads at quit: {error}"),
+            },
+        );
+    }
 }
 
 impl Downloads {
@@ -550,6 +618,26 @@ impl Downloads {
             web_view_focused,
             focus_returns_to: Cell::new(FocusReturn::Nowhere),
         }
+    }
+
+    /// "After a day": removes the finished records that ended over a day ago, with their
+    /// partial files. Anything else is left as it is.
+    fn prune_finished(&self) {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        if crate::settings::download_settings().keep_finished
+            != mercury_settings::KeepFinished::AfterADay
+        {
+            return;
+        }
+        let Some(data) = crate::profile_data::handle() else {
+            return;
+        };
+        data.clear_finished_downloads_before(crate::profile_data::now_ms() - DAY_MS, |result| {
+            match result {
+                Ok(partials) => discard_partials(partials),
+                Err(error) => log::debug!("removing old downloads: {error}"),
+            }
+        });
     }
 
     /// The user started `url` (already resolved) in `tab`. Touches only the navigation notes, so
@@ -595,6 +683,7 @@ impl Downloads {
         referrer: Option<Url>,
         suggested_name: Option<String>,
         refetched: bool,
+        assessment: Assessment,
     ) {
         let name_guess =
             mercury_downloads::file_name_for(None, &url, None, suggested_name.as_deref());
@@ -637,6 +726,8 @@ impl Downloads {
                     started_at_ms: crate::profile_data::now_ms(),
                     suggested_name,
                     refetched,
+                    assessment,
+                    open_when_finished: false,
                 });
                 downloads.attention.set(true);
                 downloads.sync();
@@ -744,10 +835,21 @@ impl Downloads {
             });
         let name =
             mercury_downloads::file_name_for(None, &url, Some(offer.mime_type.as_str()), None);
+        let assessment = safety_of(&url, &name, Some(offer.mime_type.as_str()));
+        // downloads-safety: the file-type table can ask about a file the user started, or
+        // open it when it has finished.
+        let file_action = action_for(
+            Some(offer.mime_type.as_str()),
+            &action_rules(&crate::settings::download_settings()),
+        );
+        let decision = match (decision, file_action) {
+            (Decision::Download, FileAction::Ask) => Decision::Ask,
+            (decision, _) => decision,
+        };
         let referrer = referrer_for(referrer.as_ref());
         match decision {
             Decision::Download => {
-                self.start_download(url, referrer, None, true);
+                self.start_download(url, referrer, None, true, assessment);
                 if only_for_the_file {
                     self.close_tab_opened_for_a_file(tab);
                 }
@@ -771,6 +873,7 @@ impl Downloads {
                         initiator_site,
                         watch,
                         close_tab_after: only_for_the_file,
+                        assessment,
                     },
                 );
             }
@@ -823,9 +926,20 @@ impl Downloads {
         };
         match answer {
             OfferAnswer::Download => {
-                self.start_download(offer.url, offer.referrer, None, true);
+                // Answered "Keep": the warning is settled, not raised again.
+                let assessment = Assessment {
+                    insecure: offer.assessment.insecure,
+                    danger: None,
+                };
+                self.start_download(offer.url, offer.referrer, None, true, assessment);
             }
-            OfferAnswer::Block => self.policy.borrow_mut().block(&offer.initiator_site),
+            // Discard of a dangerous offer says nothing about the site; Block of a plain one
+            // does.
+            OfferAnswer::Block => {
+                if !offer.dangerous() {
+                    self.policy.borrow_mut().block(&offer.initiator_site);
+                }
+            }
         }
         if offer.close_tab_after {
             self.close_tab_opened_for_a_file(tab);
@@ -876,9 +990,11 @@ impl Downloads {
             .get()
             .and_then(|tab| self.bars.borrow().get(&tab).cloned());
         window.set_download_offer_visible(bar.is_some());
+        let warning = bar.as_ref().map(PendingOffer::warning).unwrap_or_default();
         let (text, detail) = bar.map(|bar| (bar.text, bar.detail)).unwrap_or_default();
         window.set_download_offer_text(text.into());
         window.set_download_offer_detail(detail.into());
+        window.set_download_offer_warning(warning.into());
         window.window().request_redraw();
     }
 
@@ -906,6 +1022,28 @@ impl Downloads {
             self.list
                 .borrow_mut()
                 .record_identity(&guid, file_facts(&path));
+        }
+        // downloads-safety: the final name, type and URL decide the warning and whether a file
+        // the table says to open is opened.
+        let rules = action_rules(&crate::settings::download_settings());
+        self.list.borrow_mut().assess_pending(
+            |item| {
+                let url = item
+                    .final_url
+                    .as_deref()
+                    .or(Some(item.url.as_str()))
+                    .and_then(|url| Url::parse(url).ok());
+                match url {
+                    Some(url) => safety_of(&url, &item.file_name, item.mime_type.as_deref()),
+                    None => Assessment::default(),
+                }
+            },
+            |item| action_for(item.mime_type.as_deref(), &rules) == FileAction::Open,
+        );
+        for path in self.list.borrow_mut().take_openable() {
+            if !format::is_unsafe_to_open(&path) {
+                open_file(&path);
+            }
         }
         if self.list.borrow().active_count() < before {
             self.attention.set(true);
@@ -1068,7 +1206,20 @@ impl Downloads {
                 }
                 if let Ok(url) = savable_url(&source.url) {
                     let referrer = source.referrer.as_deref().and_then(|r| Url::parse(r).ok());
-                    self.start_download(url, referrer, source.suggested_name, source.refetched);
+                    let name = mercury_downloads::file_name_for(
+                        None,
+                        &url,
+                        None,
+                        source.suggested_name.as_deref(),
+                    );
+                    let assessment = safety_of(&url, &name, None);
+                    self.start_download(
+                        url,
+                        referrer,
+                        source.suggested_name,
+                        source.refetched,
+                        assessment,
+                    );
                 }
             }
             DownloadAction::Remove => {
@@ -1076,6 +1227,23 @@ impl Downloads {
                 if let Some((ops, partial)) = removed {
                     send_ops(ops);
                     discard(partial);
+                }
+            }
+            DownloadAction::Keep => {
+                self.list.borrow_mut().keep(guid);
+            }
+            DownloadAction::Discard => {
+                let discarded = self.list.borrow_mut().discard(guid);
+                if let Some((ops, partial, file)) = discarded {
+                    send_ops(ops);
+                    discard(partial);
+                    // The saved file goes too, but only while it is still the one downloaded.
+                    if let Some(path) = file
+                        && file_still_matches(&item, file_facts(&path))
+                        && let Err(error) = std::fs::remove_file(&path)
+                    {
+                        log::warn!("could not delete {}: {error}", path.display());
+                    }
                 }
             }
         }
@@ -1122,6 +1290,23 @@ impl Downloads {
         );
     }
 
+    /// A finished download was dragged out of the list: starts the native drag of its file.
+    fn drag_out(&self, guid: &str, x: f32, y: f32) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let Some(item) = self.list.borrow().item(guid).cloned() else {
+            return;
+        };
+        let facts = item.target_path.as_deref().and_then(file_facts);
+        let Some(path) = drag::draggable(&item, facts) else {
+            return;
+        };
+        if let Err(error) = drag::drag_file(&window, &path, x, y) {
+            log::warn!("could not drag {} out: {error}", path.display());
+        }
+    }
+
     fn clear(&self) {
         let (ops, partials) = self.list.borrow_mut().clear();
         // `RecordOp::Clear` removes the partial files of every interrupted record, loaded or
@@ -1141,7 +1326,13 @@ impl Downloads {
         let rows: Vec<DownloadRow> = list
             .items()
             .iter()
-            .map(|item| download_row(item_view(item)))
+            .map(|item| {
+                let mut view = item_view(item);
+                view.can_drag =
+                    drag::draggable(item, item.target_path.as_deref().and_then(file_facts))
+                        .is_some();
+                download_row(view)
+            })
             .collect();
         let active = list.active_count() > 0;
         window.set_downloads_button_visible(list.has_items_this_run());
@@ -1209,6 +1400,10 @@ fn connect_callbacks(window: &MainWindow) {
         let _slint = InSlintCallback::enter();
         with_downloads(|downloads| downloads.set_panel_open(false));
     });
+    window.on_downloads_drag(|guid, x, y| {
+        let _slint = InSlintCallback::enter();
+        with_downloads(|downloads| downloads.drag_out(guid.as_str(), x, y));
+    });
     window.on_quit_prompt_confirm(|| {
         let _slint = InSlintCallback::enter();
         with_downloads(|downloads| downloads.answer_quit(true));
@@ -1250,12 +1445,16 @@ fn download_row(view: view::ItemView) -> DownloadRow {
         status: view.status.into(),
         progress: view.progress,
         failed: view.failed,
+        warning: view.warning,
+        can_drag: view.can_drag,
         can_open: view.actions.open,
         can_show: view.actions.show,
         can_cancel: view.actions.cancel,
         can_resume: view.actions.resume,
         can_retry: view.actions.retry,
         can_remove: view.actions.remove,
+        can_keep: view.actions.keep,
+        can_discard: view.actions.discard,
     }
 }
 
@@ -1303,16 +1502,7 @@ fn send_ops(ops: Vec<RecordOp>) {
                 data.remove_download(guid, log_failure("removing a download record"));
             }
             RecordOp::Clear => data.clear_finished_downloads_and_partials(|result| match result {
-                Ok(partials) => {
-                    for (target_path, partial_path) in partials {
-                        discard(Some(ResumeFrom {
-                            partial_path: partial_path.into(),
-                            target_path: target_path.into(),
-                            etag: None,
-                            last_modified: None,
-                        }));
-                    }
-                }
+                Ok(partials) => discard_partials(partials),
                 Err(error) => log::debug!("clearing the download records: {error}"),
             }),
         }
@@ -1328,6 +1518,18 @@ fn log_failure<T>(
         if let Err(error) = result {
             log::debug!("{what}: {error}");
         }
+    }
+}
+
+/// Removes the partial files a record operation reported (target path, partial path).
+fn discard_partials(partials: Vec<(String, String)>) {
+    for (target_path, partial_path) in partials {
+        discard(Some(ResumeFrom {
+            partial_path: partial_path.into(),
+            target_path: target_path.into(),
+            etag: None,
+            last_modified: None,
+        }));
     }
 }
 
@@ -1712,6 +1914,8 @@ mod tests {
             started_at_ms: 1,
             suggested_name: None,
             refetched: false,
+            assessment: mercury_downloads::safety::Assessment::default(),
+            open_when_finished: false,
         });
         let quit = Rc::new(Cell::new(false));
         let quitting = Rc::clone(&quit);

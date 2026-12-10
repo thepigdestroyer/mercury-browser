@@ -20,6 +20,10 @@ pub(crate) struct Actions {
     pub(crate) resume: bool,
     pub(crate) retry: bool,
     pub(crate) remove: bool,
+    /// Keep a dangerous download (the warning is answered).
+    pub(crate) keep: bool,
+    /// Discard it and delete its file.
+    pub(crate) discard: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +34,10 @@ pub(crate) struct ItemView {
     /// 0 to 1, `NO_BAR` or `INDETERMINATE_BAR`.
     pub(crate) progress: f32,
     pub(crate) failed: bool,
+    /// Shown in the warning colour: a dangerous download awaiting an answer.
+    pub(crate) warning: bool,
+    /// The file can be dragged out of the list (set by the caller, which can see the disk).
+    pub(crate) can_drag: bool,
     pub(crate) actions: Actions,
 }
 
@@ -38,6 +46,35 @@ pub(crate) fn item_view(item: &Item) -> ItemView {
         Some(total) if total > 0 => (item.received.min(total) as f64 / total as f64) as f32,
         _ => INDETERMINATE_BAR,
     };
+    // A dangerous download that is no longer running is only kept or discarded; its Open and
+    // Remove wait for Keep.
+    if let Some(danger) = &item.danger
+        && !item.is_active()
+    {
+        let status = match danger {
+            mercury_downloads::safety::Danger::Executable => {
+                "Dangerous file: it can run code".to_owned()
+            }
+            mercury_downloads::safety::Danger::Listed(reason) => {
+                format!("May be dangerous: {reason}")
+            }
+        };
+        return ItemView {
+            guid: item.guid.clone(),
+            name: item.file_name.clone(),
+            status,
+            progress: NO_BAR,
+            failed: false,
+            warning: true,
+            can_drag: false,
+            actions: Actions {
+                keep: true,
+                discard: true,
+                show: item.file_exists && item.target_path.is_some(),
+                ..Actions::default()
+            },
+        };
+    }
     let (status, progress, actions) = match item.state {
         ItemState::Starting => (
             "Starting…".to_owned(),
@@ -110,12 +147,18 @@ pub(crate) fn item_view(item: &Item) -> ItemView {
             retry_or_remove(item.can_retry),
         ),
     };
+    let mut status = status;
+    if item.insecure {
+        status.push_str(" · from an insecure site");
+    }
     ItemView {
         guid: item.guid.clone(),
         name: item.file_name.clone(),
         status,
         progress,
         failed: item.state == ItemState::Interrupted { resumable: false },
+        warning: false,
+        can_drag: false,
         actions,
     }
 }
@@ -183,6 +226,8 @@ mod tests {
             started_at_ms: 1,
             suggested_name: None,
             refetched: false,
+            assessment: mercury_downloads::safety::Assessment::default(),
+            open_when_finished: false,
         });
         let starting = item_view(&list.items()[0]);
         assert_eq!(starting.status, "Starting…");
@@ -312,5 +357,94 @@ mod tests {
             }
         );
         let _ = ItemState::Cancelled;
+    }
+
+    fn dangerous_list() -> DownloadList {
+        use mercury_downloads::safety::{Assessment, Danger};
+
+        let now = Instant::now();
+        let mut list = DownloadList::default();
+        list.begin(NewItem {
+            guid: "d".into(),
+            url: "https://example.com/Setup.app".into(),
+            referrer: None,
+            name_guess: "Setup.app".into(),
+            transfer: DownloadId(7),
+            started_at_ms: 1,
+            suggested_name: None,
+            refetched: false,
+            assessment: Assessment {
+                insecure: false,
+                danger: Some(Danger::Executable),
+            },
+            open_when_finished: false,
+        });
+        list.apply(
+            DownloadEvent::Started {
+                id: DownloadId(7),
+                file_name: "Setup.app".into(),
+                target_path: PathBuf::from("/dl/Setup.app"),
+                partial_path: PathBuf::from("/dl/Setup.app.part"),
+                total_bytes: Some(5),
+                mime_type: None,
+                final_url: url::Url::parse("https://example.com/Setup.app").unwrap(),
+                etag: None,
+                last_modified: None,
+                attachment: false,
+            },
+            now,
+        );
+        list.apply(
+            DownloadEvent::Finished {
+                id: DownloadId(7),
+                target_path: PathBuf::from("/dl/Setup.app"),
+                received_bytes: 5,
+            },
+            now,
+        );
+        list
+    }
+
+    #[test]
+    fn a_dangerous_download_shows_keep_and_discard_instead_of_open_or_remove() {
+        let list = dangerous_list();
+        let view = item_view(&list.items()[0]);
+        assert!(view.warning);
+        assert_eq!(view.status, "Dangerous file: it can run code");
+        assert_eq!(
+            view.actions,
+            Actions {
+                keep: true,
+                discard: true,
+                show: true,
+                ..Actions::default()
+            }
+        );
+        assert!(!view.actions.open && !view.actions.remove);
+    }
+
+    #[test]
+    fn an_insecure_source_is_said_in_the_status_line() {
+        use mercury_downloads::safety::Assessment;
+
+        let mut list = DownloadList::default();
+        list.begin(NewItem {
+            guid: "i".into(),
+            url: "http://example.com/a.zip".into(),
+            referrer: None,
+            name_guess: "a.zip".into(),
+            transfer: DownloadId(8),
+            started_at_ms: 1,
+            suggested_name: None,
+            refetched: false,
+            assessment: Assessment {
+                insecure: true,
+                danger: None,
+            },
+            open_when_finished: false,
+        });
+        let view = item_view(&list.items()[0]);
+        assert_eq!(view.status, "Starting… · from an insecure site");
+        assert!(!view.warning);
     }
 }

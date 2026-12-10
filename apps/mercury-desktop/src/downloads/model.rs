@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use mercury_downloads::safety::{Assessment, Danger};
 use mercury_downloads::{DownloadEvent, DownloadId, ResumeFrom};
 use mercury_store::{DownloadRecord, DownloadState};
 
@@ -79,6 +80,16 @@ pub(crate) struct Item {
     pub(crate) can_retry: bool,
     /// Device and inode of the finished file, recorded when it was published in this run.
     pub(crate) identity: Option<(u64, u64)>,
+    /// Why it should not be kept without asking, until the user keeps it.
+    pub(crate) danger: Option<Danger>,
+    /// It comes from a plain `http:` source.
+    pub(crate) insecure: bool,
+    /// The user kept it: the danger is settled and a later check does not raise it again.
+    kept: bool,
+    /// The final facts (name, type, URL) have been checked already.
+    final_facts: bool,
+    /// Open it when it finishes (the file-type table said Open and it is safe to open).
+    pub(crate) open_when_finished: bool,
 }
 
 /// What `lstat` says about a path (links are not followed).
@@ -209,6 +220,10 @@ pub(crate) struct NewItem {
     pub(crate) started_at_ms: i64,
     pub(crate) suggested_name: Option<String>,
     pub(crate) refetched: bool,
+    /// What the safety rules say about it now.
+    pub(crate) assessment: Assessment,
+    /// Open it when it finishes (see `Item`).
+    pub(crate) open_when_finished: bool,
 }
 
 /// The list. Items are kept newest first.
@@ -283,6 +298,11 @@ impl DownloadList {
             refetched: new.refetched,
             can_retry: true,
             identity: None,
+            danger: new.assessment.danger,
+            insecure: new.assessment.insecure,
+            kept: false,
+            final_facts: false,
+            open_when_finished: new.open_when_finished,
         };
         self.insert_sorted(item);
     }
@@ -322,6 +342,11 @@ impl DownloadList {
             refetched: false,
             can_retry: false,
             identity: None,
+            danger: None,
+            insecure: false,
+            kept: false,
+            final_facts: true,
+            open_when_finished: false,
         });
     }
 
@@ -341,6 +366,78 @@ impl DownloadList {
         if let Some(item) = self.items.iter_mut().find(|item| item.guid == guid) {
             item.identity = facts.filter(|facts| facts.regular).map(|facts| facts.id);
         }
+    }
+
+    /// Checks every running download whose final facts (name, type, URL) are new with
+    /// `assess`, and stores the answer (unless the user already kept it). `open` says whether
+    /// a safe finished file of that type should be opened.
+    pub(crate) fn assess_pending(
+        &mut self,
+        assess: impl Fn(&Item) -> Assessment,
+        open: impl Fn(&Item) -> bool,
+    ) {
+        for item in &mut self.items {
+            if item.state != ItemState::InProgress || item.final_facts {
+                continue;
+            }
+            let assessment = assess(item);
+            if !item.kept {
+                item.danger = assessment.danger;
+            }
+            item.insecure |= assessment.insecure;
+            item.open_when_finished = open(item);
+            item.final_facts = true;
+        }
+    }
+
+    /// The user kept a dangerous download: it is no longer flagged, and can be opened, shown
+    /// and removed like any other. Returns false for an item that is not dangerous.
+    pub(crate) fn keep(&mut self, guid: &str) -> bool {
+        let Some(item) = self.items.iter_mut().find(|item| item.guid == guid) else {
+            return false;
+        };
+        if item.danger.is_none() {
+            return false;
+        }
+        item.danger = None;
+        item.kept = true;
+        true
+    }
+
+    /// The user discarded a dangerous download: it leaves the list (with its record and its
+    /// partial file) and its file, if it was saved, is returned to be deleted.
+    pub(crate) fn discard(
+        &mut self,
+        guid: &str,
+    ) -> Option<(Vec<RecordOp>, Option<ResumeFrom>, Option<PathBuf>)> {
+        let index = self
+            .items
+            .iter()
+            .position(|item| item.guid == guid && item.danger.is_some() && !item.is_active())?;
+        let item = self.items.remove(index);
+        let ops = if item.record == Record::None {
+            Vec::new()
+        } else {
+            vec![RecordOp::Remove {
+                guid: item.guid.clone(),
+            }]
+        };
+        Some((ops, leftover_partial(&item), item.target_path))
+    }
+
+    /// The files to open now: every finished download the file-type table said to open,
+    /// each returned once (the flag is cleared), with the danger check left to the caller.
+    pub(crate) fn take_openable(&mut self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        for item in &mut self.items {
+            if item.open_when_finished && item.state == ItemState::Complete {
+                item.open_when_finished = false;
+                if let Some(path) = item.target_path.clone() {
+                    paths.push(path);
+                }
+            }
+        }
+        paths
     }
 
     /// Newest first; among equal start times, the one added later first.
@@ -372,6 +469,7 @@ impl DownloadList {
                 ..
             } => {
                 item.state = ItemState::InProgress;
+                item.final_facts = false;
                 item.file_name = file_name;
                 item.target_path = Some(target_path.clone());
                 item.partial_path = Some(partial_path.clone());
@@ -500,6 +598,9 @@ impl DownloadList {
             }
             let target_path = PathBuf::from(&record.target_path);
             let partial_path = record.temp_path.as_ref().map(PathBuf::from);
+            let insecure = url::Url::parse(&record.url)
+                .map(|url| mercury_downloads::safety::is_insecure(&url))
+                .unwrap_or(false);
             let state = match record.state {
                 DownloadState::Complete => ItemState::Complete,
                 DownloadState::Cancelled => ItemState::Cancelled,
@@ -546,6 +647,11 @@ impl DownloadList {
                 refetched: false,
                 can_retry: true,
                 identity: None,
+                danger: None,
+                insecure,
+                kept: false,
+                final_facts: true,
+                open_when_finished: false,
             };
             item.file_exists =
                 state == ItemState::Complete && file_still_matches(&item, target_facts);
@@ -691,6 +797,8 @@ mod tests {
             started_at_ms: at,
             suggested_name: None,
             refetched: false,
+            assessment: mercury_downloads::safety::Assessment::default(),
+            open_when_finished: false,
         }
     }
 
@@ -1314,5 +1422,91 @@ mod tests {
         assert!(!file_still_matches(&item, None));
         list.refresh_file_presence(|_| Some(FileFacts { id: (1, 1), ..same }));
         assert!(!list.item("a").unwrap().file_exists);
+    }
+
+    #[test]
+    fn a_dangerous_download_waits_for_keep_or_discard() {
+        let now = Instant::now();
+        let mut list = DownloadList::default();
+        list.begin(new_item("a", 1, T0));
+        list.apply(started(1, "Setup.app", None), now);
+
+        // The final facts raise the danger (the real name turned out to be a program).
+        list.assess_pending(
+            |_| Assessment {
+                insecure: true,
+                danger: Some(Danger::Executable),
+            },
+            |_| false,
+        );
+        let item = list.item("a").unwrap();
+        assert_eq!(item.danger, Some(Danger::Executable));
+        assert!(item.insecure);
+
+        // Nothing can be kept or discarded while it runs.
+        assert!(list.discard("a").is_none());
+        list.apply(
+            DownloadEvent::Finished {
+                id: DownloadId(1),
+                target_path: "/dl/Setup.app".into(),
+                received_bytes: 5,
+            },
+            now,
+        );
+        let (ops, partial, file) = list.discard("a").unwrap();
+        assert_eq!(ops, vec![RecordOp::Remove { guid: "a".into() }]);
+        assert_eq!(partial, None);
+        assert_eq!(file, Some(PathBuf::from("/dl/Setup.app")));
+        assert!(list.item("a").is_none());
+
+        // Keep settles it: a later check does not raise it again.
+        list.begin(new_item("b", 2, T0 + 1));
+        list.apply(started(2, "b.pkg", None), now);
+        list.assess_pending(
+            |_| Assessment {
+                insecure: false,
+                danger: Some(Danger::Executable),
+            },
+            |_| false,
+        );
+        assert!(list.keep("b"));
+        assert_eq!(list.item("b").unwrap().danger, None);
+        assert!(!list.keep("b"), "nothing left to keep");
+        // A non-dangerous download is not "discarded" either: Remove is its button.
+        assert!(list.discard("b").is_none());
+    }
+
+    #[test]
+    fn a_file_the_table_says_to_open_is_opened_once_when_it_finishes() {
+        let now = Instant::now();
+        let mut list = DownloadList::default();
+        list.begin(NewItem {
+            open_when_finished: true,
+            ..new_item("a", 1, T0)
+        });
+        list.apply(started(1, "a.png", Some(5)), now);
+        // Not before it finishes.
+        assert!(list.take_openable().is_empty());
+        list.apply(
+            DownloadEvent::Finished {
+                id: DownloadId(1),
+                target_path: "/dl/a.png".into(),
+                received_bytes: 5,
+            },
+            now,
+        );
+        assert_eq!(list.take_openable(), vec![PathBuf::from("/dl/a.png")]);
+        assert!(list.take_openable().is_empty(), "once only");
+    }
+
+    #[test]
+    fn an_http_record_says_it_is_insecure_but_is_not_flagged_dangerous() {
+        let mut list = DownloadList::default();
+        let mut record = record("old", DownloadState::Complete, T0);
+        record.url = "http://example.com/old.bin".into();
+        list.merge_records(vec![record], present);
+        let item = list.item("old").unwrap();
+        assert!(item.insecure);
+        assert_eq!(item.danger, None, "an earlier run's file is not re-warned");
     }
 }

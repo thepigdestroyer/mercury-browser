@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use mercury_downloads::action::{FileAction, FileActionRule};
 use mercury_downloads::{DownloadRequest, ResumeFrom};
 use url::Url;
 
@@ -67,6 +68,22 @@ pub(crate) fn cookie_header(cookies: &[(String, String)]) -> Option<String> {
             .collect::<Vec<_>>()
             .join("; "),
     )
+}
+
+/// The browser's stored file-type table, as the downloads rules take it.
+pub(crate) fn action_rules(settings: &mercury_settings::DownloadSettings) -> Vec<FileActionRule> {
+    settings
+        .file_actions
+        .iter()
+        .map(|rule| FileActionRule {
+            mime: rule.mime.clone(),
+            action: match rule.action {
+                mercury_settings::FileAction::Ask => FileAction::Ask,
+                mercury_settings::FileAction::Save => FileAction::Save,
+                mercury_settings::FileAction::Open => FileAction::Open,
+            },
+        })
+        .collect()
 }
 
 /// Everything a download request carries besides the URL.
@@ -198,5 +215,46 @@ mod tests {
         assert_eq!(named.suggested_name.as_deref(), Some("photo.png"));
         assert_eq!(named.cookie_header, None);
         assert_eq!(named.referrer, None);
+    }
+
+    #[test]
+    fn every_stored_file_action_has_a_rule() {
+        use mercury_settings::{DownloadSettings, FileActionRule as StoredRule};
+
+        let settings = DownloadSettings {
+            file_actions: vec![
+                StoredRule {
+                    mime: "image/png".into(),
+                    action: mercury_settings::FileAction::Ask,
+                },
+                StoredRule {
+                    mime: "text/*".into(),
+                    action: mercury_settings::FileAction::Save,
+                },
+                StoredRule {
+                    mime: "image/*".into(),
+                    action: mercury_settings::FileAction::Open,
+                },
+            ],
+            ..DownloadSettings::default()
+        };
+        assert_eq!(
+            action_rules(&settings),
+            vec![
+                FileActionRule {
+                    mime: "image/png".into(),
+                    action: FileAction::Ask
+                },
+                FileActionRule {
+                    mime: "text/*".into(),
+                    action: FileAction::Save
+                },
+                FileActionRule {
+                    mime: "image/*".into(),
+                    action: FileAction::Open
+                },
+            ]
+        );
+        assert!(action_rules(&DownloadSettings::default()).is_empty());
     }
 }

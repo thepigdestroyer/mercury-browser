@@ -94,6 +94,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     # enables in this build).
     "NSCell",
     "NSEvent",
+    # downloads-safety: the drag-out event (`NSEvent::mouseEventWithType…`) is made by hand.
+    "NSGraphicsContext",
     # themes: the Dock icon follows the theme (`src/dock_icon.rs`): an `NSImage` made from PNG data.
     "NSImage",
     "NSMenu",

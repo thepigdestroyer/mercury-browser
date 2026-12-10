@@ -34,12 +34,18 @@ export struct DownloadRow {
     // 0 to 1; below 0 no bar; above 1 a bar of unknown length.
     progress: float,
     failed: bool,
+    // A dangerous download waiting for Keep or Discard: shown in the warning colour.
+    warning: bool,
+    // A finished file that can be dragged out to Finder (macOS).
+    can-drag: bool,
     can-open: bool,
     can-show: bool,
     can-cancel: bool,
     can-resume: bool,
     can-retry: bool,
     can-remove: bool,
+    can-keep: bool,
+    can-discard: bool,
 }
 
 export enum DownloadAction {
@@ -49,6 +55,8 @@ export enum DownloadAction {
     resume,
     retry,
     remove,
+    keep,
+    discard,
 }
 
 component TextButton inherits Rectangle {
@@ -225,6 +233,9 @@ component DownloadItem inherits Rectangle {
     in property <int> index;
     in property <int> count;
     callback action(string, DownloadAction);
+    // A finished file was pressed and dragged: the browser starts a native drag at x, y
+    // (window coordinates).
+    callback drag(string, length, length);
 
     height: 64px;
     background: hover-area.has-hover ? DownloadsPalette.surface-raised : transparent;
@@ -234,7 +245,27 @@ component DownloadItem inherits Rectangle {
     accessible-item-index: root.index;
     accessible-item-count: root.count;
 
-    hover-area := TouchArea { }
+    hover-area := TouchArea {
+        property <length> press-x;
+        property <length> press-y;
+        property <bool> press-active;
+        property <bool> dragging;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                self.press-active = true;
+                self.dragging = false;
+                self.press-x = self.mouse-x;
+                self.press-y = self.mouse-y;
+            } else if event.kind == PointerEventKind.up {
+                self.press-active = false;
+            } else if event.kind == PointerEventKind.move && self.press-active && !self.dragging
+                && root.entry.can-drag
+                && Math.abs(self.mouse-x - self.press-x) + Math.abs(self.mouse-y - self.press-y) > 8px {
+                self.dragging = true;
+                root.drag(root.entry.guid, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
 
     HorizontalLayout {
         padding-left: 12px;
@@ -258,7 +289,7 @@ component DownloadItem inherits Rectangle {
 
             Text {
                 text: root.entry.status;
-                color: root.entry.failed ? DownloadsPalette.danger : DownloadsPalette.muted;
+                color: root.entry.failed || root.entry.warning ? DownloadsPalette.danger : DownloadsPalette.muted;
                 font-size: 11px;
                 overflow: elide;
                 accessible-role: none;
@@ -320,6 +351,21 @@ component DownloadItem inherits Rectangle {
                     root.action(root.entry.guid, DownloadAction.cancel);
                 }
             }
+            if root.entry.can-keep: TextButton {
+                label: "Keep";
+                primary: true;
+                accessible-name: "Keep: " + root.entry.name;
+                clicked => {
+                    root.action(root.entry.guid, DownloadAction.keep);
+                }
+            }
+            if root.entry.can-discard: TextButton {
+                label: "Discard";
+                accessible-name: "Discard: " + root.entry.name;
+                clicked => {
+                    root.action(root.entry.guid, DownloadAction.discard);
+                }
+            }
             if root.entry.can-remove: TextButton {
                 label: "Remove";
                 accessible-name: "Remove: " + root.entry.name;
@@ -336,6 +382,7 @@ export component DownloadsPopover inherits Rectangle {
     in property <[DownloadRow]> rows;
     in property <string> show-label;
     callback action(string, DownloadAction);
+    callback drag(string, length, length);
     callback clear-list;
     callback show-all;
 
@@ -412,6 +459,9 @@ export component DownloadsPopover inherits Rectangle {
             action(guid, action) => {
                 root.action(guid, action);
             }
+            drag(guid, x, y) => {
+                root.drag(guid, x, y);
+            }
         }
 
         footer := HorizontalLayout {
@@ -437,6 +487,7 @@ export component DownloadsPanel inherits Rectangle {
     in property <string> show-label;
     in property <bool> can-show-more;
     callback action(string, DownloadAction);
+    callback drag(string, length, length);
     callback clear-list;
     callback show-more;
     callback close;
@@ -530,6 +581,9 @@ export component DownloadsPanel inherits Rectangle {
                     show-label: root.show-label;
                     action(guid, action) => {
                         root.action(guid, action);
+                    }
+                    drag(guid, x, y) => {
+                        root.drag(guid, x, y);
                     }
                 }
 
@@ -660,6 +714,9 @@ export component DownloadOfferBar inherits Rectangle {
     in property <string> text;
     // Where the file comes from, when another host than the page.
     in property <string> detail;
+    // What is wrong with the file (dangerous type, insecure source): shown in the warning
+    // colour, and the buttons become Keep and Discard.
+    in property <string> warning;
     callback download;
     callback block;
     callback dismiss;
@@ -670,7 +727,7 @@ export component DownloadOfferBar inherits Rectangle {
     // a11y-base: the question is the label and where the file comes from is the description (the
     // label was "text. detail", with a dangling full stop when there is no detail).
     accessible-label: root.text;
-    accessible-description: root.detail;
+    accessible-description: root.detail + (root.warning != "" ? ". " + root.warning : "");
 
     // Clicks on the bar never reach the page under it.
     TouchArea { }
@@ -714,12 +771,20 @@ export component DownloadOfferBar inherits Rectangle {
                 overflow: elide;
                 accessible-role: none;
             }
+
+            if root.warning != "": Text {
+                text: root.warning;
+                color: DownloadsPalette.danger;
+                font-size: 11px;
+                overflow: elide;
+                accessible-role: none;
+            }
         }
 
         VerticalLayout {
             alignment: center;
             TextButton {
-                label: "Download";
+                label: root.warning != "" ? "Keep" : "Download";
                 primary: true;
                 clicked => {
                     root.download();
@@ -730,14 +795,14 @@ export component DownloadOfferBar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             TextButton {
-                label: "Block";
+                label: root.warning != "" ? "Discard" : "Block";
                 clicked => {
                     root.block();
                 }
             }
         }
 
-        VerticalLayout {
+        if root.warning == "": VerticalLayout {
             alignment: center;
             TextButton {
                 label: "Not now";

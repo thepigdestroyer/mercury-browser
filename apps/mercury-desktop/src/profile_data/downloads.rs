@@ -242,6 +242,31 @@ impl ProfileData {
         );
     }
 
+    /// Removes the complete or cancelled records that ended before `cutoff_ms` (what the
+    /// downloads list's "after a day" and "on quit" settings do), replying with the partial
+    /// files (target path, partial path) of the records it removed, so the caller can remove
+    /// them too. Interrupted records stay, so their downloads can be resumed.
+    pub(crate) fn clear_finished_downloads_before(
+        &self,
+        cutoff_ms: i64,
+        reply: impl FnOnce(Result<Vec<(String, String)>, ProfileDataError>) + 'static,
+    ) {
+        self.request(
+            Some(Area::Downloads),
+            move |db, _| {
+                let removed = db.store().clear_finished_downloads_before(cutoff_ms)?;
+                for record in &removed {
+                    db.download_ids.remove(&record.guid);
+                }
+                Ok(removed
+                    .into_iter()
+                    .filter_map(|record| Some((record.target_path, record.temp_path?)))
+                    .collect())
+            },
+            reply,
+        );
+    }
+
     /// Like `clear_finished_downloads`, and replies with the partial files (target path,
     /// partial path) of the interrupted records it removed, so the caller can remove them too
     /// (downloads-ui lane). Read and cleared in one job, so nothing slips in between.

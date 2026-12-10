@@ -365,6 +365,8 @@ export component MainWindow inherits Window {
     in property <bool> download-offer-visible: false;
     in property <string> download-offer-text;
     in property <string> download-offer-detail;
+    // What is wrong with the offered file: the bar then offers Keep and Discard.
+    in property <string> download-offer-warning;
     // Set by the downloads button wherever the toolbar places it.
     property <length> downloads-anchor-right;
     property <length> downloads-anchor-bottom;
@@ -375,6 +377,8 @@ export component MainWindow inherits Window {
     callback downloads-show-all();
     callback downloads-show-more();
     callback downloads-close-panel();
+    // A finished download was dragged out of the list (window coordinates).
+    callback downloads-drag(string, length, length);
     callback quit-prompt-confirm();
     callback quit-prompt-keep();
     callback download-offer-download();
@@ -1378,6 +1382,7 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 text: root.download-offer-text;
                 detail: root.download-offer-detail;
+                warning: root.download-offer-warning;
                 download => {
                     root.download-offer-download();
                 }
@@ -1398,6 +1403,9 @@ export component MainWindow inherits Window {
                 can-show-more: root.downloads-can-show-more;
                 action(guid, action) => {
                     root.downloads-action(guid, action);
+                }
+                drag(guid, x, y) => {
+                    root.downloads-drag(guid, x, y);
                 }
                 clear-list => {
                     root.downloads-clear-list();
@@ -1599,6 +1607,9 @@ export component MainWindow inherits Window {
         show-label: root.downloads-show-label;
         action(guid, action) => {
             root.downloads-action(guid, action);
+        }
+        drag(guid, x, y) => {
+            root.downloads-drag(guid, x, y);
         }
         clear-list => {
             root.downloads-clear-list();

@@ -12,6 +12,7 @@
 //! native keyboard hook instead, so the page's element is never blurred (Servo hides a control
 //! whose element loses focus).
 
+mod alt_click;
 mod color;
 mod context_menu;
 pub(crate) mod file_panel; // bookmarks lane: its file panels are here too
@@ -314,15 +315,40 @@ impl Controls {
                 Some((id, request)) => {
                     let origin = page_origin(state.url());
                     window.set_controls_origin(caption(&origin).into());
-                    open_popup(
-                        window,
-                        request,
-                        tab_id,
-                        id,
-                        state.url(),
-                        state.password_field_menu(), // passwords-ui
-                        crate::view_source::can_view_source(controller), // sh-pages
-                    )
+                    // downloads-safety: ⌥-click on a link downloads it instead of showing the
+                    // menu (the pointer events were sent as a secondary click to get the link).
+                    let alt_pending =
+                        matches!(request, ControlRequest::ContextMenu { .. }) && take_alt_click();
+                    let link_url = match &request {
+                        ControlRequest::ContextMenu { link_url, .. } => link_url.clone(),
+                        _ => None,
+                    };
+                    if let alt_click::AltClick::Download(link) =
+                        alt_click::alt_click(alt_pending, link_url.as_deref())
+                    {
+                        log::info!("tab {}: Alt-click downloads {link}", tab_id.value());
+                        let page = state.url().to_owned();
+                        if let Err(error) =
+                            crate::downloads::save_url(Some(tab_id), &link, Some(&page), None)
+                        {
+                            log::warn!("Alt-click could not save {link}: {error}");
+                        }
+                        slint::Timer::single_shot(Duration::ZERO, move || {
+                            let _slint = crate::callback_scope::InSlintCallback::enter();
+                            with_controls(|controls| controls.reject(tab_id, id));
+                        });
+                        Popup::None
+                    } else {
+                        open_popup(
+                            window,
+                            request,
+                            tab_id,
+                            id,
+                            state.url(),
+                            state.password_field_menu(), // passwords-ui
+                            crate::view_source::can_view_source(controller), // sh-pages
+                        )
+                    }
                 }
             };
             show_popup(window, &current.popup, page, zoom, true);
@@ -1058,19 +1084,26 @@ fn menu_key(key: &Key) -> Option<MenuKey> {
     })
 }
 
-/// Turns a macOS Control-click into a secondary click, press and release alike.
+/// Turns a macOS Control-click into a secondary click, press and release alike. An
+/// Alt-click (⌥-click) becomes one too, and is noted so its context-menu request can download
+/// the link instead of showing the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ControlClick {
     control_held: bool,
-    /// A Control-click was pressed and its release must be a secondary release too.
+    alt_held: bool,
+    /// A Control- or Alt-click was pressed and its release must be a secondary release too.
     translating: bool,
+    /// The context-menu request now coming is an Alt-click's: download its link.
+    alt_click: bool,
 }
 
 impl ControlClick {
     const fn new() -> Self {
         Self {
             control_held: false,
+            alt_held: false,
             translating: false,
+            alt_click: false,
         }
     }
 
@@ -1081,11 +1114,16 @@ impl ControlClick {
         on_macos: bool,
     ) -> PointerButton {
         if !on_macos || button != PointerButton::Left {
+            // Any other click ends a note no menu took.
+            if action == PointerButtonAction::Down {
+                self.alt_click = false;
+            }
             return button;
         }
         match action {
             PointerButtonAction::Down => {
-                self.translating = self.control_held;
+                self.translating = self.control_held || self.alt_held;
+                self.alt_click = self.translating && self.alt_held;
                 if self.translating {
                     PointerButton::Right
                 } else {
@@ -1101,6 +1139,25 @@ impl ControlClick {
             }
         }
     }
+}
+
+/// Whether the context-menu request now arriving is an Alt-click's (and forgets it).
+pub(crate) fn take_alt_click() -> bool {
+    CONTROL_CLICK.with(|click| {
+        let mut state = click.get();
+        let alt = std::mem::take(&mut state.alt_click);
+        click.set(state);
+        alt
+    })
+}
+
+/// The Alt (Option) key went up or down (`ModifiersChanged`).
+pub(crate) fn set_alt_key(held: bool) {
+    CONTROL_CLICK.with(|click| {
+        let mut state = click.get();
+        state.alt_held = held;
+        click.set(state);
+    })
 }
 
 #[cfg(test)]
@@ -1267,6 +1324,40 @@ mod tests {
             click.button(PointerButton::Left, PointerButtonAction::Up, true),
             PointerButton::Left
         );
+    }
+
+    #[test]
+    fn an_alt_click_is_a_secondary_click_that_downloads_its_link() {
+        let mut click = ControlClick::new();
+        click.alt_held = true;
+
+        assert_eq!(
+            click.button(PointerButton::Left, PointerButtonAction::Down, true),
+            PointerButton::Right
+        );
+        assert!(
+            click.alt_click,
+            "the coming menu request belongs to this click"
+        );
+        assert_eq!(
+            click.button(PointerButton::Left, PointerButtonAction::Up, true),
+            PointerButton::Right
+        );
+        // Taken once by the context-menu request.
+        assert!(std::mem::take(&mut click.alt_click));
+        assert!(!click.alt_click);
+
+        // A Control-click is a secondary click but not a download.
+        click.alt_held = false;
+        click.control_held = true;
+        click.button(PointerButton::Left, PointerButtonAction::Down, true);
+        assert!(!click.alt_click);
+        click.button(PointerButton::Left, PointerButtonAction::Up, true);
+
+        // A real secondary click clears a note no menu took.
+        click.alt_click = true;
+        click.button(PointerButton::Right, PointerButtonAction::Down, true);
+        assert!(!click.alt_click);
     }
 
     #[test]
