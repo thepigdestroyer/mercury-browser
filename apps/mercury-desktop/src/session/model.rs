@@ -1341,7 +1341,7 @@ mod tests {
             "a restored tab is unmuted"
         );
         assert!(
-            crate::tab_strip::strip_rows(&next_run, &crate::hub_ring::RowStyle::test_style(false))
+            crate::tab_strip::strip_rows(&next_run)
                 .iter()
                 .all(|row| row.audio != TabAudioState::Muted)
         );
@@ -1356,10 +1356,7 @@ mod tests {
         assert!(controller.toggle_audio_muted(b));
         // The rows the strip shows: the muted tab says so, wherever it is, and no other does.
         let check = |controller: &BrowserController, step: &str| {
-            let rows = crate::tab_strip::strip_rows(
-                controller,
-                &crate::hub_ring::RowStyle::test_style(false),
-            );
+            let rows = crate::tab_strip::strip_rows(controller);
             assert_eq!(rows.len(), 4, "{step}");
             for row in rows {
                 let want = if row.id == crate::tab_strip::id_for_ui(b) {

@@ -83,6 +83,11 @@ impl SharedRows {
         let style = self.style(window);
         let settings = RowSettings {
             previews,
+            // "See everything" is drawn while Orbit is on in this window (slice B).
+            orbit_available: crate::layout_switch::with_layout(|switch| {
+                switch.plan.borrow().orbit_enabled
+            })
+            .unwrap_or(false),
             ..RowSettings::default()
         };
         let input = crate::hub_ring::rows_with(controller, SystemTime::now(), &style, &settings);
