@@ -115,10 +115,10 @@ flowchart TB
 ## Where things stand
 
 ```mermaid
-pie showData title Work packages, 19 November 2026
-  "On the mercury branch" : 32
-  "In progress or in review" : 1
-  "Planned" : 9
+pie showData title Work packages, 10 December 2026
+  "On the mercury branch" : 37
+  "In progress or in review" : 24
+  "Planned" : 3
 ```
 
 | Area | Status | Notes |
@@ -126,14 +126,16 @@ pie showData title Work packages, 19 November 2026
 | Page rendering, GPU compositing through Metal, GPU canvas and WebGL | ✅ Done | |
 | Tabs, pages that open tabs, pop-up blocking, pages closing their own tab | ✅ Done | Pop-ups need a click in the page |
 | Address bar, seven search engines with keywords such as `@wikipedia` | ✅ Done | DuckDuckGo by default |
-| Settings window: search, appearance (Light, Dark, System), home page, clearing data on exit | ✅ Done | |
+| Settings window: search, appearance (four themes, Light/Dark/System), tab groups, home page, clearing data on exit | ✅ Done | The Appearance and Tab groups sections are in |
 | Page dialogs, permission prompts, HTTP sign-in | ✅ Done | Prompts never take the keyboard from you |
 | Site information: padlock and popover, error pages for network and certificate problems, safe display of look-alike host names, HTTPS-only mode | ✅ Done | Typed `http://` addresses try HTTPS first. HTTPS-only is a setting, off by default. No certificate details yet (Servo doesn't give them) |
 | Native drop-down menus, colour picker, macOS file panel, right-click menu | ✅ Done | Pickers open only after a click |
 | macOS menu bar and About window | ✅ Done | |
 | Quitting cleanly from the window, ⌘Q, the Dock, log-out or a terminal signal | ✅ Done | |
 | Audio and video through GStreamer 1.28, bundled with the app | ✅ Done | |
+| Media Source Extensions (MSE): fMP4 and WebM in any chunking, with a GStreamer source | ✅ Done | Adaptive streaming players have the API; DRM is not included |
 | Ad and tracker blocking at the network level | ✅ Done | EasyList, EasyPrivacy and Brave lists |
+| Network privacy: third-party cookies blocked, Global Privacy Control sent first, the proxy applied to every hop | ✅ Done | The network policy keeps no record of what a page loads; a request without a partition key counts as third party |
 | System proxy settings and an HTTP disk cache | ✅ Done | |
 | Password storage in the Keychain, profile import, download engine | ✅ Done | Their windows are in the rows below |
 | Passwords in Settings: search, edit, generate, CSV import and export, fill a login by hand, save HTTP sign-ins | ✅ Done | Touch ID or your login password first to show, copy or export one. Nothing is filled or saved on its own yet |
@@ -147,15 +149,41 @@ pie showData title Work packages, 19 November 2026
 | Links opened from other apps and a second launch | ✅ Done | |
 | Tab audio indicator, mute, and macOS Now Playing | ✅ Done | |
 | Pinned tabs, dragging to reorder, tab search, duplicate tab, close other tabs | ✅ Done | |
+| Tab groups: ring bands, the hub ring, the group dock and the corner dial | ✅ Done | The tab-group interface of the redesign |
+| Themes: Signal (default), Forest, Abyss and Glacier, light and dark | ✅ Done | The Mercury mark follows the theme; the rest of the interface still uses the old look until the layout switch |
+| Text input: IME composition, marked text, clauses and replacement ranges | ✅ Done | macOS input methods and `contenteditable` |
+| ⌥ group switching and the "Switch group" card | ✅ Done | |
+| View source, with highlighting, and a site's images following the network policy | ✅ Done | |
+| HSTS preload list, and the tool that refreshes it | ✅ Done | |
 | Cut, copy and paste in pages | ✅ Done | A page's own clipboard API (`navigator.clipboard`) stays off for now |
 | Camera and microphone | ✅ Done | macOS only. Video calls (WebRTC) aren't supported |
 | Location | 🔄 In progress | Off until a Servo patch refuses requests from other sites' frames |
 | Filter lists as separate files, updated in the background | ✅ Done | |
-| Servo patches: safety checks, frame identity, password autofill hooks, leave-page prompts and more | 🗓️ Planned | Approved. The camera work has landed, and most Servo crates are vendored as published, ready for the rest |
-| A completely redesigned, highly customisable interface | 🗓️ Planned | Replaces the look inherited from Hermes |
+| Servo patches: safety checks, frame identity, password autofill hooks, leave-page prompts and more | 🔄 In progress | Many have landed (frame identity, the accessibility tree, the network policy, MSE); the rest are still pending |
+| A completely redesigned, highly customisable interface | 🔄 In progress | Replaces the look inherited from Hermes. The palette engine, four themes and the tab-group interface have landed; the layout switch is being built |
 | Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Written into the code, covered by automated tests and read back through macOS's accessibility interface by a test program, but not yet tried with VoiceOver by a person, and not yet run with the GPU renderer. In a long list (history, bookmarks manager) a screen reader reaches only the rows on screen until keyboard scrolling is added. Web pages are described in the next row |
 | Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions and iframes, for the shown tab) and covered by tests without VoiceOver, but not yet tried with VoiceOver by a person; the tests that read a live page run where Servo can render. Reading by character or line, the caret, live regions and tables come later |
 | Phishing protection, search suggestions, password breach checks, translation, update checks | 🗓️ Planned | Waiting for decisions on providers and keys |
+| Permissions policy, so location, clipboard and the other gated features can be turned on | 🔄 In progress | |
+| Protection panel: what a site tried and was blocked | 🔄 In progress | |
+| Site settings: one place for each site's permissions and data | 🔄 In progress | |
+| Omnibox: the address bar's own model, and its extras | 🔄 In progress | |
+| Containers | 🔄 In progress | |
+| Workspaces | 🔄 In progress | |
+| Split view | 🔄 In progress | |
+| Autofill | 🔄 In progress | |
+| Backup | 🔄 In progress | |
+| Reader mode | 🔄 In progress | |
+| Tab capture and sharing | 🔄 In progress | |
+| Toolbar customisation | 🔄 In progress | |
+| Page extras | 🔄 In progress | |
+| Profiles and web apps | 🔄 In progress | |
+| Notifications | 🔄 In progress | |
+| Private windows | 🔄 In progress | |
+| Energy saver | 🔄 In progress | |
+| Passkeys | 🔄 In progress | |
+| Link cleaning | 🔄 In progress | |
+| Spotlight integration | 🗓️ Planned | |
 | macOS disk image built and published by CI, signed ad hoc | ✅ Done | No release has been published yet |
 | With each release: SHA-256 checksums, a build-provenance attestation, the source of the bundled LGPL libraries and a signed update manifest | ✅ Done | The release workflow makes them once the owner has set up the update signing key. The browser does not check for updates yet |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
@@ -166,7 +194,7 @@ Some of this is Servo 0.8. Some of it is just where Mercury happens to be today.
 
 **From the engine**
 
-- There are no Media Source Extensions. Big video sites mostly stream through that API, in adaptive chunks, so their videos may not play. A plain MP4 or WebM file plays fine.
+- Media Source Extensions work (fMP4 and WebM through GStreamer), but DRM (EME) is missing, so subscription video sites still won't play, and a site only plays the codecs the bundled GStreamer has. A plain MP4 or WebM file plays fine.
 - DRM, passkeys, extensions, printing, spell-checking, picture-in-picture and WebRTC video calls are all missing too. Camera and microphone capture works on a Mac, but a video-calling site will say your browser isn't supported.
 - Servo has no Permissions Policy, and its requests don't say which frame sent them. So location and a page's own clipboard API (`navigator.clipboard`, which a site's own Copy button uses) stay off for now, and in a few places Mercury treats frames more strictly than other browsers do.
 - Mercury offers to continue past a certificate warning only for addresses on your own network, and never for a site that insists on HTTPS. What you accept is that one certificate for that one site name, until you quit Mercury: the same certificate under another name, or a different certificate under the same name, is refused. You cannot take an exception back before you quit, and a public site has no way past a certificate error.
