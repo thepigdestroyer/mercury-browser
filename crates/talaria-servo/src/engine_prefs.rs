@@ -92,6 +92,9 @@ const PINNED_OFF: &[&str] = &[
     "network_cookie_samesite_lax_default",
     "dom_web_locks_enabled",
     "dom_cookiestore_enabled",
+    // Screen Wake Lock (page-1 EB33): the engine half works, but the owner checks it on real
+    // hardware before it ships; until then a page cannot take the lock.
+    "dom_wakelock_enabled",
     // Interfaces that are stubs in Servo 0.8 stay hidden, so that feature detection does not
     // report what is not there, until their items land.
     "dom_serviceworker_enabled",
@@ -178,6 +181,18 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn wake_lock_pref_is_pinned_off() {
+        assert!(
+            PINNED_OFF.contains(&"dom_wakelock_enabled"),
+            "the screen wake lock stays off until the hands-on check"
+        );
+        assert_eq!(
+            applied().get_value("dom_wakelock_enabled"),
+            PrefValue::Bool(false)
+        );
     }
 
     #[test]
