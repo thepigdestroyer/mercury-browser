@@ -43,7 +43,7 @@ import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } fro
 export { AboutLink, AboutWindow } from "about/about-window.slint";
 // tabs-plus
 import { BrowserTab, TabMenuCommand, TabPreview, TabStrip } from "tabs/tab-strip.slint";
-export { BrowserTab, TabMenuCommand, TabMenuEntry } from "tabs/tab-strip.slint";
+export { BrowserTab, TabMenuCommand, TabMenuEntry, TabStripMetrics } from "tabs/tab-strip.slint"; // layout-switch: the chip width
 import { TabSearchPopup, TabSearchRow } from "tabs/tab-search.slint";
 export { TabSearchRow } from "tabs/tab-search.slint";
 // history lane
@@ -677,6 +677,10 @@ export component MainWindow inherits Window {
     in property <bool> dial-shown: false;
     // slice B: Orbit is open (its opaque overlay covers the window).
     in property <bool> orbit-open: false;
+    // The strip's slot model, for answering `drop-index-of` (its stride and pinned region).
+    out property <length> tab-stride: tab-strip.stride;
+    out property <length> tab-pinned-stride: tab-strip.pinned-stride;
+    out property <length> tab-pinned-region: tab-strip.pinned-region;
     // Empty chrome was pressed or double-clicked while the traffic lights are inside it.
     callback window-drag-requested();
     callback window-zoom-requested();
@@ -702,10 +706,14 @@ export component MainWindow inherits Window {
     public function show-tab-ring() {
         tab-ring.show();
     }
+    // The hub button's centre in the window: the popover's tail points at it. The button sits
+    // directly before the address box (left of it, not at the window's right edge), so its centre
+    // is the address box's left edge less one spacing and half the 30 px button.
+    property <length> hub-centre: address-box.absolute-position.x - ChromeMetrics.toolbar-spacing - 15px;
     tab-ring := RingPopover {
-        x: Math.max(8px, Math.min(root.width - 8px - HubRingBridge.ring-size, root.width - HubRingBridge.ring-size - 14px));
+        x: Math.max(8px, Math.min(root.width - 8px - HubRingBridge.ring-size, root.hub-centre - HubRingBridge.ring-size / 2));
         y: ChromeMetrics.toolbar-height;
-        tail-x: root.width - 14px - 15px - self.x;
+        tail-x: root.hub-centre - self.x;
     }
     // --- end layout-switch ---
 
@@ -726,6 +734,19 @@ export component MainWindow inherits Window {
             height: root.tab-row-shown && !root.chrome-hidden ? ChromeMetrics.tab-row-height : 0px;
             visible: root.tab-row-shown && !root.chrome-hidden;
             background: ChromePalette.window-background;
+
+            // layout-switch: empty chrome drags the window while the traffic lights are in it
+            // (Classic puts them in the tab row, Mercury in the toolbar).
+            if root.layout == WindowLayout.classic && root.window-controls-inset > 0px: TouchArea {
+                double-clicked => {
+                    root.window-zoom-requested();
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.window-drag-requested();
+                    }
+                }
+            }
 
             HorizontalLayout {
                 padding-left: ChromeMetrics.tab-row-padding-left + (root.layout == WindowLayout.classic ? root.window-controls-inset : 0px);
@@ -782,6 +803,19 @@ export component MainWindow inherits Window {
             background: ChromePalette.toolbar-background;
             accessible-role: navigation; // a11y-base
             accessible-label: "Toolbar"; // a11y-base
+
+            // layout-switch: the window drag area of empty chrome (Mercury's traffic lights
+            // are in this row).
+            if root.layout == WindowLayout.mercury && root.window-controls-inset > 0px: TouchArea {
+                double-clicked => {
+                    root.window-zoom-requested();
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.window-drag-requested();
+                    }
+                }
+            }
 
             HorizontalLayout {
                 padding-left: ChromeMetrics.toolbar-padding-x + (root.layout == WindowLayout.mercury ? root.window-controls-inset : 0px);

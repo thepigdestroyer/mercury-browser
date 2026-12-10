@@ -13,13 +13,7 @@ use mercury_ui::{
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use talaria_core::{BrowserController, LoadState, PinnedCloseOutcome, TabId};
 
-use crate::hub_ring::RowStyle as HubRowStyle;
-use crate::orbit::RowStyle as _;
 use crate::ui_sync::{slint_image_from_page_icon, sync_ui};
-
-/// The width of a group's name chip in the strip: `TabStripMetrics.group-label-width` is 0 in
-/// the window today (line only), so the slots reserve nothing.
-pub(crate) const GROUP_LABEL_WIDTH: f32 = 0.0;
 
 /// A tab id as the window carries it. Ids past `i32::MAX` never happen in practice (one per
 /// opened tab); such a tab gets -1, which no command finds.
@@ -31,10 +25,8 @@ pub(crate) fn id_from_ui(id: i32) -> Option<TabId> {
     u64::try_from(id).ok().map(TabId::new)
 }
 
-/// The strip's rows, in strip order, with the group of each tab (its run's name chip, line and
-/// colours) resolved from `style` - the one colour source Orbit, the hub, the dock and the dial
-/// share.
-pub(crate) fn strip_rows(controller: &BrowserController, style: &HubRowStyle) -> Vec<BrowserTab> {
+/// The strip's rows, in strip order: the base row (the group fields are `tab_strip_groups`'s).
+pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
     let active_tab_id = controller.active_tab_id();
     let tabs: Vec<_> = controller.tabs().collect();
     // The group of every tab in strip order, for the runs; a pinned or loose tab is in none.
@@ -80,27 +72,9 @@ pub(crate) fn strip_rows(controller: &BrowserController, style: &HubRowStyle) ->
                 url: state.url().into(),
                 // media-session lane: the speaker or muted mark on the tab
                 audio: crate::media_session::tab_audio_state(state.audio_indicator()),
-                // layout-switch: the group label chip before the run, its line and colours
-                chip_before: chips[index],
-                group: group.unwrap_or(0),
-                group_name: details
-                    .as_ref()
-                    .filter(|_| first)
-                    .map(|group| group.name.as_str())
-                    .unwrap_or_default()
-                    .into(),
-                group_colour,
-                group_tint,
-                group_deep,
-                group_first: first,
-                group_last: last,
-                group_key: details
-                    .as_ref()
-                    .and_then(|group| group.key)
-                    .map(|key| key.letter().to_string())
-                    .unwrap_or_default()
-                    .into(),
-                group_run_start: i32::try_from(starts[index].unwrap_or(0)).unwrap_or(0),
+                // layout-switch: the group fields are filled by `tab_strip_groups` (this is the
+                // base row every caller starts from).
+                ..Default::default()
             }
         })
         .collect()
@@ -109,8 +83,7 @@ pub(crate) fn strip_rows(controller: &BrowserController, style: &HubRowStyle) ->
 /// Updates the window's tabs in place by tab id, so the strip's tab items (and a drag in progress)
 /// survive a sync, tabs opening and closing included.
 pub(crate) fn sync(window: &MainWindow, controller: &BrowserController) {
-    let style = HubRowStyle::from_window(window);
-    let rows = strip_rows(controller, &style);
+    let rows = crate::tab_strip_groups::rows_for(window, controller);
     let model = window.get_tabs();
     match model.as_any().downcast_ref::<VecModel<BrowserTab>>() {
         // By tab id, never a reset: a drag in progress keeps its tab item.
@@ -286,6 +259,9 @@ pub(crate) fn show_tab_search(window: &MainWindow) {
 }
 
 pub(crate) fn connect(window: &MainWindow, controller: Rc<RefCell<BrowserController>>) {
+    // layout-switch: the chip width of the Classic group labels and the drop index they shift.
+    crate::tab_strip_groups::push_chip_width(window);
+    crate::tab_strip_groups::connect_drop_index(window);
     let move_controller = Rc::clone(&controller);
     let move_window = window.as_weak();
     window.on_move_tab(move |id, index, pinned| {
@@ -396,8 +372,7 @@ mod tests {
         ));
         assert!(controller.set_tab_pinned(ids[1], true));
 
-        let style = HubRowStyle::test_style(false);
-        let rows = strip_rows(&controller, &style);
+        let rows = strip_rows(&controller);
 
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, id_for_ui(ids[1]));
@@ -440,8 +415,7 @@ mod tests {
         assert!(controller.toggle_audio_muted(ids[1]));
         assert!(controller.set_tab_pinned(ids[1], true));
 
-        let style = HubRowStyle::test_style(false);
-        let rows = strip_rows(&controller, &style)
+        let rows = strip_rows(&controller)
             .into_iter()
             .map(|row| (row.id, row.audio, row.pinned, row.url.to_string()))
             .collect::<Vec<_>>();

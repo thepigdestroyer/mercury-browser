@@ -253,6 +253,12 @@ pub(super) fn remember_browser_window(window: &MainWindow) {
     }
 }
 
+/// The browser's `NSWindow`, once its winit window exists (layout-switch reads the traffic
+/// lights' frames from it).
+pub(crate) fn browser_window() -> Option<Retained<NSWindow>> {
+    BROWSER_WINDOW.with(|browser| browser.borrow().clone())
+}
+
 /// Forgets the browser's `NSWindow` when the menus are released.
 pub(super) fn release() {
     BROWSER_WINDOW.with(|browser| browser.take());

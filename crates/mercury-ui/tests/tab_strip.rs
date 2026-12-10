@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use mercury_ui::{
     BrowserTab, ChromePalette, ChromeTheme, MainWindow, TabAudioState, TabMenuCommand,
-    TabSearchRow, chip_offsets, drop_index, run_starts, update_tab_rows,
+    TabSearchRow, TabStripMetrics, chip_offsets, drop_index, run_starts, update_tab_rows,
 };
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
@@ -98,6 +98,11 @@ fn sample_tabs() -> Vec<BrowserTab> {
 fn window_with(theme: ChromeTheme, tabs: Vec<BrowserTab>, pinned: i32) -> MainWindow {
     let window = MainWindow::new().expect("the main window can be created");
     window.global::<ChromePalette>().set_theme(theme);
+    // The chip width the rows reserve below: the same one the strip draws (the desktop pushes it
+    // from one constant).
+    window
+        .global::<TabStripMetrics>()
+        .set_group_label_width(CHIP_WIDTH);
     window.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
     let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
     // The unpinned slots only: the pinned tabs are clamped in Slint before this is asked.

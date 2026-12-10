@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+//! The integrated title bar (task 7): whether the traffic lights sit inside the first chrome row,
+//! the winit attributes that make it so, the inset they take, and the window drag / zoom a press on
+//! empty chrome asks for.
+//!
+//! The decision is a pure function, tested without a window: macOS, an interactive run, and no
+//! `MERCURY_NATIVE_TITLEBAR`. The attributes and the inset only exist on macOS; elsewhere they do
+//! nothing.
+
+use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::window::WindowAttributes;
+
+use mercury_ui::window_layout::Platform;
+
+/// The environment variable that turns the integrated title bar off (a native title bar, as
+/// elsewhere).
+pub(crate) const NATIVE_TITLEBAR_VARIABLE: &str = "MERCURY_NATIVE_TITLEBAR";
+
+/// Whether the window integrates the title bar: only an interactive macOS run does.
+pub(crate) fn integrated_title_bar(platform: Platform, automated: bool, env_native: bool) -> bool {
+    platform == Platform::MacOs && !automated && !env_native
+}
+
+/// `MERCURY_NATIVE_TITLEBAR` is set (to anything, even empty): the native title bar is kept.
+pub(crate) fn native_title_bar_from_env() -> bool {
+    std::env::var_os(NATIVE_TITLEBAR_VARIABLE).is_some()
+}
+
+/// The winit attributes of the integrated title bar: transparent, no title, content under it.
+/// With `integrated` false the attributes come back unchanged.
+pub(crate) fn apply_title_bar_attributes(
+    attributes: WindowAttributes,
+    integrated: bool,
+) -> WindowAttributes {
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+        if integrated {
+            return attributes
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true);
+        }
+    }
+    let _ = integrated;
+    attributes
+}
+
+/// The width the traffic lights take at the left of the first chrome row: the three standard
+/// window buttons' frames from AppKit, or 78 px when they cannot be read.
+pub(crate) fn controls_inset() -> f32 {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(width) = traffic_light_width() {
+            return width;
+        }
+    }
+    78.0
+}
+
+/// The right edge of the close/minimise/zoom buttons, plus a margin, in logical px; `None` when the
+/// `NSWindow` is not known yet.
+#[cfg(target_os = "macos")]
+fn traffic_light_width() -> Option<f32> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSWindow, NSWindowButton};
+    MainThreadMarker::new()?;
+    let window: objc2::rc::Retained<NSWindow> = crate::menus::browser_window()?;
+    let mut right = 0.0_f64;
+    for button in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(view) = window.standardWindowButton(button) {
+            let frame = view.frame();
+            right = right.max(frame.origin.x + frame.size.width);
+        }
+    }
+    (right > 0.0).then_some(right as f32 + 14.0)
+}
+
+/// Drags the window by its title bar (the drag area of empty chrome).
+pub(crate) fn drag(window: &slint::Window) {
+    // The OS may refuse (no title bar, wrong thread): nothing else to do then.
+    window.with_winit_window(|winit_window| {
+        let _ = winit_window.drag_window();
+    });
+}
+
+/// Double click on the title bar: the system's zoom (maximise; the minimise preference is not
+/// followed).
+pub(crate) fn zoom(window: &slint::Window) {
+    window.with_winit_window(|winit_window| {
+        winit_window.set_maximized(!winit_window.is_maximized());
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_bar_only_on_interactive_macos() {
+        assert!(integrated_title_bar(Platform::MacOs, false, false));
+        assert!(
+            !integrated_title_bar(Platform::MacOs, true, false),
+            "automated"
+        );
+        assert!(
+            !integrated_title_bar(Platform::Other, false, false),
+            "elsewhere"
+        );
+        assert!(!integrated_title_bar(Platform::Other, true, false));
+    }
+
+    #[test]
+    fn native_title_bar_env_switches_it_off() {
+        assert!(!integrated_title_bar(Platform::MacOs, false, true));
+        assert!(!integrated_title_bar(Platform::MacOs, true, true));
+    }
+
+    #[test]
+    fn the_inset_is_a_plausible_traffic_lights_width() {
+        let inset = controls_inset();
+        assert!((60.0..=120.0).contains(&inset), "{inset}");
+    }
+}

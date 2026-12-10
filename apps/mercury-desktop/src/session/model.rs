@@ -159,6 +159,19 @@ impl SavedLayout {
             dial_corner: window.dial_corner.clone(),
         }
     }
+
+    /// The same layout with the dock's shrunk state (layout-switch: the user shrank it).
+    pub(crate) fn with_dock_shrunk(mut self, shrunk: bool) -> Self {
+        self.dock_shrunk = Some(shrunk);
+        self
+    }
+
+    /// The same layout with the dial's corner, by its stored name (layout-switch: the user moved
+    /// it).
+    pub(crate) fn with_dial_corner(mut self, corner: &str) -> Self {
+        self.dial_corner = Some(corner.to_owned());
+        self
+    }
 }
 
 /// Which corner of the window is saved as its position.
@@ -323,6 +336,11 @@ impl SessionTracker {
     /// were.
     pub(crate) fn set_layout(&mut self, layout: SavedLayout) {
         self.layout = layout;
+    }
+
+    /// The dock and dial as loaded (or as last written).
+    pub(crate) fn layout(&self) -> SavedLayout {
+        self.layout.clone()
     }
 
     /// The session to save, from the controller as it is now.
@@ -2256,6 +2274,17 @@ mod tests {
         let untouched = SessionTracker::default().snapshot(&controller, NOW);
         assert_eq!(untouched.windows[0].dock_shrunk, None);
         assert_eq!(untouched.windows[0].dial_corner, None);
+
+        // layout-switch: the user's changes replace the loaded values, field by field.
+        tracker.set_layout(
+            tracker
+                .layout()
+                .with_dock_shrunk(false)
+                .with_dial_corner("top_right"),
+        );
+        let saved = tracker.snapshot(&controller, NOW);
+        assert_eq!(saved.windows[0].dock_shrunk, Some(false));
+        assert_eq!(saved.windows[0].dial_corner.as_deref(), Some("top_right"));
     }
 
     // --- reopening grouped tabs ---

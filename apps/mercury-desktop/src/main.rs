@@ -100,6 +100,7 @@ mod site_security;
 mod system_proxy;
 mod tab_snapshots; // tab-snapshots lane
 mod tab_strip; // tabs-plus
+mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
 mod ui_sync;
 mod view_source; // sh-pages
@@ -208,7 +209,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let options = settings::launch_options(options, &settings);
     // passwords-ui: the login keychain only for a normal run of the default profile.
     passwords::start(options.is_automated(), options.profile_dir.is_none());
-    select_hardware_accelerated_backend(options.is_automated())?;
+    select_hardware_accelerated_backend(&options)?;
     #[cfg(target_os = "macos")]
     macos_terminate::end_the_run_in_order_on_terminate_requests();
     // openurl: links and files from other apps, from here on; queued until the window exists.
@@ -320,6 +321,14 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         options.answer_permission_prompts,
     );
     tab_strip::connect(&window, Rc::clone(&controller)); // tabs-plus
+    // layout-switch: the plan, the dock and the dial; the module keeps its state for the run.
+    layout_switch::connect(
+        &window,
+        Rc::clone(&controller),
+        &settings,
+        &options,
+        Rc::clone(&web_view_focused),
+    );
     quit::quit_when_the_window_is_closed(&window);
     bookmarks::connect(&window, Rc::clone(&controller), &settings); // bookmarks lane
     // media-session lane: system Now Playing and power assertions only in interactive launches.
@@ -487,8 +496,9 @@ fn use_automatic_gpu_selection() {
 }
 
 fn select_hardware_accelerated_backend(
-    in_background: bool,
+    options: &LaunchOptions,
 ) -> Result<(), slint::platform::PlatformError> {
+    let in_background = options.is_automated();
     #[cfg(target_os = "linux")]
     let settings = {
         let mut settings = slint::wgpu_29::WGPUSettings::default();
@@ -507,7 +517,19 @@ fn select_hardware_accelerated_backend(
     if in_background {
         background_window(selector).select()
     } else {
-        selector.select()
+        // layout-switch: the traffic lights inside the first chrome row (macOS, interactive, the
+        // interface live and no MERCURY_NATIVE_TITLEBAR).
+        let integrated = layout_switch::interface_live(options)
+            && layout_switch::integrated_title_bar(
+                layout_switch::platform(),
+                options.is_automated(),
+                layout_switch::native_title_bar_from_env(),
+            );
+        selector
+            .with_winit_window_attributes_hook(move |attributes| {
+                layout_switch::apply_title_bar_attributes(attributes, integrated)
+            })
+            .select()
     }
 }
 
