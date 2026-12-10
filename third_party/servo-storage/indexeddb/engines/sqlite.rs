@@ -115,7 +115,13 @@ impl SqliteEngine {
     fn init_db(path: &Path, db_info: &IndexedDBDescription) -> Result<Connection, Error> {
         let connection = Connection::open(path)?;
         if connection.table_exists(None, "database")? {
-            // Database already exists, no need to initialize
+            // Database already exists, no need to initialize. Mercury: add the record lookup
+            // indexes if this database was created before them (once per open, STO-1b review).
+            if connection.table_exists(None, "index_data")? &&
+                connection.table_exists(None, "unique_index_data")?
+            {
+                create::ensure_record_lookups(&connection)?;
+            }
             return Ok(connection);
         }
         info!("Initializing indexeddb database at {:?}", path);
@@ -554,6 +560,15 @@ impl KvsEngine for SqliteEngine {
                 let object_store = match object_store {
                     Ok(Some(store)) => store,
                     Ok(None) => {
+                        // Mercury: a backfill whose store was deleted in the same upgrade has
+                        // nothing to fill (its rows went with the store), and the upgrade must
+                        // not abort because of it (STO-1b review).
+                        if matches!(
+                            &request.operation,
+                            AsyncOperation::Schema(AsyncSchemaOperation::BackfillIndex { .. })
+                        ) {
+                            continue;
+                        }
                         request.operation.notify_error(BackendError::StoreNotFound);
                         continue;
                     },
@@ -785,12 +800,14 @@ impl KvsEngine for SqliteEngine {
                         callback,
                         index_name,
                         entries,
+                        only_if_empty,
                     }) => {
                         if let Err(error) = index_rows::backfill(
                             &connection,
                             object_store.id,
                             &index_name,
                             &entries,
+                            only_if_empty,
                         ) {
                             let _ = callback.send(BackendError::DbErr(format!("{error:?}")));
                         }
@@ -954,8 +971,9 @@ mod tests {
         ClientStorageThreadHandle, StorageIdentifier, StorageProxyMap, StorageType,
     };
     use storage_traits::indexeddb::{
-        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, CreateObjectResult,
-        IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, KeyPath, PutItemResult,
+        AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
+        CreateObjectResult, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBTxnMode, KeyPath,
+        PutItemResult,
     };
     use url::Host;
 
@@ -1424,6 +1442,57 @@ mod tests {
         assert_eq!(amount, 1);
         remove.1.recv().unwrap().unwrap();
         clear.1.recv().unwrap().unwrap();
+    }
+
+    // Mercury: a backfill whose store was deleted in the same upgrade is skipped, not an error
+    // (its rows went with the store, and the upgrade must not abort; STO-1b review).
+    #[test]
+    fn test_backfill_of_a_deleted_store_does_not_fail_the_transaction() {
+        let (_temp_dir, path, created, _proxy_map, _handle) = create_db("test_db".to_string());
+        let db = SqliteEngine::new(
+            path,
+            created,
+            &IndexedDBDescription {
+                name: "test_db".to_string(),
+                origin: test_origin(),
+            },
+            get_pool(),
+        )
+        .unwrap();
+        db.create_store("test_store", None, false)
+            .expect("Failed to create store");
+
+        let (backfill_tx, backfill_rx) = std::sync::mpsc::channel();
+        let callback = GenericCallback::new(move |reply| {
+            // Only whether an error was reported matters: it would abort the upgrade.
+            let _ = backfill_tx.send(reply.is_ok());
+        })
+        .expect("Could not construct the backfill callback");
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        db.process_transaction(
+            KvsTransaction {
+                mode: IndexedDBTxnMode::Versionchange,
+                requests: VecDeque::from(vec![KvsOperation {
+                    // The store was deleted before the backfill ran.
+                    store_name: "gone_store".to_owned(),
+                    operation: AsyncOperation::Schema(AsyncSchemaOperation::BackfillIndex {
+                        callback,
+                        index_name: "index".to_owned(),
+                        entries: vec![],
+                        only_if_empty: false,
+                    }),
+                }]),
+            },
+            Box::new(move || {
+                let _ = done_tx.send(());
+            }),
+        );
+        done_rx.recv().expect("the transaction did not complete");
+        // No error was reported: an error would abort the upgrade.
+        assert!(
+            !matches!(backfill_rx.try_recv(), Ok(_)),
+            "the backfill of a deleted store reported an error"
+        );
     }
 
     #[test]

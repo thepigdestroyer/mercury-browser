@@ -54,10 +54,14 @@ IndexedDB index rows and queries, the ED3 remainder).
   same key is a SQLite constraint violation, which the script reports as a `ConstraintError`). A put
   runs in one savepoint, so a refused put leaves nothing behind (not the record, not a row, not the
   key generator's number); a put again of a record replaces its rows; `delete_item`, `clear`,
-  `delete_index` and `delete_store` remove them. `index_data_by_record` (created on first use, like
-  `unique_index_data_by_record`) keeps the delete of a record's rows from being a table scan. 0.8.0
-  lines about 237 (`put_item`), 280 and 294 (`delete_item`, `clear`), 432 (`delete_index`), 551 (the
-  `PutItem` arm). Net-1 started this with the unique indexes only; STO-1b finished it.
+  `delete_index` and `delete_store` remove them. The delete of a record's old rows before a
+  backfill writes new ones is by `(index_id, object_store_id, object_data_key)`: without
+  `object_store_id` it could not use the record lookup index and scanned the table once per
+  record, quadratic in a backfill (STO-1b review M2). `index_data_by_record` (created with the tables,
+  and once when an older database is opened, like `unique_index_data_by_record`) keeps the delete
+  of a record's rows from being a table scan. 0.8.0 lines about 237 (`put_item`), 280 and 294
+  (`delete_item`, `clear`), 432 (`delete_index`), 551 (the `PutItem` arm). Net-1 started this with
+  the unique indexes only; STO-1b finished it.
 - **Index-backed queries (STO-1b):** `AsyncReadOnlyOperation::IterateIndex` reads the rows of one
   index in a key range in index order (`value`, then `object_data_key`), joined with `object_data`
   for the stored value only when it is asked for, with `LIMIT` for a count; `CountIndex` is a SQL
@@ -70,9 +74,17 @@ IndexedDB index rows and queries, the ED3 remainder).
   while the record still has those bytes, so a write that ran between the scan and the backfill is
   not overwritten with stale keys. A duplicate in a unique index aborts the upgrade with a
   `ConstraintError`. The inserts of one backfill run in one savepoint.
-- **Limits:** a database written before this change has no rows for indexes it already had (the
-  backend cannot derive them, and there is no schema migration): delete and create an index again
-  to fill it. Key extraction stays in script (the backend cannot evaluate key paths).
+- **Migration of existing databases (STO-1b review H1):** a database written before this change is
+  migrated when it is upgraded. For each index of each existing store, the upgrade asks the
+  backend whether the index has rows; an index with none is scanned by the script (which extracts
+  its keys) and backfilled, an index that has rows is left alone (`BackfillIndex.only_if_empty`).
+  A query on an index whose backfill is queued waits for it (the backend gets the backfill first,
+  STO-1b review M1), so a query in the upgrade handler sees the migrated rows. A backfill whose
+  store was deleted in the same upgrade does nothing (the upgrade is not aborted). A unique index
+  whose stored data has duplicates still aborts the upgrade, as creating it would.
+- **Limits:** key extraction stays in script (the backend cannot evaluate key paths). The
+  migration fills an index only when it has no rows at all: a partly-filled index (net-1 wrote
+  unique rows, older records have none) is not detected.
 - **Why:** Dexie-style schemas silently stored duplicates (net-1 review, finding 3), and every
   index query read and sorted the whole store (STO-1b).
 - **Tested by:** the unit tests of `index_rows.rs` (rows of both tables, multiEntry, update, range

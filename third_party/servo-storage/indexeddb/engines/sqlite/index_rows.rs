@@ -22,9 +22,10 @@
 //! index that was created after its records.
 //!
 //! An index created before this change (or before `backfill` existed) has no rows until it is
-//! deleted and created again: nothing can derive its keys without the script, and there is no
-//! schema migration in this backend. A violation is reported as the SQLite error text
-//! `ConstraintViolation`, which the script turns into a `ConstraintError`.
+//! migrated: the script scans the store on the next upgrade and sends them ([`backfill`] with
+//! `only_if_empty`), because only the script can derive its keys (the backend cannot evaluate a
+//! key path). A violation is reported as the SQLite error text `ConstraintViolation`, which the
+//! script turns into a `ConstraintError`.
 
 use std::collections::HashSet;
 
@@ -36,14 +37,6 @@ use storage_traits::indexeddb::{
 };
 
 use super::{SqliteEngine, encoding, object_store_model};
-
-/// A lookup by record: deleting the rows of one record must not scan the table (a bulk load of N
-/// records would be O(N^2)). `CREATE INDEX IF NOT EXISTS` is cheap once it exists and adds the
-/// index to databases that were created before it.
-const LOOKUP_BY_RECORD_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS index_data_by_record \
-     ON index_data (object_store_id, object_data_key)";
-const LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS \
-     unique_index_data_by_record ON unique_index_data (object_store_id, object_data_key)";
 
 /// One index of an object store, as the row tables need it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -192,19 +185,21 @@ pub(super) fn replace_rows(
     Ok(())
 }
 
-fn ensure_record_lookups(connection: &Connection) -> Result<(), Error> {
-    connection.execute(LOOKUP_BY_RECORD_INDEX_DATA, [])?;
-    connection.execute(LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA, [])?;
-    Ok(())
-}
-
 /// Removes the rows of one record from both row tables.
+///
+/// Mercury: `object_store_id` is part of the WHERE of the backfill deletes as well (STO-1b review
+/// M2): `index_data_by_record` is `(object_store_id, object_data_key)`, so a delete without it is
+/// a scan of the table per record (quadratic in a backfill).
+pub(super) const DELETE_ROWS_OF_RECORD_INDEX_DATA: &str =
+    "DELETE FROM index_data WHERE index_id = ? AND object_store_id = ? AND object_data_key = ?";
+pub(super) const DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA: &str = "DELETE FROM unique_index_data \
+     WHERE index_id = ? AND object_store_id = ? AND object_data_key = ?";
+
 fn remove_rows_of_record(
     connection: &Connection,
     store_id: i32,
     serialized_key: &[u8],
 ) -> Result<(), Error> {
-    ensure_record_lookups(connection)?;
     connection.execute(
         "DELETE FROM index_data WHERE object_store_id = ? AND object_data_key = ?",
         params![store_id, serialized_key],
@@ -225,7 +220,6 @@ pub(super) fn remove_rows_of_records(
     if serialized_keys.is_empty() {
         return Ok(());
     }
-    ensure_record_lookups(connection)?;
     let mut index_statement = connection
         .prepare("DELETE FROM index_data WHERE object_store_id = ? AND object_data_key = ?")?;
     let mut unique_statement = connection.prepare(
@@ -279,11 +273,27 @@ pub(super) fn backfill(
     store_id: i32,
     index_name: &str,
     entries: &[IndexBackfillEntry],
+    // Mercury: an index that already has rows is left alone (the migration of an existing
+    // database, STO-1b review H1): its rows are the put's and may be complete already.
+    only_if_empty: bool,
 ) -> Result<(), Error> {
     let Some(index) = IndexRow::lookup(connection, store_id, index_name)? else {
         // The index was deleted again before the backfill ran; its rows are gone with it.
         return Ok(());
     };
+    if only_if_empty {
+        let has_rows: bool = connection.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE index_id = ?)",
+                index.table()
+            ),
+            params![index.id],
+            |row| row.get(0),
+        )?;
+        if has_rows {
+            return Ok(());
+        }
+    }
     connection.execute_batch("SAVEPOINT mercury_backfill")?;
     let result = (|| {
         let mut stored_data = connection
@@ -304,13 +314,13 @@ pub(super) fn backfill(
             // ran after the scan wrote the same keys, the hash says the value is the same).
             if index.unique {
                 connection.execute(
-                    "DELETE FROM unique_index_data WHERE index_id = ? AND object_data_key = ?",
-                    params![index.id, primary_key],
+                    DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA,
+                    params![index.id, store_id, primary_key],
                 )?;
             } else {
                 connection.execute(
-                    "DELETE FROM index_data WHERE index_id = ? AND object_data_key = ?",
-                    params![index.id, primary_key],
+                    DELETE_ROWS_OF_RECORD_INDEX_DATA,
+                    params![index.id, store_id, primary_key],
                 )?;
             }
             let mut written: HashSet<Vec<u8>> = HashSet::new();
@@ -1035,6 +1045,7 @@ mod tests {
                 backfill_entry(2.0, &[20], vec![text("Ann"), text("Bob")]),
                 backfill_entry(3.0, &[30], vec![text("Cid")]),
             ],
+            false,
         )
         .unwrap();
         assert_eq!(rows(&connection, "index_data"), 4);
@@ -1070,6 +1081,7 @@ mod tests {
                 backfill_entry(1.0, &[10], vec![text("Ann")]),
                 backfill_entry(2.0, &[20], vec![text("Bob")]),
             ],
+            false,
         )
         .unwrap();
         assert_eq!(rows(&connection, "index_data"), 0);
@@ -1088,6 +1100,7 @@ mod tests {
                 backfill_entry(1.0, &[10], vec![text("a@x")]),
                 backfill_entry(2.0, &[20], vec![text("a@x")]),
             ],
+            false,
         )
         .expect_err("the key is taken");
         assert!(is_constraint_violation(&error), "{error:?}");
@@ -1104,6 +1117,7 @@ mod tests {
             store.id,
             "gone",
             &[backfill_entry(1.0, &[10], vec![text("Ann")])],
+            false,
         )
         .unwrap();
         assert_eq!(rows(&connection, "index_data"), 0);
@@ -1123,6 +1137,247 @@ mod tests {
             )
             .unwrap(),
             0
+        );
+    }
+
+    // Mercury: restored from net-1 (it was lost when `unique_index_rows.rs` became
+    // `index_rows.rs`): the members of a multiEntry key of a unique index are unique across
+    // records, and a member repeated in one record does not collide with itself (STO-1b review).
+    #[test]
+    fn multientry_members_are_unique_across_records_and_a_repeated_member_does_not_collide_with_itself()
+    {
+        let (connection, store) = database();
+        put(
+            &connection,
+            &store,
+            1.0,
+            10,
+            &keys("by_email", vec![text("red"), text("green"), text("red")]),
+        )
+        .unwrap();
+        assert_eq!(rows(&connection, "unique_index_data"), 2);
+
+        // Another record that shares one member is refused as a whole.
+        let error = put(
+            &connection,
+            &store,
+            2.0,
+            20,
+            &keys("by_email", vec![text("blue"), text("green")]),
+        )
+        .expect_err("`green` is taken");
+        assert!(is_constraint_violation(&error), "{error:?}");
+        assert_eq!(rows(&connection, "unique_index_data"), 2, "not even `blue` was kept");
+        assert_eq!(records(&connection, &store), vec![vec![10]]);
+
+        // A record with new members is fine.
+        put(
+            &connection,
+            &store,
+            3.0,
+            30,
+            &keys("by_email", vec![text("blue"), text("yellow")]),
+        )
+        .unwrap();
+        assert_eq!(rows(&connection, "unique_index_data"), 4);
+    }
+
+    // Mercury: the migration of an existing database only fills an index that has no rows; a
+    // put's rows (maybe complete already) are never rewritten by it (STO-1b review H1).
+    #[test]
+    fn a_backfill_that_may_only_fill_an_empty_index_leaves_existing_rows_alone() {
+        let (connection, store) = database();
+        put(
+            &connection,
+            &store,
+            1.0,
+            10,
+            &keys("by_name", vec![text("Ann")]),
+        )
+        .unwrap();
+        backfill(
+            &connection,
+            store.id,
+            "by_name",
+            &[backfill_entry(1.0, &[10], vec![text("Other")])],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            all(&connection, &store, "by_name"),
+            vec![(text("Ann"), number(1.0))]
+        );
+
+        // Once the index has no rows again, the migration fills it.
+        connection.execute("DELETE FROM index_data", []).unwrap();
+        backfill(
+            &connection,
+            store.id,
+            "by_name",
+            &[backfill_entry(1.0, &[10], vec![text("Other")])],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            all(&connection, &store, "by_name"),
+            vec![(text("Other"), number(1.0))]
+        );
+    }
+
+    // Mercury: the migration of an existing database (STO-1b review H1): an index whose table
+    // is empty is filled from a scan, and a later run that finds rows leaves them alone.
+    #[test]
+    fn an_existing_index_with_no_rows_is_migrated_and_one_with_rows_is_not() {
+        let (connection, store) = database();
+        put(&connection, &store, 1.0, 10, &[]).unwrap();
+        put(&connection, &store, 2.0, 20, &[]).unwrap();
+        // The index existed before the rows were kept: its table is empty.
+        assert_eq!(
+            count_records(
+                &connection,
+                store.id,
+                "by_name",
+                IndexedDBKeyRange::default()
+            )
+            .unwrap(),
+            0
+        );
+        backfill(
+            &connection,
+            store.id,
+            "by_name",
+            &[
+                backfill_entry(1.0, &[10], vec![text("Ann")]),
+                backfill_entry(2.0, &[20], vec![text("Bob")]),
+            ],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            count_records(
+                &connection,
+                store.id,
+                "by_name",
+                IndexedDBKeyRange::default()
+            )
+            .unwrap(),
+            2
+        );
+
+        // A second run finds rows: they are not rewritten.
+        backfill(
+            &connection,
+            store.id,
+            "by_name",
+            &[backfill_entry(1.0, &[10], vec![text("Stale")])],
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            all(&connection, &store, "by_name"),
+            vec![(text("Ann"), number(1.0)), (text("Bob"), number(2.0))]
+        );
+    }
+
+    // Mercury: a backfill deletes a record's old rows by (index_id, object_store_id,
+    // object_data_key), which the record lookup index covers; without object_store_id the
+    // delete is a table scan per record, quadratic in a backfill (STO-1b review M2).
+    #[test]
+    fn the_backfill_delete_uses_the_record_lookup_index() {
+        let (connection, _store) = database();
+        let plan = |sql: &str| -> Vec<String> {
+            connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .query_map(params![0i64, 0i32, &[] as &[u8]], |row| {
+                    row.get::<_, String>(3)
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        for (sql, lookup) in [
+            (DELETE_ROWS_OF_RECORD_INDEX_DATA, "index_data_by_record"),
+            (
+                DELETE_ROWS_OF_RECORD_UNIQUE_INDEX_DATA,
+                "unique_index_data_by_record",
+            ),
+        ] {
+            let steps = plan(sql);
+            assert!(
+                steps.iter().any(|step| step.contains(lookup)),
+                "{sql}: {steps:?}"
+            );
+        }
+    }
+
+    // Mercury: a backfill of many records writes one row per key, and the delete of each
+    // record's old rows stays a lookup (STO-1b review M2).
+    #[test]
+    fn a_backfill_of_many_records_writes_one_row_per_key() {
+        let (connection, store) = database();
+        const RECORDS: u32 = 500;
+        for n in 1..=RECORDS {
+            put(&connection, &store, f64::from(n), n as u8, &[]).unwrap();
+        }
+        let entries: Vec<IndexBackfillEntry> = (1..=RECORDS)
+            .map(|n| {
+                backfill_entry(
+                    f64::from(n),
+                    &[n as u8],
+                    vec![text(&format!("k{n}")), text(&format!("shared{}", n % 10))],
+                )
+            })
+            .collect();
+        backfill(&connection, store.id, "by_name", &entries, false).unwrap();
+        assert_eq!(rows(&connection, "index_data"), i64::from(RECORDS) * 2);
+    }
+
+    // Mercury: the range applied in SQL (encoded keys, UTF-16 code unit order) and the range
+    // checked in script (the same order now) agree on "😀" against "\u{E000}"; count and getAll
+    // see the same records (STO-1b review M3).
+    #[test]
+    fn an_astral_key_and_a_bmp_key_are_ordered_the_same_way_by_a_range_count_and_getall() {
+        let (connection, store) = database();
+        put(
+            &connection,
+            &store,
+            1.0,
+            10,
+            &keys("by_name", vec![text("😀")]),
+        )
+        .unwrap();
+        put(
+            &connection,
+            &store,
+            2.0,
+            20,
+            &keys("by_name", vec![text("\u{E000}")]),
+        )
+        .unwrap();
+
+        // UTF-16 order: the surrogate pair of U+1F600 (D83D DE00) is less than U+E000.
+        assert_eq!(
+            all(&connection, &store, "by_name"),
+            vec![(text("😀"), number(1.0)), (text("\u{E000}"), number(2.0))]
+        );
+
+        let up_to_emoji = IndexedDBKeyRange::new(None, Some(text("😀")), false, false);
+        let records = get_records(
+            &connection,
+            store.id,
+            "by_name",
+            up_to_emoji.clone(),
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].primary_key, number(1.0));
+        assert_eq!(
+            count_records(&connection, store.id, "by_name", up_to_emoji).unwrap(),
+            records.len() as u64,
+            "count and getAll agree"
         );
     }
 }
