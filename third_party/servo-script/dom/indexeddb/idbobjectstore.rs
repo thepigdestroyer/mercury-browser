@@ -663,6 +663,16 @@ impl IDBObjectStore {
         self.index_set.borrow().contains_key(name)
     }
 
+    /// The index handles of this store, e.g. for the migration of an existing database
+    /// (STO-1b review H1).
+    pub(crate) fn indexes(&self) -> Vec<DomRoot<IDBIndex>> {
+        self.index_set
+            .borrow()
+            .values()
+            .map(|index| index.as_rooted())
+            .collect()
+    }
+
     /// Whether `index` is still an index of this store (it was not deleted, and no index replaced it
     /// under the same name).
     ///
@@ -1116,13 +1126,16 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
 
         // Step 12. Add index to this object store handle's index set.
         let index = self.add_index(cx, name, options, key_path);
+        // Mercury: queries on this index wait until its backfill has been sent (STO-1b review
+        // M1): the send of the scan below and of the backfill it produces come first.
+        index.set_backfill_pending();
 
         // Mercury: an index created on a store that already has records has to see them. The script
         // cannot derive their keys synchronously, so a scan of the store is queued behind the
         // CreateIndex operation; its reply sends the keys of the new index for every record
         // (AsyncSchemaOperation::BackfillIndex, STO-1b). Records written after this get their rows
         // from their own put; the backfill skips a record that changed meanwhile.
-        IDBRequest::execute_async_indexed(
+        if let Err(error) = IDBRequest::execute_async_indexed(
             cx,
             self,
             |callback| {
@@ -1141,7 +1154,12 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
                 generation: self.write_generation(),
                 snapshot: None,
             }),
-        )?;
+        ) {
+            // The scan could not be queued: nothing will fill the index, so queries must not
+            // keep waiting for it.
+            index.release_after_backfill();
+            return Err(error);
+        }
 
         // Step 13. Return a new index handle associated with index and this object store handle.
         Ok(index)

@@ -427,8 +427,11 @@ sort every value in script, which was linear in the size of the store. An index 
 snapshot, dropped when a request writes to the store), so a full walk is one backend query. `createIndex` also fills the rows of the
 new index for records that already existed (`AsyncSchemaOperation::BackfillIndex`; the script sends the keys and a hash of the stored
 bytes, so a write between the scan and the backfill is not overwritten with stale keys; a duplicate in a unique index aborts the
-upgrade). What remains: a database written before this change has no rows for indexes it already had (recreate the index), and the
-cost of extracting keys in script is still paid on writes. `IDBTransaction.commit()` already exists in 0.8 and is unchanged apart from
+upgrade). A database written before this change is migrated when it is upgraded: for each index of each existing store the upgrade
+asks whether it has rows, and an empty index is scanned and backfilled (an index that has rows is left alone). A query on an index
+whose backfill is queued waits for it, so the backend processes the backfill first and a query in the upgrade handler sees the
+migrated rows. A backfill whose store was deleted in the same upgrade does nothing instead of aborting it. What remains: the cost
+of extracting keys in script is still paid on writes. `IDBTransaction.commit()` already exists in 0.8 and is unchanged apart from
 its failure paths. Tested by the unit tests in `key.rs` (`index_keys_of`, error mapping), `idbindex.rs` (the backfill entries), the
 engine tests in `servo-storage` (`index_rows.rs`), and the page `tests/pages/compat-indexeddb.html`, which replays the WhatsApp
 sequence (not run in a window).

@@ -24,8 +24,9 @@ use script_bindings::reflector::{DomObject, reflect_dom_object};
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{GenericSend, SendError};
 use storage_traits::indexeddb::{
-    AsyncOperation, AsyncReadOnlyOperation, BackendError, BackendResult, IndexedDBKeyType,
-    IndexedDBRecord, IndexedDBThreadMsg, IndexedDBTxnMode, PutItemResult, SyncOperation,
+    AsyncOperation, AsyncReadOnlyOperation, BackendError, BackendResult, IndexedDBKeyRange,
+    IndexedDBKeyType, IndexedDBRecord, IndexedDBThreadMsg, IndexedDBTxnMode, PutItemResult,
+    SyncOperation,
 };
 use stylo_atoms::Atom;
 
@@ -198,6 +199,22 @@ impl RequestListener {
         let data = match result {
             Ok(data) => data,
             Err(error) => {
+                // Mercury: a backfill scan of a store that was deleted meanwhile has nothing to
+                // fill (its rows went with the store), and the upgrade must not abort because of
+                // it (STO-1b review). The queries that waited for the backfill are released and
+                // then fail on their own, like any request of a deleted store.
+                if error == BackendError::StoreNotFound
+                    && let Some(index_param) = self.index_param.as_ref()
+                    && matches!(
+                        index_param.kind,
+                        IndexQueryKind::Backfill | IndexQueryKind::MigrationBackfill
+                    )
+                {
+                    index_param.index.root().release_after_backfill();
+                    transaction.request_finished();
+                    Self::send_request_handled(cx, &transaction, self.request_id);
+                    return;
+                }
                 Self::handle_async_request_error(
                     &global,
                     cx,
@@ -254,7 +271,60 @@ impl RequestListener {
                     values.to_jsval(cx, answer.handle_mut());
                 },
                 IdbResult::Count(count) => {
-                    answer.handle_mut().set(DoubleValue(count as f64));
+                    // Mercury: the migration check of an index of an existing database (STO-1b
+                    // review H1). An index with no rows is scanned and backfilled; a non-empty
+                    // one, or one that is gone, is released at once. The scan is queued from a
+                    // reply handler, when the transaction is inactive between tasks, so the
+                    // active check is skipped.
+                    if let Some(index_param) = self
+                        .index_param
+                        .as_ref()
+                        .filter(|index_param| index_param.kind == IndexQueryKind::MigrationCheck)
+                    {
+                        let index = index_param.index.root();
+                        if count == 0 &&
+                            transaction.is_usable() &&
+                            index.object_store().current_index_instance_is(&index)
+                        {
+                            let store = index.object_store();
+                            let queued = IDBRequest::prepare_async_indexed(
+                                cx,
+                                &store,
+                                |callback| {
+                                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+                                        callback,
+                                        key_range: IndexedDBKeyRange::default(),
+                                    })
+                                },
+                                None,
+                                None,
+                                Some(IndexQueryParam {
+                                    index: Trusted::new(&*index),
+                                    range: IndexedDBKeyRange::default(),
+                                    count: None,
+                                    kind: IndexQueryKind::MigrationBackfill,
+                                    generation: store.write_generation(),
+                                    snapshot: None,
+                                }),
+                                false,
+                            )
+                            .and_then(|(_, request_id, operation)| {
+                                IDBRequest::send_indexed_operation(&store, request_id, operation)
+                            });
+                            if let Err(error) = queued {
+                                warn!(
+                                    "indexeddb: could not queue the migration scan of an index: \
+                                     {error:?}"
+                                );
+                                index.release_after_backfill();
+                            }
+                        } else {
+                            index.release_after_backfill();
+                        }
+                        answer.handle_mut().set(DoubleValue(0.0));
+                    } else {
+                        answer.handle_mut().set(DoubleValue(count as f64));
+                    }
                 },
                 IdbResult::Iterate(records) => {
                     // Mercury: an index query gets the records of the index from the backend's own
@@ -265,9 +335,20 @@ impl RequestListener {
                     // to `iterate_cursor` below.
                     let mut answered_directly = false;
                     let records: Arc<Vec<IndexedDBRecord>> = match self.index_param.as_ref() {
-                        Some(index_param) if index_param.kind == IndexQueryKind::Backfill => {
+                        Some(index_param)
+                            if matches!(
+                                index_param.kind,
+                                IndexQueryKind::Backfill | IndexQueryKind::MigrationBackfill
+                            ) =>
+                        {
                             let index = index_param.index.root();
-                            if let Err(error) = index.backfill(cx, &global, records) {
+                            let only_if_empty =
+                                index_param.kind == IndexQueryKind::MigrationBackfill;
+                            let result = index.backfill(cx, &global, records, only_if_empty);
+                            // The queries that waited for this backfill go after it, whether
+                            // it could be sent or not (STO-1b review M1).
+                            index.release_after_backfill();
+                            if let Err(error) = result {
                                 Self::handle_async_request_error(
                                     &global,
                                     cx,
@@ -616,11 +697,75 @@ impl IDBRequest {
         T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
         F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
     {
+        let (request, request_id, operation) = Self::prepare_async_indexed(
+            cx,
+            source,
+            operation_fn,
+            request,
+            iteration_param,
+            index_param,
+            true,
+        )?;
+        Self::send_indexed_operation(source, request_id, operation)?;
+        Ok(request)
+    }
+
+    /// As [`execute_async_indexed`](Self::execute_async_indexed), but when the index has a
+    /// queued backfill the operation is only built and kept: [`IDBIndex::release_after_backfill`]
+    /// sends it after the backfill, so the backend processes it after the backfill (STO-1b review
+    /// M1: a query on an index created in the same upgrade must see the backfilled records).
+    pub(crate) fn execute_async_indexed_behind_backfill<T, F>(
+        cx: &mut JSContext,
+        source: &IDBObjectStore,
+        index: &IDBIndex,
+        operation_fn: F,
+        request: Option<DomRoot<IDBRequest>>,
+        iteration_param: Option<IterationParam>,
+        index_param: Option<IndexQueryParam>,
+    ) -> Fallible<DomRoot<IDBRequest>>
+    where
+        T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
+        F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
+    {
+        let (request, request_id, operation) = Self::prepare_async_indexed(
+            cx,
+            source,
+            operation_fn,
+            request,
+            iteration_param,
+            index_param,
+            true,
+        )?;
+        if index.backfill_pending() {
+            index.defer_operation(request_id, operation);
+        } else {
+            Self::send_indexed_operation(source, request_id, operation)?;
+        }
+        Ok(request)
+    }
+
+    /// Creates the request, records it in its transaction and builds the operation (with its
+    /// reply callback), without sending it. `require_active` is false for a request that a reply
+    /// handler queues (the migration scan of an existing index): the transaction is inactive
+    /// between tasks but still usable (STO-1b review H1).
+    fn prepare_async_indexed<T, F>(
+        cx: &mut JSContext,
+        source: &IDBObjectStore,
+        operation_fn: F,
+        request: Option<DomRoot<IDBRequest>>,
+        iteration_param: Option<IterationParam>,
+        index_param: Option<IndexQueryParam>,
+        require_active: bool,
+    ) -> Fallible<(DomRoot<IDBRequest>, u64, AsyncOperation)>
+    where
+        T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
+        F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
+    {
         // Step 1: Let transaction be the transaction associated with source.
         let transaction = source.transaction();
         let global = transaction.global();
         // Step 2: Assert: transaction is active.
-        if !transaction.is_active() || !transaction.is_usable() {
+        if require_active && (!transaction.is_active() || !transaction.is_usable()) {
             return Err(Error::TransactionInactive(None));
         }
 
@@ -639,12 +784,6 @@ impl IDBRequest {
 
         // Step 5: Run the operation, and queue a returning task in parallel
         // the result will be put into `receiver`
-        let transaction_mode = match transaction.get_mode() {
-            IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
-            IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
-            IDBTransactionMode::Versionchange => IndexedDBTxnMode::Versionchange,
-        };
-
         let response_listener = RequestListener {
             request: Trusted::new(&request),
             iteration_param: iteration_param.clone(),
@@ -722,11 +861,28 @@ impl IDBRequest {
             );
         }
 
+        Ok((request, request_id, operation))
+    }
+
+    /// Sends a prepared operation of `source`. Its request was added to the transaction already.
+    ///
+    /// Mercury: no panic when the storage thread cannot be reached; the request is taken out of
+    /// the books of its transaction so that it can still finish.
+    pub(crate) fn send_indexed_operation(
+        source: &IDBObjectStore,
+        request_id: u64,
+        operation: AsyncOperation,
+    ) -> Fallible<()> {
+        let transaction = source.transaction();
+        let global = transaction.global();
+        let transaction_mode = match transaction.get_mode() {
+            IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
+            IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
+            IDBTransactionMode::Versionchange => IndexedDBTxnMode::Versionchange,
+        };
         // Start is a backend database task (spec). Script does not model it with a
         // separate queued task, backend scheduling decides when requests begin.
-        // Mercury: no panic when the storage thread cannot be reached; same clean-up as above.
-        if transaction
-            .global()
+        if global
             .storage_threads()
             .send(IndexedDBThreadMsg::Async(
                 global.origin().immutable().clone(),
@@ -746,9 +902,7 @@ impl IDBRequest {
                 "The storage thread cannot be reached".to_owned(),
             )));
         }
-
-        // Step 6
-        Ok(request)
+        Ok(())
     }
 }
 

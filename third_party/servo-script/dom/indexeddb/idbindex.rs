@@ -10,6 +10,7 @@
 // (IDBIndex.get, getKey, getAll, getAllKeys and count, the records of an index derived in script, the
 // index cursor that keeps asking through its index, no value copies for key-only queries, and `get` and
 // `getKey` requiring a key). Mercury's other changes to this file are marked `Mercury:` where they are.
+use std::cell::Cell;
 use std::sync::Arc;
 
 use dom_struct::dom_struct;
@@ -46,6 +47,27 @@ use crate::dom::indexeddb::key::{
     index_keys_of, key_type_to_jsval,
 };
 
+/// Operations of one index that were made while its backfill was queued and must reach the
+/// backend after it (STO-1b review M1). The operation is built (with its reply callback) when the
+/// query is made; only the send waits, so the reply is handled exactly as if it had been sent.
+pub(crate) struct DeferredIndexOperations<T>(Vec<(u64, T)>);
+
+impl<T> Default for DeferredIndexOperations<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> DeferredIndexOperations<T> {
+    fn push(&mut self, request_id: u64, operation: T) {
+        self.0.push((request_id, operation));
+    }
+
+    fn take(&mut self) -> Vec<(u64, T)> {
+        std::mem::take(&mut self.0)
+    }
+}
+
 #[dom_struct]
 pub(crate) struct IDBIndex {
     reflector_: Reflector,
@@ -54,6 +76,12 @@ pub(crate) struct IDBIndex {
     multi_entry: bool,
     unique: bool,
     key_path: KeyPath,
+    // Mercury: a backfill of this index is queued (createIndex, or the migration of an existing
+    // database); queries made meanwhile wait for it (STO-1b review M1).
+    backfill_pending: Cell<bool>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "queued index operations"]
+    deferred_operations: DomRefCell<DeferredIndexOperations<AsyncOperation>>,
 }
 
 impl IDBIndex {
@@ -71,6 +99,8 @@ impl IDBIndex {
             multi_entry,
             unique,
             key_path,
+            backfill_pending: Cell::new(false),
+            deferred_operations: DomRefCell::new(DeferredIndexOperations::default()),
         }
     }
 
@@ -106,6 +136,44 @@ impl IDBIndex {
     /// not in scope (STO-1b).
     pub(crate) fn index_name(&self) -> String {
         self.Name().to_string()
+    }
+
+    // Mercury: a backfill of this index is queued (STO-1b review M1).
+
+    /// Marks that the index has a queued backfill: its queries wait behind it.
+    pub(crate) fn set_backfill_pending(&self) {
+        self.backfill_pending.set(true);
+    }
+
+    pub(crate) fn backfill_pending(&self) -> bool {
+        self.backfill_pending.get()
+    }
+
+    /// Keeps a built operation until the backfill has been sent.
+    pub(crate) fn defer_operation(&self, request_id: u64, operation: AsyncOperation) {
+        self.deferred_operations
+            .borrow_mut()
+            .push(request_id, operation);
+    }
+
+    /// Sends the operations that waited for this index's backfill, in the order they were made.
+    /// Called right after the backfill operation was sent, so the backend queues it first.
+    pub(crate) fn release_after_backfill(&self) {
+        self.backfill_pending.set(false);
+        let transaction = self.object_store.transaction();
+        let operations = self.deferred_operations.borrow_mut().take();
+        if transaction.is_finished() || !transaction.is_usable() {
+            // The transaction was aborted meanwhile: its requests will never run, like any other
+            // request of an aborted transaction.
+            return;
+        }
+        for (request_id, operation) in operations {
+            if let Err(error) =
+                IDBRequest::send_indexed_operation(&self.object_store, request_id, operation)
+            {
+                warn!("indexeddb: a deferred index operation was not sent: {error:?}");
+            }
+        }
     }
 
     pub(crate) fn verify_not_deleted(&self) -> ErrorResult {
@@ -193,9 +261,10 @@ impl IDBIndex {
             snapshot: None,
         };
 
-        IDBRequest::execute_async_indexed(
+        IDBRequest::execute_async_indexed_behind_backfill(
             cx,
             &self.object_store,
+            self,
             |callback| {
                 AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
                     callback,
@@ -271,9 +340,10 @@ impl IDBIndex {
         };
 
         if kind == IndexQueryKind::Count {
-            return IDBRequest::execute_async_indexed(
+            return IDBRequest::execute_async_indexed_behind_backfill(
                 cx,
                 &self.object_store,
+                self,
                 |callback| {
                     AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
                         callback,
@@ -290,9 +360,10 @@ impl IDBIndex {
             });
         }
 
-        IDBRequest::execute_async_indexed(
+        IDBRequest::execute_async_indexed_behind_backfill(
             cx,
             &self.object_store,
+            self,
             |callback| {
                 AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
                     callback,
@@ -382,6 +453,9 @@ impl IDBIndex {
         cx: &mut JSContext,
         global: &GlobalScope,
         store_records: Vec<IndexedDBRecord>,
+        // Mercury: the migration of an existing database fills only an index with no rows
+        // (STO-1b review H1).
+        only_if_empty: bool,
     ) -> Result<(), Error> {
         // The index was deleted (and maybe another one took its name) since the scan was queued.
         if !self.object_store.current_index_instance_is(self) {
@@ -394,6 +468,7 @@ impl IDBIndex {
                 callback,
                 index_name: self.Name().to_string(),
                 entries,
+                only_if_empty,
             })
     }
 }
@@ -432,6 +507,11 @@ pub(crate) enum IndexQueryKind {
     Cursor,
     /// The records are the object store's, scanned to fill a new index's rows (STO-1b).
     Backfill,
+    /// The count says whether an index of an existing database has no rows; if it has none, a
+    /// scan and a backfill are queued (the migration of an existing database, STO-1b review H1).
+    MigrationCheck,
+    /// Like [`Self::Backfill`], for the migration: the index is only filled while it has no rows.
+    MigrationBackfill,
 }
 
 /// Everything the reply handler of an `IDBRequest` needs to turn the scan of an object store into
@@ -495,7 +575,10 @@ impl IndexQueryParam {
                 keys.to_jsval(cx, answer);
             },
             IndexQueryKind::Count => answer.set(DoubleValue(records.len() as f64)),
-            IndexQueryKind::Cursor | IndexQueryKind::Backfill => {
+            IndexQueryKind::Cursor |
+            IndexQueryKind::Backfill |
+            IndexQueryKind::MigrationCheck |
+            IndexQueryKind::MigrationBackfill => {
                 return Err(Error::InvalidState(Some(
                     "A cursor or backfill query does not answer directly".to_owned(),
                 )));
@@ -674,7 +757,7 @@ impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
 mod tests {
     use storage_traits::indexeddb::{IndexedDBKeyType, IndexedDBRecord, record_hash};
 
-    use super::backfill_entries_from;
+    use super::{DeferredIndexOperations, backfill_entries_from};
 
     fn number(n: f64) -> IndexedDBKeyType {
         IndexedDBKeyType::Number(n)
@@ -711,5 +794,20 @@ mod tests {
     #[test]
     fn an_empty_scan_gives_no_entries() {
         assert!(backfill_entries_from(vec![]).is_empty());
+    }
+
+    // Mercury: operations made while a backfill is queued are kept in order and released
+    // together after it (STO-1b review M1), so the backend processes the backfill first.
+    #[test]
+    fn deferred_operations_keep_their_order_until_the_backfill_is_sent() {
+        let mut deferred: DeferredIndexOperations<&str> = DeferredIndexOperations::default();
+        deferred.push(1, "get");
+        deferred.push(2, "getAll");
+        deferred.push(3, "cursor");
+        assert_eq!(
+            deferred.take(),
+            vec![(1, "get"), (2, "getAll"), (3, "cursor")]
+        );
+        assert!(deferred.take().is_empty());
     }
 }

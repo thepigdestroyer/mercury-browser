@@ -16,8 +16,8 @@ use script_bindings::reflector::reflect_dom_object;
 use servo_base::generic_channel::{GenericSend, GenericSender, SendError};
 use servo_base::id::ScriptEventLoopId;
 use storage_traits::indexeddb::{
-    BackendError, IndexedDBIndex, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation,
-    TxnCompleteMsg,
+    AsyncOperation, AsyncReadOnlyOperation, BackendError, IndexedDBIndex, IndexedDBKeyRange,
+    IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation, TxnCompleteMsg,
 };
 use stylo_atoms::Atom;
 
@@ -41,6 +41,7 @@ use crate::dom::event::{Event, EventBubbles, EventCancelable};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbdatabase::IDBDatabase;
+use crate::dom::indexeddb::idbindex::{IndexQueryKind, IndexQueryParam};
 use crate::dom::indexeddb::idbobjectstore::{IDBObjectStore, IDBObjectStoreAbortState};
 use crate::dom::indexeddb::idbrequest::IDBRequest;
 use crate::dom::indexeddb::key::map_backend_error_to_request_error;
@@ -308,6 +309,51 @@ impl IDBTransaction {
         let mut store_handles = self.store_handles.borrow_mut();
         store_handles.remove(&old_name.to_string());
         store_handles.insert(new_name.to_string(), Dom::from_ref(store));
+    }
+
+    /// Queues the migration of the indexes that this existing database has and that have no
+    /// rows (a database written before STO-1b): for each index, a count is asked; an empty one
+    /// is scanned and backfilled, a non-empty one is released at once. Queries made meanwhile
+    /// on such an index wait for its backfill (see `IDBIndex`).
+    ///
+    /// Mercury: STO-1b review H1. Runs when the upgrade transaction is created, before the
+    /// `upgradeneeded` event, so a script that queries an old index during the upgrade sees the
+    /// backfilled rows.
+    pub(crate) fn queue_index_migrations(&self, cx: &mut JSContext) -> Fallible<()> {
+        if self.mode != IDBTransactionMode::Versionchange {
+            return Ok(());
+        }
+        for store_name in self.db.object_store_names_snapshot() {
+            let store = self.ObjectStore(cx, store_name)?;
+            let generation = store.write_generation();
+            for index in store.indexes() {
+                index.set_backfill_pending();
+                let index_name = index.index_name();
+                let index_for_param = Trusted::new(&*index);
+                IDBRequest::execute_async_indexed(
+                    cx,
+                    &store,
+                    move |callback| {
+                        AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
+                            callback,
+                            index_name,
+                            key_range: IndexedDBKeyRange::default(),
+                        })
+                    },
+                    None,
+                    None,
+                    Some(IndexQueryParam {
+                        index: index_for_param,
+                        range: IndexedDBKeyRange::default(),
+                        count: None,
+                        kind: IndexQueryKind::MigrationCheck,
+                        generation,
+                        snapshot: None,
+                    }),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
