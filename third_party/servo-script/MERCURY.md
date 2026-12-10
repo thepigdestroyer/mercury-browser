@@ -470,6 +470,16 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
 
+### 24. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1/T2) — `dom/document/document_embedder_controls.rs`
+
+- **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` name the variants T1 added: the date-time
+  picker and validation message are not shown yet, and `Media` is ignored, each with a `// Mercury:` comment and a task id
+  (`txt-2 T6/T7`). `CopyImage` was interim too until T4 implemented it (entry 25). No `todo!()` and no `unimplemented!()`.
+- **Why:** without them the crate does not compile against the new `servo-embedder-traits` variants. The arms keep today's
+  behaviour; T6 and T7 replace the remaining ones.
+- **Tested by:** `cargo check -p servo-script`; the behaviour is unchanged, so no new test.
+- **Drop when:** T6 and T7 replace the arms (then this entry goes too).
+
 ### 25. Copy puts HTML and images on the clipboard; paste offers text and sanitised HTML (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
 
 - **What:** a copy or cut of a document selection sends a `text/html` item beside `text/plain`: the range's contents
@@ -489,9 +499,15 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 
 - **What:** `read()` asks the embedder through the same gate, origin and reply as `readText`, and builds one
   `ClipboardItem` with a representation per supported type the delegate returned (`text/plain`, `text/html`,
-  `image/png`; others are skipped). `write(items)` awaits each representation's data promise (a `Blob` or a
-  `DOMString`), turns it into bytes, refuses a type the engine cannot write with `NotAllowedError` (as Chromium
-  does), and sends one `AsyncApi` write. `ClipboardItem` gains a constructor from representations for `read()`.
+  `image/png`; others are skipped). Each representation is stored in the item's traced cell as soon as it is made:
+  a `TracedPromise` is not a GC root, so a plain `Vec` on the stack did not survive the next iteration's
+  allocations. `write(items)` awaits each representation's data promise (a `Blob` or a `DOMString`), turns it
+  into bytes, refuses a type the engine cannot write with `NotAllowedError` (as Chromium does), and sends one
+  `AsyncApi` write; an empty `items` sequence is the spec's `TypeError` and touches nothing. A `Blob`'s size is
+  checked before its bytes are read, and file-backed data is refused: reading it is a blocking file-manager
+  round trip on the script thread. MIME types are compared by essence (`text/plain;charset=utf-8` is
+  `text/plain`), and `writeText` writes the canonical `text/plain`. `ClipboardItem` gains a constructor from
+  representations for `read()`.
 - **Why:** ED16: the page needs the item-based methods beside the text ones, with the same origin gate.
 - **Tested by:** `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo implements the async clipboard API's item methods itself.
@@ -519,16 +535,6 @@ unused_dependencies = "allow"` at the end of `Cargo.toml` silences that one
 lint, which concerns only this manifest's dependency list.
 
 The other three vendored crates compile without warnings.
-
-### 24. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
-
-- **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` gain arms for the variants T1 added:
-  `DateTimePicker`/`ValidationMessage` (not shown, as before) and `CopyImage`/`Media` (ignored, as before). Each arm is empty,
-  with a `// Mercury:` comment and `txt-2 T6/T7 fills this`. No `todo!()` and no `unimplemented!()`.
-- **Why:** without them the crate does not compile against the new `servo-embedder-traits` variants. The arms keep today's
-  behaviour; T6 and T7 replace them.
-- **Tested by:** `cargo check -p servo-script`; the behaviour is unchanged, so no new test.
-- **Drop when:** T6 and T7 replace the arms (then this entry goes too).
 
 ## Removing this directory
 
