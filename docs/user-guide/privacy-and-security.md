@@ -103,7 +103,7 @@ What **Continue anyway** accepts is narrow:
 
 Continue only for devices you control. An exception means Mercury trusts whoever holds that certificate's key when you visit that name.
 
-One risk remains even with that narrow scope. For the rest of the session, Servo's connection layer treats the certificate you accepted as valid for any host that presents it, not only for the name you accepted it for. An attacker on your local network, on public Wi-Fi for example, can serve a self-signed certificate for a local name and persuade you to continue: another site on that network that presents the same certificate then loads under a padlock. Continue only for a device you control, and restart Mercury after browsing on a network you do not trust. Binding an accepted certificate to the name you accepted it for is required before any public release.
+Mercury binds an accepted certificate to the exact name you accepted it for. The connection layer accepts a certificate that fails the normal checks only when the exact pair (name, certificate) is the one you accepted, and it still checks the signature, so the server must hold that certificate's key. The same certificate under another name, or another certificate under the same name, is refused and the error page returns, as the bullets above describe. The exception lasts until Mercury quits, and a connection already open under it stays trusted after it is revoked, which is why there is no **Remove** button yet. Continue only for a device you control: whoever holds the accepted certificate's key can stand in for that device at that name.
 
 ## Images on one site
 
