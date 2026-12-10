@@ -130,6 +130,23 @@ impl UnloadTracker {
         self.pending.remove(&request_id).map(|(webview, _)| webview)
     }
 
+    /// Removes and returns the questions asked of `webview` more than [`UNLOAD_TIMEOUT`]
+    /// before `now`.
+    pub fn expired_for(&mut self, webview: WebViewId, now: Duration) -> Vec<u64> {
+        let expired: Vec<u64> = self
+            .pending
+            .iter()
+            .filter(|(_, (asked_of, asked))| {
+                *asked_of == webview && now.saturating_sub(*asked) > UNLOAD_TIMEOUT
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &expired {
+            self.pending.remove(id);
+        }
+        expired
+    }
+
     /// Removes and returns the questions asked more than [`UNLOAD_TIMEOUT`] before `now`.
     pub fn expired(&mut self, now: Duration) -> Vec<(u64, WebViewId)> {
         let expired: Vec<u64> = self
@@ -147,17 +164,33 @@ impl UnloadTracker {
 
 #[cfg(test)]
 mod tests {
-    use servo_base::id::{PipelineNamespace, PipelineNamespaceId, WebViewId};
+    use std::cell::Cell;
+
+    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId, WebViewId};
 
     use super::*;
 
+    thread_local! {
+        /// The pipeline namespace is per thread and can be installed only once.
+        static NAMESPACE_INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+
     fn install_namespace() {
-        PipelineNamespace::install(PipelineNamespaceId(7));
+        NAMESPACE_INSTALLED.with(|installed| {
+            if !installed.replace(true) {
+                PipelineNamespace::install(PipelineNamespaceId(7));
+            }
+        });
     }
 
     fn pipeline() -> PipelineId {
         install_namespace();
         PipelineId::new()
+    }
+
+    fn webview() -> WebViewId {
+        install_namespace();
+        WebViewId::mock_for_testing(BrowsingContextId::new())
     }
 
     #[test]
@@ -197,7 +230,7 @@ mod tests {
 
     #[test]
     fn tracker_ids_increase_and_expire() {
-        let webview = WebViewId::new(PipelineNamespaceId(7));
+        let webview = webview();
         let mut tracker = UnloadTracker::default();
         let first = tracker.begin(webview, Duration::from_secs(0));
         let second = tracker.begin(webview, Duration::from_secs(10));
@@ -213,9 +246,25 @@ mod tests {
     }
 
     #[test]
+    fn expired_for_takes_only_one_webviews_questions() {
+        let first_webview = webview();
+        let second_webview = webview();
+        let mut tracker = UnloadTracker::default();
+        let first = tracker.begin(first_webview, Duration::from_secs(0));
+        let second = tracker.begin(second_webview, Duration::from_secs(0));
+
+        assert_eq!(
+            tracker.expired_for(first_webview, Duration::from_secs(41)),
+            vec![first]
+        );
+        // The other web view's question is untouched.
+        assert_eq!(tracker.finish(second), Some(second_webview));
+    }
+
+    #[test]
     fn page_embedder_debug_names_only() {
         let message = PageEmbedderMsg::PermitUnload {
-            webview_id: WebViewId::new(PipelineNamespaceId(7)),
+            webview_id: webview(),
             request_id: 3,
             reason: UnloadReason::Quit,
         };
