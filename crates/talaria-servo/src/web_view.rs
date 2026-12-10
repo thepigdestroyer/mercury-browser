@@ -223,6 +223,24 @@ impl ServoWebView {
     pub fn set_page_accessible(&self, accessible: bool) -> Option<servo::accesskit::TreeId> {
         self.inner.set_accessibility_active(accessible)
     }
+
+    // print
+    /// The engine's web view, for the print lane's capture driver (`full_page.rs`).
+    pub(crate) fn engine_web_view(&self) -> &servo::WebView {
+        &self.inner
+    }
+
+    // print
+    /// The web view's size in device pixels and the device pixels per logical pixel, for the
+    /// print lane's capture (`full_page.rs`).
+    pub fn view_metrics(&self) -> (u32, u32, f32) {
+        let size = self.inner.size();
+        (
+            size.width.max(0.0) as u32,
+            size.height.max(0.0) as u32,
+            self.scale_factor.get(),
+        )
+    }
 }
 
 impl Drop for ServoWebView {

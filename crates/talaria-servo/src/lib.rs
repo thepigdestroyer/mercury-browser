@@ -18,6 +18,8 @@ mod exit_clearing;
 mod fake_media_devices;
 mod find_in_page;
 mod frame_ready;
+// print: the full-page capture driver (`full_page.rs`).
+mod full_page;
 mod geolocation;
 mod history_events;
 mod http_disk_cache;
@@ -70,6 +72,7 @@ pub use exit_clearing::{EngineSwitches, ExitClearing};
 pub use fake_media_devices::{
     FAKE_MEDIA_DEVICES_VARIABLE, executable_lib_dir, fake_media_devices_problem,
 };
+pub use full_page::{CaptureStatus, FullPageCapture, STEP_TIMEOUT}; // print
 pub use geolocation::{
     FakeLocation, FixedPosition, GeolocationDiagnostic, GeolocationSetup, LocationError,
 };
