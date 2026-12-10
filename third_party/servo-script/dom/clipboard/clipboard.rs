@@ -383,6 +383,11 @@ impl Callback for WriteFulfillmentHandler {
             }
         } else if let Ok(result) = DomRoot::<Blob>::from_jsval(cx, v, ()) &&
             let Some(blob) = result.get_success_value() &&
+            // Check the size before reading, and refuse file-backed data: its bytes are a
+            // blocking file-manager round trip on this thread, and anything over the item cap
+            // would be refused after the read anyway.
+            blob.size() <= embedder_traits::MAX_CLIPBOARD_ITEM_BYTES as u64 &&
+            !blob.is_file_backed() &&
             let Ok(bytes) = blob.get_bytes()
         {
             item = Some(embedder_traits::ClipboardItem {

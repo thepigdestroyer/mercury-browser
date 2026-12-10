@@ -489,3 +489,26 @@ fn write_of_an_empty_sequence_rejects_with_type_error() {
     assert_eq!(result, JSValue::String("error:TypeError".into()));
     assert!(test.recorder.writes.borrow().is_empty());
 }
+
+#[test]
+fn write_of_an_oversized_blob_rejects_without_sending_it() {
+    let test = ClipboardTest::new("<button id=b style='width:400px;height:400px'>x</button>");
+    test.evaluate(
+        "document.getElementById('b').addEventListener('click', () => {\
+           let big = new Blob([new Uint8Array(9 * 1024 * 1024)], {type: 'text/plain'});\
+           let item = new ClipboardItem({'text/plain': big});\
+           navigator.clipboard.write([item]).then(\
+             () => window.writeResult = 'resolved', e => window.writeResult = e.name);\
+         })",
+    );
+    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
+    test.servo_test.spin(|| {
+        test.evaluate("window.writeResult === undefined")
+            .eq(&JSValue::Boolean(true))
+    });
+    assert_eq!(
+        test.evaluate("window.writeResult"),
+        JSValue::String("NotAllowedError".into())
+    );
+    assert!(test.recorder.writes.borrow().is_empty());
+}

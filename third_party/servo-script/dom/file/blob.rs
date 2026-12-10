@@ -82,6 +82,17 @@ impl Blob {
         self.global().get_blob_bytes(&self.blob_id)
     }
 
+    /// The size of the blob in bytes, without reading a file-backed one.
+    pub(crate) fn size(&self) -> u64 {
+        self.global().get_blob_size(&self.blob_id)
+    }
+
+    /// Whether the bytes live in the file manager (directly or through a slice of a file-backed
+    /// blob), so that [`Blob::get_bytes`] would block this thread on a file-manager round trip.
+    pub(crate) fn is_file_backed(&self) -> bool {
+        self.global().blob_is_file_backed(&self.blob_id)
+    }
+
     /// Get a copy of the type_string
     pub(crate) fn type_string(&self) -> String {
         self.global().get_blob_type_string(&self.blob_id)
