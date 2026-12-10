@@ -292,3 +292,27 @@ fn viewport_point_applies_the_origin_delta_per_axis() {
         Some((-55.0, -133.0))
     );
 }
+
+#[test]
+fn viewport_point_with_non_zero_origins_pins_each_axis() {
+    // Identity: p + (11 - 2, 3 - 7) = (5 + 9, 7 - 4) = (14, 3). A flipped delta gives
+    // (-4, 11) and an x-only delta gives (14, 16).
+    assert_eq!(
+        viewport_point(accesskit::Affine::IDENTITY, (2.0, 7.0), (11.0, 3.0), (5.0, 7.0)),
+        Some((14.0, 3.0))
+    );
+    // Translation: T^-1(p + frag - ref) = (8, 11) - (10, 20) = (-2, -9). A flipped delta
+    // gives (-8, -17) and an x-only delta gives (-2, -10).
+    let translated = accesskit::Affine::translate((10.0, 20.0));
+    assert_eq!(
+        viewport_point(translated, (1.0, 2.0), (4.0, 6.0), (5.0, 7.0)),
+        Some((-2.0, -9.0))
+    );
+    // Scale: the origin delta is added before the inverse scale: (8, 11) / 2 = (4, 5.5).
+    // A flipped delta gives (1, 1.5) and an x-only delta gives (4, 5).
+    let scaled = accesskit::Affine::scale(2.0);
+    assert_eq!(
+        viewport_point(scaled, (1.0, 2.0), (4.0, 6.0), (5.0, 7.0)),
+        Some((4.0, 5.5))
+    );
+}
