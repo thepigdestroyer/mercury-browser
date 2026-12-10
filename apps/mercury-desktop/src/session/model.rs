@@ -1428,6 +1428,37 @@ mod tests {
     // --- the restore plan ---
 
     #[test]
+    fn a_saved_tab_stamp_survives_the_plan_and_an_old_session_ages_from_its_save() {
+        let controller = BrowserController::default();
+        let stamped = TabSnapshot {
+            last_active_ms: Some(1_700_000_000_000),
+            ..saved_tab("https://a.test/", "A")
+        };
+        let unstamped = saved_tab("https://b.test/", "B");
+        let mut snapshot = session(vec![window(vec![stamped, unstamped], 0)]);
+        snapshot.saved_at_ms = 1_600_000_000_000;
+
+        let plan = plan_restore(&snapshot, &controller, false);
+
+        assert_eq!(plan.tabs[0].last_active, from_unix_ms(1_700_000_000_000));
+        // No stamp of its own: the session's save time, never "now".
+        assert_eq!(plan.tabs[1].last_active, from_unix_ms(1_600_000_000_000));
+    }
+
+    #[test]
+    fn tab_snapshot_saves_when_the_tab_was_last_active() {
+        let mut controller = BrowserController::default();
+        let active = controller.active_tab_id();
+        let tab = controller.tabs().find(|tab| tab.id() == active).unwrap();
+        assert_eq!(tab_snapshot(tab).last_active_ms, None);
+
+        let now = UNIX_EPOCH + Duration::from_millis(1_700_000_000_000);
+        controller.stamp_activity(now);
+        let tab = controller.tabs().find(|tab| tab.id() == active).unwrap();
+        assert_eq!(tab_snapshot(tab).last_active_ms, Some(1_700_000_000_000));
+    }
+
+    #[test]
     fn restoring_replaces_a_single_blank_start_tab_and_selects_the_sessions_active_tab() {
         let controller = BrowserController::default();
         let blank = controller.active_tab_id();
@@ -2084,10 +2115,11 @@ mod tests {
             key: Some("A".to_owned()),
         };
 
-        // Reopen it around another tab.
+        // Another tab, then the group goes; reopen the preset around that tab, key free again.
         let third = controller
             .open_tab_with(None, TabActivation::Background)
             .expect("opens");
+        controller.close_group(group).expect("the group closes");
         let reopened = reopen_saved_group(&mut controller, &preset, &[third], SystemTime::now())
             .expect("the preset reopens");
         let group = controller.group(reopened).expect("there");
