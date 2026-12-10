@@ -4167,7 +4167,7 @@ impl ScriptThread {
             incomplete.target_snapshot_params,
             source_origin,
         );
-        // Mercury (PERM-1, EC18): the container policy travels in the load data, so the
+        // Mercury: PERM-1 (EC18): the container policy travels in the load data, so the
         // response's Permissions Policy can be combined with it.
         context.set_policy_container(incomplete.load_data.policy_container.clone());
         self.incomplete_parser_contexts
