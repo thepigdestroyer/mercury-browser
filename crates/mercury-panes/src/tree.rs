@@ -241,7 +241,8 @@ impl<P: Copy + Eq> PaneTree<P> {
     }
 
     /// Focuses the nearest pane toward `direction`, compared on the layout of `size`;
-    /// `None` when no pane lies that way.
+    /// `None` when no pane lies that way. A pane that overlaps the focused one on the
+    /// perpendicular axis wins over a diagonal pane that is merely closer.
     pub fn focus_direction(&mut self, direction: Direction, size: Size) -> Option<PaneId> {
         let layout = self.layout(size);
         let current = layout
@@ -249,7 +250,7 @@ impl<P: Copy + Eq> PaneTree<P> {
             .find(|placement| placement.pane == self.focused)?
             .rect;
         let (current_x, current_y) = current.center();
-        let mut best: Option<(PaneId, f32, f32)> = None;
+        let mut best: Option<(PaneId, bool, f32, f32)> = None;
         for placement in &layout {
             if placement.pane == self.focused {
                 continue;
@@ -263,17 +264,31 @@ impl<P: Copy + Eq> PaneTree<P> {
                 Direction::Up if dy < 0.0 => (-dy, dx.abs()),
                 _ => continue,
             };
+            let overlapping = match direction {
+                Direction::Left | Direction::Right => {
+                    placement.rect.y < current.bottom() && placement.rect.bottom() > current.y
+                }
+                Direction::Up | Direction::Down => {
+                    placement.rect.x < current.right() && placement.rect.right() > current.x
+                }
+            };
             let better = match best {
                 None => true,
-                Some((_, best_primary, best_secondary)) => {
-                    (primary, secondary) < (best_primary, best_secondary)
+                Some((_, best_overlapping, best_primary, best_secondary)) => {
+                    if overlapping != best_overlapping {
+                        overlapping
+                    } else if primary != best_primary {
+                        primary < best_primary
+                    } else {
+                        secondary < best_secondary
+                    }
                 }
             };
             if better {
-                best = Some((placement.pane, primary, secondary));
+                best = Some((placement.pane, overlapping, primary, secondary));
             }
         }
-        let pane = best.map(|(pane, _, _)| pane)?;
+        let pane = best.map(|(pane, _, _, _)| pane)?;
         self.focus(pane);
         Some(pane)
     }
@@ -908,12 +923,15 @@ mod tests {
         let top_left = tree.focused();
         let top_right = tree.split(top_left, Axis::Horizontal, 20).expect("a split");
         let bottom_left = tree.split(top_left, Axis::Vertical, 30).expect("a split");
-        tree.focus(top_left);
         let size = Size::new(100.0, 100.0);
+        tree.focus(top_left);
         assert_eq!(
             tree.focus_direction(Direction::Right, size),
             Some(top_right)
         );
+        // Re-focus: Down is judged from the top-left pane, not from top-right, and
+        // must prefer the pane below it over the taller diagonal one.
+        tree.focus(top_left);
         assert_eq!(
             tree.focus_direction(Direction::Down, size),
             Some(bottom_left)
