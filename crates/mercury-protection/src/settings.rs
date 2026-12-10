@@ -57,6 +57,16 @@ impl Default for ProtectionSettings {
 }
 
 impl ProtectionSettings {
+    /// Whether the Cross-site cookies category applies globally: the level's table (or the
+    /// user's own, at the Custom level) says it is on. The per-site exceptions are resolved
+    /// separately, by [`crate::ProtectionSettings::resolve`].
+    pub fn cross_site_cookies_active(&self) -> bool {
+        self.level
+            .table(&self.custom)
+            .get(Category::CrossSiteCookies)
+            .is_on()
+    }
+
     /// The settings a pre-0.3 `mercury-settings` file means: its two blocking switches and GPC. Both blocking
     /// switches on is the default; otherwise the switched-off categories go into a `Custom` table.
     pub fn from_legacy(

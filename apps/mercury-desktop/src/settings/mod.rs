@@ -502,7 +502,10 @@ pub(crate) fn with_privacy(options: RuntimeOptions, settings: &SettingsHandle) -
 /// `apply_everywhere`.
 fn net_policy_setup(privacy: &PrivacySettings, protection: &ProtectionSettings) -> NetPolicySetup {
     NetPolicySetup {
-        block_third_party_cookies: privacy.block_third_party_cookies,
+        // protections-ui: the Cross-site cookies category is the global control too; the
+        // Privacy checkbox alone must not block when the category is off.
+        block_third_party_cookies: privacy.block_third_party_cookies
+            && protection.cross_site_cookies_active(),
         // protections-ui: the protection block's GPC is the one value both outputs read.
         global_privacy_control: protection.gpc,
     }
@@ -603,8 +606,12 @@ fn apply_everywhere(
 
     if let Some(switches) = settings.switches.borrow().as_ref() {
         switches.set_content_blocking(current.privacy.block_ads_and_trackers);
-        // net: live; the next request of any tab sees it.
-        switches.set_block_third_party_cookies(current.privacy.block_third_party_cookies);
+        // net: live; the next request of any tab sees it. protections-ui: the Cross-site
+        // cookies category is a global control as well as the per-site one.
+        switches.set_block_third_party_cookies(
+            current.privacy.block_third_party_cookies
+                && current.protection.cross_site_cookies_active(),
+        );
         switches.set_clear_on_exit(apply::exit_clearing(&current.privacy.clear_on_exit));
     }
 
@@ -1190,6 +1197,29 @@ pub(crate) mod tests {
                 global_privacy_control: false,
             }
         );
+    }
+
+    #[test]
+    fn the_cross_site_cookies_category_is_a_global_control() {
+        use mercury_protection::{Categories, Category, ProtectionLevel, Setting};
+
+        let privacy = PrivacySettings::default();
+        let mut protection = ProtectionSettings {
+            level: ProtectionLevel::Custom,
+            custom: Categories::all(Setting::Standard)
+                .with(Category::CrossSiteCookies, Setting::Off),
+            ..ProtectionSettings::default()
+        };
+        assert!(
+            !net_policy_setup(&privacy, &protection).block_third_party_cookies,
+            "the category off stops the blocking even with the checkbox on"
+        );
+        // The checkbox still decides when the category is on.
+        protection.custom = Categories::all(Setting::Standard);
+        assert!(net_policy_setup(&privacy, &protection).block_third_party_cookies);
+        let mut privacy = privacy;
+        privacy.block_third_party_cookies = false;
+        assert!(!net_policy_setup(&privacy, &protection).block_third_party_cookies);
     }
 
     #[test]
