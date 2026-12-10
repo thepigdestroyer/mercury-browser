@@ -77,8 +77,9 @@ pub enum CaretCommand {
 /// The table is the one of the spec's §2.2: the arrows move by grapheme and line, Option (macOS)
 /// or Control (elsewhere) by word and paragraph, Command (macOS) to the line edge and the
 /// document edge, Home/End to the line edge, and Control+Home/End (or Command+Home/End on macOS)
-/// to the document edge. F7 toggles only without modifiers, so holding it cannot flicker the
-/// mode. Shift only ever sets `extend`.
+/// to the document edge. F7 toggles only without modifiers; the caller must ignore repeated
+/// keydowns, because auto-repeat sends unmodified F7 events (D-EF14-8). Shift only ever sets
+/// `extend`.
 pub fn command_for_key(
     key: CaretKey,
     modifiers: CaretModifiers,
@@ -98,10 +99,7 @@ pub fn command_for_key(
         CaretKey::ArrowLeft | CaretKey::ArrowRight | CaretKey::ArrowUp | CaretKey::ArrowDown => {
             // A modifier the platform does not use for caret browsing is the page's or the
             // system's key, not ours (e.g. Alt+arrow on Linux scrolls history).
-            if mac && modifiers.ctrl {
-                return None;
-            }
-            if !mac && (modifiers.alt || modifiers.meta) {
+            if platform_reserved(modifiers, platform) {
                 return None;
             }
             let horizontal = matches!(key, CaretKey::ArrowLeft | CaretKey::ArrowRight);
@@ -133,6 +131,11 @@ pub fn command_for_key(
             })
         }
         CaretKey::Home | CaretKey::End => {
+            // Alt+Home/End is the browser's home page, and the platform-reserved
+            // combos are not caret moves either.
+            if modifiers.alt || platform_reserved(modifiers, platform) {
+                return None;
+            }
             let direction = if key == CaretKey::Home {
                 CaretDirection::Backward
             } else {
@@ -149,16 +152,32 @@ pub fn command_for_key(
                 extend,
             })
         }
-        CaretKey::PageUp | CaretKey::PageDown => Some(CaretCommand::Move {
-            motion: CaretMotion::Page,
-            direction: if key == CaretKey::PageUp {
-                CaretDirection::Backward
-            } else {
-                CaretDirection::Forward
-            },
-            extend,
-        }),
+        CaretKey::PageUp | CaretKey::PageDown => {
+            // Ctrl/Meta+Page switch tabs and Alt+Page belongs to the browser.
+            if modifiers.alt || modifiers.ctrl || modifiers.meta {
+                return None;
+            }
+            Some(CaretCommand::Move {
+                motion: CaretMotion::Page,
+                direction: if key == CaretKey::PageUp {
+                    CaretDirection::Backward
+                } else {
+                    CaretDirection::Forward
+                },
+                extend,
+            })
+        }
         CaretKey::F7 => unreachable!("F7 returns above"),
+    }
+}
+
+/// The modifier combinations the platform or the browser chrome reserves, so caret browsing
+/// leaves the key to the page: Control on macOS (Mission Control, app switching), Alt and Meta
+/// elsewhere (menu, window manager).
+fn platform_reserved(modifiers: CaretModifiers, platform: Platform) -> bool {
+    match platform {
+        Platform::Mac => modifiers.ctrl,
+        Platform::Other => modifiers.alt || modifiers.meta,
     }
 }
 
@@ -230,7 +249,9 @@ pub fn text_boundary_offset(
             direction,
         ),
         TextUnit::HardLineBreak => boundary_offset(
-            text.match_indices('\n').map(|(index, _)| index + 1),
+            std::iter::once(0)
+                .chain(text.match_indices('\n').map(|(index, _)| index + 1))
+                .chain(std::iter::once(text.len())),
             byte,
             direction,
         ),
@@ -267,6 +288,10 @@ pub fn caret_advance(
     start: u32,
     target: u32,
 ) -> f32 {
+    // A zero-length (or backward) move advances nothing, even from inside a glyph.
+    if target <= start {
+        return 0.0;
+    }
     let mut position = 0u32;
     let mut advance = 0.0f32;
     for &(characters, glyph_advance, is_word_separator) in glyphs {

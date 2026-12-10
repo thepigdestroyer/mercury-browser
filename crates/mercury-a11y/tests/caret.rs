@@ -131,6 +131,46 @@ fn command_is_line_or_document_on_mac() {
 }
 
 #[test]
+fn reserved_modifiers_leave_home_end_and_page_to_the_page() {
+    // macOS: Control+Home/End and Control+Page belong to the system.
+    assert_eq!(command_for_key(CaretKey::Home, ctrl(), Platform::Mac), None);
+    assert_eq!(command_for_key(CaretKey::End, ctrl(), Platform::Mac), None);
+    assert_eq!(
+        command_for_key(CaretKey::PageDown, ctrl(), Platform::Mac),
+        None
+    );
+    // Alt+Home is the browser's home page on every platform.
+    assert_eq!(command_for_key(CaretKey::Home, alt(), Platform::Mac), None);
+    assert_eq!(command_for_key(CaretKey::Home, alt(), Platform::Other), None);
+    // Elsewhere Alt/Meta+Home and Ctrl/Meta+Page are the chrome's.
+    assert_eq!(command_for_key(CaretKey::Home, meta(), Platform::Other), None);
+    assert_eq!(
+        command_for_key(CaretKey::PageDown, ctrl(), Platform::Other),
+        None
+    );
+    assert_eq!(
+        command_for_key(CaretKey::PageDown, meta(), Platform::Other),
+        None
+    );
+    // Shift still extends.
+    assert_eq!(
+        command_for_key(
+            CaretKey::PageDown,
+            CaretModifiers {
+                shift: true,
+                ..plain()
+            },
+            Platform::Mac
+        ),
+        Some(CaretCommand::Move {
+            motion: CaretMotion::Page,
+            direction: CaretDirection::Forward,
+            extend: true
+        })
+    );
+}
+
+#[test]
 fn page_keys_are_page_moves() {
     assert_eq!(
         command_for_key(CaretKey::PageDown, plain(), Platform::Mac),
@@ -244,6 +284,44 @@ fn hard_line_breaks_are_after_newlines() {
         ),
         Some(3)
     );
+    // The text start and end are boundaries too: from the start of line 2 the
+    // last line is reachable forward and the first line backward.
+    assert_eq!(
+        text_boundary_offset(
+            "ab\ncd",
+            3,
+            TextUnit::HardLineBreak,
+            CaretDirection::Forward
+        ),
+        Some(5)
+    );
+    assert_eq!(
+        text_boundary_offset(
+            "ab\ncd",
+            3,
+            TextUnit::HardLineBreak,
+            CaretDirection::Backward
+        ),
+        Some(0)
+    );
+    assert_eq!(
+        text_boundary_offset(
+            "ab\ncd",
+            0,
+            TextUnit::HardLineBreak,
+            CaretDirection::Backward
+        ),
+        None
+    );
+    assert_eq!(
+        text_boundary_offset(
+            "ab\ncd",
+            5,
+            TextUnit::HardLineBreak,
+            CaretDirection::Forward
+        ),
+        None
+    );
 }
 
 #[test]
@@ -253,6 +331,10 @@ fn caret_advance_walks_glyphs_and_justification() {
     assert_eq!(caret_advance(&glyphs, 1.0, 0, 2), 10.0);
     assert_eq!(caret_advance(&glyphs, 1.0, 0, 3), 16.0);
     assert_eq!(caret_advance(&glyphs, 1.0, 2, 9), 6.0); // clamps at the end
+    // A zero-length move from inside a glyph advances nothing, even though a
+    // forward move from there counts the whole glyph.
+    assert_eq!(caret_advance(&[(2, 10.0, false)], 0.0, 1, 1), 0.0);
+    assert_eq!(caret_advance(&[(2, 10.0, false)], 0.0, 1, 2), 10.0);
 }
 
 #[test]
