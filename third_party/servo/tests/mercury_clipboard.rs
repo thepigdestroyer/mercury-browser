@@ -302,8 +302,9 @@ fn copy_in_a_password_field_sends_nothing() {
     test.evaluate("document.getElementById('p').focus(); document.getElementById('p').select()");
     test.webview
         .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
-    test.servo_test
-        .spin(|| !test.recorder.writes.borrow().is_empty());
+    // A later script runs after the input event was handled (same script thread, in order), so
+    // the assertion cannot pass before the copy was processed.
+    let _ = test.evaluate("1");
     assert!(test.recorder.writes.borrow().is_empty());
 }
 
@@ -328,6 +329,9 @@ fn cut_in_contenteditable_removes_the_selection() {
     let write = writes.first().expect("a cut sends one write");
     assert_eq!(item(&write.items, "text/plain").as_deref(), Some("ell"));
     drop(writes);
+    // The write is sent before the selection is removed: synchronise with the script thread
+    // before checking the document.
+    let _ = test.evaluate("1");
     assert_eq!(
         test.evaluate("document.getElementById('e').textContent"),
         JSValue::String("ho".into())
