@@ -343,11 +343,18 @@ impl<P: Copy + Eq> PaneTree<P> {
             return Err(PaneError::LastPane);
         }
         let layout_before = self.layout(Size::new(1.0, 1.0));
-        let content = match self.contents.remove(&pane) {
-            Some(content) => content,
+        let content = match self.contents.get(&pane) {
+            Some(content) => *content,
             None => return Err(PaneError::UnknownPane(pane)),
         };
-        debug_assert!(remove_leaf(&mut self.root, pane));
+        // A real check, not a debug_assert: in a release build the assertion is
+        // compiled out, and with it the removal itself.
+        if !remove_leaf(&mut self.root, pane) {
+            return Err(PaneError::InvalidSnapshot(
+                "a pane in the contents is missing from the tree",
+            ));
+        }
+        self.contents.remove(&pane);
         self.focus_history.retain(|held| *held != pane);
         if self.focused == pane {
             let closed = layout_before
@@ -711,6 +718,86 @@ mod tests {
                 && near(actual.height, expected.height),
             "{actual:?} is not {expected:?}"
         );
+    }
+
+    /// The invariants of `PaneTree`: one leaf per content, no content twice, the
+    /// focused pane in the tree, and a snapshot that restores.
+    fn assert_invariants(tree: &PaneTree<u32>, step: &str) {
+        let panes = tree.panes().collect::<Vec<_>>();
+        assert_eq!(
+            panes.len(),
+            tree.len(),
+            "root and contents disagree at {step}"
+        );
+        assert!(
+            tree.contains(tree.focused()),
+            "the focused pane is gone at {step}"
+        );
+        let contents = tree.contents().collect::<Vec<_>>();
+        assert_eq!(
+            contents.len(),
+            tree.len(),
+            "a pane has no content at {step}"
+        );
+        for pane in &panes {
+            let content = tree.content(*pane).expect("every pane has a content");
+            assert_eq!(
+                tree.pane_of(content),
+                Some(*pane),
+                "content {content} is shared at {step}"
+            );
+        }
+        let mut unique = contents.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            contents.len(),
+            "the same content is in two panes at {step}"
+        );
+        assert_eq!(tree.layout(Size::new(100.0, 100.0)).len(), tree.len());
+        let snapshot = tree.snapshot().expect("a valid tree snapshots");
+        let restored = PaneTree::from_snapshot(snapshot).expect("its snapshot restores");
+        assert_eq!(restored.len(), tree.len());
+        assert_eq!(restored.focused_content(), tree.focused_content());
+        assert_eq!(
+            restored.contents().collect::<Vec<_>>(),
+            tree.contents().collect::<Vec<_>>()
+        );
+    }
+
+    /// Spec §11: the invariants hold after every step of a deterministic operation
+    /// sequence covering split, close, swap, focus, content, ratio and history.
+    #[test]
+    fn the_invariants_hold_through_an_operation_sequence() {
+        let mut tree = PaneTree::new(1);
+        assert_invariants(&tree, "new");
+        let a = tree.focused();
+        let b = tree.split(a, Axis::Horizontal, 2).expect("a split");
+        assert_invariants(&tree, "split a");
+        let c = tree.split(b, Axis::Vertical, 3).expect("a split");
+        assert_invariants(&tree, "split b");
+        tree.focus(a);
+        assert_invariants(&tree, "focus a");
+        tree.swap(a, c).expect("a swap");
+        assert_invariants(&tree, "swap");
+        tree.set_content(a, 4).expect("a replacement");
+        assert_invariants(&tree, "set content");
+        tree.set_ratio(a, Axis::Horizontal, Ratio::new(300))
+            .expect("a ratio");
+        assert_invariants(&tree, "set ratio");
+        tree.close(c).expect("a close");
+        assert_invariants(&tree, "close c");
+        tree.focus_back();
+        assert_invariants(&tree, "focus back");
+        let d = tree.split_focused(Axis::Horizontal, 5).expect("a split");
+        assert_invariants(&tree, "split d");
+        tree.focus_direction(Direction::Left, Size::new(100.0, 100.0));
+        assert_invariants(&tree, "focus direction");
+        tree.close(d).expect("a close");
+        assert_invariants(&tree, "close d");
+        tree.close(b).expect("a close");
+        assert_invariants(&tree, "close b");
     }
 
     #[test]
