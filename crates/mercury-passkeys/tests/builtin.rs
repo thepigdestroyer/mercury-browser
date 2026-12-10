@@ -629,8 +629,18 @@ fn a_passkey_for_one_site_is_not_used_for_another() {
         .expect_err("still no passkey for b");
     assert_eq!(error, PasskeyError::NoCredentials);
 
-    // Neither does a parent or a child domain.
-    for rp in ["example", "x.a.example", "sub.a.example"] {
+    // A single-label parent id is refused outright (it could be a public suffix).
+    assert!(
+        matches!(
+            h.authenticator
+                .get_assertion(&assert_request("example", Vec::new())),
+            Err(PasskeyError::InvalidInput(_))
+        ),
+        "a single-label parent id must be refused"
+    );
+
+    // Neither does a child domain.
+    for rp in ["x.a.example", "sub.a.example"] {
         assert_eq!(
             h.authenticator
                 .get_assertion(&assert_request(rp, Vec::new()))
