@@ -127,6 +127,8 @@ const ENTRIES: &[SettingsEntry] = &[
             "bing",
         ],
     },
+    // Read-only: the window shows this row switched off and disabled, so it is indexed to
+    // explain it, not to change it (`apply_toggle` refuses the id).
     SettingsEntry {
         id: "search-suggestions",
         section: SettingsSection::General,
@@ -173,71 +175,85 @@ const ENTRIES: &[SettingsEntry] = &[
         ],
     },
     SettingsEntry {
-        id: "groups.dock",
+        id: "dock",
         section: SettingsSection::Appearance,
         title: "Group dock",
         keywords: &["groups", "dock", "sidebar", "tab groups"],
     },
     SettingsEntry {
-        id: "groups.dock-starts",
+        id: "dock-starts",
         section: SettingsSection::Appearance,
         title: "Dock starts",
         keywords: &["groups", "dock", "open", "shrunk"],
     },
     SettingsEntry {
-        id: "groups.ring",
+        id: "ring",
         section: SettingsSection::Appearance,
         title: "Ring from the toolbar hub",
         keywords: &["hub", "ring", "tab groups", "status flags"],
     },
     SettingsEntry {
-        id: "groups.orbit",
+        id: "orbit",
         section: SettingsSection::Appearance,
         title: "Orbit overview",
         keywords: &["orbit", "overview", "tab groups"],
     },
     SettingsEntry {
-        id: "groups.orbit-pinch",
+        id: "orbit-pinch",
         section: SettingsSection::Appearance,
         title: "Pinch to open Orbit",
         keywords: &["orbit", "pinch", "gesture", "zoom"],
     },
     SettingsEntry {
-        id: "groups.keys",
+        id: "keys",
         section: SettingsSection::Appearance,
         title: "Group keys (⌥ + letter)",
         keywords: &["group keys", "option", "shortcut", "tab groups"],
     },
     SettingsEntry {
-        id: "groups.dial",
+        id: "dial",
         section: SettingsSection::Appearance,
         title: "Corner dial",
         keywords: &["dial", "corner", "groups", "loading"],
     },
     SettingsEntry {
-        id: "groups.dial-corner",
+        id: "dial-corner",
         section: SettingsSection::Appearance,
         title: "Dial corner",
         keywords: &["dial", "corner", "position"],
     },
     SettingsEntry {
-        id: "groups.previews-memory",
+        id: "snapshot-cap",
         section: SettingsSection::Appearance,
         title: "Memory for Orbit previews",
         keywords: &["memory", "previews", "orbit", "cap", "megabytes"],
     },
-    // Tab groups
+    // Tab groups, in the window's order: beside names, the switch, then the hold time.
     SettingsEntry {
-        id: "groups.key-hold",
+        id: "show-beside-names",
+        section: SettingsSection::TabGroups,
+        title: "Show keys beside names",
+        keywords: &["group keys", "keys", "names", "show", "option"],
+    },
+    SettingsEntry {
+        id: "capture",
+        section: SettingsSection::TabGroups,
+        title: "When ⌥ switches groups",
+        keywords: &[
+            "option",
+            "switch",
+            "group keys",
+            "behaviour",
+            "behavior",
+            "capture",
+            "text fields",
+        ],
+    },
+    SettingsEntry {
+        id: "hold",
         section: SettingsSection::TabGroups,
         title: "Hold time",
         keywords: &["hold", "delay", "group keys", "option", "duration"],
-    },
-    SettingsEntry {
-        id: "groups.switch-behaviour",
-        section: SettingsSection::TabGroups,
-        title: "When ⌥ switches groups",
-        keywords: &["option", "switch", "group keys", "behaviour", "behavior"],
     },
     // Privacy and security
     SettingsEntry {
@@ -357,7 +373,14 @@ const ENTRIES: &[SettingsEntry] = &[
         id: "gpu-canvas",
         section: SettingsSection::Advanced,
         title: "Draw canvases on the GPU",
-        keywords: &["canvas", "gpu", "acceleration", "graphics"],
+        keywords: &[
+            "canvas",
+            "gpu",
+            "acceleration",
+            "graphics",
+            "hardware acceleration",
+            "webgl",
+        ],
     },
     SettingsEntry {
         id: "language",
@@ -396,9 +419,9 @@ pub const MAX_RESULTS: usize = 20;
 ///
 /// Matching ignores case. Each word must appear in the row's title, one of its keywords, its
 /// section's title or its id (split on `-` and `.`). An empty query, or one of only spaces,
-/// finds nothing. A word in a title ranks above the same word in a keyword, which ranks above
-/// the section title; a multi-word query that appears as a phrase gets a further bonus. Ties
-/// keep the window's order.
+/// finds nothing. The field a word matches ranks title > keyword > section title > id part,
+/// at every strength (an exact title word outranks an exact keyword, and so on); a multi-word
+/// query that appears as a phrase gets a further bonus. Ties keep the window's order.
 pub fn search(query: &str) -> Vec<SettingsHit> {
     let query = truncated(query, MAX_QUERY_BYTES).to_lowercase();
     let terms: Vec<&str> = query.split_whitespace().collect();
@@ -432,16 +455,20 @@ fn score(entry: &SettingsEntry, terms: &[&str]) -> Option<u32> {
 
     let mut total = 0;
     for term in terms {
-        let mut best = rank(&title, term, 100, 60, 40, 20);
+        // The ranges do not overlap: every title score is above every keyword score, every
+        // keyword score above every section score, and every section score above every id
+        // score. That keeps the documented title > keyword > section > id-part order at each
+        // match strength (exact, prefix, word start, contains).
+        let mut best = rank(&title, term, 100, 70, 50, 32);
         for keyword in &keywords {
-            best = best.max(rank(keyword, term, 30, 18, 12, 6));
+            best = best.max(rank(keyword, term, 30, 24, 18, 12));
         }
-        best = best.max(rank(&section, term, 5, 4, 3, 1));
+        best = best.max(rank(&section, term, 10, 8, 6, 4));
         for part in &id_parts {
             if *part == *term {
-                best = best.max(Some(10));
+                best = best.max(Some(2));
             } else if part.starts_with(*term) {
-                best = best.max(Some(5));
+                best = best.max(Some(1));
             }
         }
         total += best?;
