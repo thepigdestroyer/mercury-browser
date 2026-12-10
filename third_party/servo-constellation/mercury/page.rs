@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockDelegate, WakeLockType};
 use layout_api::ScriptThreadFactory;
 use log::warn;
@@ -85,6 +86,16 @@ fn release_screen_wake_locks_of_pipeline(
     }
 }
 
+/// The sandboxing flags of a policy load of a target that already carries `existing`: the policy
+/// owns the scripts flag, so that one is decided again instead of only added.
+fn policy_sandboxing_flags(
+    mut existing: SandboxingFlagSet,
+    scripts_allowed: bool,
+) -> SandboxingFlagSet {
+    existing.remove(SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG);
+    apply_scripts_policy(existing, scripts_allowed)
+}
+
 impl<STF, SWF> Constellation<STF, SWF>
 where
     STF: ScriptThreadFactory,
@@ -129,11 +140,16 @@ where
                         webview_id
                     );
                 };
+                // Keep the sandbox flags the target context already carries (its document's
+                // creation flags); the policy decides the scripts flag again. `LoadUrl` starts
+                // from an empty snapshot only because it has no policy to apply.
+                let existing_flags = self
+                    .pipelines
+                    .get(&pipeline_id)
+                    .map(|pipeline| pipeline.load_data.creation_sandboxing_flag_set)
+                    .unwrap_or_else(SandboxingFlagSet::empty);
                 let target_snapshot_params = TargetSnapshotParams {
-                    sandboxing_flags: apply_scripts_policy(
-                        TargetSnapshotParams::default().sandboxing_flags,
-                        scripts_allowed,
-                    ),
+                    sandboxing_flags: policy_sandboxing_flags(existing_flags, scripts_allowed),
                     ..TargetSnapshotParams::default()
                 };
                 self.load_url(
@@ -525,5 +541,26 @@ mod tests {
         assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
         assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
         assert_eq!(ledger.total(), 0);
+    }
+
+    #[test]
+    fn policy_load_keeps_existing_sandbox_flags_and_redecides_scripts() {
+        let existing = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG
+            | SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG;
+
+        // Turning scripts back on clears the policy's own flag but keeps the others.
+        let allowed = policy_sandboxing_flags(existing, true);
+        assert_eq!(
+            allowed,
+            SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG
+        );
+
+        // Blocking scripts adds the flag to whatever the target already had.
+        let blocked = policy_sandboxing_flags(existing, false);
+        assert_eq!(blocked, existing);
+        assert_eq!(
+            policy_sandboxing_flags(SandboxingFlagSet::empty(), false),
+            SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG
+        );
     }
 }
