@@ -555,24 +555,6 @@ fn ensure_download_directory() -> bool {
     }
 }
 
-/// downloadbuffer keeps the download in the user cache directory and it will
-/// make the whole pipeline fail if it can't be accessed.
-fn ensure_download_directory() -> bool {
-    let cache_dir = glib::user_cache_dir();
-    match std::fs::create_dir_all(&cache_dir) {
-        Ok(()) => true,
-        Err(error) => {
-            gstreamer::warning!(
-                gstreamer::DebugCategory::get("servoplayer").unwrap(),
-                "Can't use cache dir {:?} ({}), won't be able to use progressive download",
-                cache_dir,
-                error
-            );
-            false
-        },
-    }
-}
-
 impl GStreamerPlayer {
     #[allow(clippy::too_many_arguments)]
     pub fn new(

@@ -959,7 +959,7 @@ impl HostText {
             if *ancestor == *host {
                 break;
             }
-            if ancestor.is::<Element>() && ancestor.is_block_node() {
+            if ancestor.is::<Element>() && ancestor.is_block_node(cx) {
                 block = ancestor;
                 break;
             }
@@ -977,7 +977,7 @@ impl HostText {
                 built.push(&node, "\n", false);
             } else if *node != *block
                 && node.is::<Element>()
-                && node.is_block_node()
+                && node.is_block_node(cx)
                 && !built.text.is_empty()
                 && !built.text.ends_with('\n')
             {

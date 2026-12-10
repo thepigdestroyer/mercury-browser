@@ -1135,7 +1135,7 @@ impl<'dom> LayoutDom<'dom, HTMLInputElement> {
             return None;
         }
         #[expect(unsafe_code)]
-        let text_input = unsafe { element.text_input.borrow_for_layout() };
+        let text_input = unsafe { element.text_input.borrow() };
         text_input.composition_for_layout
     }
 

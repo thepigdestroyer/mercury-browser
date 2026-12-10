@@ -2090,12 +2090,6 @@ impl DocumentEventHandler {
         composition_event: keyboard_types::CompositionEvent,
     ) -> InputEventResult {
         let document = self.window.Document();
-    fn handle_ime_composition(
-        &self,
-        cx: &mut JSContext,
-        composition_event: keyboard_types::CompositionEvent,
-    ) -> InputEventResult {
-        let document = self.window.Document();
         // spec: https://w3c.github.io/uievents/#compositionstart
         // spec: https://w3c.github.io/uievents/#compositionupdate
         // spec: https://w3c.github.io/uievents/#compositionend

@@ -511,7 +511,7 @@ impl ResourceChannelManager {
             CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
                 // Mercury: answered as if the write were ignored while third-party blocking is on (EC5, D5, D7).
                 if mercury_cookies::async_cookie_messages_refused(http_state) {
-                    self.send_cookie_response(cookie_store_id, CookieData::Set(Ok(())));
+                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::Set(Ok(())));
                     return true;
                 }
                 self.resource_manager.set_cookie_for_url(
@@ -563,7 +563,7 @@ impl ResourceChannelManager {
             CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
                 // Mercury: answered as if no cookie existed while third-party blocking is on (EC5, D5, D7).
                 if mercury_cookies::async_cookie_messages_refused(http_state) {
-                    self.send_cookie_response(cookie_store_id, CookieData::Get(None));
+                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::Get(None));
                     return true;
                 }
                 let mut cookie_jar = http_state.cookie_jar.write();
@@ -578,7 +578,7 @@ impl ResourceChannelManager {
             CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
                 // Mercury: answered as if no cookie existed while third-party blocking is on (EC5, D5, D7).
                 if mercury_cookies::async_cookie_messages_refused(http_state) {
-                    self.send_cookie_response(cookie_store_id, CookieData::GetAll(vec![]));
+                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::GetAll(vec![]));
                     return true;
                 }
                 let mut cookie_jar = http_state.cookie_jar.write();

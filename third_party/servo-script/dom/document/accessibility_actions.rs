@@ -161,7 +161,7 @@ fn perform_on_target(
             Action::ScrollLeft |
             Action::ScrollRight
     );
-    if !only_scrolls && !is_actionable(&element) {
+    if !only_scrolls && !is_actionable(cx, &element) {
         debug!("accessibility action {action:?}: the target is disabled or inert");
         return;
     }
@@ -206,10 +206,10 @@ fn target_element(node: &Node) -> Option<DomRoot<Element>> {
 }
 
 /// Whether the action may operate on the control: it is neither disabled nor inert.
-fn is_actionable(element: &Element) -> bool {
-    !element.disabled_state() &&
+fn is_actionable(cx: &mut JSContext, element: &Element) -> bool {
+    !element.is_actually_disabled() &&
         !attribute_is_true(element, &local_name!("aria-disabled")) &&
-        !element.upcast::<Node>().is_inert()
+        !element.upcast::<Node>().is_inert(cx)
 }
 
 /// Whether the attribute is present and its value is `true` (ASCII case-insensitive).
@@ -351,7 +351,7 @@ fn set_expanded(cx: &mut JSContext, element: &Element, expand: bool) {
             element
                 .owner_document()
                 .embedder_controls()
-                .hide_embedder_control(element);
+                .hide_embedder_control_for_element(element);
             element.set_open_state(cx.no_gc(), false);
         }
         return;
@@ -532,7 +532,7 @@ fn edit_text_control(cx: &mut JSContext, element: &Element, text: &str, replace_
         return;
     };
 
-    if control.read_only_or_disabled() {
+    if control.is_read_only_or_disabled() {
         debug!("accessibility action SetValue or ReplaceSelectedText: the control is read-only");
         return;
     }
@@ -630,14 +630,14 @@ fn clamp_scroll_position(
 
 /// Scroll `scrolling_box` to `position` (kept inside what it can reach), when that moves it.
 fn scroll_box_to(cx: &mut JSContext, scrolling_box: &ScrollingBox, position: LayoutVector2D) {
-    let content = scrolling_box.content_size();
-    let size = scrolling_box.size(cx.no_gc());
+    let content = scrolling_box.content_size(cx);
+    let size = scrolling_box.size(cx);
     let position = clamp_scroll_position(
         position,
         (content.width, content.height),
         (size.width, size.height),
     );
-    if position != scrolling_box.scroll_position() {
+    if position != scrolling_box.scroll_position(cx) {
         scrolling_box.scroll_to(cx, position, ScrollBehavior::Auto);
     }
 }
@@ -656,7 +656,7 @@ fn scroll_to_point(cx: &mut JSContext, element: &Element, data: Option<ActionDat
     }
     let (wanted_x, wanted_y) = (point.x as f32, point.y as f32);
 
-    let mut scrolling_box = element.scrolling_box(ScrollContainerQueryFlags::empty());
+    let mut scrolling_box = element.scrolling_box(cx, ScrollContainerQueryFlags::empty());
     for _ in 0..MAX_SCROLLING_BOXES {
         let Some(current_box) = scrolling_box else {
             break;
@@ -671,9 +671,9 @@ fn scroll_to_point(cx: &mut JSContext, element: &Element, data: Option<ActionDat
         if delta.x.abs() < 0.5 && delta.y.abs() < 0.5 {
             break;
         }
-        let position = current_box.scroll_position() + delta;
+        let position = current_box.scroll_position(cx) + delta;
         scroll_box_to(cx, &current_box, position);
-        scrolling_box = current_box.parent();
+        scrolling_box = current_box.parent(cx);
     }
 }
 
@@ -700,13 +700,13 @@ fn scroll_by_unit(cx: &mut JSContext, element: &Element, action: Action, data: O
         Some(ActionData::ScrollUnit(unit)) => Some(unit),
         _ => None,
     };
-    let Some(scrolling_box) = element.scrolling_box(ScrollContainerQueryFlags::Inclusive) else {
+    let Some(scrolling_box) = element.scrolling_box(cx, ScrollContainerQueryFlags::Inclusive) else {
         debug!("accessibility action {action:?}: nothing scrolls around the target");
         return;
     };
-    let size = scrolling_box.size(cx.no_gc());
+    let size = scrolling_box.size(cx);
     let (dx, dy) = scroll_delta(action, unit, (size.width, size.height));
-    let position = scrolling_box.scroll_position() + LayoutVector2D::new(dx, dy);
+    let position = scrolling_box.scroll_position(cx) + LayoutVector2D::new(dx, dy);
     scroll_box_to(cx, &scrolling_box, position);
 }
 
