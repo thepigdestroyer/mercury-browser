@@ -15,9 +15,10 @@ use std::rc::Rc;
 
 use euclid::Point2D;
 use servo::{
-    ClipboardAction, ClipboardItem, ClipboardRead, ClipboardReadReply, ClipboardSource,
-    ClipboardWrite, ClipboardWriteReply, InputEvent, JSValue, MercuryEmbedderMsg, MouseButton,
-    Preferences, TextMsg, WebView, WebViewBuilder, WebViewDelegate,
+    ClipboardAction, ClipboardDelegate, ClipboardItem, ClipboardRead, ClipboardReadRequest,
+    ClipboardSource, ClipboardWrite, ClipboardWriteRequest, InputEvent, JSValue,
+    MercuryEmbedderMsg, MouseButton, Preferences, StringRequest, WebView, WebViewBuilder,
+    WebViewDelegate,
 };
 use url::Url;
 
@@ -33,9 +34,42 @@ struct ClipboardRecorder {
     inner: Rc<WebViewDelegateImpl>,
     writes: RefCell<Vec<ClipboardWrite>>,
     reads: RefCell<Vec<ClipboardRead>>,
+    /// The text held by the string-only clipboard methods (Copy Link and the like).
+    text: RefCell<String>,
     /// What a read is answered with (empty: nothing on the clipboard).
     read_answer: Vec<ClipboardItem>,
     drop_replies: bool,
+}
+
+impl ClipboardDelegate for ClipboardRecorder {
+    fn clear(&self, _webview: WebView) {
+        self.text.borrow_mut().clear();
+    }
+
+    fn get_text(&self, _webview: WebView, request: StringRequest) {
+        request.success(self.text.borrow().clone());
+    }
+
+    fn set_text(&self, _webview: WebView, new_contents: String) {
+        *self.text.borrow_mut() = new_contents;
+    }
+
+    fn set_items(&self, _webview: WebView, request: ClipboardWriteRequest) {
+        self.writes.borrow_mut().push(request.write().clone());
+        if self.drop_replies {
+            // Dropped unanswered on purpose: the request's `Drop` refuses the write.
+            return;
+        }
+        request.accept();
+    }
+
+    fn get_items(&self, _webview: WebView, request: ClipboardReadRequest) {
+        self.reads.borrow_mut().push(request.read().clone());
+        if self.drop_replies {
+            return;
+        }
+        request.items(self.read_answer.clone());
+    }
 }
 
 impl WebViewDelegate for ClipboardRecorder {
@@ -46,25 +80,7 @@ impl WebViewDelegate for ClipboardRecorder {
     }
 
     fn notify_mercury_message(&self, webview: WebView, message: MercuryEmbedderMsg) {
-        match message {
-            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(msg)) => {
-                self.writes.borrow_mut().push(msg.write.clone());
-                if let Some(reply) = msg.reply {
-                    if !self.drop_replies {
-                        let _ = reply.send(ClipboardWriteReply::Written);
-                    }
-                }
-            },
-            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(msg)) => {
-                self.reads.borrow_mut().push(msg.read.clone());
-                if !self.drop_replies {
-                    let _ = msg
-                        .reply
-                        .send(ClipboardReadReply::Items(self.read_answer.clone()));
-                }
-            },
-            other => self.inner.notify_mercury_message(webview, other),
-        }
+        self.inner.notify_mercury_message(webview, message);
     }
 }
 
@@ -92,6 +108,7 @@ impl ClipboardTest {
         let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
             .url(url)
             .delegate(recorder.clone())
+            .clipboard_delegate(recorder.clone())
             .build();
         show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &recorder.inner);
         Self {
