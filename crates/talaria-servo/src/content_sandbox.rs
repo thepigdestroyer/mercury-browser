@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn the_content_sandbox_is_off_by_default_until_the_flip() {
-        assert!(!CONTENT_SANDBOX_DEFAULT_ON);
+        const { assert!(!CONTENT_SANDBOX_DEFAULT_ON) };
         assert!(!sandbox_enabled(SandboxSetting::Default));
     }
 

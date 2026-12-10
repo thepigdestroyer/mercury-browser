@@ -1529,7 +1529,7 @@ mod tests {
 
     #[test]
     fn the_content_sandbox_is_off_by_default_until_the_flip() {
-        assert!(!crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON);
+        const { assert!(!crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON) };
         assert!(!mercury_options(None, SandboxSetting::Default).sandbox);
     }
 
