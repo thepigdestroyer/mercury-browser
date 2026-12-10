@@ -95,6 +95,7 @@ use crate::fetch::fetch_params::FetchParams;
 use crate::fetch::headers::{SecFetchDest, SecFetchMode, SecFetchSite, SecFetchUser};
 use crate::fetch::methods::{Data, DoneChannel, FetchContext, Target, fetch, main_fetch};
 use crate::hsts::HstsList;
+use crate::mercury_client_slot::ClientSlot;
 use crate::http_cache::{
     CacheKey, CachedResourcesOrGuard, HttpCache, ValidationStatus, construct_response,
     invalidate_cached_resources, refresh,
@@ -132,7 +133,8 @@ pub struct HttpState {
     pub auth_cache: RwLock<AuthCache>,
     pub cors_cache: RwLock<CorsCache>,
     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
-    pub client: ServoClient,
+    // Mercury: the client is replaceable, so that a revoke drops its pooled connections (EC27, net-2).
+    pub client: ClientSlot,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
     // Mercury: what the network layer allows (third-party cookies, SameSite, GPC, ...); see net_policy.rs.
@@ -2313,9 +2315,11 @@ async fn http_network_fetch(
         // Let connection be the result of obtaining a connection, given networkPartitionKey,
         // request’s current URL, includeCredentials, and newConnection.
         _ => {
+            // Mercury: one client for the whole request; a revoke replaces the slot's, not this clone (EC27).
+            let client = context.state.client.get();
             let response_future = obtain_response(
                 fetch_params,
-                &context.state.client,
+                &client,
                 &url,
                 body,
                 Some(&request_id),

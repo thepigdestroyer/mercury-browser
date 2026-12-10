@@ -131,16 +131,40 @@ fn create_http_state(fc: Option<GenericEmbedderProxy<NetToEmbedderMsg>>) -> Http
         cors_cache: RwLock::new(net::fetch::cors_cache::CorsCache::default()),
         history_states: RwLock::new(FxHashMap::default()),
         http_cache: net::http_cache::HttpCache::new(net::http_cache::HttpCacheAssignment::Public),
-        client: create_http_client(create_tls_config(
-            net::connector::CACertificates::Default,
-            false, /* ignore_certificate_errors */
-            override_manager.clone(),
-        )),
+        client: net::ClientSlot::new(Box::new({
+            let override_manager = override_manager.clone();
+            move || {
+                create_http_client(create_tls_config(
+                    net::connector::CACertificates::Default,
+                    false, /* ignore_certificate_errors */
+                    override_manager.clone(),
+                ))
+            }
+        })),
         override_manager,
         embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
         // Mercury: a policy that behaves as Servo 0.8 does; the tests of the policy switch it on.
         net_policy: net::net_policy::NetPolicy::new(),
     }
+}
+
+/// A state whose HTTP client factory counts rebuilds, so a test can assert that a revoke rebuilds
+/// exactly when it removed an exception. The counter starts at zero after the initial client.
+pub fn create_http_state_counting_rebuilds() -> (HttpState, Arc<std::sync::atomic::AtomicUsize>) {
+    let rebuilds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = rebuilds.clone();
+    let mut state = create_http_state(None);
+    let override_manager = state.override_manager.clone();
+    state.client = net::ClientSlot::new(Box::new(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        create_http_client(create_tls_config(
+            CACertificates::Default,
+            false, /* ignore_certificate_errors */
+            override_manager.clone(),
+        ))
+    }));
+    rebuilds.store(0, std::sync::atomic::Ordering::SeqCst);
+    (state, rebuilds)
 }
 
 fn new_fetch_context(

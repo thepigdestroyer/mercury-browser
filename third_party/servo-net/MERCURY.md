@@ -416,6 +416,22 @@ Made by lane net-2. `mercury_security_info.rs` is new, PolyForm Noncommercial, a
   `servo-embedder-traits/mercury/net.rs`.
 - **Drop when:** Servo exposes TLS facts of the document to the embedder itself.
 
+### 11. Certificate exceptions can be revoked for real and restored (EC27) — new `mercury_client_slot.rs`; `http_loader.rs`, `resource_thread.rs`, `certificate_exceptions.rs`, `lib.rs`
+
+Made by lane net-2. `mercury_client_slot.rs` is new, PolyForm Noncommercial, copies nothing from another project.
+
+- **What:** `HttpState.client` is a `ClientSlot` (a `ServoClient` behind a lock plus the factory that builds a new one)
+  instead of the client; `obtain_response` takes `&context.state.client.get()`. A revoke that removed an exception calls
+  `ClientSlot::rebuild`, which drops the pooled connections opened under it (a request in flight keeps its clone and
+  finishes). `HttpState::restore_certificate_exception` adds a persisted decision without a prior failure record, refusing
+  an invalid host and an HSTS host. `resource_thread.rs` builds both slots from the same arguments as before.
+- **Why:** EC27: `hyper` has no per-host pool eviction, so a revoke must replace the client; and a persisted exception
+  must be restorable.
+- **Tested by:** `tests/certificate_exceptions.rs` (revoking drops pooled connections; an in-flight request finishes on the
+  old client; restore without a prior failure and its refusals; a revoke with nothing to remove does not rebuild; the list
+  shows restored and accepted entries).
+- **Drop when:** Servo can evict one host from its connection pool and restore exceptions itself.
+
 ## Running the tests
 
 `servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the

@@ -41,6 +41,9 @@ mod websocket_loader;
 pub mod mercury_auth;
 pub mod mercury_cookies;
 mod mercury_mixed_content;
+// Mercury: the replaceable HTTP client (EC27, net-2), re-exported for the tests and the shell.
+mod mercury_client_slot;
+pub use mercury_client_slot::ClientSlot;
 // Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
 mod mercury_partitions;
 // Mercury: the TLS facts of a main-frame document to the embedder (EC26, net-2).

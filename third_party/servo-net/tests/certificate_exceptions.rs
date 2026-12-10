@@ -10,6 +10,7 @@
 //! is reachable under several host names: `localhost`, `127.0.0.1` and `[::1]`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use base64::Engine as _;
 use fst::Streamer;
@@ -36,7 +37,10 @@ use rustls_pki_types::{CertificateDer, ServerName};
 use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 use servo_url::ServoUrl;
 
-use crate::{create_http_state, fetch_with_context, make_body, make_ssl_server, new_fetch_context};
+use crate::{
+    create_http_state, create_http_state_counting_rebuilds, fetch_with_context, make_body,
+    make_ssl_server, new_fetch_context,
+};
 
 /// Host as given, and the spelling the exceptions list it under (`None`: no exception can name it).
 ///
@@ -649,7 +653,12 @@ fn server_certificate(server: &Server) -> CertificateDer<'static> {
 
 /// A GET of `https://<host>:<port>/`, `host` as it is written in a URL.
 fn get(context: &mut FetchContext, host: &str, port: u16) -> Response {
-    let url = ServoUrl::parse(&format!("https://{host}:{port}/")).expect("a url");
+    get_path(context, host, port, "/")
+}
+
+/// A GET of `https://<host>:<port><path>`.
+fn get_path(context: &mut FetchContext, host: &str, port: u16, path: &str) -> Response {
+    let url = ServoUrl::parse(&format!("https://{host}:{port}{path}")).expect("a url");
     let url = UrlWithBlobClaim::for_url(url).expect("not a blob url");
     let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
         .method(Method::GET)
@@ -829,11 +838,14 @@ const STRICT_TRANSPORT_SECURITY: &str = "max-age=31536000; includeSubDomains";
 pub fn state_that_ignores_certificate_errors() -> net::test::HttpState {
     let mut state = create_http_state(None);
     state.override_manager = CertificateErrorOverrideManager::new();
-    state.client = create_http_client(create_tls_config(
-        CACertificates::Default,
-        true, /* ignore_certificate_errors */
-        state.override_manager.clone(),
-    ));
+    let override_manager = state.override_manager.clone();
+    state.client = net::ClientSlot::new(Box::new(move || {
+        create_http_client(create_tls_config(
+            CACertificates::Default,
+            true, /* ignore_certificate_errors */
+            override_manager.clone(),
+        ))
+    }));
     state
 }
 
@@ -1096,4 +1108,153 @@ fn only_the_guard_updates_the_hsts_list_from_a_response() {
         vec!["http_loader.rs", "websocket_loader.rs"],
         "the guard is called from the HTTP fetch and from the WebSocket handshake, and nowhere else"
     );
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Revoking replaces the HTTP client, restoring re-adds a persisted decision (EC27, net-2).
+// ---------------------------------------------------------------------------------------------------
+
+/// A keep-alive TLS server (no `Connection: close`) that counts the requests that reach it, and on
+/// `/slow` revokes the exception of `localhost` from the server side while the request is in flight.
+fn keep_alive_tls_server(
+    state: Arc<net::test::HttpState>,
+) -> (Server, u16, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    let handler = move |request: HyperRequest<Incoming>,
+                        response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        if request.uri().path() == "/slow" {
+            assert_eq!(state.revoke_certificate_exception("localhost"), 1);
+        }
+        // Nothing may be answered from Servo's HTTP cache: these tests are about connections.
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        *response.body_mut() = make_body(b"Yay!".to_vec());
+    };
+    let (server, url) = make_ssl_server(handler);
+    (server, url.port().expect("the server has a port"), requests)
+}
+
+#[test]
+fn revoking_an_exception_closes_pooled_connections_so_the_next_request_fails_verification() {
+    let mut context = new_fetch_context(None, None);
+    let state = context.state.clone();
+    let (server, port, requests) = keep_alive_tls_server(state.clone());
+    let certificate = server_certificate(&server);
+
+    assert_eq!(
+        certificate_error(&get(&mut context, "localhost", port)),
+        Some(certificate.to_vec())
+    );
+    assert_eq!(
+        state.accept_failed_certificate("localhost", certificate.as_ref()),
+        Ok(())
+    );
+    // This request opens a keep-alive connection.
+    assert!(loaded(&get(&mut context, "localhost", port)));
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+
+    assert_eq!(state.revoke_certificate_exception("localhost"), 1);
+    let response = get(&mut context, "localhost", port);
+    assert!(
+        certificate_error(&response).is_some(),
+        "the next request must not reuse the connection opened under the exception: {:?}",
+        response.get_network_error()
+    );
+    // The failed handshake never reached the handler: no request went over the old connection.
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    server.close();
+}
+
+#[test]
+fn a_request_in_flight_during_a_revoke_finishes_on_the_old_client() {
+    let mut context = new_fetch_context(None, None);
+    let state = context.state.clone();
+    let (server, port, requests) = keep_alive_tls_server(state.clone());
+    let certificate = server_certificate(&server);
+
+    assert_eq!(
+        certificate_error(&get(&mut context, "localhost", port)),
+        Some(certificate.to_vec())
+    );
+    assert_eq!(
+        state.accept_failed_certificate("localhost", certificate.as_ref()),
+        Ok(())
+    );
+    assert!(loaded(&get(&mut context, "localhost", port)));
+
+    // The server revokes the exception while this request is in flight: it finishes on the client and
+    // the connection it took at its start.
+    assert!(loaded(&get_path(&mut context, "localhost", port, "/slow")));
+    assert!(state.certificate_exceptions().is_empty());
+
+    // The next request is a new connection, verified again, so it fails.
+    assert!(!loaded(&get(&mut context, "localhost", port)));
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    server.close();
+}
+
+#[test]
+fn restore_adds_an_exception_without_a_prior_failure_and_refuses_hsts_hosts() {
+    let state = create_http_state(None);
+    let certificate = der(b"a certificate");
+    assert!(state.certificate_exceptions().is_empty());
+
+    assert_eq!(
+        state.restore_certificate_exception("nas.local", &certificate),
+        Ok(())
+    );
+    let entries = state.certificate_exceptions();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].host, "nas.local");
+
+    assert_eq!(
+        state.restore_certificate_exception("not a host", &certificate),
+        Err(CertificateExceptionRefusal::InvalidHost)
+    );
+
+    state.hsts_list.write().push(
+        HstsEntry::new("hsts.test".to_owned(), IncludeSubdomains::NotIncluded, None).unwrap(),
+    );
+    assert_eq!(
+        state.restore_certificate_exception("hsts.test", &certificate),
+        Err(CertificateExceptionRefusal::HstsHost)
+    );
+    assert_eq!(state.certificate_exceptions().len(), 1);
+}
+
+#[test]
+fn revoking_a_host_with_no_exception_does_not_rebuild_the_client() {
+    let (state, rebuilds) = create_http_state_counting_rebuilds();
+
+    assert_eq!(state.revoke_certificate_exception("nas.local"), 0);
+    assert_eq!(rebuilds.load(Ordering::SeqCst), 0);
+
+    state
+        .override_manager
+        .add_override("nas.local", &der(b"a certificate"))
+        .unwrap();
+    assert_eq!(state.revoke_certificate_exception("nas.local"), 1);
+    assert_eq!(rebuilds.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_list_shows_restored_and_accepted_entries() {
+    let state = create_http_state(None);
+    state
+        .restore_certificate_exception("b.example", &der(b"two"))
+        .unwrap();
+    state
+        .override_manager
+        .add_override("a.example", &der(b"one"))
+        .unwrap();
+
+    let hosts: Vec<String> = state
+        .certificate_exceptions()
+        .into_iter()
+        .map(|entry| entry.host)
+        .collect();
+    assert_eq!(hosts, vec!["a.example".to_owned(), "b.example".to_owned()]);
 }

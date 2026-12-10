@@ -27,9 +27,12 @@
 //! Mercury application (which keeps the brackets of an IPv6 literal, as `url::Url::host_str()` does); the
 //! tests of both carry the same table of cases.
 //!
-//! Revoking ([`HttpState::revoke_certificate_exception`]) affects new connections only. Connections that are
-//! already open (HTTP/1 keep-alive, HTTP/2) stay authenticated until they close, because `hyper` offers no
-//! per-host eviction of its pool. That is why Mercury offers no "remove exception" button yet.
+//! Revoking ([`HttpState::revoke_certificate_exception`]) also replaces the HTTP client
+//! ([`ClientSlot`](crate::mercury_client_slot::ClientSlot)), which drops the connections opened under the
+//! exception (HTTP/1 keep-alive, HTTP/2): `hyper` offers no per-host eviction, so the whole client goes. A
+//! request that is already in flight keeps the client it took and finishes on the old connections.
+//! [`HttpState::restore_certificate_exception`] adds a pair from a persisted user decision (the same
+//! refusals as accepting, except the ones about a recorded failure, which does not apply).
 //!
 //! HSTS. A response that came over a connection that only an exception made valid must not teach the HSTS list
 //! (RFC 6797, section 8.1, which processes the header of a response only when the secure transport had no
@@ -415,14 +418,41 @@ impl HttpState {
     }
 
     /// Forgets every exception of `host`, and the TLS sessions of the host, so that a new connection is
-    /// verified again; returns how many exceptions it forgot. This affects new connections only:
-    /// connections that are already open (HTTP keep-alive, HTTP/2) stay authenticated until they close.
-    /// An unparsable host revokes nothing.
+    /// verified again; returns how many exceptions it forgot. When one was forgotten the HTTP client is
+    /// replaced too, which drops the connections that were opened under the exception (keep-alive, HTTP/2);
+    /// a request already in flight finishes on the old client. An unparsable host revokes nothing.
     pub fn revoke_certificate_exception(&self, host: &str) -> usize {
-        match server_name_for_host(host) {
-            Some(name) => self.override_manager.lock().exceptions.revoke(&name),
-            None => 0,
+        let Some(name) = server_name_for_host(host) else {
+            return 0;
+        };
+        let revoked = self.override_manager.lock().exceptions.revoke(&name);
+        if revoked > 0 {
+            self.client.rebuild();
         }
+        revoked
+    }
+
+    /// Restores an exception from a persisted user decision: the pair is added without a prior failure
+    /// record. The refusals are the ones of [`accept_failed_certificate`](Self::accept_failed_certificate)
+    /// that still apply: an unparsable host ([`InvalidHost`](CertificateExceptionRefusal::InvalidHost)) and
+    /// an HSTS host ([`HstsHost`](CertificateExceptionRefusal::HstsHost)). Nothing is added on a refusal.
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), CertificateExceptionRefusal> {
+        let name = server_name_for_host(host).ok_or(CertificateExceptionRefusal::InvalidHost)?;
+        // HSTS never applies to an IP address (`HstsEntry::new` refuses one).
+        if let ServerName::DnsName(dns_name) = &name {
+            if self.hsts_list.read().is_host_secure(dns_name.as_ref()) {
+                return Err(CertificateExceptionRefusal::HstsHost);
+            }
+        }
+        self.override_manager
+            .lock()
+            .exceptions
+            .insert(name, CertificateDer::from(certificate.to_vec()));
+        Ok(())
     }
 
     /// Every certificate exception, sorted by host and then certificate hash.

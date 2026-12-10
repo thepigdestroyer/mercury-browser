@@ -66,6 +66,8 @@ use crate::filemanager_thread::FileManager;
 use crate::hsts::{self, HstsList};
 use crate::http_cache::{HttpCache, HttpCacheAssignment};
 use crate::http_loader::{HttpState, http_redirect_fetch};
+// Mercury: the replaceable HTTP client of both `HttpState`s (EC27, net-2).
+use crate::mercury_client_slot::ClientSlot;
 // Mercury: the cookie rules of the network policy, and the policy handle of both `HttpState`s.
 use crate::mercury_cookies;
 use crate::net_policy::NetPolicy;
@@ -223,11 +225,18 @@ fn create_http_states(
         cors_cache: RwLock::new(CorsCache::default()),
         history_states: RwLock::new(FxHashMap::default()),
         http_cache: HttpCache::new(HttpCacheAssignment::Public),
-        client: create_http_client(create_tls_config(
-            ca_certificates.clone(),
-            ignore_certificate_errors,
-            override_manager.clone(),
-        )),
+        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
+        client: ClientSlot::new(Box::new({
+            let ca_certificates = ca_certificates.clone();
+            let override_manager = override_manager.clone();
+            move || {
+                create_http_client(create_tls_config(
+                    ca_certificates.clone(),
+                    ignore_certificate_errors,
+                    override_manager.clone(),
+                ))
+            }
+        })),
         override_manager,
         embedder_proxy: embedder_proxy.clone(),
         // Mercury: the one policy of this process, which Mercury configures (net_policy.rs).
@@ -242,11 +251,18 @@ fn create_http_states(
         cors_cache: RwLock::new(CorsCache::default()),
         history_states: RwLock::new(FxHashMap::default()),
         http_cache: HttpCache::new(HttpCacheAssignment::Private),
-        client: create_http_client(create_tls_config(
-            ca_certificates,
-            ignore_certificate_errors,
-            override_manager.clone(),
-        )),
+        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
+        client: ClientSlot::new(Box::new({
+            let ca_certificates = ca_certificates.clone();
+            let override_manager = override_manager.clone();
+            move || {
+                create_http_client(create_tls_config(
+                    ca_certificates.clone(),
+                    ignore_certificate_errors,
+                    override_manager.clone(),
+                ))
+            }
+        })),
         override_manager,
         embedder_proxy,
         // Mercury: the same policy as the public state: a private window blocks what a normal one does.
