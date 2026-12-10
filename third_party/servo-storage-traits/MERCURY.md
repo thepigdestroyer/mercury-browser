@@ -43,7 +43,18 @@ Changes made by lane net-1 (Web Locks, ED4) and lane STO-1b (IndexedDB index row
   lets a new index see the records that existed before it. Net-1 had started with unique indexes
   only (net-1 review, finding 3).
 - **Tested by:** `servo-storage`'s `indexeddb/engines/sqlite/index_rows.rs` (rows, queries,
-  backfill) and the unit test of `record_hash` in this crate; `servo-script`'s IndexedDB tests.
+  backfill) and the unit tests of this crate (`record_hash`, the UTF-16 key order), which
+  `make test-servo-storage` runs; `servo-script`'s IndexedDB tests.
+- **One key order (STO-1b review M3):** `IndexedDBKeyType`'s string comparison compares
+  `encode_utf16()` sequences, not Rust strings: the backend's key encoding serializes UTF-16 code
+  units, so a range applied in SQL and the same range checked in script agree. They differ for an
+  astral character against a BMP code unit above U+D7FF ("😀" is a surrogate pair D83D DE00,
+  *less* than U+E000 in UTF-16 but greater in code point order).
+- **`record_hash` is a heuristic, not a security boundary:** FNV-1a 64 is fast and dependency-free;
+  the backfill uses it only to notice that a record changed between the scan and the backfill. A
+  collision (about 2^-64 per pair) would let a stale key set be applied, or a fresh one skipped,
+  for one record until its next put rewrites the rows. Nothing is trusted on it and no page data
+  decides it.
 - **Drop when:** Servo maintains real index rows itself (servo#47893's gaps).
 
 ## Removing this directory

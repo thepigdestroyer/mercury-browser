@@ -139,8 +139,14 @@ impl PartialOrd for IndexedDBKeyType {
             // Step 11 skipped
             // TODO: Likely a tiny bit wrong (use js number comparison)
             (IndexedDBKeyType::Number(a), IndexedDBKeyType::Number(b)) => a.partial_cmp(b),
-            // TODO: Likely a tiny bit wrong (use js string comparison)
-            (IndexedDBKeyType::String(a), IndexedDBKeyType::String(b)) => a.partial_cmp(b),
+            // Mercury: strings compare by UTF-16 code unit, as the SQLite key encoding does (it
+            // serializes `encode_utf16`), not by Rust's UTF-8 bytes / code point order. They differ
+            // for an astral character against a BMP one above U+D7FF: "😀" (U+1F600, surrogates
+            // D83D DE00) is *less* than "\uE000" in UTF-16 but greater in code point order. A range
+            // checked in script and the same range applied in SQL must agree (STO-1b review M3).
+            (IndexedDBKeyType::String(a), IndexedDBKeyType::String(b)) => {
+                Some(a.encode_utf16().cmp(b.encode_utf16()))
+            },
             // TODO: Likely a little wrong (use js binary comparison)
             (IndexedDBKeyType::Binary(a), IndexedDBKeyType::Binary(b)) => a.partial_cmp(b),
             (IndexedDBKeyType::Date(a), IndexedDBKeyType::Date(b)) => a.partial_cmp(b),
@@ -380,6 +386,11 @@ pub struct IndexBackfillEntry {
 // can tell whether a record changed since it was scanned (STO-1b). FNV-1a 64: no dependency, the
 // same result everywhere.
 /// The hash of a stored record's bytes, used by [`IndexBackfillEntry`].
+///
+/// FNV-1a 64 is a fast, non-cryptographic checksum: it is only a heuristic that the record did not
+/// change between the scan and the backfill, not a security boundary. A collision (about 2^-64 per
+/// pair) would apply a stale key set to one record until its next put rewrites the rows; nothing is
+/// trusted on it and no page data decides it.
 pub fn record_hash(data: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in data {
@@ -455,10 +466,13 @@ pub enum AsyncSchemaOperation {
     },
     // Mercury: fills the rows of an index that was created on a store that already has records
     // (STO-1b). `entries` carries the keys the script extracted from each stored value.
+    // `only_if_empty` skips an index that already has rows: the migration of the indexes of an
+    // existing database must not rewrite (or refuse) rows that puts already keep (STO-1b review H1).
     BackfillIndex {
         callback: GenericCallback<BackendError>,
         index_name: String,
         entries: Vec<IndexBackfillEntry>,
+        only_if_empty: bool,
     },
 }
 
@@ -764,5 +778,29 @@ mod test {
         assert_eq!(record_hash(b"a"), record_hash(b"a"));
         assert_ne!(record_hash(b"a"), record_hash(b"b"));
         assert_ne!(record_hash(b"ab"), record_hash(b"ba"));
+    }
+
+    // Mercury: one key order in script and SQL (STO-1b review M3). Rust's `str` order is code
+    // point order; UTF-16 code unit order (what the SQLite key encoding stores) puts the surrogate
+    // pair of U+1F600 before the BMP U+E000.
+    #[test]
+    fn a_string_key_compares_by_utf16_code_unit_in_a_range_as_in_sql() {
+        let emoji = IndexedDBKeyType::String("😀".to_owned());
+        let private_use = IndexedDBKeyType::String("\u{E000}".to_owned());
+        // Sanity check that this is not Rust's string order.
+        assert!("😀" > "\u{E000}");
+        assert_eq!(emoji.partial_cmp(&private_use), Some(Ordering::Less));
+        assert_eq!(private_use.partial_cmp(&emoji), Some(Ordering::Greater));
+        assert_eq!(emoji, emoji.clone());
+
+        // Both keys in the database: a range ending at the emoji holds it and not U+E000.
+        let up_to_emoji = IndexedDBKeyRange::new(None, Some(emoji.clone()), false, false);
+        assert!(up_to_emoji.contains(&emoji));
+        assert!(!up_to_emoji.contains(&private_use));
+        // From U+E000 on holds U+E000 and not the emoji.
+        let from_private_use =
+            IndexedDBKeyRange::new(Some(private_use.clone()), None, false, false);
+        assert!(from_private_use.contains(&private_use));
+        assert!(!from_private_use.contains(&emoji));
     }
 }
