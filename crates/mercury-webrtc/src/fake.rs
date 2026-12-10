@@ -4,7 +4,9 @@
 //! A fake peer backend: an in-memory, deterministic [`PeerBackend`] for tests.
 //!
 //! It implements the whole trait without a network, a codec or a thread: a call changes the
-//! state, returns a value derived from it, and notifies the observer synchronously. The SDP it
+//! state, returns a value derived from it, and *queues* the observer notifications, which
+//! [`FakePeerBackend::dispatch`] delivers afterwards (never from inside the method: see the
+//! reentrancy contract in `peer.rs`). The SDP it
 //! makes lists one `m=` line per transceiver (and one for data channels); candidates are the
 //! documentation addresses of TEST-NET-1/2/3 and depend only on the configured policy and ICE
 //! servers; stats carry a timestamp that increments by one second per call. So a test can assert
@@ -14,7 +16,7 @@
 //! [`RecordingObserver`] keeps every event in a `Mutex<Vec<FakeEvent>>` so a test can look at
 //! them after driving the peer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use servo_media_webrtc::datachannel::{
@@ -48,18 +50,6 @@ impl ChannelState {
     }
 }
 
-/// Stands in for a released observer: a closed peer has nothing left to tell.
-struct SilentObserver;
-
-impl PeerObserver for SilentObserver {
-    fn on_negotiation_needed(&self) {}
-    fn on_ice_candidate(&self, _candidate: IceCandidateInit) {}
-    fn on_track(&self, _track: ReceivedTrack) {}
-    fn on_data_channel(&self, _channel: DataChannelId) {}
-}
-
-static SILENT_OBSERVER: SilentObserver = SilentObserver;
-
 struct FakeDataChannel {
     info: DataChannelInfo,
     state: ChannelState,
@@ -87,10 +77,16 @@ struct FakeSender {
 }
 
 /// An in-memory [`PeerBackend`] for tests.
+///
+/// It never calls the observer from inside a method: every notification goes into a queue
+/// that [`FakePeerBackend::dispatch`] (or [`dispatch_shared`]) delivers afterwards. That is
+/// what a real backend's engine threads do, and it lets a callback call back into the peer.
 pub struct FakePeerBackend {
-    /// `None` once the peer is closed: the observer is released then, and no
+    /// `None` once the peer is closed or dropped: the observer is released then, and no
     /// notification can reach it.
     observer: Option<Arc<dyn PeerObserver>>,
+    /// Notifications queued by the methods, delivered by [`FakePeerBackend::dispatch`].
+    pending: VecDeque<Notification>,
     configuration: RtcConfiguration,
     local_description: Option<SessionDescription>,
     remote_description: Option<SessionDescription>,
@@ -113,6 +109,7 @@ impl FakePeerBackend {
     pub fn new(observer: Arc<dyn PeerObserver>) -> Self {
         FakePeerBackend {
             observer: Some(observer),
+            pending: VecDeque::new(),
             configuration: RtcConfiguration::default(),
             local_description: None,
             remote_description: None,
@@ -216,11 +213,11 @@ impl FakePeerBackend {
                 TransceiverId(index)
             }
         };
-        self.observer().on_track(ReceivedTrack {
+        self.notify(Notification::Track(ReceivedTrack {
             transceiver,
             track,
             streams,
-        });
+        }));
         transceiver
     }
 
@@ -244,7 +241,7 @@ impl FakePeerBackend {
                 received: Vec::new(),
             },
         );
-        self.observer().on_data_channel(id);
+        self.notify(Notification::DataChannel(id));
         id
     }
 
@@ -258,8 +255,29 @@ impl FakePeerBackend {
         if let Some(fake) = self.data_channels.get_mut(&channel) {
             fake.received.push(length);
         }
-        self.observer()
-            .on_data_channel_event(channel, PeerDataChannelEvent::Message(message));
+        self.notify(Notification::DataChannelEvent(
+            channel,
+            PeerDataChannelEvent::Message(message),
+        ));
+    }
+
+    fn notify(&mut self, notification: Notification) {
+        self.pending.push_back(notification);
+    }
+
+    /// Deliver every queued observer notification, in order.
+    ///
+    /// A test calls this after the methods it wants to observe; the fake never delivers
+    /// from inside a method. A callback delivered here cannot re-enter *this* peer (the
+    /// `&mut self` borrow is live), which is the contract's point; [`dispatch_shared`]
+    /// covers the re-entrant case.
+    pub fn dispatch(&mut self) {
+        let Some(observer) = self.observer.clone() else {
+            return;
+        };
+        while let Some(notification) = self.pending.pop_front() {
+            notification.deliver(&*observer);
+        }
     }
 
     /// Plays the far side: the connection fails.
@@ -275,34 +293,30 @@ impl FakePeerBackend {
         Ok(())
     }
 
-    fn observer(&self) -> &dyn PeerObserver {
-        self.observer.as_deref().unwrap_or(&SILENT_OBSERVER)
-    }
-
     fn set_signaling_state(&mut self, state: SignalingState) {
         if self.signaling_state != state {
             self.signaling_state = state;
-            self.observer().on_signaling_state_change(state);
+            self.notify(Notification::SignalingState(state));
         }
     }
 
     fn set_ice_connection_state(&mut self, state: IceConnectionState) {
         if self.ice_connection_state != state {
             self.ice_connection_state = state;
-            self.observer().on_ice_connection_state_change(state);
+            self.notify(Notification::IceConnectionState(state));
         }
     }
 
     fn set_connection_state(&mut self, state: PeerConnectionState) {
         if self.connection_state != state {
             self.connection_state = state;
-            self.observer().on_connection_state_change(state);
+            self.notify(Notification::ConnectionState(state));
         }
     }
 
-    fn negotiation_needed(&self) {
+    fn negotiation_needed(&mut self) {
         if self.signaling_state == SignalingState::Stable {
-            self.observer().on_negotiation_needed();
+            self.notify(Notification::NegotiationNeeded);
         }
     }
 
@@ -323,8 +337,10 @@ impl FakePeerBackend {
             if let Some(channel) = self.data_channels.get_mut(&id) {
                 channel.state = ChannelState::Open;
             }
-            self.observer()
-                .on_data_channel_event(id, PeerDataChannelEvent::Open);
+            self.notify(Notification::DataChannelEvent(
+                id,
+                PeerDataChannelEvent::Open,
+            ));
         }
     }
 
@@ -333,8 +349,7 @@ impl FakePeerBackend {
             return;
         }
         self.gathering_state = GatheringState::Gathering;
-        self.observer()
-            .on_ice_gathering_state_change(GatheringState::Gathering);
+        self.notify(Notification::IceGatheringState(GatheringState::Gathering));
 
         let has_stun = self.configuration.ice_servers.iter().any(|server| {
             server
@@ -366,17 +381,16 @@ impl FakePeerBackend {
             );
         }
         for candidate in candidates {
-            self.observer().on_ice_candidate(IceCandidateInit {
+            self.notify(Notification::IceCandidate(IceCandidateInit {
                 candidate,
                 sdp_mid: Some("0".to_owned()),
                 sdp_mline_index: Some(0),
                 username_fragment: None,
-            });
+            }));
         }
 
         self.gathering_state = GatheringState::Complete;
-        self.observer()
-            .on_ice_gathering_state_change(GatheringState::Complete);
+        self.notify(Notification::IceGatheringState(GatheringState::Complete));
     }
 
     fn sdp(&self, type_: SdpType) -> SessionDescription {
@@ -515,9 +529,8 @@ impl PeerBackend for FakePeerBackend {
     fn restart_ice(&mut self) -> Result<(), PeerError> {
         self.ensure_open()?;
         self.gathering_state = GatheringState::New;
-        self.observer()
-            .on_ice_gathering_state_change(GatheringState::New);
-        self.observer().on_negotiation_needed();
+        self.notify(Notification::IceGatheringState(GatheringState::New));
+        self.negotiation_needed();
         Ok(())
     }
 
@@ -660,8 +673,10 @@ impl PeerBackend for FakePeerBackend {
         };
         if fake.state != ChannelState::Closed {
             fake.state = ChannelState::Closed;
-            self.observer()
-                .on_data_channel_event(channel, PeerDataChannelEvent::Closed);
+            self.notify(Notification::DataChannelEvent(
+                channel,
+                PeerDataChannelEvent::Closed,
+            ));
         }
         Ok(())
     }
@@ -684,8 +699,10 @@ impl PeerBackend for FakePeerBackend {
         }
         self.packets_sent += 1;
         self.bytes_sent += length as u64;
-        self.observer()
-            .on_data_channel_event(channel, PeerDataChannelEvent::Message(message));
+        self.notify(Notification::DataChannelEvent(
+            channel,
+            PeerDataChannelEvent::Message(message),
+        ));
         Ok(())
     }
 
@@ -793,9 +810,78 @@ impl PeerBackend for FakePeerBackend {
         self.gathering_state = GatheringState::Complete;
         self.ice_connection_state = IceConnectionState::Closed;
         self.connection_state = PeerConnectionState::Closed;
-        // The contract's hard stop: the observer is released, so nothing can call it
-        // after close returns.
+        // The contract's hard stop: undelivered notifications are dropped and the
+        // observer is released, so nothing can call it after close returns.
+        self.pending.clear();
         self.observer = None;
+    }
+}
+
+impl Drop for FakePeerBackend {
+    fn drop(&mut self) {
+        // Dropping without close is close without the notifications: the queued events are
+        // discarded and the observer reference is released with this field.
+        self.closed = true;
+        self.pending.clear();
+        self.observer = None;
+    }
+}
+
+/// Deliver queued notifications for a peer shared behind a `Mutex`, releasing the lock
+/// around every callback so a callback may call back into the peer.
+///
+/// What a callback queues is delivered after it returns, never re-entrantly; the loop
+/// drains the queue until it is empty (or the peer is closed and has dropped the observer).
+/// A callback that queues forever would spin forever: that is the test's responsibility.
+pub fn dispatch_shared(peer: &Arc<Mutex<FakePeerBackend>>) {
+    loop {
+        let (observer, notifications) = {
+            let mut peer = peer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let notifications: Vec<Notification> = peer.pending.drain(..).collect();
+            (peer.observer.clone(), notifications)
+        };
+        let Some(observer) = observer else {
+            return;
+        };
+        if notifications.is_empty() {
+            return;
+        }
+        for notification in notifications {
+            notification.deliver(&*observer);
+        }
+    }
+}
+
+/// One observer call waiting in [`FakePeerBackend::pending`].
+enum Notification {
+    NegotiationNeeded,
+    IceCandidate(IceCandidateInit),
+    Track(ReceivedTrack),
+    DataChannel(DataChannelId),
+    SignalingState(SignalingState),
+    IceGatheringState(GatheringState),
+    IceConnectionState(IceConnectionState),
+    ConnectionState(PeerConnectionState),
+    DataChannelEvent(DataChannelId, PeerDataChannelEvent),
+}
+
+impl Notification {
+    fn deliver(self, observer: &dyn PeerObserver) {
+        match self {
+            Notification::NegotiationNeeded => observer.on_negotiation_needed(),
+            Notification::IceCandidate(candidate) => observer.on_ice_candidate(candidate),
+            Notification::Track(track) => observer.on_track(track),
+            Notification::DataChannel(channel) => observer.on_data_channel(channel),
+            Notification::SignalingState(state) => observer.on_signaling_state_change(state),
+            Notification::IceGatheringState(state) => observer.on_ice_gathering_state_change(state),
+            Notification::IceConnectionState(state) => {
+                observer.on_ice_connection_state_change(state)
+            }
+            Notification::ConnectionState(state) => observer.on_connection_state_change(state),
+            Notification::DataChannelEvent(channel, event) => {
+                observer.on_data_channel_event(channel, event)
+            }
+        }
     }
 }
 

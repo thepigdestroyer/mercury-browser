@@ -450,8 +450,16 @@ impl From<DataChannelInit> for DataChannelInfo {
     }
 }
 
-/// Peer connection events. The backend calls these from its own threads; the DOM's
-/// implementation only queues a task on the script thread (the `GenericCallback` pattern).
+/// Peer connection events.
+///
+/// **Threading and reentrancy.** A backend calls these from its own threads, never
+/// synchronously from inside a [`PeerBackend`] `&mut self` method, [`PeerBackend::close`]
+/// included. A callback may therefore call back into the peer connection (the DOM's
+/// implementation only queues a task on the script thread, the `GenericCallback` pattern,
+/// but a test or an embedder may re-enter): the backend must have released its own borrow
+/// and any lock a callback would take before it invokes one. A callback that re-enters sees
+/// the state the method that queued it had already committed; events a callback causes are
+/// delivered after it returns, never nested inside it.
 ///
 /// `on_negotiation_needed`, `on_ice_candidate`, `on_track` and `on_data_channel` have no
 /// default: a backend that silently dropped one would leave the DOM waiting forever. The

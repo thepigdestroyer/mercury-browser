@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
-//! The fake backend against the `PeerBackend` contract: object safety, offer/answer, transceivers,
-//! tracks, data channels, stats, incoming events and the OD-9 ICE policy.
+//! The fake backend's behaviour tests: what the fake does beyond the contract, plus the
+//! contract's reentrancy, ownership and OD-9 cases where they need the fake's knobs.
+//! Backend-agnostic assertions live in `tests/contract.rs`.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
-use mercury_webrtc::datachannel::{DataChannelInit, DataChannelMessage, DataChannelState};
-use mercury_webrtc::fake::{FakeEvent, FakePeerBackend, RecordedChannelEvent, RecordingObserver};
+use mercury_webrtc::datachannel::{
+    DataChannelId, DataChannelInit, DataChannelMessage, DataChannelState,
+};
+use mercury_webrtc::fake::{
+    FakeEvent, FakePeerBackend, RecordedChannelEvent, RecordingObserver, dispatch_shared,
+};
 use mercury_webrtc::peer::{
     AnswerOptions, DegradationPreference, IceCandidateInit, IceConnectionState, IceServer,
     IceTransportPolicy, MediaKind, OfferOptions, PeerBackend, PeerConnectionState, PeerError,
-    ReceivedTrack, RtcConfiguration, RtcStatsValue, RtpParameters, SdpType, SendEncoding,
-    SessionDescription, SignalingState, TrackId, TransceiverDirection, TransceiverInit,
+    PeerObserver, ReceivedTrack, RtcConfiguration, RtcStatsValue, RtpParameters, SdpType,
+    SendEncoding, SessionDescription, SignalingState, TrackId, TransceiverDirection,
+    TransceiverInit,
 };
 
 fn peer() -> (FakePeerBackend, Arc<RecordingObserver>) {
@@ -111,6 +118,7 @@ fn a_transceiver_carries_its_encodings_and_mid() {
         .expect("the encodings");
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[1].rid.as_deref(), Some("q"));
+    peer.dispatch();
     assert_eq!(
         observer.count(|event| matches!(event, FakeEvent::NegotiationNeeded)),
         1
@@ -185,6 +193,7 @@ fn a_data_channel_opens_after_negotiation_and_round_trips_a_message() {
     ));
     peer.send_data_channel_message(channel, DataChannelMessage::Text("hello".to_owned()))
         .expect("a message");
+    peer.dispatch();
     assert_eq!(
         observer.snapshot().last(),
         Some(&FakeEvent::DataChannelEvent(
@@ -241,6 +250,7 @@ fn relay_only_gathers_no_host_candidate() {
         .create_offer(OfferOptions::default())
         .expect("an offer");
     peer.set_local_description(offer).expect("a local offer");
+    peer.dispatch();
 
     let candidates: Vec<String> = observer
         .snapshot()
@@ -275,6 +285,7 @@ fn the_default_policy_gathers_host_and_server_reflexive_candidates() {
         .create_offer(OfferOptions::default())
         .expect("an offer");
     peer.set_local_description(offer).expect("a local offer");
+    peer.dispatch();
 
     let candidates: Vec<String> = observer
         .snapshot()
@@ -317,6 +328,7 @@ fn stats_are_non_empty_and_can_be_selected_by_track() {
 fn incoming_tracks_and_channels_reach_the_observer() {
     let (mut peer, observer) = peer();
     let transceiver = peer.simulate_remote_track(MediaKind::Video, &["camera"]);
+    peer.dispatch();
     assert!(
         observer
             .snapshot()
@@ -331,6 +343,7 @@ fn incoming_tracks_and_channels_reach_the_observer() {
         label: "remote-chat".to_owned(),
         ..Default::default()
     });
+    peer.dispatch();
     assert!(
         observer
             .snapshot()
@@ -384,18 +397,23 @@ fn a_closed_peer_refuses_everything() {
 
 #[test]
 fn close_is_silent_and_releases_the_observer() {
-    let observer = Arc::new(RecordingObserver::default());
+    let (observer, calls) = SharedObserver::new();
+    let observer = Arc::new(observer);
     let weak = Arc::downgrade(&observer);
     let mut peer = FakePeerBackend::new(observer);
 
     peer.add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
         .expect("a transceiver");
     peer.close();
+    peer.dispatch();
 
-    assert_eq!(peer.connection_state(), PeerConnectionState::Closed);
     assert!(
         weak.upgrade().is_none(),
         "close must release the backend's observer reference"
+    );
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "notifications queued before close must be dropped, not delivered after it"
     );
 }
 
@@ -413,4 +431,88 @@ fn dropping_without_close_releases_the_observer() {
         weak.upgrade().is_none(),
         "dropping must release the backend's observer reference"
     );
+}
+
+/// Calls back into the peer from `on_negotiation_needed`, once.
+struct SharedObserver {
+    calls: Arc<Mutex<Vec<String>>>,
+    peer: Mutex<Option<Weak<Mutex<FakePeerBackend>>>>,
+    reentered: AtomicBool,
+}
+
+impl SharedObserver {
+    fn new() -> (Self, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        (
+            SharedObserver {
+                calls: calls.clone(),
+                peer: Mutex::new(None),
+                reentered: AtomicBool::new(false),
+            },
+            calls,
+        )
+    }
+}
+
+impl PeerObserver for SharedObserver {
+    fn on_negotiation_needed(&self) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push("negotiation-needed".to_owned());
+        if self.reentered.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let peer = self.peer.lock().unwrap().clone();
+        let Some(peer) = peer.and_then(|weak| weak.upgrade()) else {
+            return;
+        };
+        peer.lock()
+            .unwrap()
+            .add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+            .expect("a re-entrant transceiver");
+    }
+
+    fn on_ice_candidate(&self, candidate: IceCandidateInit) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("ice:{}", candidate.candidate));
+    }
+
+    fn on_track(&self, track: ReceivedTrack) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("track:{}", track.track.id()));
+    }
+
+    fn on_data_channel(&self, channel: DataChannelId) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("channel:{channel}"));
+    }
+}
+
+#[test]
+fn a_callback_can_call_back_into_the_peer() {
+    let (observer, calls) = SharedObserver::new();
+    let observer = Arc::new(observer);
+    let peer = Arc::new(Mutex::new(FakePeerBackend::new(observer.clone())));
+    *observer.peer.lock().unwrap() = Some(Arc::downgrade(&peer));
+
+    peer.lock()
+        .unwrap()
+        .add_transceiver(MediaKind::Audio.into(), TransceiverInit::default())
+        .expect("a transceiver");
+    // The callback re-enters; if the fake delivered from inside a `&mut self` method (or
+    // held the lock while calling) this would deadlock or panic instead of finishing.
+    dispatch_shared(&peer);
+
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        ["negotiation-needed", "negotiation-needed"]
+    );
+    assert_eq!(peer.lock().unwrap().transceiver_count(), 2);
 }
