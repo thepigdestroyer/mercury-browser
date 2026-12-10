@@ -118,3 +118,54 @@ A page can open the colour picker or the file panel only in response to a click 
 ## Text input
 
 Mercury passes key presses, modifier keys, repeats and input-method composition to Servo, so dead keys and input methods for other languages work in pages. If typing works in the address bar but not in the page, click the page first.
+
+## Containers
+
+A container is a separate cookie and storage jar inside one window: a tab in one container does not share cookies, site storage or sign-ins with a tab in another. Each container has a name, a colour and an icon; a tab shows its container's colour, and the address bar shows the icon and name when the tab is not in the default container. Four containers ship: Personal (the default, which holds everything you are signed in to today), Work, Shopping and Banking. Only Personal is reserved; the others can be renamed, restyled or deleted. A site rule (`example.com` or `*.example.com`, mapped to a container) can send a site you open into its container, and a tab can be reopened in another container (its web view is rebuilt; its history is kept).
+
+In this preview the container model is in the code but the picker, the tab colour, the Settings page and the per-tab storage partitions are not; every tab runs in the default container.
+
+## Workspaces
+
+A workspace ("space") is a named set of tabs inside one window, with its own icon and its own tab strip and groups. Switching workspace swaps the strip in place; the other workspaces' pages keep running, and each remembers its own active tab. Essentials are pinned sites shown in every workspace of the window, with an editable home address. A window can hold several workspaces, and named saved sessions keep a whole set of windows, workspaces and tabs (at most twenty, each with a unique name).
+
+In this preview the workspace model and its mapping to the saved session are in the code; the workspace switcher (⌃1 to ⌃9), the Essentials row and the saved-sessions list are not in the interface yet.
+
+## Split view, glance and panels
+
+A window can show two to four panes instead of one page: split the current tab horizontally or vertically, nest splits into a grid, drag a divider to resize (no pane goes below 15% of its split), move the keyboard focus between panes, swap two panes or close one. Option-clicking a link opens it in a glance, a floating preview that can be expanded into a tab or a split. The sidebar can host a web panel, a site with its own web view, width and zoom, and a tab can be shown in a small always-on-top mini window.
+
+In this preview the pane tree, split ratios, focus order and layout are in the code; the pane interface, the glance and the panel sidebar are not in the interface yet.
+
+## Reader mode
+
+Reader mode shows an article without the rest of the page: Mercury finds the main text, cleans it, and shows it on a reader page with a light, sepia or dark theme, a serif or sans-serif font, bounded text size and width, a table of contents and an estimated reading time. A page can be saved to the reading list in your profile (with a copy for offline reading), marked read, archived or removed, and text fragments in an address are matched in the reader page too.
+
+In this preview the extractor, the sanitiser, the reader page and the reading list in the profile database are in the code; the Reader command in the menus and the reading-list panel are not in the interface yet.
+
+## Capture and QR codes
+
+Mercury can capture the page as a picture: the visible area, the whole page stitched from scrolling views, a dragged area or one element. A capture can be saved as PNG or PDF, the page's address can be shown as a QR code, and text recognised in a picture can be put on the clipboard in reading order.
+
+In this preview the picture type, full-page stitching and scroll plan, QR encoding, text ordering and the export and pasteboard seams are in the code; the menu entries and the macOS halves (Vision for text, CoreGraphics for the files, the share sheet) are not in the interface yet.
+
+## Customising the toolbar
+
+Every control in the toolbar is an item with a stable id, and the toolbar is an ordered pair: items before the address field and items after it. A customise mode adds, removes and reorders items, with undo, and items that do not fit the window drop into a `»` overflow menu at the end. The address field, the site-security mark and the page-state marks are not items: they stay in every layout. The layout is saved per profile in `settings.json` under `appearance.toolbar`, and a damaged or newer file is repaired with a note rather than rejected.
+
+In this preview the layout model, its repair rules and the undo history are in the code; the Customise Toolbar screen is not in the interface yet.
+
+## Page extras
+
+A group of smaller features shares one set of models:
+
+- **Bookmark all tabs** (⇧⌘D) puts every tab of the window into one new "Tabs from <date>" folder, in tab order.
+- **Bookmark tools:** sort by title, address or date, edit many bookmarks at once, and give a bookmark tags and a keyword (typing `<keyword> <query>` in the address bar then opens it, with `%s` replaced by the query).
+- **Bookmarklets and buttons:** a bookmarklet is a bookmark whose address starts with `javascript:`, marked in the bookmarks bar and run only when you click it. A button can open a URL template or a menu command, never a script.
+- **Drag the address to the bookmarks bar** to bookmark the page where you drop it.
+- **Notes** for a page or free-standing, in a small Markdown subset, with "copy selection to a note".
+- **A Library window** listing open tabs, recently closed tabs, history, downloads and bookmarks in one searchable place.
+- **View modes** that hide the toolbar or all the browser chrome, and a share mode; Escape returns to the normal view.
+- **Page watches** that check a page on an interval and tell you when its text changes.
+
+In this preview the models are in the code; the windows, panels, menus and store tables that show them are not in the interface yet.
