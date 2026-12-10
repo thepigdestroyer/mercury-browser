@@ -21,7 +21,9 @@ pub(crate) fn may_prompt(window: &Window) -> bool {
 
 /// Answer the unload question `request_id` of `pipeline_id`. The answer is `UnloadChecked`, sent
 /// to the constellation, with `allowed` set from the `beforeunload` check. A pipeline that has
-/// gone is warned about and ignored: the constellation times the question out at 30 s.
+/// gone is warned about and ignored: the constellation answers the question itself, as allowed,
+/// when it times out after 30 s or when the pipeline exits, and as denied when the question could
+/// not be delivered.
 pub(crate) fn handle(cx: &mut JSContext, pipeline_id: PipelineId, request_id: u64) {
     let Some(document) = ScriptThread::find_document(pipeline_id) else {
         warn!("page lane: unload check {request_id} for a pipeline that is gone");

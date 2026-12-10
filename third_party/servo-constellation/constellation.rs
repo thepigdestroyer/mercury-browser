@@ -2979,6 +2979,7 @@ where
     fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
         debug!("{}: Exited", pipeline_id);
         self.mercury_wake_lock_pipeline_gone(pipeline_id);
+        self.mercury_page_pipeline_gone(pipeline_id);
         self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
 
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {

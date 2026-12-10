@@ -5,7 +5,7 @@
 // Mercury: this file belongs to the page lane. Implement handlers here only.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockDelegate, WakeLockType};
 use layout_api::ScriptThreadFactory;
@@ -15,8 +15,9 @@ use script_traits::{
 };
 use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
 use servo_constellation_traits::{
-    LoadData, NavigationHistoryBehavior, PageEmbedderMsg, PageScriptMsg,
-    ServiceWorkerManagerFactory, TargetSnapshotParams, WakeLockLedger, apply_scripts_policy,
+    LoadData, MercuryScriptToConstellation, NavigationHistoryBehavior, PageEmbedderMsg,
+    PageScriptMsg, ServiceWorkerManagerFactory, TargetSnapshotParams, UNLOAD_TIMEOUT,
+    UnloadTracker, WakeLockLedger, apply_scripts_policy,
 };
 
 use crate::constellation::{Constellation, ExitPipelineMode};
@@ -26,10 +27,17 @@ use crate::embedder::ConstellationToEmbedderMsg;
 const MAX_PENDING_UNLOADS: usize = 64;
 
 thread_local! {
-    /// The pipeline that each open unload question (by request id) was asked of.
-    static PENDING_UNLOADS: RefCell<HashMap<u64, PipelineId>> = RefCell::new(HashMap::new());
+    /// The unload questions waiting for a page's answer, with their deadlines.
+    static UNLOAD_QUESTIONS: RefCell<UnloadTracker> = RefCell::new(UnloadTracker::default());
     /// The screen wake locks held by each pipeline.
     static WAKE_LOCKS: RefCell<WakeLockLedger> = RefCell::new(WakeLockLedger::default());
+    /// The start of the unload deadlines' clock.
+    static UNLOAD_CLOCK: Instant = Instant::now();
+}
+
+/// The time since this thread's unload clock started.
+fn unload_now() -> Duration {
+    UNLOAD_CLOCK.with(Instant::elapsed)
 }
 
 /// Acquires the screen wake lock of `pipeline_id` when it is the first lock of all pipelines and
@@ -44,8 +52,8 @@ fn acquire_screen_wake_lock(
     if !pipeline_alive {
         return warn!("{pipeline_id}: screen wake lock acquired after the pipeline exited");
     }
-    if ledger.acquire(pipeline_id) &&
-        let Err(error) = provider.acquire(WakeLockType::Screen)
+    if ledger.acquire(pipeline_id)
+        && let Err(error) = provider.acquire(WakeLockType::Screen)
     {
         warn!("Failed to acquire screen wake lock: {error}");
     }
@@ -57,8 +65,8 @@ fn release_screen_wake_lock(
     provider: &dyn WakeLockDelegate,
     pipeline_id: PipelineId,
 ) {
-    if ledger.release(pipeline_id) &&
-        let Err(error) = provider.release(WakeLockType::Screen)
+    if ledger.release(pipeline_id)
+        && let Err(error) = provider.release(WakeLockType::Screen)
     {
         warn!("Failed to release screen wake lock: {error}");
     }
@@ -70,8 +78,8 @@ fn release_screen_wake_locks_of_pipeline(
     provider: &dyn WakeLockDelegate,
     pipeline_id: PipelineId,
 ) {
-    if ledger.pipeline_gone(pipeline_id) &&
-        let Err(error) = provider.release(WakeLockType::Screen)
+    if ledger.pipeline_gone(pipeline_id)
+        && let Err(error) = provider.release(WakeLockType::Screen)
     {
         warn!("Failed to release screen wake lock: {error}");
     }
@@ -93,7 +101,10 @@ where
             } => self.handle_page_permit_unload(webview_id, request_id),
             PageEmbedderMsg::ReloadBypassingCache(webview_id) => {
                 let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
-                    return warn!("{}: ReloadBypassingCache for unknown browsing context", webview_id);
+                    return warn!(
+                        "{}: ReloadBypassingCache for unknown browsing context",
+                        webview_id
+                    );
                 };
                 self.send_page_thread_message(
                     pipeline_id,
@@ -110,8 +121,6 @@ where
                 if !url_request.headers.is_empty() {
                     load_data.headers.extend(url_request.headers);
                 }
-                // The policy goes in both places: the creation flags of the new document and the
-                // target snapshot flags of the navigation (spec D2).
                 load_data.creation_sandboxing_flag_set =
                     apply_scripts_policy(load_data.creation_sandboxing_flag_set, scripts_allowed);
                 let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
@@ -155,26 +164,30 @@ where
                 request_id,
                 allowed,
             } => {
-                let asked_of =
-                    PENDING_UNLOADS.with(|pending| pending.borrow_mut().remove(&request_id));
-                if asked_of != Some(source_pipeline_id) {
+                let Some(webview_id) = UNLOAD_QUESTIONS.with(|questions| {
+                    questions
+                        .borrow_mut()
+                        .finish(request_id, source_pipeline_id)
+                }) else {
                     return warn!("{}: UnloadChecked for unknown request", source_pipeline_id);
-                }
-                let Some(webview_id) = self
-                    .pipelines
-                    .get(&source_pipeline_id)
-                    .map(|p| p.webview_id)
-                else {
+                };
+                self.answer_unload(webview_id, request_id, allowed);
+            }
+            PageScriptMsg::UnloadTimeout { request_id } => {
+                // Sent by this constellation's own timer over the script channel. The question
+                // may already be answered, or its pipeline may have exited since.
+                let Some(webview_id) = UNLOAD_QUESTIONS.with(|questions| {
+                    questions
+                        .borrow_mut()
+                        .finish(request_id, source_pipeline_id)
+                }) else {
                     return;
                 };
-                self.constellation_to_embedder_proxy
-                    .send(ConstellationToEmbedderMsg::Mercury(
-                        Some(webview_id),
-                        MercuryEmbedderMsg::Page(PageMsg::UnloadPermission {
-                            request_id,
-                            allowed,
-                        }),
-                    ));
+                warn!(
+                    "{}: unload question {request_id} timed out",
+                    source_pipeline_id
+                );
+                self.answer_unload(webview_id, request_id, true);
             }
         }
     }
@@ -221,6 +234,16 @@ where
                 pipeline_id,
             );
         });
+    }
+
+    /// Answer the unload questions of an exited pipeline: a page that is gone cannot object.
+    pub(crate) fn mercury_page_pipeline_gone(&mut self, pipeline_id: PipelineId) {
+        let gone =
+            UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().pipeline_gone(pipeline_id));
+        for (request_id, webview_id) in gone {
+            warn!("{pipeline_id}: unload question {request_id} dropped with its pipeline");
+            self.answer_unload(webview_id, request_id, true);
+        }
     }
 
     /// Report a refused navigation of `pipeline_id`, when it is the top-level document.
@@ -284,12 +307,30 @@ where
         let Some(pipeline_id) = self.top_level_pipeline_of(webview_id) else {
             return warn!("{}: PermitUnload for unknown browsing context", webview_id);
         };
-        let full = PENDING_UNLOADS.with(|pending| pending.borrow().len() >= MAX_PENDING_UNLOADS);
+        // A page that never answers must not use up the cap forever.
+        self.expire_unload_questions();
+        let full =
+            UNLOAD_QUESTIONS.with(|questions| questions.borrow().len() >= MAX_PENDING_UNLOADS);
         if full {
-            return warn!("{}: too many unload questions open", webview_id);
+            warn!("{}: too many unload questions open", webview_id);
+            self.answer_unload(webview_id, request_id, false);
+            return;
         }
-        PENDING_UNLOADS.with(|pending| pending.borrow_mut().insert(request_id, pipeline_id));
-        self.send_page_thread_message(
+        let now = unload_now();
+        let started = UNLOAD_QUESTIONS.with(|questions| {
+            questions
+                .borrow_mut()
+                .begin(webview_id, request_id, pipeline_id, now)
+        });
+        if !started {
+            // The same question is already waiting; its answer is still to come.
+            warn!(
+                "{}: unload question {request_id} is already open",
+                webview_id
+            );
+            return;
+        }
+        let sent = self.send_page_thread_message(
             pipeline_id,
             PageThreadMsg::PermitUnload {
                 pipeline_id,
@@ -297,6 +338,71 @@ where
             },
             "PermitUnload",
         );
+        if !sent {
+            UNLOAD_QUESTIONS.with(|questions| {
+                questions.borrow_mut().finish(request_id, pipeline_id);
+            });
+            self.answer_unload(webview_id, request_id, false);
+            return;
+        }
+        self.schedule_unload_timeout(webview_id, pipeline_id, request_id);
+    }
+
+    /// Answers the unload questions asked more than [`UNLOAD_TIMEOUT`] ago: a page that does not
+    /// answer in time is allowed to unload, so the embedder never waits forever.
+    fn expire_unload_questions(&mut self) {
+        let now = unload_now();
+        let expired = UNLOAD_QUESTIONS.with(|questions| questions.borrow_mut().expired(now));
+        for (request_id, webview_id, pipeline_id) in expired {
+            warn!("{pipeline_id}: unload question {request_id} timed out");
+            self.answer_unload(webview_id, request_id, true);
+        }
+    }
+
+    /// Wakes the constellation after [`UNLOAD_TIMEOUT`] for question `request_id` if the page has
+    /// not answered by then. The wake-up goes over the script channel, which the event loop
+    /// already listens on, so no new channel or thread joins the constellation.
+    fn schedule_unload_timeout(
+        &self,
+        webview_id: WebViewId,
+        pipeline_id: PipelineId,
+        request_id: u64,
+    ) {
+        let script_sender = self.script_sender.clone();
+        let spawned = std::thread::Builder::new()
+            .name("UnloadTimeout".to_owned())
+            .spawn(move || {
+                std::thread::sleep(UNLOAD_TIMEOUT);
+                let _ = script_sender.send((
+                    webview_id,
+                    pipeline_id,
+                    servo_constellation_traits::ScriptToConstellationMessage::Mercury(
+                        MercuryScriptToConstellation::Page(PageScriptMsg::UnloadTimeout {
+                            request_id,
+                        }),
+                    ),
+                ));
+            });
+        if let Err(error) = spawned {
+            warn!("Could not start the unload timer: {error}");
+            let unanswered = UNLOAD_QUESTIONS
+                .with(|questions| questions.borrow_mut().finish(request_id, pipeline_id));
+            if unanswered.is_some() {
+                self.answer_unload(webview_id, request_id, true);
+            }
+        }
+    }
+
+    /// Tells the embedder the answer to unload question `request_id` of `webview_id`.
+    fn answer_unload(&self, webview_id: WebViewId, request_id: u64, allowed: bool) {
+        self.constellation_to_embedder_proxy
+            .send(ConstellationToEmbedderMsg::Mercury(
+                Some(webview_id),
+                MercuryEmbedderMsg::Page(PageMsg::UnloadPermission {
+                    request_id,
+                    allowed,
+                }),
+            ));
     }
 
     fn handle_page_allow_navigation(&mut self, pipeline_id: PipelineId, scripts_allowed: bool) {
@@ -328,19 +434,28 @@ where
             .map(|ctx| ctx.pipeline_id)
     }
 
+    /// Sends a message to the script thread of `pipeline_id`. Returns whether it was sent.
     fn send_page_thread_message(
         &self,
         pipeline_id: PipelineId,
         message: PageThreadMsg,
         name: &str,
-    ) {
-        if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
-            let _ = pipeline.event_loop.send(ScriptThreadMessage::Mercury(
-                MercuryScriptThreadMsg::Page(message),
-            ));
-        } else {
+    ) -> bool {
+        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
             warn!("{}: {} for unknown pipeline", pipeline_id, name);
+            return false;
+        };
+        if let Err(error) =
+            pipeline
+                .event_loop
+                .send(ScriptThreadMessage::Mercury(MercuryScriptThreadMsg::Page(
+                    message,
+                )))
+        {
+            warn!("{}: could not send {}: {}", pipeline_id, name, error);
+            return false;
         }
+        true
     }
 }
 

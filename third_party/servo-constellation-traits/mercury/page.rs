@@ -21,7 +21,15 @@ pub const UNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 /// Messages from a script thread to the constellation for the `page` lane.
 #[derive(Deserialize, IntoStaticStr, Serialize)]
 pub enum PageScriptMsg {
-    UnloadChecked { request_id: u64, allowed: bool },
+    UnloadChecked {
+        request_id: u64,
+        allowed: bool,
+    },
+    /// The constellation's timer for `request_id` fired before the page answered; sent by the
+    /// constellation to itself over the script channel.
+    UnloadTimeout {
+        request_id: u64,
+    },
 }
 
 impl fmt::Debug for PageScriptMsg {
@@ -109,55 +117,131 @@ impl WakeLockLedger {
     }
 }
 
-/// The unload questions asked of pages, by request id. Ids start at 1 and increase. The clock is
+/// The unload questions asked of pages, by request id (the embedder assigns the ids). The clock is
 /// passed in, so the tracker is testable without sleeping.
 #[derive(Default)]
 pub struct UnloadTracker {
-    next_id: u64,
-    pending: HashMap<u64, (WebViewId, Duration)>,
+    /// Keyed by the pipeline asked and the request id: request ids need only be unique per
+    /// webview, and the pipeline is the asker that must also send the answer.
+    pending: HashMap<(PipelineId, u64), (WebViewId, Duration)>,
 }
 
 impl UnloadTracker {
-    /// Starts a question about `webview` at time `now`, and returns its request id.
-    pub fn begin(&mut self, webview: WebViewId, now: Duration) -> u64 {
-        self.next_id += 1;
-        self.pending.insert(self.next_id, (webview, now));
-        self.next_id
+    /// Records the question `request_id` about `webview`, asked of `pipeline` at time `now`.
+    /// Returns `false` when the pipeline already has that id open, so the first question is kept.
+    pub fn begin(
+        &mut self,
+        webview: WebViewId,
+        request_id: u64,
+        pipeline: PipelineId,
+        now: Duration,
+    ) -> bool {
+        let entry = self.pending.entry((pipeline, request_id));
+        match entry {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(vacant) => {
+                vacant.insert((webview, now));
+                true
+            }
+        }
     }
 
-    /// Answers the question `request_id`. `None` when it is unknown or already answered.
-    pub fn finish(&mut self, request_id: u64) -> Option<WebViewId> {
-        self.pending.remove(&request_id).map(|(webview, _)| webview)
+    /// Answers the question `request_id` if `pipeline` is the one it was asked of, and returns the
+    /// webview it was asked of. An answer from another pipeline, or for an unknown or answered id,
+    /// removes nothing and returns `None`.
+    pub fn finish(&mut self, request_id: u64, pipeline: PipelineId) -> Option<WebViewId> {
+        self.pending
+            .remove(&(pipeline, request_id))
+            .map(|(webview, _)| webview)
     }
 
-    /// Removes and returns the questions asked more than [`UNLOAD_TIMEOUT`] before `now`.
-    pub fn expired(&mut self, now: Duration) -> Vec<(u64, WebViewId)> {
-        let expired: Vec<u64> = self
+    /// Removes and returns the questions asked more than [`UNLOAD_TIMEOUT`] before `now`, by
+    /// request id.
+    pub fn expired(&mut self, now: Duration) -> Vec<(u64, WebViewId, PipelineId)> {
+        let keys: Vec<(PipelineId, u64)> = self
             .pending
             .iter()
             .filter(|(_, (_, asked))| now.saturating_sub(*asked) > UNLOAD_TIMEOUT)
-            .map(|(id, _)| *id)
+            .map(|(key, _)| *key)
             .collect();
-        expired
+        let mut expired: Vec<(u64, WebViewId, PipelineId)> = keys
             .into_iter()
-            .filter_map(|id| self.pending.remove(&id).map(|(webview, _)| (id, webview)))
-            .collect()
+            .filter_map(|(pipeline, request_id)| {
+                self.pending
+                    .remove(&(pipeline, request_id))
+                    .map(|(webview, _)| (request_id, webview, pipeline))
+            })
+            .collect();
+        expired.sort_unstable_by_key(|(request_id, _, _)| *request_id);
+        expired
+    }
+
+    /// Removes and returns the questions asked of `pipeline`, which has exited, by request id.
+    pub fn pipeline_gone(&mut self, pipeline: PipelineId) -> Vec<(u64, WebViewId)> {
+        let keys: Vec<(PipelineId, u64)> = self
+            .pending
+            .keys()
+            .filter(|(asked_of, _)| *asked_of == pipeline)
+            .copied()
+            .collect();
+        let mut gone: Vec<(u64, WebViewId)> = keys
+            .into_iter()
+            .filter_map(|(pipeline, request_id)| {
+                self.pending
+                    .remove(&(pipeline, request_id))
+                    .map(|(webview, _)| (request_id, webview))
+            })
+            .collect();
+        gone.sort_unstable_by_key(|(request_id, _)| *request_id);
+        gone
+    }
+
+    /// The number of open questions.
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether no question is open.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Drops every open question without answering it (the constellation owning them is gone).
+    pub fn clear(&mut self) {
+        self.pending.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use servo_base::id::{PipelineNamespace, PipelineNamespaceId, WebViewId};
+    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId, WebViewId};
 
     use super::*;
 
+    thread_local! {
+        static NAMESPACE_INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Installs the test namespace once per test thread: `PipelineNamespace::install` asserts it
+    /// was not installed yet, and every test runs on its own thread.
     fn install_namespace() {
-        PipelineNamespace::install(PipelineNamespaceId(7));
+        NAMESPACE_INSTALLED.with(|installed| {
+            if installed.get() {
+                return;
+            }
+            PipelineNamespace::install(PipelineNamespaceId(7));
+            installed.set(true);
+        });
     }
 
     fn pipeline() -> PipelineId {
         install_namespace();
         PipelineId::new()
+    }
+
+    fn webview() -> WebViewId {
+        install_namespace();
+        WebViewId::mock_for_testing(BrowsingContextId::new())
     }
 
     #[test]
@@ -196,31 +280,88 @@ mod tests {
     }
 
     #[test]
-    fn tracker_ids_increase_and_expire() {
-        let webview = WebViewId::new(PipelineNamespaceId(7));
+    fn tracker_answers_only_the_pipeline_asked() {
+        let webview = webview();
+        let asked = pipeline();
+        let other = pipeline();
         let mut tracker = UnloadTracker::default();
-        let first = tracker.begin(webview, Duration::from_secs(0));
-        let second = tracker.begin(webview, Duration::from_secs(10));
-        assert!(second > first);
 
-        assert_eq!(tracker.finish(first), Some(webview));
-        assert_eq!(tracker.finish(first), None);
+        assert!(tracker.begin(webview, 1, asked, Duration::from_secs(0)));
+        // The same pipeline cannot open the same id twice.
+        assert!(!tracker.begin(webview, 1, asked, Duration::from_secs(1)));
+        // An answer from another pipeline removes nothing.
+        assert_eq!(tracker.finish(1, other), None);
+        assert_eq!(tracker.len(), 1);
+        assert_eq!(tracker.finish(1, asked), Some(webview));
+        assert_eq!(tracker.finish(1, asked), None);
+        assert!(tracker.is_empty());
+    }
 
-        assert!(tracker.expired(Duration::from_secs(30)).is_empty());
+    #[test]
+    fn tracker_keeps_request_ids_of_different_webviews_apart() {
+        // The embedder numbers requests per webview, so id 1 can be open in two of them.
+        let first_webview = webview();
+        let second_webview = webview();
+        let first = pipeline();
+        let second = pipeline();
+        let mut tracker = UnloadTracker::default();
+
+        assert!(tracker.begin(first_webview, 1, first, Duration::from_secs(0)));
+        assert!(tracker.begin(second_webview, 1, second, Duration::from_secs(0)));
+        assert_eq!(tracker.len(), 2);
+        assert_eq!(tracker.finish(1, second), Some(second_webview));
+        assert_eq!(tracker.finish(1, first), Some(first_webview));
+    }
+
+    #[test]
+    fn tracker_expires_after_the_timeout() {
+        let webview = webview();
+        let pipeline = pipeline();
+        let mut tracker = UnloadTracker::default();
+        assert!(tracker.begin(webview, 4, pipeline, Duration::from_secs(10)));
+
+        assert!(tracker.expired(Duration::from_secs(40)).is_empty());
         let expired = tracker.expired(Duration::from_secs(41));
-        assert_eq!(expired, vec![(second, webview)]);
-        assert_eq!(tracker.finish(second), None);
+        assert_eq!(expired, vec![(4, webview, pipeline)]);
+        assert!(tracker.expired(Duration::from_secs(90)).is_empty());
+    }
+
+    #[test]
+    fn tracker_drops_the_questions_of_an_exited_pipeline() {
+        let webview = webview();
+        let gone = pipeline();
+        let alive = pipeline();
+        let mut tracker = UnloadTracker::default();
+        tracker.begin(webview, 1, gone, Duration::from_secs(0));
+        tracker.begin(webview, 2, alive, Duration::from_secs(0));
+        tracker.begin(webview, 3, gone, Duration::from_secs(0));
+
+        assert_eq!(
+            tracker.pipeline_gone(gone),
+            vec![(1, webview), (3, webview)]
+        );
+        assert_eq!(tracker.len(), 1);
+        assert_eq!(tracker.finish(2, alive), Some(webview));
+
+        tracker.begin(webview, 4, alive, Duration::from_secs(0));
+        tracker.clear();
+        assert!(tracker.is_empty());
     }
 
     #[test]
     fn page_embedder_debug_names_only() {
         let message = PageEmbedderMsg::PermitUnload {
-            webview_id: WebViewId::new(PipelineNamespaceId(7)),
+            webview_id: webview(),
             request_id: 3,
             reason: UnloadReason::Quit,
         };
         assert_eq!(format!("{message:?}"), "PermitUnload");
-        let message = PageScriptMsg::UnloadChecked { request_id: 3, allowed: true };
+        let message = PageScriptMsg::UnloadChecked {
+            request_id: 3,
+            allowed: true,
+        };
         assert_eq!(format!("{message:?}"), "UnloadChecked");
+        let message = PageScriptMsg::UnloadTimeout { request_id: 3 };
+        assert_eq!(format!("{message:?}"), "UnloadTimeout");
     }
 }
