@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use mercury_settings::{Settings, Theme, builtin_engines};
-use mercury_ui::{SearchEngineRow, SettingsWindow};
+use mercury_ui::{FileActionRow, SearchEngineRow, SettingsWindow};
 use slint::language::ColorScheme as SlintColorScheme;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -149,6 +149,22 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
     window.set_clear_browsing_data_available(true); // history lane
 
     window.set_ask_where_to_save(settings.downloads.ask_where_to_save);
+    // downloads-safety
+    window.set_download_keep_index(index_of(
+        &edit::KEEP_FINISHED_CHOICES,
+        &settings.downloads.keep_finished,
+    ));
+    window.set_file_action_rows(ModelRc::new(VecModel::from(
+        settings
+            .downloads
+            .file_actions
+            .iter()
+            .map(|rule| FileActionRow {
+                mime: rule.mime.clone().into(),
+                action_index: index_of(&edit::FILE_ACTION_CHOICES, &rule.action),
+            })
+            .collect::<Vec<_>>(),
+    )));
 
     window.set_offer_to_save_passwords(settings.passwords.offer_to_save);
     window.set_never_save_origins(strings(
@@ -378,6 +394,60 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
         if let Some(window) = cancel_window.upgrade() {
             window.set_editor_open(false);
             window.set_editor_problem(SharedString::new());
+        }
+    });
+
+    // downloads-safety: the file-type table.
+    let changed_handle = handle.clone();
+    window.on_file_action_changed(move |index, action| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let (Some(handle), Ok(index), Ok(action)) = (
+            changed_handle.upgrade(),
+            usize::try_from(index),
+            usize::try_from(action),
+        ) else {
+            return;
+        };
+        handle.update(|settings| {
+            if !edit::set_file_action(settings, index, action) {
+                log::warn!("settings window: no file-type row {index} or action {action}");
+            }
+        });
+    });
+
+    let remove_action_handle = handle.clone();
+    window.on_remove_file_action(move |index| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let (Some(handle), Ok(index)) = (remove_action_handle.upgrade(), usize::try_from(index))
+        else {
+            return;
+        };
+        handle.update(|settings| {
+            edit::remove_file_action(settings, index);
+        });
+    });
+
+    let add_action_handle = handle.clone();
+    let add_action_window = window.as_weak();
+    window.on_add_file_action(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let (Some(handle), Some(window)) =
+            (add_action_handle.upgrade(), add_action_window.upgrade())
+        else {
+            return;
+        };
+        let mime = window.get_new_file_action_mime().to_string();
+        let Ok(action_index) = usize::try_from(window.get_new_file_action_index()) else {
+            return;
+        };
+        let mut result = Ok(());
+        handle.update(|settings| result = edit::add_file_action(settings, &mime, action_index));
+        match result {
+            Ok(()) => {
+                window.set_new_file_action_mime(SharedString::new());
+                window.set_file_action_problem(SharedString::new());
+            }
+            Err(problem) => window.set_file_action_problem(problem.into()),
         }
     });
 

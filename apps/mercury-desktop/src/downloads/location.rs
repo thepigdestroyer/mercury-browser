@@ -107,6 +107,7 @@ mod tests {
         let stored = DownloadSettings {
             directory: Some("/Volumes/Data/Incoming".into()),
             ask_where_to_save: false,
+            ..DownloadSettings::default()
         };
         assert_eq!(
             folder_for(&stored, None, None, platform.clone()),

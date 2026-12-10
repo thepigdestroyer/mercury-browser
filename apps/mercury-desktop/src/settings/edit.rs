@@ -7,8 +7,9 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, PdfAction, SearchEngine, Settings,
-    SettingsError, StartupBehavior, Theme, homepage_url, is_plausible_language_tag,
+    DEFAULT_ENGINE_ID, FileAction, FileActionRule, KeepFinished, MAX_CUSTOM_ENGINES,
+    MAX_ENGINE_ID_BYTES, MAX_FILE_ACTIONS, PdfAction, SearchEngine, Settings, SettingsError,
+    StartupBehavior, Theme, canonical_mime, homepage_url, is_plausible_language_tag,
 };
 use talaria_core::ZOOM_STEPS;
 
@@ -24,6 +25,15 @@ pub(crate) const PDF_CHOICES: [PdfAction; 3] = [
     PdfAction::OpenInSystemViewer,
     PdfAction::Download,
 ];
+// downloads-safety: the order of the "Finished downloads" list
+pub(crate) const KEEP_FINISHED_CHOICES: [KeepFinished; 3] = [
+    KeepFinished::Manual,
+    KeepFinished::AfterADay,
+    KeepFinished::OnQuit,
+];
+// downloads-safety: the order of each file-type action list
+pub(crate) const FILE_ACTION_CHOICES: [FileAction; 3] =
+    [FileAction::Ask, FileAction::Save, FileAction::Open];
 
 /// The text fields of the window, by name.
 pub(crate) const TEXT_FIELDS: [&str; 3] = ["homepage", "download-directory", "language"];
@@ -106,6 +116,11 @@ pub(crate) fn apply_choice(settings: &mut Settings, name: &str, index: usize) ->
         "pdf" => PDF_CHOICES
             .get(index)
             .map(|&choice| settings.web.pdf = choice)
+            .is_some(),
+        // downloads-safety
+        "keep-finished" => KEEP_FINISHED_CHOICES
+            .get(index)
+            .map(|&choice| settings.downloads.keep_finished = choice)
             .is_some(),
         "search-engine" => settings
             .search
@@ -300,6 +315,61 @@ pub(crate) fn remove_engine(settings: &mut Settings, id: &str) {
 /// Whether another custom engine can be added.
 pub(crate) fn can_add_engine(settings: &Settings) -> bool {
     settings.search.custom_engines.len() < MAX_CUSTOM_ENGINES
+}
+
+/// Sets the action of row `index` of the downloads table.
+pub(crate) fn set_file_action(settings: &mut Settings, index: usize, action_index: usize) -> bool {
+    let Some(action) = FILE_ACTION_CHOICES.get(action_index).copied() else {
+        return false;
+    };
+    let Some(rule) = settings.downloads.file_actions.get_mut(index) else {
+        return false;
+    };
+    rule.action = action;
+    true
+}
+
+/// Removes row `index` of the downloads table.
+pub(crate) fn remove_file_action(settings: &mut Settings, index: usize) -> bool {
+    if index >= settings.downloads.file_actions.len() {
+        return false;
+    }
+    settings.downloads.file_actions.remove(index);
+    true
+}
+
+/// Adds a row to the downloads table, or says why it cannot be added. The type is
+/// canonicalised first; PDFs are refused (the PDF files setting decides them).
+pub(crate) fn add_file_action(
+    settings: &mut Settings,
+    mime: &str,
+    action_index: usize,
+) -> Result<(), String> {
+    let Some(action) = FILE_ACTION_CHOICES.get(action_index).copied() else {
+        return Err("Choose what to do with the file.".to_owned());
+    };
+    let Some(mime) = canonical_mime(mime) else {
+        return Err("Enter a file type such as image/png or text/*.".to_owned());
+    };
+    if mime == "application/pdf" {
+        return Err("PDF files follow the PDF files setting above.".to_owned());
+    }
+    if settings
+        .downloads
+        .file_actions
+        .iter()
+        .any(|rule| rule.mime == mime)
+    {
+        return Err(format!("{mime} is already in the list."));
+    }
+    if settings.downloads.file_actions.len() >= MAX_FILE_ACTIONS {
+        return Err(format!("The list holds at most {MAX_FILE_ACTIONS} types."));
+    }
+    settings
+        .downloads
+        .file_actions
+        .push(FileActionRule { mime, action });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -677,4 +747,51 @@ mod tests {
         );
         assert_eq!(template_warning(""), None);
     }
+}
+
+#[test]
+fn the_keep_finished_choice_sets_when_entries_go() {
+    let mut settings = Settings::default();
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::Manual);
+    assert!(apply_choice(&mut settings, "keep-finished", 1));
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::AfterADay);
+    assert!(apply_choice(&mut settings, "keep-finished", 2));
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::OnQuit);
+    assert!(apply_choice(&mut settings, "keep-finished", 0));
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::Manual);
+    assert!(!apply_choice(&mut settings, "keep-finished", 3));
+    assert_eq!(settings.downloads.keep_finished, KeepFinished::Manual);
+}
+
+#[test]
+fn the_file_type_table_rows_are_added_changed_and_removed() {
+    let mut settings = Settings::default();
+
+    assert_eq!(add_file_action(&mut settings, " Image/PNG ", 2), Ok(()));
+    assert_eq!(
+        settings.downloads.file_actions,
+        vec![FileActionRule {
+            mime: "image/png".into(),
+            action: FileAction::Open,
+        }]
+    );
+    assert!(set_file_action(&mut settings, 0, 0));
+    assert_eq!(settings.downloads.file_actions[0].action, FileAction::Ask);
+    assert!(!set_file_action(&mut settings, 0, 3));
+    assert!(!set_file_action(&mut settings, 1, 0));
+
+    assert_eq!(
+        add_file_action(&mut settings, "image/png", 1),
+        Err("image/png is already in the list.".to_owned())
+    );
+    assert!(add_file_action(&mut settings, "application/pdf", 1).is_err());
+    assert!(add_file_action(&mut settings, "nonsense", 1).is_err());
+    assert_eq!(
+        add_file_action(&mut settings, "text/*", 9),
+        Err("Choose what to do with the file.".to_owned())
+    );
+
+    assert!(remove_file_action(&mut settings, 0));
+    assert!(settings.downloads.file_actions.is_empty());
+    assert!(!remove_file_action(&mut settings, 0));
 }

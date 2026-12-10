@@ -15,6 +15,13 @@ export struct SearchEngineRow {
     custom: bool,
 }
 
+// downloads-safety: one row of the file-type table.
+export struct FileActionRow {
+    mime: string,
+    // Index in the window's action list (Ask, Save, Open).
+    action-index: int,
+}
+
 // A section in the side bar: clicked, or focused with Tab and chosen with Return or Space.
 component SectionButton inherits Rectangle {
     in property <string> label;
@@ -172,6 +179,12 @@ export component SettingsWindow inherits Window {
     in-out property <string> download-directory-problem;
     in-out property <bool> ask-where-to-save;
     in-out property <int> pdf-index; // pdf-viewer: what a PDF file does (web.pdf)
+    // downloads-safety: what happens to finished entries, and the file-type table.
+    in-out property <int> download-keep-index;
+    in property <[FileActionRow]> file-action-rows;
+    in-out property <string> new-file-action-mime;
+    in-out property <int> new-file-action-index;
+    in property <string> file-action-problem;
 
     // Passwords
     in-out property <bool> offer-to-save-passwords;
@@ -201,6 +214,10 @@ export component SettingsWindow inherits Window {
     callback save-engine();
     callback cancel-engine();
     callback remove-never-save(int);
+    // downloads-safety
+    callback file-action-changed(int, int);
+    callback remove-file-action(int);
+    callback add-file-action();
     callback clear-browsing-data();
     callback close-settings();
     callback quit-browser();
@@ -739,8 +756,88 @@ export component SettingsWindow inherits Window {
                             }
                         }
 
+                        // downloads-safety: when finished entries leave the list.
+                        LabelledRow {
+                            label: "Remove finished downloads";
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                accessible-label: "Remove finished downloads";
+                                model: ["Manually", "After a day", "When Mercury Browser quits"];
+                                current-index <=> root.download-keep-index;
+                                selected => {
+                                    root.chosen("keep-finished", self.current-index);
+                                }
+                            }
+                        }
+
+                        // downloads-safety: what to do with each file type.
+                        GroupTitle {
+                            text: "What to do with each file type";
+                        }
+
+                        for row[index] in root.file-action-rows: HorizontalLayout {
+                            spacing: 8px;
+                            height: 30px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: row.mime;
+                                color: Palette.foreground;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                accessible-role: none;
+                            }
+
+                            ComboBox {
+                                width: 130px;
+                                accessible-label: "Action for " + row.mime;
+                                model: ["Ask", "Save", "Open"];
+                                current-index: row.action-index;
+                                selected => {
+                                    root.file-action-changed(index, self.current-index);
+                                }
+                            }
+
+                            Button {
+                                text: "Remove";
+                                clicked => {
+                                    root.remove-file-action(index);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                accessible-label: "File type to add";
+                                placeholder-text: "type/subtype, e.g. image/png or text/*";
+                                text <=> root.new-file-action-mime;
+                            }
+
+                            ComboBox {
+                                width: 130px;
+                                accessible-label: "What to do with the new file type";
+                                model: ["Ask", "Save", "Open"];
+                                current-index <=> root.new-file-action-index;
+                            }
+
+                            Button {
+                                text: "Add";
+                                clicked => {
+                                    root.add-file-action();
+                                }
+                            }
+                        }
+
+                        if root.file-action-problem != "": Problem {
+                            text: root.file-action-problem;
+                        }
+
                         Note {
-                            text: "Kept for downloads, which arrive in a later version.";
+                            text: "Ask shows a bar before the file is fetched; Open opens it when it has finished, unless it can run code. PDF files follow the PDF files setting above.";
                         }
 
                         // pdf-viewer
