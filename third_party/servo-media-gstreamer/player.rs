@@ -162,8 +162,10 @@ struct PlayerInner {
     /// Mercury: (MED-1) what to do with a seek of a MediaSource player: `GstPlay` drops a seek until it
     /// has media info and `playbin3` refuses one until its first buffer has arrived, so a seek asked
     /// for before that is held and sent later (`mercury_mse::SeekHold`, with its tests).
+    #[ignore_malloc_size_of = "Mercury: a seek decision, no heap of its own"]
     seek_hold: SeekHold,
     /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
+    #[ignore_malloc_size_of = "Mercury: a callback shared with the player"]
     observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
 }
 
@@ -533,6 +535,7 @@ pub struct GStreamerPlayer {
     download_buffering_enabled: AtomicBool,
     /// Mercury: (MED-1) the MediaSource backend whose frame feed a `StreamType::MediaSource` player
     /// plays (set by `connect_media_source`, which comes before `setup`; read by `source-setup`).
+    #[ignore_malloc_size_of = "Mercury: the MediaSource backend is owned by the script side"]
     media_source: Mutex<Option<Arc<dyn MediaSourceBackend>>>,
 }
 

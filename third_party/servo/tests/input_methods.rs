@@ -298,4 +298,3 @@ fn test_commit_without_composition() {
         ]
     );
 }
-

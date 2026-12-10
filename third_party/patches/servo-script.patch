@@ -319,7 +319,7 @@ new file mode 100644
 +            Action::ScrollLeft |
 +            Action::ScrollRight
 +    );
-+    if !only_scrolls && !is_actionable(&element) {
++    if !only_scrolls && !is_actionable(cx, &element) {
 +        debug!("accessibility action {action:?}: the target is disabled or inert");
 +        return;
 +    }
@@ -364,10 +364,10 @@ new file mode 100644
 +}
 +
 +/// Whether the action may operate on the control: it is neither disabled nor inert.
-+fn is_actionable(element: &Element) -> bool {
-+    !element.disabled_state() &&
++fn is_actionable(cx: &mut JSContext, element: &Element) -> bool {
++    !element.is_actually_disabled() &&
 +        !attribute_is_true(element, &local_name!("aria-disabled")) &&
-+        !element.upcast::<Node>().is_inert()
++        !element.upcast::<Node>().is_inert(cx)
 +}
 +
 +/// Whether the attribute is present and its value is `true` (ASCII case-insensitive).
@@ -509,7 +509,7 @@ new file mode 100644
 +            element
 +                .owner_document()
 +                .embedder_controls()
-+                .hide_embedder_control(element);
++                .hide_embedder_control_for_element(element);
 +            element.set_open_state(cx.no_gc(), false);
 +        }
 +        return;
@@ -690,7 +690,7 @@ new file mode 100644
 +        return;
 +    };
 +
-+    if control.read_only_or_disabled() {
++    if control.is_read_only_or_disabled() {
 +        debug!("accessibility action SetValue or ReplaceSelectedText: the control is read-only");
 +        return;
 +    }
@@ -788,14 +788,14 @@ new file mode 100644
 +
 +/// Scroll `scrolling_box` to `position` (kept inside what it can reach), when that moves it.
 +fn scroll_box_to(cx: &mut JSContext, scrolling_box: &ScrollingBox, position: LayoutVector2D) {
-+    let content = scrolling_box.content_size();
-+    let size = scrolling_box.size(cx.no_gc());
++    let content = scrolling_box.content_size(cx);
++    let size = scrolling_box.size(cx);
 +    let position = clamp_scroll_position(
 +        position,
 +        (content.width, content.height),
 +        (size.width, size.height),
 +    );
-+    if position != scrolling_box.scroll_position() {
++    if position != scrolling_box.scroll_position(cx) {
 +        scrolling_box.scroll_to(cx, position, ScrollBehavior::Auto);
 +    }
 +}
@@ -814,7 +814,7 @@ new file mode 100644
 +    }
 +    let (wanted_x, wanted_y) = (point.x as f32, point.y as f32);
 +
-+    let mut scrolling_box = element.scrolling_box(ScrollContainerQueryFlags::empty());
++    let mut scrolling_box = element.scrolling_box(cx, ScrollContainerQueryFlags::empty());
 +    for _ in 0..MAX_SCROLLING_BOXES {
 +        let Some(current_box) = scrolling_box else {
 +            break;
@@ -829,9 +829,9 @@ new file mode 100644
 +        if delta.x.abs() < 0.5 && delta.y.abs() < 0.5 {
 +            break;
 +        }
-+        let position = current_box.scroll_position() + delta;
++        let position = current_box.scroll_position(cx) + delta;
 +        scroll_box_to(cx, &current_box, position);
-+        scrolling_box = current_box.parent();
++        scrolling_box = current_box.parent(cx);
 +    }
 +}
 +
@@ -858,13 +858,13 @@ new file mode 100644
 +        Some(ActionData::ScrollUnit(unit)) => Some(unit),
 +        _ => None,
 +    };
-+    let Some(scrolling_box) = element.scrolling_box(ScrollContainerQueryFlags::Inclusive) else {
++    let Some(scrolling_box) = element.scrolling_box(cx, ScrollContainerQueryFlags::Inclusive) else {
 +        debug!("accessibility action {action:?}: nothing scrolls around the target");
 +        return;
 +    };
-+    let size = scrolling_box.size(cx.no_gc());
++    let size = scrolling_box.size(cx);
 +    let (dx, dy) = scroll_delta(action, unit, (size.width, size.height));
-+    let position = scrolling_box.scroll_position() + LayoutVector2D::new(dx, dy);
++    let position = scrolling_box.scroll_position(cx) + LayoutVector2D::new(dx, dy);
 +    scroll_box_to(cx, &scrolling_box, position);
 +}
 +
@@ -1361,20 +1361,7 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
              ImeEvent::Commit(text) => self.handle_ime_commit(cx, text),
              ImeEvent::Composition(composition_event) => {
                  self.handle_ime_composition(cx, composition_event)
-@@ -2027,6 +2090,12 @@
-         composition_event: keyboard_types::CompositionEvent,
-     ) -> InputEventResult {
-         let document = self.window.Document();
-+    fn handle_ime_composition(
-+        &self,
-+        cx: &mut JSContext,
-+        composition_event: keyboard_types::CompositionEvent,
-+    ) -> InputEventResult {
-+        let document = self.window.Document();
-         // spec: https://w3c.github.io/uievents/#compositionstart
-         // spec: https://w3c.github.io/uievents/#compositionupdate
-         // spec: https://w3c.github.io/uievents/#compositionend
-@@ -2071,6 +2140,10 @@
+@@ -2071,6 +2134,10 @@
 
      fn handle_ime_commit(&self, cx: &mut JSContext, text: String) -> InputEventResult {
          let document = self.window.Document();
@@ -2419,7 +2406,7 @@ new file mode 100644
 +            if *ancestor == *host {
 +                break;
 +            }
-+            if ancestor.is::<Element>() && ancestor.is_block_node() {
++            if ancestor.is::<Element>() && ancestor.is_block_node(cx) {
 +                block = ancestor;
 +                break;
 +            }
@@ -2437,7 +2424,7 @@ new file mode 100644
 +                built.push(&node, "\n", false);
 +            } else if *node != *block
 +                && node.is::<Element>()
-+                && node.is_block_node()
++                && node.is_block_node(cx)
 +                && !built.text.is_empty()
 +                && !built.text.ends_with('\n')
 +            {
@@ -2924,79 +2911,6 @@ new file mode 100644
 +        assert_eq!(ImeInputEvents::insertion("a").input_type, "insertText");
 +    }
 +}
-diff --git a/dom/execcommand/contenteditable/node.rs b/dom/execcommand/contenteditable/node.rs
---- a/dom/execcommand/contenteditable/node.rs
-+++ b/dom/execcommand/contenteditable/node.rs
-@@ -2509,4 +2509,69 @@
-
-         true
-     }
-+
-+    /// <https://w3c.github.io/editing/docs/execCommand/#collapsed-line-break>
-+    pub(crate) fn is_collapsed_line_break(&self, no_gc: &NoGC) -> bool {
-+        // > A collapsed line break is a br that begins a line box which has nothing else in it,
-+        // > and therefore has zero height.
-+        //
-+        // This also takes into account a newly created text node with the only value "\n", since
-+        // that's what browsers insert when the white-space CSS property indicates it has pre-formatted
-+        // content.
-+        // Mercury: hand-port of servo/servo#49884 (ba4852dce). Drop at the bump that has it.
-+        if !self.is::<HTMLBRElement>() &&
-+            !self
-+                .downcast::<Text>()
-+                .is_some_and(|text| text.data().as_str() == "\n")
-+        {
-+            return false;
-+        }
-+
-+        // Inspired by the reverse-engineered implementation from Ladybird, we look at DOM nodes to
-+        // figure out what "nothing else in it" means. However, we don't follow the logic from Ladybird
-+        // completely, as the end-condition for block nodes is different.
-+        //
-+        // If the next node contains some text, then it is not collapsed. This would be the case where
-+        // there is a `<br>some text`.
-+        //
-+        // In any other case, we either have inline or block nodes. For inline nodes, it means that these
-+        // nodes would be rendered on the same line. In that case, we also aren't collapsed. For example
-+        // when there is a `<br><span></span>`
-+        //
-+        // Only in the case that a `<br>` is followed by nothing (whitespace or no nodes) leading immediately
-+        // to a block node, it is considered collapsed.
-+        // Mercury: hand-port of servo/servo#49920 (d9656e7a2). Drop at the bump that has it.
-+        let editing_host = self.editing_host_of().expect("Must always be editable");
-+        let root = self
-+            .block_node_of()
-+            // It could be that all ancestors up to and including the editing host are all inline. In that case
-+            // we should only consider up to the editing host, as it acts as the bounding box for considering
-+            // whether something is collapsed.
-+            .filter(|block_node| editing_host.is_ancestor_of(block_node))
-+            .unwrap_or(editing_host);
-+
-+        for following in self.following_nodes_unrooted(no_gc, &root, ShadowIncluding::No) {
-+            if let Some(text) = UnrootedDom::downcast::<Text>(following.clone()) {
-+                if text.is_whitespace_node() {
-+                    continue;
-+                }
-+                return false;
-+            }
-+
-+            // This is checking if we have nodes like comments, which we should not consider for this algorithm
-+            let Some(element) = UnrootedDom::downcast::<Element>(following.clone()) else {
-+                continue;
-+            };
-+
-+            if following.is_block_node() {
-+                return true;
-+            }
-+
-+            if element.is_void() {
-+                return false;
-+            }
-+        }
-+
-+        true
-+    }
- }
 diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
 --- a/dom/execcommand/execcommands.rs
 +++ b/dom/execcommand/execcommands.rs
@@ -3922,7 +3836,7 @@ diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_c
 diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls/htmlinputelement.rs
 --- a/dom/html/form_controls/htmlinputelement.rs
 +++ b/dom/html/form_controls/htmlinputelement.rs
-@@ -1128,6 +1128,17 @@
+@@ -1128,6 +1128,16 @@
          text_input.selection_for_layout
      }
 
@@ -3932,15 +3846,14 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
 +        if !element.is_textual_or_password.get() {
 +            return None;
 +        }
-+        #[expect(unsafe_code)]
-+        let text_input = unsafe { element.text_input.borrow_for_layout() };
++        let text_input = element.text_input.borrow();
 +        text_input.composition_for_layout
 +    }
 +
      pub(crate) fn width(self) -> LengthOrPercentageOrAuto {
          self.image_button_dimension(&local_name!("width"))
      }
-@@ -1251,6 +1262,32 @@
+@@ -1251,6 +1261,32 @@
          matches!(*self.input_type(), InputType::Password(_))
      }
 
@@ -3973,7 +3886,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
      fn placeholder_text<'a>(&'a self) -> Ref<'a, TracedDOMString> {
          self.placeholder.borrow()
      }
-@@ -1266,6 +1303,11 @@
+@@ -1266,6 +1302,11 @@
      fn handle_text_content_changed(&self, cx: &mut JSContext) {
          *self.internal_value.safe_borrow_mut(cx.no_gc()) =
              self.text_input.borrow().get_content().traced();
@@ -3985,7 +3898,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          self.update_placeholder_shown_state(cx.no_gc());
          self.upcast::<Node>()
              .dirty(cx.no_gc(), NodeDamage::ContentOrHeritage);
-@@ -1277,10 +1319,21 @@
+@@ -1277,10 +1318,21 @@
                  self.implicit_submission(cx);
              },
              KeyReaction::DispatchInput(text, input_type) => {
@@ -4008,7 +3921,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
              },
              KeyReaction::RedrawSelection => {
                  self.maybe_update_shared_selection();
-@@ -2382,6 +2435,11 @@
+@@ -2382,6 +2434,11 @@
      fn value_changed(&self, cx: &mut JSContext, changed_by_user: bool) {
          self.changed_by_user_while_focused
              .set(changed_by_user && self.upcast::<Element>().focus_state());
@@ -4020,7 +3933,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          self.maybe_update_shared_selection();
          self.update_related_validity_states(cx);
          if self.upcast::<Node>().is_connected() {
-@@ -2479,6 +2537,12 @@
+@@ -2479,6 +2536,12 @@
              document
                  .embedder_controls()
                  .hide_embedder_control_for_element(self.upcast());
@@ -4033,7 +3946,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          } else if *event_type == *"focus" {
              let input_type = &*self.input_type();
              let Ok(mut input_method_type) = input_type.try_into() else {
-@@ -2519,6 +2583,10 @@
+@@ -2519,6 +2582,10 @@
                  }),
                  None,
              );
@@ -4062,22 +3975,21 @@ diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_control
 diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_controls/htmltextareaelement.rs
 --- a/dom/html/form_controls/htmltextareaelement.rs
 +++ b/dom/html/form_controls/htmltextareaelement.rs
-@@ -78,6 +78,14 @@
+@@ -78,6 +78,13 @@
          text_input.selection_for_layout
      }
 
 +    // Mercury: the marked text of an IME composition, for layout (EB11).
 +    pub(crate) fn composition_for_layout(self) -> Option<RangeAny<Utf32CodeUnits>> {
 +        let element = self.unsafe_get();
-+        #[expect(unsafe_code)]
-+        let text_input = unsafe { element.text_input.borrow_for_layout() };
++        let text_input = element.text_input.borrow();
 +        text_input.composition_for_layout
 +    }
 +
      pub(crate) fn get_cols(self) -> u32 {
          self.upcast::<Element>()
              .get_attr_for_layout(&ns!(), &local_name!("cols"))
-@@ -181,6 +189,9 @@
+@@ -181,6 +188,9 @@
                  .embedder_controls()
                  .hide_embedder_control_for_element(self.upcast());
              self.set_user_validity(cx.no_gc(), self.changed_by_user_while_focused.get());
@@ -4087,7 +3999,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
          } else if *event_type == *"focus" {
              // If there is a Document selection collapse it. This isn't really specified
              // and there are quite a few open specification issues about the interaction
-@@ -207,6 +218,12 @@
+@@ -207,6 +217,12 @@
 
          // Focus changes can activate or deactivate a selection.
          self.maybe_update_shared_selection();
@@ -4100,7 +4012,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
      }
 
      /// <https://w3c.github.io/selection-api/#dfn-schedule-a-selectionchange-event>
-@@ -331,6 +348,22 @@
+@@ -331,6 +347,22 @@
          }
      }
 
@@ -4123,7 +4035,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
      fn placeholder_text<'a>(&'a self) -> Ref<'a, TracedDOMString> {
          self.placeholder.borrow()
      }
-@@ -344,6 +377,11 @@
+@@ -344,6 +376,11 @@
      }
 
      fn handle_text_content_changed(&self, cx: &mut JSContext) {
@@ -4135,7 +4047,7 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
          self.update_related_validity_states(cx);
 
          let placeholder_shown =
-@@ -362,11 +400,22 @@
+@@ -362,11 +399,22 @@
          match action {
              KeyReaction::TriggerDefaultAction => (),
              KeyReaction::DispatchInput(text, input_type) => {
@@ -9869,7 +9781,7 @@ diff --git a/dom/weblock/lockmanager.rs b/dom/weblock/lockmanager.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/weblock/lockmanager.rs
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,586 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -10396,6 +10308,10 @@ new file mode 100644
 +        options: &LockOptions,
 +        callback: RootedCallback<LockGrantedCallback>,
 +    ) -> RootedPromise {
++        let signal = options
++            .signal
++            .as_ref()
++            .map(|signal| DomRoot::from_ref(&**signal));
 +        self.request(
 +            cx,
 +            name,
@@ -10403,7 +10319,7 @@ new file mode 100644
 +                mode: options.mode,
 +                if_available: options.ifAvailable,
 +                steal: options.steal,
-+                signal: options.signal.as_ref(),
++                signal: signal.as_ref(),
 +            },
 +            callback,
 +        )

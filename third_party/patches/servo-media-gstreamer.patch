@@ -267,20 +267,22 @@ diff --git a/player.rs b/player.rs
  use crate::render::GStreamerRender;
  use crate::source::{ServoSrc, register_servo_src};
 
-@@ -157,6 +159,12 @@
+@@ -157,6 +159,14 @@
      enough_data: Arc<AtomicBool>,
      /// To allow teardown to free seek_data that is waiting for the script thread.
      seek_lock: Option<SeekLock>,
 +    /// Mercury: (MED-1) what to do with a seek of a MediaSource player: `GstPlay` drops a seek until it
 +    /// has media info and `playbin3` refuses one until its first buffer has arrived, so a seek asked
 +    /// for before that is held and sent later (`mercury_mse::SeekHold`, with its tests).
++    #[ignore_malloc_size_of = "Mercury: a seek decision, no heap of its own"]
 +    seek_hold: SeekHold,
 +    /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
++    #[ignore_malloc_size_of = "Mercury: a callback shared with the player"]
 +    observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
  }
 
  impl PlayerInner {
-@@ -197,7 +205,8 @@
+@@ -197,7 +207,8 @@
      }
 
      pub fn set_playback_rate(&mut self, playback_rate: f64) -> Result<(), PlayerError> {
@@ -290,7 +292,7 @@ diff --git a/player.rs b/player.rs
              return Err(PlayerError::NonSeekableStream);
          }
 
-@@ -237,6 +246,7 @@
+@@ -237,6 +248,7 @@
          self.paused.set(true);
          self.can_resume.set(false);
          self.last_metadata = None;
@@ -298,7 +300,7 @@ diff --git a/player.rs b/player.rs
          self.source = None;
          Ok(())
      }
-@@ -277,10 +287,14 @@
+@@ -277,10 +289,14 @@
      }
 
      pub fn seek(&mut self, time: f64) -> Result<(), PlayerError> {
@@ -315,7 +317,7 @@ diff --git a/player.rs b/player.rs
              let Some(ref duration) = metadata.duration &&
              duration < &time::Duration::new(time as u64, 0)
          {
-@@ -288,6 +302,25 @@
+@@ -288,6 +304,25 @@
              return Err(PlayerError::SeekOutOfRange);
          }
 
@@ -341,7 +343,7 @@ diff --git a/player.rs b/player.rs
          let time = time * 1_000_000_000.;
          self.player
              .seek(gstreamer::ClockTime::from_nseconds(time as u64));
-@@ -419,6 +452,24 @@
+@@ -419,6 +454,24 @@
      }
  }
 
@@ -366,12 +368,13 @@ diff --git a/player.rs b/player.rs
  macro_rules! notify(
      ($observer:expr_2021, $event:expr_2021) => {
          $observer.lock().unwrap().send($event)
-@@ -480,8 +531,12 @@
+@@ -480,8 +533,13 @@
      /// Whether to enable download buffering. This is only enabled heuristically for some media,
      /// because it causes issues in certain situations. See <https://github.com/servo/servo/issues/23241>.
      download_buffering_enabled: AtomicBool,
 +    /// Mercury: (MED-1) the MediaSource backend whose frame feed a `StreamType::MediaSource` player
 +    /// plays (set by `connect_media_source`, which comes before `setup`; read by `source-setup`).
++    #[ignore_malloc_size_of = "Mercury: the MediaSource backend is owned by the script side"]
 +    media_source: Mutex<Option<Arc<dyn MediaSourceBackend>>>,
  }
 
@@ -379,32 +382,7 @@ diff --git a/player.rs b/player.rs
  /// downloadbuffer keeps the download in the user cache directory and it will
  /// make the whole pipeline fail if it can't be accessed.
  fn ensure_download_directory() -> bool {
-@@ -500,6 +555,24 @@
-     }
- }
-
-+/// downloadbuffer keeps the download in the user cache directory and it will
-+/// make the whole pipeline fail if it can't be accessed.
-+fn ensure_download_directory() -> bool {
-+    let cache_dir = glib::user_cache_dir();
-+    match std::fs::create_dir_all(&cache_dir) {
-+        Ok(()) => true,
-+        Err(error) => {
-+            gstreamer::warning!(
-+                gstreamer::DebugCategory::get("servoplayer").unwrap(),
-+                "Can't use cache dir {:?} ({}), won't be able to use progressive download",
-+                cache_dir,
-+                error
-+            );
-+            false
-+        },
-+    }
-+}
-+
- impl GStreamerPlayer {
-     #[allow(clippy::too_many_arguments)]
-     pub fn new(
-@@ -530,6 +603,7 @@
+@@ -530,6 +588,7 @@
              stream_type,
              render: Arc::new(Mutex::new(GStreamerRender::new(gl_context))),
              download_buffering_enabled: AtomicBool::new(false),
@@ -412,7 +390,7 @@ diff --git a/player.rs b/player.rs
          }
      }
 
-@@ -555,8 +629,17 @@
+@@ -555,8 +614,17 @@
          let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
          let pipeline = player.pipeline();
 
@@ -430,7 +408,7 @@ diff --git a/player.rs b/player.rs
              self.download_buffering_enabled.load(Ordering::Relaxed) &&
              ensure_download_directory()
          {
-@@ -674,6 +757,9 @@
+@@ -674,6 +742,9 @@
                  })?;
                  "servosrc://".to_value()
              },
@@ -440,7 +418,7 @@ diff --git a/player.rs b/player.rs
          };
          player.set_property("uri", &uri);
 
-@@ -700,6 +786,8 @@
+@@ -700,6 +771,8 @@
              cat: gstreamer::DebugCategory::get("servoplayer").unwrap(),
              enough_data: Arc::new(AtomicBool::new(false)),
              seek_lock: None,
@@ -449,7 +427,7 @@ diff --git a/player.rs b/player.rs
          })));
 
          let inner = self.inner.borrow();
-@@ -723,7 +811,23 @@
+@@ -723,7 +796,23 @@
              let Some(inner_clone) = weak_inner.upgrade() else {
                  return;
              };
@@ -474,7 +452,7 @@ diff --git a/player.rs b/player.rs
 
              let state = match play_state {
                  gstreamer_play::PlayState::Buffering => Some(PlaybackState::Buffering),
-@@ -792,6 +896,11 @@
+@@ -792,6 +881,11 @@
                      .is_some_and(|last_metadata| last_metadata.duration != new_duration);
 
              inner.last_metadata = Some(metadata.clone());
@@ -486,7 +464,7 @@ diff --git a/player.rs b/player.rs
              gstreamer::info!(
                  inner.cat,
                  obj = &inner.player,
-@@ -817,6 +926,13 @@
+@@ -817,6 +911,13 @@
              if send_pause_event {
                  let _ = notify!(observer, PlayerEvent::StateChanged(PlaybackState::Paused));
              }
@@ -500,7 +478,7 @@ diff --git a/player.rs b/player.rs
          });
 
          // Handle `duration-changed` signal.
-@@ -995,6 +1111,25 @@
+@@ -995,6 +1096,25 @@
                          });
                          PlayerSource::Stream(media_stream_src)
                      },
@@ -526,7 +504,7 @@ diff --git a/player.rs b/player.rs
                  };
 
                  inner.set_src(source);
-@@ -1102,6 +1237,29 @@
+@@ -1102,6 +1222,29 @@
      fn render_use_gl(&self) -> bool {
          self.render.lock().unwrap().is_gl()
      }

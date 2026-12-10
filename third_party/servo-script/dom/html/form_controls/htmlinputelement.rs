@@ -1134,8 +1134,7 @@ impl<'dom> LayoutDom<'dom, HTMLInputElement> {
         if !element.is_textual_or_password.get() {
             return None;
         }
-        #[expect(unsafe_code)]
-        let text_input = unsafe { element.text_input.borrow() };
+        let text_input = element.text_input.borrow();
         text_input.composition_for_layout
     }
 

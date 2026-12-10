@@ -81,8 +81,7 @@ impl LayoutDom<'_, HTMLTextAreaElement> {
     // Mercury: the marked text of an IME composition, for layout (EB11).
     pub(crate) fn composition_for_layout(self) -> Option<RangeAny<Utf32CodeUnits>> {
         let element = self.unsafe_get();
-        #[expect(unsafe_code)]
-        let text_input = unsafe { element.text_input.borrow() };
+        let text_input = element.text_input.borrow();
         text_input.composition_for_layout
     }
 

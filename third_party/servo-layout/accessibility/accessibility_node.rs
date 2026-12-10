@@ -7,7 +7,7 @@
 use std::fmt::Debug;
 use std::sync::LazyLock;
 
-use accesskit::{Action, Affine, NodeId, Role};
+use accesskit::{Affine, NodeId, Role};
 use app_units::Au;
 use bitflags::bitflags;
 use euclid::Rect;
@@ -355,13 +355,18 @@ impl AccessibilityNode {
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate<'update>,
     ) -> LocalAccessibilityDamage {
-        if let Some(dom_element) = dom_node.as_element() {
+        let mut local_damage = if let Some(dom_element) = dom_node.as_element() {
             self.set_properties_from_dom_element(&dom_element)
         } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
             self.set_role(Role::TextRun)
         } else {
             self.set_role(Role::GenericContainer)
-        }
+        };
+        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions
+        // come from `mercury_a11y` (the text value is set from the rendered text in
+        // `update_node_from_layout`).
+        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
+        local_damage
     }
 
     fn set_properties_from_dom_element(
@@ -398,10 +403,7 @@ impl AccessibilityNode {
         element: &ServoLayoutElement<'_>,
         role: Option<Role>,
     ) -> LocalAccessibilityDamage {
-        let mut local_damage = LocalAccessibilityDamage::empty();
-        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
-        // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
-        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
+        let local_damage = LocalAccessibilityDamage::empty();
         // Upstream's anchor URL, kept beside Mercury's semantics (which owns the role and the
         // actions): <a> with href has an implicit role of `link` unless it is overridden.
         if let Some(href) = element.attribute(&ns!(), &local_name!("href")) {
@@ -410,12 +412,6 @@ impl AccessibilityNode {
             }
         } else {
             self.clear_url();
-        }
-        if dom_node.type_id() == Some(LayoutNodeType::Text) {
-            let text_content = dom_node.text_content();
-            trace!("node text content = {text_content:?}");
-            // FIXME: this should take into account editing selection units (grapheme clusters?)
-            local_damage.insert(self.set_value(&text_content));
         }
 
         local_damage
@@ -678,6 +674,10 @@ impl AccessibilityNode {
         self.dirty_state |= DirtyState::Updated;
     }
 
+    fn value(&self) -> Option<&str> {
+        self.accesskit_node.value()
+    }
+
     fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
         if Some(value) == self.accesskit_node.value() {
             return LocalAccessibilityDamage::empty();
@@ -788,22 +788,6 @@ impl AccessibilityNode {
             return;
         }
         self.accesskit_node.clear_url();
-        self.dirty_state |= DirtyState::Updated;
-    }
-
-    fn add_action(&mut self, action: accesskit::Action) {
-        if self.accesskit_node.supports_action(action) {
-            return;
-        }
-        self.accesskit_node.add_action(action);
-        self.dirty_state |= DirtyState::Updated;
-    }
-
-    fn remove_action(&mut self, action: accesskit::Action) {
-        if !self.accesskit_node.supports_action(action) {
-            return;
-        }
-        self.accesskit_node.remove_action(action);
         self.dirty_state |= DirtyState::Updated;
     }
 

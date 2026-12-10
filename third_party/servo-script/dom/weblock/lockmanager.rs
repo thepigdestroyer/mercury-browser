@@ -524,7 +524,10 @@ impl LockManagerMethods<crate::DomTypeHolder> for LockManager {
         options: &LockOptions,
         callback: RootedCallback<LockGrantedCallback>,
     ) -> RootedPromise {
-        let signal = options.signal.as_ref().map(DomRoot::from_ref);
+        let signal = options
+            .signal
+            .as_ref()
+            .map(|signal| DomRoot::from_ref(&**signal));
         self.request(
             cx,
             name,

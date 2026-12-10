@@ -65,7 +65,7 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_node.rs
 --- a/accessibility/accessibility_node.rs
 +++ b/accessibility/accessibility_node.rs
-@@ -2,7 +2,8 @@
+@@ -2,11 +2,12 @@
   * License, v. 2.0. If a copy of the MPL was not distributed with this
   * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
@@ -75,6 +75,11 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  use std::fmt::Debug;
  use std::sync::LazyLock;
 
+-use accesskit::{Action, Affine, NodeId, Role};
++use accesskit::{Affine, NodeId, Role};
+ use app_units::Au;
+ use bitflags::bitflags;
+ use euclid::Rect;
 @@ -16,7 +17,7 @@
  };
  use log::trace;
@@ -184,7 +189,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          let mut old_child_ids = self.child_ids().iter().peekable();
 
          // Iterate over existing children and DOM children while they match. No action is necessary
-@@ -313,9 +348,12 @@
+@@ -313,17 +348,25 @@
      }
 
      /// Update this node's properties from its corresponding DOM node.
@@ -197,15 +202,29 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +        tree: &mut AccessibilityTree,
 +        update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
-         if let Some(dom_element) = dom_node.as_element() {
+-        if let Some(dom_element) = dom_node.as_element() {
++        let mut local_damage = if let Some(dom_element) = dom_node.as_element() {
              self.set_properties_from_dom_element(&dom_element)
-@@ -361,35 +399,24 @@
+         } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
+             self.set_role(Role::TextRun)
+         } else {
+             self.set_role(Role::GenericContainer)
+-        }
++        };
++        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions
++        // come from `mercury_a11y` (the text value is set from the rendered text in
++        // `update_node_from_layout`).
++        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
++        local_damage
+     }
+
+     fn set_properties_from_dom_element(
+@@ -360,35 +403,15 @@
+         element: &ServoLayoutElement<'_>,
          role: Option<Role>,
      ) -> LocalAccessibilityDamage {
-         let mut local_damage = LocalAccessibilityDamage::empty();
-+        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
-+        // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
-+        local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
+-        let mut local_damage = LocalAccessibilityDamage::empty();
++        let local_damage = LocalAccessibilityDamage::empty();
 +        // Upstream's anchor URL, kept beside Mercury's semantics (which owns the role and the
 +        // actions): <a> with href has an implicit role of `link` unless it is overridden.
          if let Some(href) = element.attribute(&ns!(), &local_name!("href")) {
@@ -238,16 +257,9 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -            self.remove_action(Action::Focus);
 -            self.remove_action(Action::Blur);
          }
-+        if dom_node.type_id() == Some(LayoutNodeType::Text) {
-+            let text_content = dom_node.text_content();
-+            trace!("node text content = {text_content:?}");
-+            // FIXME: this should take into account editing selection units (grapheme clusters?)
-+            local_damage.insert(self.set_value(&text_content));
-+        }
 
          local_damage
-     }
-@@ -486,7 +513,7 @@
+@@ -486,7 +509,7 @@
          local_damage: LocalAccessibilityDamage,
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
@@ -256,7 +268,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if local_damage.is_empty() {
              return new_damage;
          }
-@@ -493,46 +520,16 @@
+@@ -493,46 +516,16 @@
 
          update.counters.nodes_updated_from_tree += 1;
 
@@ -309,7 +321,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -642,22 +639,31 @@
+@@ -642,22 +635,31 @@
          self.accesskit_node.label()
      }
 
@@ -333,6 +345,11 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +            .is_some_and(|old| Some(old) != signature.as_deref());
 +        self.id_signature = signature.map(String::into_boxed_str);
 +        changed
++    }
++
++    /// The accesskit node as it is now.
++    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
++        &self.accesskit_node
      }
 
 -    fn clear_label(&mut self) -> LocalAccessibilityDamage {
@@ -340,11 +357,6 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -            return LocalAccessibilityDamage::empty();
 -        }
 -        self.accesskit_node.clear_label();
-+    /// The accesskit node as it is now.
-+    pub(super) fn accesskit_node(&self) -> &accesskit::Node {
-+        &self.accesskit_node
-+    }
-+
 +    /// Replace the accesskit node with a computed one (see `semantics::merge_computed`, which keeps
 +    /// the children, bounds, transform and hidden flag this node owns).
 +    pub(super) fn replace_accesskit_node(&mut self, accesskit_node: accesskit::Node) {
@@ -354,17 +366,6 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -672,10 +678,6 @@
-         self.dirty_state |= DirtyState::Updated;
-     }
-
--    fn value(&self) -> Option<&str> {
--        self.accesskit_node.value()
--    }
--
-     fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
-         if Some(value) == self.accesskit_node.value() {
-             return LocalAccessibilityDamage::empty();
 @@ -689,21 +691,36 @@
          self.accesskit_node.is_hidden()
      }
@@ -411,7 +412,30 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          self.dirty_state |= DirtyState::Updated;
          LocalAccessibilityDamage::VisibilityChanged
      }
-@@ -861,6 +878,9 @@
+@@ -774,22 +791,6 @@
+         self.dirty_state |= DirtyState::Updated;
+     }
+
+-    fn add_action(&mut self, action: accesskit::Action) {
+-        if self.accesskit_node.supports_action(action) {
+-            return;
+-        }
+-        self.accesskit_node.add_action(action);
+-        self.dirty_state |= DirtyState::Updated;
+-    }
+-
+-    fn remove_action(&mut self, action: accesskit::Action) {
+-        if !self.accesskit_node.supports_action(action) {
+-            return;
+-        }
+-        self.accesskit_node.remove_action(action);
+-        self.dirty_state |= DirtyState::Updated;
+-    }
+-
+     pub(super) fn assert_integrity(&self, expected_parent: Option<WeakRefCell<AccessibilityNode>>) {
+         debug_assert!(pref!(expensive_accessibility_test_assertions_enabled));
+
+@@ -861,6 +862,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -421,7 +445,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -957,6 +977,7 @@
+@@ -957,6 +961,7 @@
      }
  }
 
@@ -429,7 +453,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
          (local_name!("article"), Role::Article),
-@@ -979,6 +1000,5 @@
+@@ -979,6 +984,5 @@
      .collect()
  });
 
@@ -5541,7 +5565,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
  use itertools::Either;
  use servo_base::text::Utf32CodeUnits;
  use style::Zero;
-@@ -18,17 +21,23 @@
+@@ -18,17 +21,22 @@
  use style::values::specified::align::AlignFlags;
  use style::values::specified::box_::DisplayOutside;
  use unicode_bidi::{BidiInfo, Level};
@@ -5559,16 +5583,15 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +    BaseFragment, BaseFragmentInfo, BoxFragment, ElidedTextFragment, Fragment,
 +    FragmentAndLogicalRect, FragmentChildren, FragmentFlags, PhysicalBoxSides, TextFragment,
 +    WithLogicalRect,
++};
++use crate::geom::{
++    LogicalRect, LogicalSides, LogicalVec2, PhysicalRect,
  };
 -use crate::geom::{LogicalRect, LogicalSides, LogicalVec2, PhysicalRect};
-+use crate::geom::{
-+    LogicalRect, LogicalSides, LogicalVec2, PhysicalRect, PhysicalSize, ToLogical,
-+    ToLogicalWithContainingBlock,
-+};
  use crate::positioned::{
      AbsolutelyPositionedBox, PositioningContext, PositioningContextLength, StaticPositionRect,
      relative_adjustement,
-@@ -162,6 +171,9 @@
+@@ -162,6 +170,9 @@
 
      /// Whether this line contains only a block-level box.
      for_block_level: bool,
@@ -5578,7 +5601,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 
      /// The cumulative relative offset of all the current inline boxes due to relative positioning.
      cumulative_relative_offset: LogicalVec2<Au>,
-@@ -168,6 +180,8 @@
+@@ -168,6 +179,8 @@
  }
 
  impl LineItemLayout<'_, '_> {
@@ -5587,7 +5610,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
      pub(super) fn layout_line_items(
          layout: &mut InlineFormattingContextLayout,
          line_items: Vec<LineItem>,
-@@ -176,8 +190,12 @@
+@@ -176,8 +189,12 @@
          justification_adjustment: Au,
          is_phantom_line: bool,
          for_block_level: bool,
@@ -5600,7 +5623,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
          LineItemLayout {
              layout,
              state_stack: Vec::new(),
-@@ -193,6 +211,7 @@
+@@ -193,6 +210,7 @@
              justification_adjustment,
              is_phantom_line,
              for_block_level,
@@ -5608,7 +5631,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
              cumulative_relative_offset: LogicalVec2::zero(),
          }
          .layout(line_items)
-@@ -320,6 +339,16 @@
+@@ -320,6 +338,16 @@
          // Move back to the root of the inline box tree, so that all boxes are ended.
          self.prepare_layout_for_inline_box(None);
 
@@ -5625,7 +5648,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
          std::mem::take(&mut self.current_state.fragments_and_logical_rect)
      }
 
-@@ -589,21 +618,26 @@
+@@ -589,21 +617,26 @@
          );
 
          self.current_state.inline_advance += inline_advance;
@@ -5665,7 +5688,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
      }
 
      fn layout_atomic(&mut self, atomic: AtomicLineItem) {
-@@ -977,3 +1011,288 @@
+@@ -977,3 +1010,288 @@
          }
      }
  }

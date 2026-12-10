@@ -299,14 +299,6 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
  }
 
  // Used by some unit tests only. Since they compile into different binaries,
-diff --git a/tests/input_methods.rs b/tests/input_methods.rs
---- a/tests/input_methods.rs
-+++ b/tests/input_methods.rs
-@@ -298,3 +298,4 @@
-         ]
-     );
- }
-+
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644
 --- /dev/null
