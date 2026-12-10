@@ -21,6 +21,7 @@ use crate::counters::{
     CounterKey, CounterOp, CounterPass, CounterTable, CounterUse, ElementInput, HtmlHint,
     PseudoKind, parse_html_integer,
 };
+use crate::dom::NodeExt;
 use crate::dom_traversal::NodeAndStyleInfo;
 use crate::lists::with_counter_system;
 use crate::style_ext::Display;
@@ -411,6 +412,22 @@ fn scan_dirty_region(dirty_root: ServoLayoutNode<'_>) -> DirtyScan {
         }
     }
     scan
+}
+
+/// Clear the boxes of the whole rendered tree, so that the next box tree construction builds
+/// every one of them again. `BoxTree::construct` reuses the boxes it finds in the box slots of the
+/// DOM (`BlockLevelJob::finish`), which is what makes an incremental rebuild cheap; but a change
+/// of a counter value can move a number anywhere in the document, so a rebuild for it must not
+/// reuse anything. The flat tree is what layout walks, shadow trees included.
+pub(crate) fn unset_all_boxes(root: ServoLayoutNode<'_>) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        // Only elements have boxes (and pseudo-element boxes).
+        if node.as_element().is_some() {
+            node.unset_all_boxes();
+        }
+        pending.extend(node.flat_tree_children());
+    }
 }
 
 /// Runs between styling and the construction of boxes (`layout_impl.rs`). The counter pass is

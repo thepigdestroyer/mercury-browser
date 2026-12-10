@@ -1415,6 +1415,10 @@ impl LayoutThread {
         let mut box_tree = self.box_tree.borrow_mut();
         if counters_changed {
             *box_tree = None; // Mercury: ED5
+            // Mercury: TXT-1b. Construction reuses the boxes still in the DOM's box slots, so
+            // they have to be emptied for the rebuild to reach every element: a counter value
+            // can change anywhere, not only where the style damage is.
+            crate::counter_walk::unset_all_boxes(root_node);
         }
         let mut layout_roots = Vec::new();
         let damage = {

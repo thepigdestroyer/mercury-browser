@@ -92,9 +92,14 @@ fn test_a_script_change_of_start_renumbers_the_list() {
     assert_the_measurement_sees_a_wider_number(&test, before);
     test.eval("document.getElementById('list').setAttribute('start', '100')");
     let after = test.text_x("text");
+    let summary = test.eval(
+        "(() => { const r = (id) => { const e = document.getElementById(id); const b = e.getBoundingClientRect(); \
+         return id + '=' + b.x.toFixed(1) + ',' + b.width.toFixed(1) + ',' + e.offsetWidth + ',' + e.getClientRects().length; }; \
+         return [r('reference-text'), r('text'), r('item'), r('list'), getComputedStyle(document.getElementById('list')).display].join(' '); })()",
+    );
     assert!(
         after > before,
-        "the item shows the new number after `start` changed: {before} -> {after}"
+        "the item shows the new number after `start` changed: {before} -> {after}; {summary:?}"
     );
 }
 
