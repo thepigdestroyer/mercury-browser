@@ -97,10 +97,30 @@ impl<B: PasskeyBackend> PasskeyStore<B> {
         self.matching(rp_id, allow)
     }
 
-    /// One passkey with its private key, or `None`. Any key is accepted, so every passkey
+    /// One passkey with its private key, or `None`. The user must be verified by `verifier` first
+    /// (a private key leaving the store is an export): if not, [`PasskeyError::NotAllowed`] is
+    /// returned and nothing is read. Any key is accepted, so every passkey
     /// [`PasskeyStore::all`] lists can be read, including one `save` would refuse (written by
     /// another tool or an older version).
-    pub fn record(&self, key: &PasskeyKey) -> Result<Option<PasskeyRecord>, PasskeyError> {
+    pub fn record(
+        &self,
+        key: &PasskeyKey,
+        verifier: &dyn UserVerifier,
+    ) -> Result<Option<PasskeyRecord>, PasskeyError> {
+        require_verified_user(
+            verifier,
+            VerificationPurpose::ExportPasskeys { count: 1 },
+        )?;
+        self.backend.get(key)
+    }
+
+    /// One passkey with its private key, without asking the user: only for the built-in
+    /// authenticator, which has already had the user's approval for this operation (it reads
+    /// the key to sign, after passkey-rs asked). Not public.
+    pub(crate) fn record_after_user_approval(
+        &self,
+        key: &PasskeyKey,
+    ) -> Result<Option<PasskeyRecord>, PasskeyError> {
         self.backend.get(key)
     }
 

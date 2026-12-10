@@ -126,9 +126,11 @@ is never created or used without a `verify` call that returned presence. `testin
 ### Listing and deleting (the passkey screens)
 
 `PasskeyStore<B>` (`src/store.rs`) is what the settings page calls: `all()`, `for_rp(rp_id)`, `find(rp_id, allow)`,
-`save(&record)` (validated: lower-case host names, id lengths, no control characters), `record(&key)` (the only call that
-reads a private key), `remove(&key)`, `remove_for_rp(rp_id)`, `remove_all()`, `set_counter`. Everything but `record`
-returns `PasskeySummary`, which has no private key and a `Debug` that shows only lengths. Matching is by exact relying
+`save(&record)` (validated: lower-case host names, id lengths, no control, bidi or format characters), `record(&key,
+&verifier)` (the only call that reads a private key; it requires user verification, like an export), `remove(&key,
+&verifier)`, `remove_for_rp(rp_id, &verifier)`, `remove_all(&verifier)`, `set_counter`. Everything but `record` returns
+`PasskeySummary`, which has no private key and a `Debug` that shows only lengths. The built-in authenticator reads keys
+through an internal, unverified path after the user has already approved the operation. Matching is by exact relying
 party id: nothing matches subdomains.
 
 ## Storage on macOS

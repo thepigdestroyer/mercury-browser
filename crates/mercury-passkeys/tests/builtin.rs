@@ -136,7 +136,7 @@ fn secret_key_of<B: PasskeyBackend + 'static>(
 ) -> RustCryptoSecretKey {
     let record = harness
         .store
-        .record(&key_of(rp, credential_id))
+        .record(&key_of(rp, credential_id), &FakeVerifier::new())
         .expect("the store answers")
         .expect("the passkey is stored");
     let cose = CoseKey::from_slice(record.private_key.expose()).expect("a COSE key");
@@ -361,7 +361,7 @@ fn the_public_key_in_the_response_matches_the_stored_private_key() {
     let created = create(&h, RP, b"user-1", "alice");
     let record = h
         .store
-        .record(&key_of(RP, &created.credential_id))
+        .record(&key_of(RP, &created.credential_id), &FakeVerifier::new())
         .expect("store")
         .expect("stored");
     let cose = CoseKey::from_slice(record.private_key.expose()).expect("a COSE key");
@@ -1144,7 +1144,7 @@ fn nothing_the_crate_prints_shows_the_private_key() {
     let created = create(&h, RP, b"user-1", "alice");
     let record = h
         .store
-        .record(&key_of(RP, &created.credential_id))
+        .record(&key_of(RP, &created.credential_id), &FakeVerifier::new())
         .expect("store")
         .expect("stored");
     let scalar = scalar_of(&record.private_key);
@@ -1405,7 +1405,7 @@ fn a_stored_private_key_round_trips_to_the_same_public_key() {
     let created = create(&h, RP, b"user-1", "alice");
     let record = h
         .store
-        .record(&key_of(RP, &created.credential_id))
+        .record(&key_of(RP, &created.credential_id), &FakeVerifier::new())
         .expect("store")
         .expect("stored");
     let cose = CoseKey::from_slice(record.private_key.expose()).expect("a COSE key");

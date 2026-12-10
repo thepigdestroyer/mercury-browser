@@ -65,6 +65,29 @@ fn a_refused_removal_for_one_site_removes_nothing_and_errors() {
 }
 
 #[test]
+fn reading_a_private_key_needs_verification() {
+    let store = PasskeyStore::new(MemoryBackend::new());
+    store
+        .save(&passkey("example.com", 1, "alice"))
+        .expect("save");
+    let key = key("example.com", &id(1));
+    let verifier = FakeVerifier::new();
+    verifier.set_default_answer(FakeAnswer::Decline);
+
+    assert!(matches!(
+        store.record(&key, &verifier),
+        Err(PasskeyError::NotAllowed)
+    ));
+    assert_eq!(verifier.requests().len(), 1, "the user was asked");
+
+    let record = store
+        .record(&key, &FakeVerifier::new())
+        .expect("read")
+        .expect("stored");
+    assert_eq!(record.summary.username, "alice");
+}
+
+#[test]
 fn a_refused_removal_of_everything_removes_nothing_and_errors() {
     let store = store_with_two_sites();
     let verifier = FakeVerifier::new();

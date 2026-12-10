@@ -169,7 +169,7 @@ impl<B: PasskeyBackend> StoredPasskey<B> {
     }
 
     fn load_key(&self) -> Option<CoseKey> {
-        let record = match self.store.record(&self.summary.key) {
+        let record = match self.store.record_after_user_approval(&self.summary.key) {
             Ok(Some(record)) => record,
             Ok(None) => {
                 self.problems.record(PasskeyError::NotFound);

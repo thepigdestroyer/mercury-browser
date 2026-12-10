@@ -105,7 +105,7 @@ fn a_passkey_made_on_the_keychain_leaves_its_private_key_in_no_file() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].key.credential_id, created.credential_id);
     let record = store
-        .record(&listed[0].key)
+        .record(&listed[0].key, &FakeVerifier::new())
         .expect("reading works")
         .expect("the passkey is stored");
     let cose_bytes = record.private_key.expose().to_vec();
@@ -173,7 +173,7 @@ fn the_only_export_of_a_key_in_the_clear_needs_an_explicit_acknowledgement() {
         .expect("the passkey is made");
     let listed = store.all().expect("listing works");
     let record = store
-        .record(&listed[0].key)
+        .record(&listed[0].key, &FakeVerifier::new())
         .expect("reading works")
         .expect("stored");
     let cose_bytes = record.private_key.expose().to_vec();
