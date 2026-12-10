@@ -133,9 +133,9 @@ In this preview the workspace model and its mapping to the saved session are in 
 
 ## Split view, glance and panels
 
-A window can show two to four panes instead of one page: split the current tab horizontally or vertically, nest splits into a grid, drag a divider to resize (no pane goes below 15% of its split), move the keyboard focus between panes, swap two panes or close one. Option-clicking a link opens it in a glance, a floating preview that can be expanded into a tab or a split. The sidebar can host a web panel, a site with its own web view, width and zoom, and a tab can be shown in a small always-on-top mini window.
+A window can show two to four panes instead of one page: split the current tab horizontally or vertically, nest splits into a grid, drag a divider to resize (no pane goes below 15% of its split), move the keyboard focus between panes, swap two panes or close one. Option-clicking a link opens it in a glance, a floating preview that can be expanded into a tab or a split. The sidebar can host a web panel, a site with its own web view, width and zoom.
 
-In this preview the pane tree, split ratios, focus order and layout are in the code; the pane interface, the glance and the panel sidebar are not in the interface yet.
+In this preview the pane tree, split ratios, focus order and layout are in the code; the pane interface, the glance and the panel sidebar are not in the interface yet. A small always-on-top mini window for a tab is planned, not in the model.
 
 ## Reader mode
 
@@ -151,9 +151,9 @@ In this preview the picture type, full-page stitching and scroll plan, QR encodi
 
 ## Customising the toolbar
 
-Every control in the toolbar is an item with a stable id, and the toolbar is an ordered pair: items before the address field and items after it. A customise mode adds, removes and reorders items, with undo, and items that do not fit the window drop into a `»` overflow menu at the end. The address field, the site-security mark and the page-state marks are not items: they stay in every layout. The layout is saved per profile in `settings.json` under `appearance.toolbar`, and a damaged or newer file is repaired with a note rather than rejected.
+Every control in the toolbar is an item with a stable id, and the toolbar is an ordered pair: items before the address field and items after it. A customise mode adds, removes and reorders items, with undo. The address field, the site-security mark and the page-state marks are not items: they stay in every layout. The layout is saved per profile in `settings.json` under `appearance.toolbar`, and a damaged or newer file is repaired with a note rather than rejected.
 
-In this preview the layout model, its repair rules and the undo history are in the code; the Customise Toolbar screen is not in the interface yet.
+In this preview the layout model, its repair rules and the undo history are in the code; the Customise Toolbar screen is not in the interface yet. A `»` overflow menu for items that do not fit the window is planned, not in the model.
 
 ## Page extras
 
