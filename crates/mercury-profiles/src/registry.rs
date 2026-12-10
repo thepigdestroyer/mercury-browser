@@ -127,6 +127,9 @@ pub enum RegistryError {
     /// Two entries share a name.
     #[error("two profiles are named {0}")]
     DuplicateName(ProfileName),
+    /// The default id is not the default profile's id.
+    #[error("the registry's default profile must be `default`, not {0}")]
+    DefaultProfileNotDefault(ProfileId),
     /// The default id names no entry.
     #[error("the registry's default profile {0} is missing")]
     DefaultProfileMissing(ProfileId),
@@ -288,30 +291,23 @@ impl Registry {
         self.profiles.iter().find(|profile| &profile.id == id)
     }
 
-    /// The default profile.
-    pub fn default_profile(&self) -> &Profile {
-        match self
-            .profiles
+    /// The default profile, or `None` for a registry with no profiles.
+    ///
+    /// The public API never produces an empty registry (the file with no profiles is
+    /// refused on load), but this does not index the list, so even one cannot panic.
+    pub fn default_profile(&self) -> Option<&Profile> {
+        self.profiles
             .iter()
             .find(|profile| profile.id == self.default)
-        {
-            Some(profile) => profile,
-            // Every constructor and `from_file` keep the default in the list.
-            None => &self.profiles[0],
-        }
+            .or_else(|| self.profiles.first())
     }
 
-    /// The profile the last successful run used.
-    pub fn last_used(&self) -> &Profile {
-        match self
-            .profiles
+    /// The profile the last successful run used, falling back to the default.
+    pub fn last_used(&self) -> Option<&Profile> {
+        self.profiles
             .iter()
             .find(|profile| profile.id == self.last_used)
-        {
-            Some(profile) => profile,
-            // `set_last_used` and `from_file` keep it in the list.
-            None => self.default_profile(),
-        }
+            .or_else(|| self.default_profile())
     }
 
     /// Adds a profile named `name` with `colour`; its directory is `Profiles/<id>` and is not
@@ -362,7 +358,9 @@ impl Registry {
     /// Removes a profile (not the default). The caller removes the directory after this
     /// succeeds. If it was the last used, the default becomes the last used.
     pub fn remove(&mut self, id: &ProfileId) -> Result<Profile, RegistryError> {
-        if id.is_default() {
+        // Compare with the registry's actual default, not with the literal id: a file is
+        // validated so the two agree, but the guard must follow what this registry protects.
+        if id == &self.default {
             return Err(RegistryError::CannotRemoveDefault);
         }
         let position = self
@@ -413,6 +411,17 @@ impl Registry {
         }
     }
 
+    /// A registry with these entries, for tests that need a state the public API refuses
+    /// (an empty list, duplicate names, another default id).
+    #[cfg(test)]
+    pub(crate) fn for_test(profiles: Vec<Profile>, default: ProfileId) -> Self {
+        Self {
+            last_used: default.clone(),
+            profiles,
+            default,
+        }
+    }
+
     fn from_file(file: RegistryFile) -> Result<Self, RegistryError> {
         if file.version != FORMAT_VERSION {
             return Err(RegistryError::UnsupportedVersion(file.version));
@@ -431,6 +440,11 @@ impl Registry {
             {
                 return Err(RegistryError::DuplicateName(profile.name.clone()));
             }
+        }
+        if !file.default_profile.is_default() {
+            return Err(RegistryError::DefaultProfileNotDefault(
+                file.default_profile.clone(),
+            ));
         }
         let default = file
             .profiles
@@ -579,9 +593,9 @@ mod tests {
             .count();
         assert!(problem.is_none());
         assert_eq!(registry.profiles().len(), 1);
-        assert_eq!(registry.default_profile().id, ProfileId::default_profile());
+        assert_eq!(registry.default_profile().expect("the default profile").id, ProfileId::default_profile());
         assert_eq!(
-            registry.default_profile().directory.as_str(),
+            registry.default_profile().expect("the default profile").directory.as_str(),
             DEFAULT_PROFILE_DIRECTORY
         );
         assert_eq!(files, 0);
@@ -602,7 +616,7 @@ mod tests {
         let RegistryLoad { registry, problem } = Registry::load(directory.path());
         assert!(problem.is_none());
         assert_eq!(registry.profiles().len(), 2);
-        assert_eq!(registry.last_used().id, id);
+        assert_eq!(registry.last_used().expect("a last used profile").id, id);
         assert_eq!(
             registry.get(&id).expect("the new profile").name.as_str(),
             "Work"
@@ -690,7 +704,7 @@ mod tests {
         let removed = registry.remove(&work).expect("a removable profile");
 
         assert_eq!(removed.id, work);
-        assert_eq!(registry.last_used().id, ProfileId::default_profile());
+        assert_eq!(registry.last_used().expect("a last used profile").id, ProfileId::default_profile());
         assert!(registry.get(&work).is_none());
     }
 
@@ -788,14 +802,14 @@ mod tests {
         let text = std::fs::read_to_string(&path)
             .expect("the registry")
             .replace(
-                &format!("\"last_used\": \"{}\"", registry.last_used().id),
+                &format!("\"last_used\": \"{}\"", registry.last_used().expect("a last used profile").id),
                 "\"last_used\": \"0123456789abcdef0123456789abcdef\"",
             );
         std::fs::write(&path, text).expect("a repaired registry");
 
         let RegistryLoad { registry, problem } = Registry::load(directory.path());
         assert!(problem.is_none());
-        assert_eq!(registry.last_used().id, ProfileId::default_profile());
+        assert_eq!(registry.last_used().expect("a last used profile").id, ProfileId::default_profile());
     }
 
     #[cfg(unix)]
@@ -848,6 +862,54 @@ mod tests {
             & 0o777;
         assert_eq!(directory_mode, 0o700);
         assert_eq!(file_mode, 0o600);
+    }
+
+    #[test]
+    fn the_default_entry_must_have_the_default_id() {
+        let directory = TestDirectory::new("default-id");
+        Registry::synthesized()
+            .save(directory.path())
+            .expect("a registry");
+        let path = directory.path().join(REGISTRY_FILE);
+        let text = std::fs::read_to_string(&path).expect("the registry");
+        let hex = "0123456789abcdef0123456789abcdef";
+        let text = text
+            .replace("\"default\": \"default\"", &format!("\"default\": \"{hex}\""))
+            .replace("\"id\": \"default\"", &format!("\"id\": \"{hex}\""));
+        std::fs::write(&path, text).expect("a registry with another default id");
+
+        let RegistryLoad { problem, .. } = Registry::load(directory.path());
+
+        assert!(matches!(problem, Some(RegistryProblem::Damaged { .. })));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_actual_default_cannot_be_removed_whatever_its_id() {
+        let hex = ProfileId::parse("0123456789abcdef0123456789abcdef").expect("an id");
+        let mut registry = Registry::for_test(
+            vec![Profile {
+                id: hex.clone(),
+                name: name("Work"),
+                colour: ProfileColour::Red,
+                directory: RelativeDirectory::new(DEFAULT_PROFILE_DIRECTORY)
+                    .expect("a directory"),
+            }],
+            hex.clone(),
+        );
+
+        assert!(matches!(
+            registry.remove(&hex),
+            Err(RegistryError::CannotRemoveDefault)
+        ));
+        assert_eq!(registry.profiles().len(), 1);
+    }
+
+    #[test]
+    fn an_empty_registry_has_no_default_and_does_not_panic() {
+        let registry = Registry::for_test(Vec::new(), ProfileId::default_profile());
+        assert!(registry.default_profile().is_none());
+        assert!(registry.last_used().is_none());
     }
 
     #[cfg(unix)]
