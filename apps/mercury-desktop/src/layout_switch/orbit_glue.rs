@@ -18,7 +18,6 @@ use std::time::SystemTime;
 
 use mercury_option_keys::{CardChange, CardView};
 use mercury_settings::{AppearanceSettings, KeyCapture};
-use mercury_ui::hub_ring::HubRing;
 use mercury_ui::key_switcher::{CardInput, HintMode, build_card};
 use mercury_ui::orbit_view::data::{Frame, OrbitModels};
 use mercury_ui::orbit_view::{Key, KeyContext, Mods, Stage};
@@ -33,9 +32,7 @@ use crate::hub_ring::{self, RowStyle as HubRowStyle};
 use crate::input_hooks::{
     self, CardHost, OrbitHost as OrbitHostSeam, register_focus_host, register_ring_host,
 };
-use crate::layout_switch::{
-    focus_host::FocusSeam, menu_state, ring_host::RingSeam, set_menu_state,
-};
+use crate::layout_switch::{focus_host::FocusSeam, ring_host::RingSeam};
 use crate::orbit::{
     DesktopHost, Environment, GroupSwatch, OrbitController, OrbitEvents, OrbitHost, OrbitWindow,
     RowStyle,
@@ -483,55 +480,13 @@ impl CardHost for CardSeam {
 }
 
 thread_local! {
-    /// The window's Orbit and hub controllers (kept alive for the run).
-    static GLUE: RefCell<Option<Glue>> = const { RefCell::new(None) };
-}
-
-struct Glue {
-    orbit: Rc<OrbitController>,
-    hub: Rc<HubRing>,
+    /// The window's Orbit controller (kept alive for the run).
+    static ORBIT: RefCell<Option<Rc<OrbitController>>> = const { RefCell::new(None) };
 }
 
 /// The Orbit controller, once [`connect`] has run.
 pub(crate) fn orbit() -> Option<Rc<OrbitController>> {
-    GLUE.with(|slot| slot.borrow().as_ref().map(|glue| Rc::clone(&glue.orbit)))
-}
-
-/// The hub ring controller, once [`connect`] has run.
-pub(crate) fn hub() -> Option<Rc<HubRing>> {
-    GLUE.with(|slot| slot.borrow().as_ref().map(|glue| Rc::clone(&glue.hub)))
-}
-
-/// Feeds the hub's rows from the controller (the ring is either open or about to be).
-fn refresh_hub(window: &MainWindow, controller: &BrowserController) {
-    let Some(hub) = hub() else {
-        return;
-    };
-    let style = HubRowStyle::from_window(window);
-    let settings = hub_ring::RowSettings {
-        orbit_available: offers_orbit(),
-        ..hub_ring::RowSettings::default()
-    };
-    hub.set_input(hub_ring::rows_with(
-        controller,
-        SystemTime::now(),
-        &style,
-        &settings,
-    ));
-}
-
-/// Whether the settings offer Orbit (the hub's "See everything").
-fn offers_orbit() -> bool {
-    OFFERED.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|offered| orbit_available(offered.get()))
-    })
-}
-
-thread_local! {
-    /// What the settings offer, shared with the seams.
-    static OFFERED: RefCell<Option<Rc<Cell<Offered>>>> = const { RefCell::new(None) };
+    ORBIT.with(|slot| slot.borrow().clone())
 }
 
 /// Opens Orbit at level 1, or leaves it. View ▸ Orbit (⌘E).
@@ -544,10 +499,8 @@ pub(crate) fn toggle(window: &MainWindow) {
     } else {
         // The ring's popover sits above every window element: close it before Orbit covers the
         // window (only while it is really open, or the controller would think it is closing).
-        if window.global::<HubRingBridge>().get_hub_open()
-            && let Some(hub) = hub()
-        {
-            hub.close();
+        if window.global::<HubRingBridge>().get_hub_open() {
+            crate::layout_switch::with_layout(|switch| switch.hub.close());
         }
         window.set_orbit_open(true);
         orbit.open();
@@ -568,25 +521,16 @@ pub(crate) fn sync() {
 pub(crate) fn connect(
     window: &MainWindow,
     controller: Rc<RefCell<BrowserController>>,
-    web_view_focused: Rc<Cell<bool>>,
     settings: &Rc<SettingsHandle>,
 ) {
     let offered = Rc::new(Cell::new(Offered::of(&settings.settings().appearance)));
     let card = Rc::new(Cell::new(CardSettings::of(&settings.settings().appearance)));
-    // What the View menu offers: Orbit's item follows the plan (the dock's and the dial's are
-    // set by their drivers).
-    let publish_menu = |offered: &Offered| {
-        let mut state = menu_state();
-        state.orbit_enabled = offered.live && offered.orbit;
-        set_menu_state(state);
-    };
-    publish_menu(&offered.get());
+    // The View menu's Orbit item follows the plan: `layout_switch::menu_plan_changed` writes it
+    // on every plan push (the settings subscription there pushes again on every change).
     {
         let offered = Rc::clone(&offered);
         let card = Rc::clone(&card);
         let handle = Rc::downgrade(settings);
-        let hub_window = window.as_weak();
-        let hub_controller = Rc::clone(&controller);
         settings.subscribe(move || {
             let Some(settings) = handle.upgrade() else {
                 return;
@@ -594,12 +538,6 @@ pub(crate) fn connect(
             let appearance = settings.settings().appearance;
             offered.set(Offered::of(&appearance));
             card.set(CardSettings::of(&appearance));
-            let mut state = menu_state();
-            state.orbit_enabled = offered.get().live && offered.get().orbit;
-            set_menu_state(state);
-            if let Some(window) = hub_window.upgrade() {
-                refresh_hub(&window, &hub_controller.borrow());
-            }
         });
     }
 
@@ -686,29 +624,7 @@ pub(crate) fn connect(
         }
     });
 
-    // The hub ring: the popover in the toolbar, its controller and the View menu's actions.
-    let open_window = window.as_weak();
-    let open_orbit: Rc<dyn Fn()> = Rc::new(move || {
-        if let Some(window) = open_window.upgrade() {
-            toggle(&window);
-        }
-    });
-    let actions = hub_ring::main_window_actions(
-        window,
-        Rc::clone(&controller),
-        web_view_focused,
-        Some(open_orbit),
-    );
-    let hub = Rc::new(hub_ring::install(window, Rc::clone(&controller), actions));
-
-    OFFERED.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&offered)));
-    GLUE.with(|slot| {
-        *slot.borrow_mut() = Some(Glue {
-            orbit: Rc::clone(&orbit),
-            hub: Rc::clone(&hub),
-        })
-    });
-    refresh_hub(window, &controller.borrow());
+    ORBIT.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&orbit)));
     input_hooks::register_orbit_host(Rc::new(OrbitSeam {
         window: window.as_weak(),
         orbit,
@@ -721,7 +637,6 @@ pub(crate) fn connect(
     }));
     register_ring_host(Rc::new(RingSeam {
         window: window.as_weak(),
-        hub: Rc::clone(&hub),
         controller: Rc::clone(&controller),
         offered: Rc::clone(&offered),
     }));

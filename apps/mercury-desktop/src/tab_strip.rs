@@ -6,10 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use mercury_ui::{
-    BrowserMenuCommand, BrowserTab, MainWindow, TabMenuCommand, TabSearchRow, chip_offsets,
-    run_starts,
-};
+use mercury_ui::{BrowserMenuCommand, BrowserTab, MainWindow, TabMenuCommand, TabSearchRow};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use talaria_core::{BrowserController, LoadState, PinnedCloseOutcome, TabId};
 
@@ -28,38 +25,13 @@ pub(crate) fn id_from_ui(id: i32) -> Option<TabId> {
 /// The strip's rows, in strip order: the base row (the group fields are `tab_strip_groups`'s).
 pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
     let active_tab_id = controller.active_tab_id();
-    let tabs: Vec<_> = controller.tabs().collect();
-    // The group of every tab in strip order, for the runs; a pinned or loose tab is in none.
-    let groups: Vec<Option<i32>> = tabs
-        .iter()
+    controller
+        .tabs()
         .map(|tab| {
-            controller
-                .group_of(tab.id())
-                .and_then(|group| i32::try_from(group.value()).ok())
-        })
-        .collect();
-    let chips = chip_offsets(&groups, GROUP_LABEL_WIDTH);
-    let starts = run_starts(&groups);
-    tabs.iter()
-        .enumerate()
-        .map(|(index, tab)| {
             let state = tab.state();
             let (icon, has_icon) = match state.page_icon() {
                 Some(icon) => (slint_image_from_page_icon(icon), true),
                 None => (Image::default(), false),
-            };
-            let group = groups[index];
-            let first = group.is_some() && (index == 0 || groups[index - 1] != group);
-            let last = group.is_some() && groups.get(index + 1) != Some(&group);
-            let details = controller
-                .group_of(tab.id())
-                .and_then(|id| controller.group(id));
-            let (group_colour, group_tint, group_deep) = match (&details, group) {
-                (Some(group), Some(_)) => {
-                    let swatch = style.swatch(group.colour);
-                    (swatch.colour, swatch.tint, swatch.deep)
-                }
-                _ => Default::default(),
             };
             BrowserTab {
                 title: crate::pdf::tab_title(tab.id(), state.page_title()).into(), // pdf-viewer lane
