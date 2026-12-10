@@ -641,6 +641,23 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_image_write_reaches_the_pasteboard_as_an_image() {
+        let pasteboard = Rc::new(MemoryPasteboard::with_text("the user's"));
+        let (clipboard, _uses) = tab(&pasteboard, true);
+        clipboard.user_command(ClipboardCommand::Copy);
+        let image = PasteboardImage {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
+        };
+        // Copy Image sends no items, only the pixels.
+        assert!(clipboard.write_items(&[], Some(&image)));
+        // A real copy: the image replaces the old contents instead of wiping them to nothing.
+        assert_eq!(pasteboard.text(), None);
+        assert_eq!(pasteboard.image(), Some(image));
+    }
+
+    #[test]
     fn a_script_write_without_browser_activation_is_refused() {
         let pasteboard = Rc::new(MemoryPasteboard::with_text("the user's"));
         let (clipboard, _uses) = tab(&pasteboard, false);

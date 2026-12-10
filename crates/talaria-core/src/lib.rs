@@ -45,8 +45,9 @@ pub use capture::CaptureAccess;
 pub use clipboard::{
     ASYNC_CLIPBOARD_OFFERED, AsyncAccess, CLIPBOARD_READ_FRAME_GATE, ClipboardGate,
     ClipboardReadDecision, ClipboardRequestOrigin, ClipboardSourceKind, MemoryPasteboard,
-    Pasteboard, PasteboardImage, PasteboardItem, RefusalReason, USER_CLIPBOARD_ACTION_WINDOW,
-    async_read_access, async_write_access, clipboard_shortcut, context_menu_clipboard_command,
+    Pasteboard, PasteboardImage, PasteboardItem, RefusalReason, TEXT_PLAIN_MIME,
+    USER_CLIPBOARD_ACTION_WINDOW, async_read_access, async_write_access, clipboard_shortcut,
+    context_menu_clipboard_command, is_text_plain, mime_essence,
 };
 pub use controller::{BrowserController, CloseTabOutcome};
 // tabs-plus

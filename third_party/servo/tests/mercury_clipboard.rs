@@ -512,3 +512,53 @@ fn write_of_an_oversized_blob_rejects_without_sending_it() {
     );
     assert!(test.recorder.writes.borrow().is_empty());
 }
+
+/// The context menu shown after a secondary click at `point`, taken out of the delegate.
+fn open_context_menu(
+    test: &ClipboardTest,
+    point: Point2D<f32, euclid::UnknownUnit>,
+) -> servo::ContextMenu {
+    click_at_point(&test.webview, point, MouseButton::Secondary);
+    let delegate = Rc::clone(&test.recorder.inner);
+    test.servo_test.spin(move || {
+        !delegate
+            .controls_shown
+            .borrow()
+            .iter()
+            .any(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
+    });
+    let mut controls = test.recorder.inner.controls_shown.borrow_mut();
+    let index = controls
+        .iter()
+        .position(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
+        .expect("a context menu");
+    let servo::EmbedderControl::ContextMenu(menu) = controls.remove(index) else {
+        unreachable!("just found a context menu")
+    };
+    menu
+}
+
+#[test]
+fn copy_image_sends_raw_pixels() {
+    // A 2x2 RGBA PNG.
+    let test = ClipboardTest::new(
+        "<body style='margin:0'><img id=i width=50 height=50 \
+         src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
+         </body>",
+    );
+    // The image decodes asynchronously: wait until it is complete.
+    test.servo_test.spin(|| {
+        test.evaluate(
+            "document.getElementById('i').complete && document.getElementById('i').naturalWidth",
+        ) != JSValue::Number(0.)
+    });
+    let mut menu = open_context_menu(&test, Point2D::new(10., 10.));
+    menu.select(servo::ContextMenuAction::CopyImage);
+    test.servo_test
+        .spin(|| test.recorder.writes.borrow().is_empty());
+    let writes = test.recorder.writes.borrow();
+    let write = writes.first().expect("Copy Image sends one write");
+    let image = write.image.as_ref().expect("the pixels travel as an image");
+    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!(image.rgba.len(), 16);
+}

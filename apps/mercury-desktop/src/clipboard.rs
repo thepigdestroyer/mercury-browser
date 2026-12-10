@@ -15,7 +15,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
 
-use talaria_core::{MemoryPasteboard, Pasteboard};
+use talaria_core::{
+    MemoryPasteboard, Pasteboard, PasteboardImage, PasteboardItem, TEXT_PLAIN_MIME, is_text_plain,
+    mime_essence,
+};
 use talaria_servo::{ActivationUse, ServoRuntime};
 
 use crate::activation::{consume_user_activation, has_user_activation};
@@ -114,6 +117,70 @@ impl Pasteboard for SystemPasteboard {
     fn clear(&self) {
         let _cleared = self.with(arboard::Clipboard::clear);
     }
+
+    fn write_items(&self, items: &[PasteboardItem], image: Option<&PasteboardImage>) {
+        if let Some(item) = items.iter().find(|item| is_text_plain(&item.mime)) {
+            self.write_text(&String::from_utf8_lossy(&item.bytes));
+            return;
+        }
+        if let Some(image) = image {
+            let _written = self.with(|clipboard| {
+                clipboard.set_image(arboard::ImageData {
+                    width: image.width as usize,
+                    height: image.height as usize,
+                    bytes: image.rgba.clone().into(),
+                })
+            });
+            return;
+        }
+        // Nothing here is writable (rich items without text, no image): keep the clipboard
+        // instead of wiping it.
+    }
+
+    fn read_items(&self, mimes: &[String]) -> Vec<PasteboardItem> {
+        let wants = |mime: &str| {
+            mimes.is_empty()
+                || mimes
+                    .iter()
+                    .any(|wanted| mime_essence(wanted).eq_ignore_ascii_case(mime))
+        };
+        let mut items = Vec::new();
+        if wants(TEXT_PLAIN_MIME) {
+            if let Some(text) = self.read_text() {
+                items.push(PasteboardItem {
+                    mime: TEXT_PLAIN_MIME.to_owned(),
+                    bytes: text.into_bytes(),
+                });
+            }
+        }
+        if wants("image/png") {
+            if let Some(png) = self
+                .with(|clipboard| clipboard.get_image())
+                .and_then(png_of_image)
+            {
+                items.push(PasteboardItem {
+                    mime: "image/png".to_owned(),
+                    bytes: png,
+                });
+            }
+        }
+        items
+    }
+}
+
+/// The PNG encoding of an image from the system clipboard, for `read_items`.
+fn png_of_image(image: arboard::ImageData<'_>) -> Option<Vec<u8>> {
+    use image::ImageEncoder;
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            &image.bytes,
+            image.width as u32,
+            image.height as u32,
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(png)
 }
 
 #[cfg(test)]
