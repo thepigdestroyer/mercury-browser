@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockType};
+use embedder_traits::{MercuryEmbedderMsg, OpenHints, PageMsg, WakeLockDelegate, WakeLockType};
 use layout_api::ScriptThreadFactory;
 use log::warn;
 use script_traits::{
@@ -30,6 +30,45 @@ thread_local! {
     static PENDING_UNLOADS: RefCell<HashMap<u64, PipelineId>> = RefCell::new(HashMap::new());
     /// The screen wake locks held by each pipeline.
     static WAKE_LOCKS: RefCell<WakeLockLedger> = RefCell::new(WakeLockLedger::default());
+}
+
+/// Acquires the screen wake lock of `pipeline_id` when it is the first lock of all pipelines.
+fn acquire_screen_wake_lock(
+    ledger: &mut WakeLockLedger,
+    provider: &dyn WakeLockDelegate,
+    pipeline_id: PipelineId,
+) {
+    if ledger.acquire(pipeline_id) &&
+        let Err(error) = provider.acquire(WakeLockType::Screen)
+    {
+        warn!("Failed to acquire screen wake lock: {error}");
+    }
+}
+
+/// Releases one screen wake lock of `pipeline_id`, releasing the provider on the last lock.
+fn release_screen_wake_lock(
+    ledger: &mut WakeLockLedger,
+    provider: &dyn WakeLockDelegate,
+    pipeline_id: PipelineId,
+) {
+    if ledger.release(pipeline_id) &&
+        let Err(error) = provider.release(WakeLockType::Screen)
+    {
+        warn!("Failed to release screen wake lock: {error}");
+    }
+}
+
+/// Drops every screen wake lock of an exited pipeline, releasing the provider if it held any.
+fn release_screen_wake_locks_of_pipeline(
+    ledger: &mut WakeLockLedger,
+    provider: &dyn WakeLockDelegate,
+    pipeline_id: PipelineId,
+) {
+    if ledger.pipeline_gone(pipeline_id) &&
+        let Err(error) = provider.release(WakeLockType::Screen)
+    {
+        warn!("Failed to release screen wake lock: {error}");
+    }
 }
 
 impl<STF, SWF> Constellation<STF, SWF>
@@ -145,35 +184,35 @@ where
 
     /// Count a screen wake lock of `pipeline_id`.
     pub(crate) fn mercury_wake_lock_acquire(&mut self, pipeline_id: PipelineId) {
-        let was_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().acquire(pipeline_id));
-        if was_idle {
-            self.screen_wake_lock_count += 1;
-            if let Err(error) = self.wake_lock_provider.acquire(WakeLockType::Screen) {
-                warn!("Failed to acquire screen wake lock: {error}");
-            }
-        }
+        WAKE_LOCKS.with(|ledger| {
+            acquire_screen_wake_lock(
+                &mut ledger.borrow_mut(),
+                &*self.wake_lock_provider,
+                pipeline_id,
+            );
+        });
     }
 
     /// Count the release of a screen wake lock of `pipeline_id`.
     pub(crate) fn mercury_wake_lock_release(&mut self, pipeline_id: PipelineId) {
-        let now_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().release(pipeline_id));
-        if now_idle {
-            self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-            if let Err(error) = self.wake_lock_provider.release(WakeLockType::Screen) {
-                warn!("Failed to release screen wake lock: {error}");
-            }
-        }
+        WAKE_LOCKS.with(|ledger| {
+            release_screen_wake_lock(
+                &mut ledger.borrow_mut(),
+                &*self.wake_lock_provider,
+                pipeline_id,
+            );
+        });
     }
 
     /// Drop the wake locks of an exited pipeline; the display sleeps when none are left.
     pub(crate) fn mercury_wake_lock_pipeline_gone(&mut self, pipeline_id: PipelineId) {
-        let now_idle = WAKE_LOCKS.with(|ledger| ledger.borrow_mut().pipeline_gone(pipeline_id));
-        if now_idle {
-            self.screen_wake_lock_count = 0;
-            if let Err(error) = self.wake_lock_provider.release(WakeLockType::Screen) {
-                warn!("Failed to release screen wake lock: {error}");
-            }
-        }
+        WAKE_LOCKS.with(|ledger| {
+            release_screen_wake_locks_of_pipeline(
+                &mut ledger.borrow_mut(),
+                &*self.wake_lock_provider,
+                pipeline_id,
+            );
+        });
     }
 
     /// Report a refused navigation of `pipeline_id`, when it is the top-level document.
@@ -294,5 +333,57 @@ where
         } else {
             warn!("{}: {} for unknown pipeline", pipeline_id, name);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use servo_base::id::{PipelineNamespace, PipelineNamespaceId};
+
+    use super::*;
+
+    fn pipelines<const N: usize>() -> [PipelineId; N] {
+        PipelineNamespace::install(PipelineNamespaceId(3));
+        std::array::from_fn(|_| PipelineId::new())
+    }
+
+    #[derive(Default)]
+    struct FakeWakeLock {
+        acquires: AtomicUsize,
+        releases: AtomicUsize,
+    }
+
+    impl WakeLockDelegate for FakeWakeLock {
+        fn acquire(&self, _type: WakeLockType) -> Result<(), Box<dyn std::error::Error>> {
+            self.acquires.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn release(&self, _type: WakeLockType) -> Result<(), Box<dyn std::error::Error>> {
+            self.releases.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_final_release_calls_the_provider_once() {
+        let provider = FakeWakeLock::default();
+        let mut ledger = WakeLockLedger::default();
+        let [a, b] = pipelines();
+
+        acquire_screen_wake_lock(&mut ledger, &provider, a);
+        acquire_screen_wake_lock(&mut ledger, &provider, b);
+        assert_eq!(provider.acquires.load(Ordering::SeqCst), 1);
+
+        release_screen_wake_lock(&mut ledger, &provider, a);
+        assert_eq!(provider.releases.load(Ordering::SeqCst), 0);
+        release_screen_wake_lock(&mut ledger, &provider, b);
+        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
+        // A stale release does not release the provider again.
+        release_screen_wake_lock(&mut ledger, &provider, b);
+        assert_eq!(provider.releases.load(Ordering::SeqCst), 1);
+        assert_eq!(ledger.total(), 0);
     }
 }
