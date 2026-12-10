@@ -43,7 +43,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 pub(crate) use diagnostic::run_diagnostic_import;
 use read::{Choice, Prepared, read_profile};
 use run::{ImportRun, Stage};
-use sources::{FoundProfile, Search, directories, discover, search_for};
+use sources::{Family, FoundProfile, Search, directories, discover, search_for};
 use summary::{ProfileResult, summary_lines};
 
 thread_local! {
@@ -219,10 +219,7 @@ fn discovered(generation: u64, found: Vec<FoundProfile>) {
         window.set_import_bookmarks(first.bookmarks);
         window.set_import_history(first.history);
     }
-    let notice = unfinished(profile_dir.as_deref(), &found)
-        .map(|(profile, _)| format!("The import from {} did not finish.", profile.label()))
-        .unwrap_or_default();
-    window.set_unfinished_notice(notice.into());
+    window.set_unfinished_notice(unfinished_notice(profile_dir.as_deref(), &found).into());
     window.set_page(if found.is_empty() {
         ImportPage::NothingFound
     } else {
@@ -276,7 +273,7 @@ fn safari_export_chosen(path: PathBuf) {
         return;
     };
     let profile = sources::safari_export_profile(path);
-    let (found, index) = with(|ui| {
+    let (found, index, notice) = with(|ui| {
         let index = ui
             .found
             .iter()
@@ -285,30 +282,50 @@ fn safari_export_chosen(path: PathBuf) {
                 ui.found.push(profile);
                 ui.found.len() - 1
             });
-        (ui.found.clone(), index)
+        let notice = unfinished_notice(ui.profile_dir.as_deref(), &ui.found);
+        (ui.found.clone(), index, notice)
     });
     show_found(&window, &found);
     window.set_selected(index as i32);
     window.set_import_bookmarks(true);
     window.set_import_history(true);
-    window.set_unfinished_notice(Default::default());
+    // Another profile's unfinished import stays offered: choosing this ZIP does not finish it.
+    window.set_unfinished_notice(notice.into());
     window.set_page(ImportPage::Choose);
 }
 
-/// The first unfinished import whose profile is among those found, and what it imported.
+/// "The import from … did not finish.", or empty when there is none to continue.
+fn unfinished_notice(profile_dir: Option<&Path>, found: &[FoundProfile]) -> String {
+    unfinished(profile_dir, found)
+        .map(|(profile, _)| format!("The import from {} did not finish.", profile.label()))
+        .unwrap_or_default()
+}
+
+/// The first unfinished import, and what it imported. A source that discovery cannot find
+/// again (a chosen Safari export) is taken from the note itself while its file still exists,
+/// so an unfinished import of it can be continued.
 fn unfinished(
     profile_dir: Option<&Path>,
     found: &[FoundProfile],
 ) -> Option<(FoundProfile, Choice)> {
     marker::load(profile_dir?).into_iter().find_map(|note| {
-        let profile = found.iter().find(|profile| profile.path == note.path)?;
-        Some((
-            profile.clone(),
-            Choice {
-                bookmarks: note.bookmarks && profile.bookmarks,
-                history: note.history && profile.history,
+        let profile = match found.iter().find(|profile| profile.path == note.path) {
+            Some(profile) => profile.clone(),
+            None if note.path.is_file() => FoundProfile {
+                browser: note.browser.clone(),
+                name: note.name.clone(),
+                path: note.path.clone(),
+                family: Family::Safari,
+                bookmarks: note.bookmarks,
+                history: note.history,
             },
-        ))
+            None => return None,
+        };
+        let choice = Choice {
+            bookmarks: note.bookmarks && profile.bookmarks,
+            history: note.history && profile.history,
+        };
+        Some((profile, choice))
     })
 }
 
@@ -548,6 +565,40 @@ mod tests {
         // Only compared: `directories(&Search::Platform)` is never called in tests.
         configure(false, None, None, false);
         assert_eq!(window_search(), Search::Platform);
+    }
+
+    #[test]
+    fn an_unfinished_safari_import_is_offered_even_though_it_is_not_discovered() {
+        let root = tempfile::tempdir().unwrap();
+        let profile_dir = root.path().join("profile");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let zip = root.path().join("Safari export.zip");
+        std::fs::write(&zip, b"not read here").unwrap();
+        marker::add(
+            &profile_dir,
+            &marker::Unfinished {
+                browser: "Safari".into(),
+                name: "Safari export.zip".into(),
+                path: zip.clone(),
+                bookmarks: true,
+                history: true,
+            },
+        )
+        .unwrap();
+
+        let (profile, choice) =
+            unfinished(Some(&profile_dir), &[]).expect("the unfinished import is offered again");
+
+        assert_eq!(profile.path, zip);
+        assert_eq!(profile.family, Family::Safari);
+        assert_eq!(
+            choice,
+            Choice {
+                bookmarks: true,
+                history: true,
+            }
+        );
+        assert!(unfinished_notice(Some(&profile_dir), &[]).contains("did not finish"));
     }
 
     #[test]
