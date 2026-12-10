@@ -7,12 +7,12 @@ use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mercury_settings::{
-    ClosedTab, GroupSnapshot, MAX_GROUPS_PER_WINDOW, SessionSnapshot, TabSnapshot, WindowBounds,
-    WindowSnapshot,
+    ClosedTab, GroupSnapshot, MAX_GROUPS_PER_WINDOW, SavedGroupPreset, SessionSnapshot,
+    TabSnapshot, WindowBounds, WindowSnapshot,
 };
 use talaria_core::{
-    BrowserController, GroupColour, GroupId, GroupKey, RestoredGroup, RestoredTab, Tab, TabGroup,
-    TabId,
+    BrowserController, GroupColour, GroupError, GroupId, GroupKey, RestoredGroup, RestoredTab, Tab,
+    TabGroup, TabId,
 };
 
 /// The address saved for a tab showing the new-tab page. The engine shows that page at
@@ -427,6 +427,35 @@ pub(crate) fn restored_group(group: &GroupSnapshot) -> RestoredGroup {
         colour: GroupColour::parse(&group.colour),
         key: group.key.as_deref().and_then(GroupKey::from_code_name),
     }
+}
+
+/// The group to make again from a saved preset (R13 MA25): no id hint (restoring twice never
+/// collides), the preset's name, and its colour and key when they read as a group's. The
+/// settings validation already bounds and shapes them; this is the typed side of the pair.
+pub(crate) fn preset_group(preset: &SavedGroupPreset) -> RestoredGroup {
+    RestoredGroup {
+        id_hint: None,
+        name: (!preset.name.is_empty()).then(|| preset.name.clone()),
+        colour: GroupColour::parse(&preset.colour),
+        key: preset.key.as_deref().and_then(|key| {
+            GroupKey::from_code_name(key).or_else(|| match key.chars().next() {
+                Some(letter) if key.chars().count() == 1 => GroupKey::from_letter(letter),
+                _ => None,
+            })
+        }),
+    }
+}
+
+/// Reopens a saved group preset around `tabs` (the group UI chooses them): the group is made
+/// again with the preset's name, colour and key, or the defaults for a value that does not
+/// read. A window's group always holds at least one tab, so `tabs` must not be empty.
+pub(crate) fn reopen_saved_group(
+    controller: &mut BrowserController,
+    preset: &SavedGroupPreset,
+    tabs: &[TabId],
+    now: SystemTime,
+) -> Result<GroupId, GroupError> {
+    controller.restore_group(preset_group(preset), tabs, now)
 }
 
 /// "Reopen closed tab": opens the run of closed tabs (lowest index first, each at its old index
@@ -2031,6 +2060,57 @@ mod tests {
             };
             assert_eq!(restored_group(&bad).colour, None, "{colour:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_group_preset_reopens_as_a_group() {
+        let mut controller = BrowserController::default();
+        let first = controller.active_tab_id();
+        let second = controller
+            .open_tab_with(None, TabActivation::Background)
+            .expect("opens");
+        let group = controller
+            .create_group(
+                &[first, second],
+                Some("Work"),
+                Some(GroupColour::Preset(GroupPreset::Mint)),
+                SystemTime::now(),
+            )
+            .expect("a group");
+        let saved = group_snapshot(controller.group(group).expect("there"));
+        let preset = SavedGroupPreset {
+            name: saved.name,
+            colour: saved.colour,
+            key: Some("A".to_owned()),
+        };
+
+        // Reopen it around another tab.
+        let third = controller
+            .open_tab_with(None, TabActivation::Background)
+            .expect("opens");
+        let reopened = reopen_saved_group(&mut controller, &preset, &[third], SystemTime::now())
+            .expect("the preset reopens");
+        let group = controller.group(reopened).expect("there");
+        assert_eq!(group.name, "Work");
+        assert_eq!(group.colour, GroupColour::Preset(GroupPreset::Mint));
+        assert_eq!(group.key.map(|key| key.letter()), Some('A'));
+        assert_eq!(controller.group_tabs(reopened), [third]);
+
+        // A preset whose colour and key do not read gives the defaults.
+        let odd = SavedGroupPreset {
+            name: "Odd".to_owned(),
+            colour: "chartreuse".to_owned(),
+            key: Some("not a key".to_owned()),
+        };
+        assert_eq!(
+            preset_group(&odd),
+            RestoredGroup {
+                id_hint: None,
+                name: Some("Odd".to_owned()),
+                colour: None,
+                key: None,
+            }
+        );
     }
 
     #[test]

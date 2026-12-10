@@ -39,6 +39,34 @@ fn the_tabs_section_round_trips() {
 }
 
 #[test]
+fn saved_group_presets_keep_a_full_length_name_and_bound_the_colour_and_key() {
+    let mut settings = Settings::default();
+    settings.tabs.saved_group_presets = vec![
+        SavedGroupPreset {
+            // Exactly the group book's 64-byte limit, in two-byte characters.
+            name: "é".repeat(32),
+            colour: "blue".to_owned(),
+            key: Some("KeyA".to_owned()),
+        },
+        SavedGroupPreset {
+            // Longer than a group name: cut at a character boundary, not dropped.
+            name: "x".repeat(100),
+            colour: "z".repeat(10_000),
+            key: Some("not a key".to_owned()),
+        },
+    ];
+    let (settings, _) = settings.validated();
+    let presets = &settings.tabs.saved_group_presets;
+    assert_eq!(presets.len(), 2);
+    assert_eq!(presets[0].name.len(), 64);
+    assert_eq!(presets[0].key.as_deref(), Some("A"));
+    assert_eq!(presets[1].name.len(), 64);
+    // A colour or key that is not of the stored shape is dropped, never kept unbounded.
+    assert_eq!(presets[1].colour, "");
+    assert_eq!(presets[1].key, None);
+}
+
+#[test]
 fn saved_group_presets_are_capped_name_bounded_and_unique() {
     let mut settings = Settings::default();
     for index in 0..(MAX_SAVED_GROUP_PRESETS + 4) {

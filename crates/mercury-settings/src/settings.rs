@@ -495,9 +495,14 @@ impl Settings {
         let saved_count = saved.len();
         let mut kept: Vec<SavedGroupPreset> = Vec::new();
         for mut preset in saved {
-            preset.name = preset.name.trim().to_owned();
+            // A group name may be 64 bytes: cut a longer one at a character boundary (as group
+            // names are) instead of dropping a valid preset.
+            preset.name = truncated(preset.name.trim(), MAX_GROUP_PRESET_NAME_BYTES)
+                .trim_end()
+                .to_owned();
+            preset.colour = saved_group_colour(&preset.colour);
+            preset.key = preset.key.as_deref().and_then(saved_group_key);
             if preset.name.is_empty()
-                || preset.name.len() > MAX_GROUP_PRESET_NAME_BYTES
                 || kept.iter().any(|other| other.name == preset.name)
                 || kept.len() == MAX_SAVED_GROUP_PRESETS
             {
@@ -672,8 +677,45 @@ pub fn canonical_origin(entry: &str) -> Option<String> {
 /// The most saved tab groups a window keeps.
 pub const MAX_SAVED_GROUP_PRESETS: usize = 16;
 
-/// The longest saved group name, in bytes.
-pub const MAX_GROUP_PRESET_NAME_BYTES: usize = 40;
+/// The longest saved group name, in bytes: the group book's own limit, so every valid group
+/// name can be saved.
+pub const MAX_GROUP_PRESET_NAME_BYTES: usize = 64;
+
+/// The longest saved group colour: a 16-letter preset name (a `#rrggbb` is 7).
+const MAX_GROUP_PRESET_COLOUR_BYTES: usize = 16;
+
+/// A saved group colour, bounded and in stored form: a lower-case ASCII name of 1 to 16
+/// letters, or `#` and six hex digits (lowered). Empty for anything else: the group book then
+/// gives the default colour.
+fn saved_group_colour(raw: &str) -> String {
+    if raw.len() > MAX_GROUP_PRESET_COLOUR_BYTES {
+        return String::new();
+    }
+    let lowered = raw.to_ascii_lowercase();
+    let is_name = !lowered.is_empty() && lowered.bytes().all(|byte| byte.is_ascii_lowercase());
+    let is_hex = lowered.len() == 7
+        && lowered
+            .strip_prefix('#')
+            .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if is_name || is_hex {
+        lowered
+    } else {
+        String::new()
+    }
+}
+
+/// A saved group key, bounded: one letter `A`..`Z` (either case) or `KeyA`..`KeyZ`, stored as
+/// the capital letter. `None` for anything else.
+fn saved_group_key(raw: &str) -> Option<String> {
+    let letter = match raw.as_bytes() {
+        [letter] => *letter,
+        [b'K', b'e', b'y', letter] => *letter,
+        _ => return None,
+    };
+    letter
+        .is_ascii_alphabetic()
+        .then(|| char::from(letter.to_ascii_uppercase()).to_string())
+}
 
 /// Tab strip behaviour (R13 W2-4 MA44, MA48): where a new tab goes, whether it is selected at
 /// once, whether closing the active tab returns to its opener, and when idle tabs close.
@@ -747,7 +789,7 @@ impl AutoCloseAfter {
 pub struct SavedGroupPreset {
     /// The group's name, 1 to [`MAX_GROUP_PRESET_NAME_BYTES`] bytes.
     pub name: String,
-    /// The stored colour: a preset's name (`"blue"`) or `"#rrggbb"`.
+    /// The stored colour: a preset's name (`"blue"`) or `"#rrggbb"`; empty for the default.
     pub colour: String,
     /// The group key (`"A"`), when it had one.
     pub key: Option<String>,
