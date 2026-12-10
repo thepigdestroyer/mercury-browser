@@ -174,18 +174,22 @@ mod counter_styles_tests {
 
     #[test]
     fn every_roman_numeral_from_1_to_3999_reads_back_to_its_value() {
-        fn parse(roman: &str) -> u32 {
-            let value = |c: char| match c {
-                'I' => 1,
-                'V' => 5,
-                'X' => 10,
-                'L' => 50,
-                'C' => 100,
-                'D' => 500,
-                'M' => 1000,
-                other => panic!("not a roman digit: {other}"),
+        fn parse(roman: &str) -> i64 {
+            let value = |c: char| -> i64 {
+                match c {
+                    'I' => 1,
+                    'V' => 5,
+                    'X' => 10,
+                    'L' => 50,
+                    'C' => 100,
+                    'D' => 500,
+                    'M' => 1000,
+                    other => panic!("not a roman digit: {other}"),
+                }
             };
-            let digits: Vec<u32> = roman.chars().map(value).collect();
+            let digits: Vec<i64> = roman.chars().map(value).collect();
+            // Signed: a subtractive pair (XL for 40) subtracts before it adds, and the total
+            // is only positive at the end of a well-formed numeral.
             let mut total = 0;
             for (index, digit) in digits.iter().enumerate() {
                 if digits.get(index + 1).is_some_and(|next| next > digit) {
@@ -197,7 +201,11 @@ mod counter_styles_tests {
             total
         }
         for value in 1..=3999 {
-            assert_eq!(parse(&text("upper-roman", value)), value as u32, "{value}");
+            assert_eq!(
+                parse(&text("upper-roman", value)),
+                i64::from(value),
+                "{value}"
+            );
         }
     }
 
