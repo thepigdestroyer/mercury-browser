@@ -251,6 +251,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &window,
         profile.paths.as_ref().map(|paths| paths.root.as_path()),
         options.is_automated(),
+        profile.is_new_profile(),
     );
     let web_view_focused = Rc::new(Cell::new(false));
     // clipboard: automated runs never touch the system clipboard
