@@ -35,6 +35,12 @@ To stop a page, click the red button and then **Stop**. Mercury:
 
 The page has to ask again. Closing the tab or going to another page also closes the devices.
 
+## Choosing a camera or microphone
+
+By default a site gets the system's default camera and microphone. You can name another device in the media controls: while a tab plays media, click the speaker in the toolbar and type the device's name in the Camera or Microphone field at the bottom (empty means the system default).
+
+This version cannot pass the choice to the engine yet, so sites still get the system default device; the choice is kept for when it can. The engine also cannot list your devices: type the name macOS shows in System Settings, or a device identifier.
+
 ## When macOS refuses
 
 The first time a site you allowed opens the camera or microphone, macOS asks whether Mercury Browser may use it. If you refused there, or your administrator restricts it, the bubble says so: "macOS does not allow Mercury Browser to use the camera". Its **Open Privacy Settings** button opens System Settings, Privacy & Security, at Camera or Microphone, where you can turn Mercury Browser on. The site is refused until you do.
