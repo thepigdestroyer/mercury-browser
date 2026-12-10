@@ -205,16 +205,19 @@ pub(crate) fn connect_native_keyboard_input(
                 WindowEvent::CloseRequested => {
                     crate::settings::main_window_closing();
                     crate::import_ui::main_window_closing();
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 WindowEvent::Focused(false) => {
                     // Key-ups that happen while another window has focus never arrive.
                     shortcut_keys.clear();
                     dismiss_composition(&controller);
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 // input-hooks: a hidden window never delivers the key-up of a held ⌥ or ⌃.
                 WindowEvent::Occluded(true) => {
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller);
                 }
                 _ => {}
@@ -472,9 +475,8 @@ impl PinchTracker {
         (gesture.owner == PinchOwner::Orbit).then_some(commit)
     }
 
-    /// Ends the gesture without a commit (focus lost, window closing). `Some(false)` if it was
-    /// Orbit's, which must then be told.
-    #[allow(dead_code)] // input-hooks: item 3 calls it on `Focused(false)` and `CloseRequested`
+    /// Ends the gesture without a commit (focus lost, window closing, hidden). `Some(false)` if
+    /// it was Orbit's, which must then be told to spring back.
     pub(crate) fn cancel(&mut self) -> Option<bool> {
         self.finish(true)
     }
@@ -527,6 +529,16 @@ fn orbit_pinch_enabled() -> bool {
         .as_ref()
         .map_or((false, false), |host| (host.available(), host.is_open()));
     orbit_pinch_enabled_from(settings, available, open)
+}
+
+/// Ends an Orbit-owned pinch without a commit: Orbit springs back instead of staying half
+/// lifted. A page pinch just ends.
+fn cancel_orbit_pinch(pinch: &mut PinchTracker) {
+    if pinch.cancel().is_some()
+        && let Some(orbit) = crate::input_hooks::orbit_host()
+    {
+        orbit.pinch_open_end(false);
+    }
 }
 
 pub(crate) fn physical_key_string(key: PhysicalKey) -> String {
@@ -1073,6 +1085,24 @@ mod tests {
         tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
         tracker.step(TAB_A, PinchPhase::Moved, 0.5, true);
         assert_eq!(tracker.estimate(TAB_A), 1.5);
+    }
+
+    #[test]
+    fn cancelling_a_pinch_ends_an_orbit_gesture_without_a_commit() {
+        let mut tracker = PinchTracker::default();
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        tracker.step(TAB_A, PinchPhase::Moved, -0.3, true);
+        assert!(tracker.orbit_owned());
+        assert_eq!(tracker.cancel(), Some(false), "Orbit must spring back");
+        assert!(!tracker.orbit_owned());
+        assert_eq!(tracker.cancel(), None, "nothing left to tell Orbit");
+
+        // A page gesture is cancelled quietly.
+        let mut tracker = PinchTracker::default();
+        tracker.forwarded(TAB_A, 0.5);
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        tracker.step(TAB_A, PinchPhase::Moved, -0.1, true);
+        assert_eq!(tracker.cancel(), None);
     }
 
     #[test]
