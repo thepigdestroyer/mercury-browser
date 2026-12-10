@@ -37,8 +37,8 @@ use net::test_util::Server;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
-    Destination, InsecureRequestsPolicy, Origin, Referrer, Request, RequestBuilder, RequestClient,
-    RequestMode,
+    Destination, InsecureRequestsPolicy, Origin, RedirectMode, Referrer, Request, RequestBuilder,
+    RequestClient, RequestMode,
 };
 use net_traits::response::{Response, ResponseBody};
 use net_traits::{IncludeSubdomains, NetworkError, ReferrerPolicy};
@@ -106,12 +106,15 @@ where
                 },
                 Ok(NetToEmbedderMsg::Mercury(
                     webview_id,
-                    MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked { url, destination }),
-                )) => seen.push(Seen::MixedContentBlocked(webview_id, url, destination)),
-                Ok(NetToEmbedderMsg::Mercury(
-                    webview_id,
-                    MercuryEmbedderMsg::Net(NetMsg::SecurityInfo { url, info }),
-                )) => seen.push(Seen::SecurityInfo(webview_id, url, *info)),
+                    MercuryEmbedderMsg::Net(message),
+                )) => match *message {
+                    NetMsg::MixedContentBlocked { url, destination } => {
+                        seen.push(Seen::MixedContentBlocked(webview_id, url, destination))
+                    },
+                    NetMsg::SecurityInfo { url, info } => {
+                        seen.push(Seen::SecurityInfo(webview_id, url, *info))
+                    },
+                },
                 Ok(_) => {},
                 Err(RecvTimeoutError::Timeout) => {
                     if stopped.load(Ordering::SeqCst) {
@@ -147,11 +150,13 @@ fn reports(seen: &[Seen]) -> Vec<(Option<WebViewId>, String, Destination)> {
         .collect()
 }
 
-/// The TLS facts the embedder received: the web view, the URL and the info.
-fn security_infos(seen: &[Seen]) -> Vec<(Option<WebViewId>, &ServoUrl, &MainFrameTlsInfo)> {
+/// The TLS facts reports the embedder received: the web view, the URL and the info.
+fn security_info(seen: &[Seen]) -> Vec<(Option<WebViewId>, String, MainFrameTlsInfo)> {
     seen.iter()
         .filter_map(|seen| match seen {
-            Seen::SecurityInfo(webview_id, url, info) => Some((*webview_id, url, info)),
+            Seen::SecurityInfo(webview_id, url, info) => {
+                Some((*webview_id, url.as_str().to_owned(), info.clone()))
+            },
             _ => None,
         })
         .collect()
@@ -1296,22 +1301,33 @@ fn a_page_that_is_not_secure_has_no_mixed_content() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// EC26: the TLS facts of a main-frame document
+// The TLS facts of a main-frame document (EC26)
 // ---------------------------------------------------------------------------------------------
+
+/// The `https` URL of a TLS test server at `path` (`make_ssl_server` names its server with `http`):
+/// the certificate is for `localhost`.
+fn tls_page(tls_url: &UrlWithBlobClaim, path: &str) -> ServoUrl {
+    let mut url = tls_url.url().into_url();
+    url.set_scheme("https").expect("http to https");
+    url.set_path(path);
+    ServoUrl::from_url(url)
+}
 
 #[test]
 fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol() {
     let (server, tls_url) = make_ssl_server(
-        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        |_request: HyperRequest<Incoming>,
+         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             *response.body_mut() = make_body(b"secure".to_vec());
         },
     );
-    let port = tls_url.url().port().expect("the server has a port");
-    let target = format!("https://localhost:{port}/page");
-    let certificates = server.certificates.clone().unwrap();
+    let certificates = server.certificates.clone().expect("the test certificate");
+    let page = tls_page(&tls_url, "/page");
     let (responses, seen) = run(
         |_| do_not_intercept(),
         move |context| {
+            // The server certificate is self-signed: bind it to `localhost` (as
+            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
             for certificate in certificates.iter() {
                 context
                     .state
@@ -1320,7 +1336,7 @@ fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol()
                     .expect("localhost is a valid host name");
             }
         },
-        vec![navigation(&target, None, false)],
+        vec![navigation(page.as_str(), None, false)],
     );
     server.close();
 
@@ -1329,37 +1345,36 @@ fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol()
         "{:?}",
         responses[0].get_network_error()
     );
-    let infos = security_infos(&seen);
-    assert_eq!(infos.len(), 1, "{seen:?}");
-    let (webview_id, url, info) = infos[0];
-    assert_eq!(webview_id, Some(TEST_WEBVIEW_ID));
-    assert_eq!(url.as_str(), target);
-    assert!(!info.certificate_chain_der.is_empty());
-    assert!(info.protocol_version.is_some());
-    assert!(info.cipher_suite.is_some());
+    let reports = security_info(&seen);
+    assert_eq!(reports.len(), 1, "{seen:?}");
+    let (webview, url, info) = &reports[0];
+    assert_eq!(*webview, Some(TEST_WEBVIEW_ID));
+    assert_eq!(url, page.as_str());
+    assert!(
+        info.protocol_version.is_some(),
+        "the negotiated protocol is reported: {info:?}"
+    );
+    assert!(info.cipher_suite.is_some(), "{info:?}");
+    assert!(!info.certificate_chain_der.is_empty(), "{info:?}");
+    assert!(info.certificate_chain_der.iter().all(|der| !der.is_empty()));
+    assert!(!info.hsts, "no HSTS upgrade in this test");
 }
 
 #[test]
-fn a_subresource_a_nested_frame_and_a_redirect_hop_send_none() {
+fn a_subresource_over_tls_sends_no_security_info() {
     let (server, tls_url) = make_ssl_server(
-        |request: HyperRequest<Incoming>,
+        |_request: HyperRequest<Incoming>,
          response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
-            if request.uri().path() == "/start" {
-                *response.status_mut() = StatusCode::FOUND;
-                response
-                    .headers_mut()
-                    .insert(header::LOCATION, HeaderValue::from_static("/final"));
-            } else {
-                *response.body_mut() = make_body(b"final".to_vec());
-            }
+            *response.body_mut() = make_body(b"image".to_vec());
         },
     );
-    let port = tls_url.url().port().expect("the server has a port");
-    let page = format!("https://localhost:{port}/page");
-    let certificates = server.certificates.clone().unwrap();
+    let certificates = server.certificates.clone().expect("the test certificate");
+    let image = tls_page(&tls_url, "/image.png");
     let (responses, seen) = run(
         |_| do_not_intercept(),
         move |context| {
+            // The server certificate is self-signed: bind it to `localhost` (as
+            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
             for certificate in certificates.iter() {
                 context
                     .state
@@ -1368,34 +1383,119 @@ fn a_subresource_a_nested_frame_and_a_redirect_hop_send_none() {
                     .expect("localhost is a valid host name");
             }
         },
-        vec![
-            // A subresource of a document.
-            document_request(&page, &format!("https://localhost:{port}/image.png"), Destination::Image),
-            // A nested frame's navigation.
-            navigation(&format!("https://localhost:{port}/frame"), Some("https://top.example"), true),
-            // A main-frame navigation that is redirected: only the final document is a document response.
-            navigation(&format!("https://localhost:{port}/start"), None, false),
-        ],
+        vec![document_request(
+            "https://top.example/page",
+            image.as_str(),
+            Destination::Image,
+        )],
     );
     server.close();
 
-    assert_eq!(responses.len(), 3);
-    let infos = security_infos(&seen);
-    assert_eq!(infos.len(), 1, "{seen:?}");
-    assert!(infos[0].1.as_str().ends_with("/final"), "{}", infos[0].1);
+    assert!(
+        !responses[0].is_network_error(),
+        "{:?}",
+        responses[0].get_network_error()
+    );
+    assert!(security_info(&seen).is_empty(), "{seen:?}");
 }
 
 #[test]
-fn a_plain_http_document_sends_none() {
+fn a_nested_frame_navigation_sends_no_security_info() {
+    let (server, tls_url) = make_ssl_server(
+        |_request: HyperRequest<Incoming>,
+         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *response.body_mut() = make_body(b"frame".to_vec());
+        },
+    );
+    let certificates = server.certificates.clone().expect("the test certificate");
+    let page = tls_page(&tls_url, "/frame");
+    let (responses, seen) = run(
+        |_| do_not_intercept(),
+        move |context| {
+            // The server certificate is self-signed: bind it to `localhost` (as
+            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
+            for certificate in certificates.iter() {
+                context
+                    .state
+                    .override_manager
+                    .add_override("localhost", certificate)
+                    .expect("localhost is a valid host name");
+            }
+        },
+        vec![navigation(page.as_str(), None, true)],
+    );
+    server.close();
+
+    assert!(
+        !responses[0].is_network_error(),
+        "{:?}",
+        responses[0].get_network_error()
+    );
+    assert!(security_info(&seen).is_empty(), "{seen:?}");
+}
+
+#[test]
+fn a_redirect_hop_sends_no_security_info() {
+    // A manual redirect of a navigation reaches the hook with the 3xx response itself: its TLS facts
+    // are the hop's, not the document's.
+    let (server, tls_url) = make_ssl_server(
+        |_request: HyperRequest<Incoming>,
+         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+            *response.status_mut() = StatusCode::FOUND;
+            response
+                .headers_mut()
+                .insert(header::LOCATION, HeaderValue::from_static("/landing"));
+            *response.body_mut() = make_body(Vec::new());
+        },
+    );
+    let certificates = server.certificates.clone().expect("the test certificate");
+    let page = tls_page(&tls_url, "/redirect");
+    let mut request = navigation(page.as_str(), None, false);
+    request.redirect_mode = RedirectMode::Manual;
+    let (responses, seen) = run(
+        |_| do_not_intercept(),
+        move |context| {
+            // The server certificate is self-signed: bind it to `localhost` (as
+            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
+            for certificate in certificates.iter() {
+                context
+                    .state
+                    .override_manager
+                    .add_override("localhost", certificate)
+                    .expect("localhost is a valid host name");
+            }
+        },
+        vec![request],
+    );
+    server.close();
+
+    assert_eq!(
+        responses[0].actual_response().status.try_code(),
+        Some(StatusCode::FOUND),
+        "the hop itself is the response"
+    );
+    assert!(security_info(&seen).is_empty(), "{seen:?}");
+}
+
+#[test]
+fn a_plain_http_document_sends_no_security_info() {
     let (server, url) = make_server(
-        |_: HyperRequest<Incoming>, response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
+        |_request: HyperRequest<Incoming>,
+         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
             *response.body_mut() = make_body(b"plain".to_vec());
         },
     );
-    let target = url.url().join("page").unwrap();
-    let (responses, seen) = run(|_| do_not_intercept(), |_| {}, vec![navigation(target.as_str(), None, false)]);
+    let (responses, seen) = run(
+        |_| do_not_intercept(),
+        |_| {},
+        vec![navigation(url.url().as_str(), None, false)],
+    );
     server.close();
 
-    assert!(!responses[0].is_network_error());
-    assert!(security_infos(&seen).is_empty(), "{seen:?}");
+    assert!(
+        !responses[0].is_network_error(),
+        "{:?}",
+        responses[0].get_network_error()
+    );
+    assert!(security_info(&seen).is_empty(), "{seen:?}");
 }

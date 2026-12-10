@@ -96,14 +96,9 @@ pub(crate) fn handle(tab: Option<TabId>, message: NetMsg) {
                 }
             }
         }
-        // net-2 T13 keeps the TLS facts per tab and matches them to the committed URL; until that
-        // lands the message is only logged (the host, never the certificate bytes).
-        NetMsg::SecurityInfo { url, .. } => {
-            log::debug!(
-                "TLS facts for {} (not kept yet)",
-                url.host_str().unwrap_or("(no host)")
-            );
-        }
+        // Mercury: the TLS facts reach the shell in NET-2 task 13 (`SecurityInfoStore`); nothing reads
+        // them yet.
+        NetMsg::SecurityInfo { .. } => {}
     }
 }
 

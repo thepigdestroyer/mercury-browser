@@ -33,33 +33,36 @@ pub enum NetMsg {
         /// What the blocked request was for (script, image, fetch and so on).
         destination: Destination,
     },
-    /// The TLS facts of a main-frame document response (EC26): the shell keeps them per tab and matches
-    /// them to the committed URL for the padlock details. Sent once per main-frame document that has TLS
-    /// information; never for a subresource, a nested frame or a redirect hop.
+    /// The TLS facts of the answer to a main-frame document request that had them (EC26): the padlock
+    /// and the site information read them. Sent once per top-level document response with TLS
+    /// information and a web view, never for a subresource, a nested frame or a redirect hop.
     SecurityInfo {
-        /// The URL the facts belong to (the response's final URL).
+        /// The URL of the response (the final URL, after any redirect).
         url: ServoUrl,
-        /// Boxed so that the message stays small (see `the_net_message_did_not_make_the_wrapper_large`).
+        /// The facts; boxed to keep this message, and the embedder message that carries it, small.
         info: Box<MainFrameTlsInfo>,
     },
 }
 
-/// The TLS facts of a main-frame document connection (EC26), a plain serde type (the embedder-traits
-/// crate has no dependency on net-traits, so `servo-net` converts `TlsSecurityInfo` into it).
+/// The TLS facts of a main-frame document, for the padlock and the site information (EC26).
 ///
-/// `Debug` prints the negotiation facts and only the number of certificates: the certificate bytes
-/// never reach a log.
+/// This is `servo-net-traits`' `TlsSecurityInfo` reduced to what the browser process needs:
+/// `servo-embedder-traits` does not depend on `servo-net-traits`, so the network thread converts it.
+/// The certificate chain is the server's, DER, leaf first.
+///
+/// `Debug` prints no certificate byte and neither do the log lines that use it; the message itself
+/// (`NetMsg`) prints only its variant name.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct MainFrameTlsInfo {
-    /// The negotiated TLS version (e.g. `TLS13`).
+    /// The negotiated TLS protocol version, as the engine names it ("TLS 1.3").
     pub protocol_version: Option<String>,
-    /// The negotiated cipher suite (e.g. `TLS13_AES_256_GCM_SHA384`).
+    /// The negotiated cipher suite.
     pub cipher_suite: Option<String>,
-    /// The negotiated key exchange group (e.g. `X25519`).
+    /// The negotiated key exchange group.
     pub key_exchange_group: Option<String>,
-    /// The negotiated ALPN protocol (`h2`, `http/1.1`).
+    /// The negotiated ALPN protocol ("h2", "http/1.1").
     pub alpn_protocol: Option<String>,
-    /// Whether the host is on the HSTS list.
+    /// Whether the host was reached through an HSTS upgrade.
     pub hsts: bool,
     /// The server certificate chain, DER, leaf first.
     pub certificate_chain_der: Vec<Vec<u8>>,
@@ -67,6 +70,12 @@ pub struct MainFrameTlsInfo {
 
 impl fmt::Debug for MainFrameTlsInfo {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        // Never the bytes: their lengths say as much as a log may.
+        let lengths: Vec<usize> = self
+            .certificate_chain_der
+            .iter()
+            .map(|certificate| certificate.len())
+            .collect();
         formatter
             .debug_struct("MainFrameTlsInfo")
             .field("protocol_version", &self.protocol_version)
@@ -74,10 +83,7 @@ impl fmt::Debug for MainFrameTlsInfo {
             .field("key_exchange_group", &self.key_exchange_group)
             .field("alpn_protocol", &self.alpn_protocol)
             .field("hsts", &self.hsts)
-            .field(
-                "certificate_chain_der",
-                &format_args!("<{} certificate(s)>", self.certificate_chain_der.len()),
-            )
+            .field("certificate_chain_der", &lengths)
             .finish()
     }
 }
@@ -131,7 +137,7 @@ mod tests {
             destination: Destination::Script,
         };
         assert_eq!(format!("{message:?}"), "MixedContentBlocked");
-        let wrapped = crate::MercuryEmbedderMsg::Net(message);
+        let wrapped = crate::MercuryEmbedderMsg::Net(Box::new(message));
         assert_eq!(format!("{wrapped:?}"), "Net::MixedContentBlocked");
     }
 
@@ -168,30 +174,34 @@ mod tests {
     #[test]
     fn the_security_info_debug_shows_no_certificate_bytes() {
         let info = MainFrameTlsInfo {
-            protocol_version: Some("TLS13".to_owned()),
+            protocol_version: Some("TLS 1.3".to_owned()),
             cipher_suite: Some("TLS13_AES_256_GCM_SHA384".to_owned()),
             key_exchange_group: Some("X25519".to_owned()),
             alpn_protocol: Some("h2".to_owned()),
             hsts: true,
-            certificate_chain_der: vec![vec![0x30, 0x82, 0xde, 0xad], vec![0x30, 0x01]],
+            // Bytes that are recognisable when printed as numbers.
+            certificate_chain_der: vec![vec![222, 173, 190, 239], vec![222, 173]],
         };
         let printed = format!("{info:?}");
         assert!(!printed.contains("222"), "{printed}");
-        assert!(!printed.contains("[48"), "{printed}");
-        assert!(printed.contains("2 certificate(s)"), "{printed}");
-        assert!(printed.contains("TLS13"), "{printed}");
+        assert!(!printed.contains("173"), "{printed}");
+        assert!(!printed.contains("190"), "{printed}");
+        assert!(printed.contains("TLS 1.3"), "{printed}");
+        assert!(printed.contains("[4, 2]"), "the lengths are shown: {printed}");
+        // The message around it shows only its variant name, not even that.
         let message = NetMsg::SecurityInfo {
-            url: ServoUrl::parse("https://a.example/").unwrap(),
+            url: ServoUrl::parse("https://a.example/private?token=hunter2").unwrap(),
             info: Box::new(info),
         };
-        assert_eq!(format!("{message:?}"), "SecurityInfo");
+        let printed = format!("{message:?}");
+        assert_eq!(printed, "SecurityInfo");
     }
 
     #[test]
     fn the_net_message_did_not_make_the_wrapper_large() {
         // `EmbedderMsg` and `NetToEmbedderMsg` carry `(Option<WebViewId>, MercuryEmbedderMsg)`; the
-        // scaffold's own test pins 32 bytes for that pair, and this variant (a URL pointer and a
-        // one-byte destination) has to fit.
+        // scaffold's own test pins 32 bytes for that pair, and each variant (a URL pointer and a
+        // one-byte destination; a URL pointer and a boxed TLS record) has to fit.
         #[cfg(target_pointer_width = "64")]
         {
             let size = std::mem::size_of::<(

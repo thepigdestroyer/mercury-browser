@@ -51,6 +51,8 @@ mod mercury_security_info;
 // Mercury: per-site clearing and persist-at-exit of the HTTP cache (EF11/EC11, net-2).
 mod mercury_cache;
 mod mercury_rewrite;
+// Mercury: the TLS facts of a main-frame document to the embedder (EC26).
+mod mercury_security_info;
 pub mod mercury_ws;
 pub mod net_policy;
 pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};

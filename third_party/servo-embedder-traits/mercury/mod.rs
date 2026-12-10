@@ -54,8 +54,9 @@ pub enum MercuryEmbedderMsg {
     A11y(A11yMsg),
     /// Media: MSE, EME, autoplay, capture and WebRTC (the `media` lane).
     Media(MediaMsg),
-    /// Network and privacy messages that need the embedder (the `net` lane).
-    Net(NetMsg),
+    /// Network and privacy messages that need the embedder (the `net` lane). Boxed: the lane's message
+    /// enum is larger than a pointer, and the wrapper crosses the process boundary.
+    Net(Box<NetMsg>),
     /// Page and document features: storage, locks, viewport (the `page` lane).
     Page(PageMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
@@ -69,7 +70,7 @@ impl fmt::Debug for MercuryEmbedderMsg {
             Self::Core(message) => message.into(),
             Self::A11y(message) => message.into(),
             Self::Media(message) => message.into(),
-            Self::Net(message) => message.into(),
+            Self::Net(message) => (&**message).into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
         };

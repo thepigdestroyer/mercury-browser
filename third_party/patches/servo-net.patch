@@ -1076,7 +1076,16 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
          let should_replace_with_csp_error = csp_request.is_some_and(|csp_request| {
              let (check_result, violations) = should_response_be_blocked_by_csp(
                  &csp_request,
-@@ -1014,67 +1077,10 @@
+@@ -872,6 +935,8 @@
+     // Send Response to Devtools
+     send_response_to_devtools(request, context, &response, None);
+     send_security_info_to_devtools(request, context, &response);
++    // Mercury: the TLS facts of a main-frame document go to the embedder (EC26).
++    crate::mercury_security_info::notify_main_frame_security_info(request, context, &response);
+
+     // Step 23.
+     if !response_loaded {
+@@ -1014,68 +1079,11 @@
      response
  }
 
@@ -1124,7 +1133,11 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 -        None => return error("Could not find ampersand in data"),
 -    };
 -    let (secret, cert_base64) = body_bytes.split_at(split_idx);
--
++// Mercury: `handle_allowcert_request` is removed. `chrome:allowcert` added a bare certificate that
++// was then accepted for every host, and its per-process secret cannot work with content processes
++// anyway. A user decision now becomes an exception only through
++// `HttpState::accept_failed_certificate(host, certificate)` (certificate_exceptions.rs).
+
 -    let secret = str::from_utf8(secret).ok().and_then(|s| s.parse().ok());
 -    if secret != Some(*net_traits::PRIVILEGED_SECRET) {
 -        return error("Invalid secret sent. Ignoring request");
@@ -1141,14 +1154,11 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 -        .add_override(&CertificateDer::from_slice(&cert_bytes).into_owned());
 -    Ok(())
 -}
-+// Mercury: `handle_allowcert_request` is removed. `chrome:allowcert` added a bare certificate that
-+// was then accepted for every host, and its per-process secret cannot work with content processes
-+// anyway. A user decision now becomes an exception only through
-+// `HttpState::accept_failed_certificate(host, certificate)` (certificate_exceptions.rs).
-
+-
  /// [Scheme fetch](https://fetch.spec.whatwg.org#scheme-fetch)
  async fn scheme_fetch(
-@@ -1099,9 +1105,8 @@
+     fetch_params: &mut FetchParams,
+@@ -1099,9 +1107,8 @@
          },
 
          "chrome" if url_and_blob_lock.path() == "allowcert" => {
@@ -1520,7 +1530,7 @@ diff --git a/lib.rs b/lib.rs
  pub mod protocols;
  pub mod request_interceptor;
  pub mod resource_thread;
-@@ -27,6 +33,21 @@
+@@ -27,6 +33,23 @@
  pub mod test_util;
  mod websocket_loader;
 
@@ -1535,6 +1545,8 @@ diff --git a/lib.rs b/lib.rs
 +// Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
 +mod mercury_partitions;
 +mod mercury_rewrite;
++// Mercury: the TLS facts of a main-frame document to the embedder (EC26).
++mod mercury_security_info;
 +pub mod mercury_ws;
 +pub mod net_policy;
 +pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS};
@@ -2915,10 +2927,10 @@ new file mode 100644
 +pub(crate) fn report_blocked(context: &FetchContext, request: &Request) {
 +    context.state.embedder_proxy.send(NetToEmbedderMsg::Mercury(
 +        request.target_webview_id,
-+        MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked {
++        MercuryEmbedderMsg::Net(Box::new(NetMsg::MixedContentBlocked {
 +            url: request.current_url(),
 +            destination: request.destination,
-+        }),
++        })),
 +    ));
 +}
 diff --git a/mercury_partitions.rs b/mercury_partitions.rs
@@ -3971,6 +3983,99 @@ new file mode 100644
 +            assert!(!text.contains("://"), "{text}");
 +        }
 +    }
++}
+diff --git a/mercury_security_info.rs b/mercury_security_info.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_security_info.rs
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the TLS facts of a main-frame document to the embedder (EC26). New file; the only hook is
++// the one call in `fetch/methods.rs` beside the devtools security info. `MERCURY.md` lists it.
++
++//! The TLS facts of a main-frame document, for the padlock and the site information (EC26).
++//!
++//! Servo already builds a [`TlsSecurityInfo`] for every response that went over TLS
++//! (`http_loader.rs`, from the rustls handshake) and sends it to devtools. The browser process has no
++//! way to read it, so the padlock could not say anything about the connection of the page.
++//! [`notify_main_frame_security_info`] sends it to the embedder as
++//! `NetMsg::SecurityInfo { url, info }` (`servo-embedder-traits/mercury/net.rs`), converted to
++//! [`MainFrameTlsInfo`] because the embedder-traits crate does not depend on this one.
++//!
++//! Exactly one message per top-level document response, and only when all of these hold: the request
++//! has a web view (a worker's request has none), it is a top-level document ([`is_top_level_document`]:
++//! a document request that is not in a nested browsing context), the response is not a redirect hop
++//! (a manual redirect of a navigation returns its 3xx response here) and it carries TLS information.
++//! A subresource, a frame and an `http` page send nothing.
++//!
++//! The certificate chain travels to the browser process only. It is never logged: the message's
++//! `Debug` is the variant name, and [`MainFrameTlsInfo`]'s prints certificate lengths.
++//!
++//! Design reference (no code copied): Chromium's `SecurityStyleExplanations` / padlock model and
++//! Firefox's `nsISSLStatus` carry the same facts to their browser processes.
++//!
++//! Drop with the hook in `fetch/methods.rs` if Servo sends TLS facts to the embedder itself.
++
++use embedder_traits::{MainFrameTlsInfo, MercuryEmbedderMsg, NetMsg};
++use net_traits::request::Request;
++use net_traits::response::Response;
++
++use crate::embedder::NetToEmbedderMsg;
++use crate::fetch::methods::FetchContext;
++use crate::mercury_rewrite::is_top_level_document;
++
++/// Tell the embedder the TLS facts of the answer to `request`, a main-frame document, when there are
++/// any. See the module documentation for the exact conditions; nothing is sent otherwise.
++pub(crate) fn notify_main_frame_security_info(
++    request: &Request,
++    context: &FetchContext,
++    response: &Response,
++) {
++    let Some(webview) = request.target_webview_id else {
++        return;
++    };
++    if !is_top_level_document(request) {
++        return;
++    }
++    let actual_response = response.actual_response();
++    // A redirect hop is not the document: its 3xx answer has TLS facts of its own.
++    if actual_response
++        .status
++        .try_code()
++        .is_some_and(|code| code.is_redirection())
++    {
++        return;
++    }
++    let Ok(metadata) = response.metadata() else {
++        return;
++    };
++    let Some(tls) = metadata.metadata().tls_security_info.as_ref() else {
++        return;
++    };
++    let url = actual_response
++        .url()
++        .cloned()
++        .unwrap_or_else(|| request.current_url());
++    let info = MainFrameTlsInfo {
++        // The engine's newtypes print their names ("TLS 1.3", "X25519"), not their numbers.
++        protocol_version: tls.protocol_version.as_ref().map(|value| format!("{value:?}")),
++        cipher_suite: tls.cipher_suite.as_ref().map(|value| format!("{value:?}")),
++        key_exchange_group: tls.kea_group_name.as_ref().map(|value| format!("{value:?}")),
++        alpn_protocol: tls.alpn_protocol.clone(),
++        hsts: tls.hsts,
++        certificate_chain_der: tls.certificate_chain_der.clone(),
++    };
++    context
++        .state
++        .embedder_proxy
++        .send(NetToEmbedderMsg::Mercury(
++            Some(webview),
++            MercuryEmbedderMsg::Net(Box::new(NetMsg::SecurityInfo {
++                url,
++                info: Box::new(info),
++            })),
++        ));
 +}
 diff --git a/mercury_svg.rs b/mercury_svg.rs
 new file mode 100644
@@ -9752,7 +9857,7 @@ diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_request_path.rs
-@@ -0,0 +1,1281 @@
+@@ -0,0 +1,1501 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the request path of the net-1 lane: frame identity on `WebResourceRequest` (EC38,
@@ -9776,8 +9881,8 @@ new file mode 100644
 +
 +use crossbeam_channel::RecvTimeoutError;
 +use embedder_traits::{
-+    MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse, WebResourceResponseMsg,
-+    WebResourceRewrite,
++    MainFrameTlsInfo, MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse,
++    WebResourceResponseMsg, WebResourceRewrite,
 +};
 +use http::StatusCode;
 +use http::header::{self, HeaderMap, HeaderValue};
@@ -9792,8 +9897,8 @@ new file mode 100644
 +use net_traits::blob_url_store::UrlWithBlobClaim;
 +use net_traits::pub_domains::Site;
 +use net_traits::request::{
-+    Destination, InsecureRequestsPolicy, Origin, Referrer, Request, RequestBuilder, RequestClient,
-+    RequestMode,
++    Destination, InsecureRequestsPolicy, Origin, RedirectMode, Referrer, Request, RequestBuilder,
++    RequestClient, RequestMode,
 +};
 +use net_traits::response::{Response, ResponseBody};
 +use net_traits::{IncludeSubdomains, NetworkError, ReferrerPolicy};
@@ -9814,6 +9919,7 @@ new file mode 100644
 +enum Seen {
 +    Requested(Option<WebViewId>, WebResourceRequest),
 +    MixedContentBlocked(Option<WebViewId>, ServoUrl, Destination),
++    SecurityInfo(Option<WebViewId>, ServoUrl, MainFrameTlsInfo),
 +}
 +
 +/// The embedder's thread: it answers each `WebResourceRequested` with the messages `answer` returns and
@@ -9860,8 +9966,15 @@ new file mode 100644
 +                },
 +                Ok(NetToEmbedderMsg::Mercury(
 +                    webview_id,
-+                    MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked { url, destination }),
-+                )) => seen.push(Seen::MixedContentBlocked(webview_id, url, destination)),
++                    MercuryEmbedderMsg::Net(message),
++                )) => match *message {
++                    NetMsg::MixedContentBlocked { url, destination } => {
++                        seen.push(Seen::MixedContentBlocked(webview_id, url, destination))
++                    },
++                    NetMsg::SecurityInfo { url, info } => {
++                        seen.push(Seen::SecurityInfo(webview_id, url, *info))
++                    },
++                },
 +                Ok(_) => {},
 +                Err(RecvTimeoutError::Timeout) => {
 +                    if stopped.load(Ordering::SeqCst) {
@@ -9891,6 +10004,18 @@ new file mode 100644
 +        .filter_map(|seen| match seen {
 +            Seen::MixedContentBlocked(webview_id, url, destination) => {
 +                Some((*webview_id, url.as_str().to_owned(), *destination))
++            },
++            _ => None,
++        })
++        .collect()
++}
++
++/// The TLS facts reports the embedder received: the web view, the URL and the info.
++fn security_info(seen: &[Seen]) -> Vec<(Option<WebViewId>, String, MainFrameTlsInfo)> {
++    seen.iter()
++        .filter_map(|seen| match seen {
++            Seen::SecurityInfo(webview_id, url, info) => {
++                Some((*webview_id, url.as_str().to_owned(), info.clone()))
 +            },
 +            _ => None,
 +        })
@@ -11033,6 +11158,206 @@ new file mode 100644
 +    );
 +    assert!(!responses[0].is_network_error());
 +    assert!(reports(&seen).is_empty());
++}
++
++// ---------------------------------------------------------------------------------------------
++// The TLS facts of a main-frame document (EC26)
++// ---------------------------------------------------------------------------------------------
++
++/// The `https` URL of a TLS test server at `path` (`make_ssl_server` names its server with `http`):
++/// the certificate is for `localhost`.
++fn tls_page(tls_url: &UrlWithBlobClaim, path: &str) -> ServoUrl {
++    let mut url = tls_url.url().into_url();
++    url.set_scheme("https").expect("http to https");
++    url.set_path(path);
++    ServoUrl::from_url(url)
++}
++
++#[test]
++fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"secure".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/page");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![navigation(page.as_str(), None, false)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    let reports = security_info(&seen);
++    assert_eq!(reports.len(), 1, "{seen:?}");
++    let (webview, url, info) = &reports[0];
++    assert_eq!(*webview, Some(TEST_WEBVIEW_ID));
++    assert_eq!(url, page.as_str());
++    assert!(
++        info.protocol_version.is_some(),
++        "the negotiated protocol is reported: {info:?}"
++    );
++    assert!(info.cipher_suite.is_some(), "{info:?}");
++    assert!(!info.certificate_chain_der.is_empty(), "{info:?}");
++    assert!(info.certificate_chain_der.iter().all(|der| !der.is_empty()));
++    assert!(!info.hsts, "no HSTS upgrade in this test");
++}
++
++#[test]
++fn a_subresource_over_tls_sends_no_security_info() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"image".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let image = tls_page(&tls_url, "/image.png");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![document_request(
++            "https://top.example/page",
++            image.as_str(),
++            Destination::Image,
++        )],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_nested_frame_navigation_sends_no_security_info() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"frame".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/frame");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![navigation(page.as_str(), None, true)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_redirect_hop_sends_no_security_info() {
++    // A manual redirect of a navigation reaches the hook with the 3xx response itself: its TLS facts
++    // are the hop's, not the document's.
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.status_mut() = StatusCode::FOUND;
++            response
++                .headers_mut()
++                .insert(header::LOCATION, HeaderValue::from_static("/landing"));
++            *response.body_mut() = make_body(Vec::new());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/redirect");
++    let mut request = navigation(page.as_str(), None, false);
++    request.redirect_mode = RedirectMode::Manual;
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![request],
++    );
++    server.close();
++
++    assert_eq!(
++        responses[0].actual_response().status.try_code(),
++        Some(StatusCode::FOUND),
++        "the hop itself is the response"
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_plain_http_document_sends_no_security_info() {
++    let (server, url) = make_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"plain".to_vec());
++        },
++    );
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        |_| {},
++        vec![navigation(url.url().as_str(), None, false)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
 +}
 diff --git a/tests/mercury_unit.rs b/tests/mercury_unit.rs
 new file mode 100644

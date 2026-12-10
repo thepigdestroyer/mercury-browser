@@ -31,6 +31,17 @@ scaffold is in `servo-constellation-traits`, `servo-constellation` and `servo`.
   only itself, size) and `talaria-servo` `mercury_messages::tests` (serde round trip, wire format, size of `EmbedderMsg`).
 - **Drop when:** never needed upstream; keep until Mercury stops patching Servo's message enums.
 
+### The net lane's message is boxed — `mercury/mod.rs` (made by lane net-2, 10 Dec 2026)
+
+- **What:** `MercuryEmbedderMsg::Net(Box<NetMsg>)` instead of `Net(NetMsg)`. `NetMsg` holds a URL and a boxed TLS record
+  (`SecurityInfo`, EC26), so unboxed it grows the wrapper past the 32-byte bound of the size test. The `Debug` arm prints the
+  variant name of the inner message (`(&**message).into()`), so the output is unchanged (`Net::SecurityInfo`).
+- **Why:** every message in the channel costs the size of the wrapper; the scaffold's size test forbids growth.
+- **Tested by:** `mercury::tests::the_mercury_variant_did_not_grow_the_embedder_message` and
+  `mercury::net::tests::the_net_message_did_not_make_the_wrapper_large` (`make vendored-tests`).
+- **Drop when:** `NetMsg` fits in a pointer again (it will not while `SecurityInfo` carries a URL), or the wrapper's bound
+  is raised by design.
+
 Changes made by lane a11y-1 (21 Nov 2026).
 
 ### The epoch of a child document's accessibility tree — `mercury/a11y.rs`
