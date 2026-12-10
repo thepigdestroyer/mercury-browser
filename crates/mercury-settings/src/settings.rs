@@ -526,12 +526,12 @@ impl Settings {
 /// [`MAX_DEVICE_NAME_BYTES`] bytes (cut at a character boundary).
 fn clean_device_name(name: &str) -> String {
     let cleaned = name
-        .trim()
         .chars()
         .filter(|character| !character.is_control())
         .collect::<String>();
+    let cleaned = cleaned.trim();
     if cleaned.len() <= MAX_DEVICE_NAME_BYTES {
-        return cleaned;
+        return cleaned.to_owned();
     }
     let mut cut = MAX_DEVICE_NAME_BYTES;
     while !cleaned.is_char_boundary(cut) {
