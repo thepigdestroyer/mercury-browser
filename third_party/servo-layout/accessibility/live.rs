@@ -224,12 +224,6 @@ pub(super) fn finish(
 ) {
     let now_ms = tree.live.started.elapsed().as_millis() as u64;
 
-    for id in update.removed_nodes().collect::<Vec<_>>() {
-        if tree.live.regions.remove(&id) {
-            tree.live.announcer.forget(id.0);
-        }
-    }
-
     let changed: Vec<NodeId> = update.changed_nodes().collect();
     let mut touched: FxHashSet<NodeId> = FxHashSet::default();
     let mut discovered: Vec<(NodeId, LiveState)> = Vec::new();
@@ -269,8 +263,26 @@ pub(super) fn finish(
                 None => {
                     tree.live.regions.remove(&id);
                     tree.live.announcer.forget(id.0);
+                    tree.live.announced.remove(&id);
                 },
             }
+        }
+    }
+
+    // A removed subtree drops every node under its top id without a `TreeChange` of its own, so
+    // walk it here, while it is still in the tree (the drop happens in `finalize`): a live region
+    // inside it must not stay in the bookkeeping (the maps would grow for the life of the page,
+    // and hold page text). This runs after the speech pass so a removed node that was also
+    // changed cannot be re-discovered.
+    for id in update.removed_nodes().collect::<Vec<_>>() {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            if let Some(node) = tree.node_for_id(id) {
+                stack.extend(node.borrow().child_ids().iter().copied());
+            }
+            tree.live.regions.remove(&id);
+            tree.live.announcer.forget(id.0);
+            tree.live.announced.remove(&id);
         }
     }
 
