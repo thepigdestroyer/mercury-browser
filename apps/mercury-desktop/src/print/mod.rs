@@ -31,7 +31,7 @@ pub(crate) use window::{
     capture_active, configure, print_pdf_file, pump, request, screenshot, tab_closed, take_requests,
 };
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -200,6 +200,10 @@ pub(crate) struct PrintController {
     tab: Option<TabId>,
     /// The page being printed: its title and address go into the PDF's metadata.
     page: Option<PageInfo>,
+    /// The last message for the user that is not a flow state (an invalid range, a failed job).
+    notice: Option<String>,
+    /// A request brought the Print window forward; the window reads it once.
+    focus: Cell<bool>,
     /// The last destination chosen in the window.
     destination: Destination,
     /// Where the temporary PDFs of "Print…" are written.
@@ -229,6 +233,8 @@ impl PrintController {
             active_tab,
             tab: None,
             page: None,
+            notice: None,
+            focus: Cell::new(false),
             destination: Destination::SavePdf,
             temp_dir,
             printers: Vec::new(),
@@ -411,6 +417,7 @@ impl PrintController {
 
     /// The window's Cancel button (and Escape).
     pub(crate) fn cancel(&mut self) {
+        self.notice = None;
         let mut host = NoHost;
         let _ = self.handle(&mut host, FlowCommand::Cancel(Instant::now()));
     }
@@ -425,6 +432,10 @@ impl PrintController {
             let (title, host_name) = self.page_parts();
             let suggested = mercury_print::names::suggested_pdf_name(&title, &host_name);
             let dir = files::downloads_dir();
+            if !self.picker.available() {
+                self.notice = Some("Saving files is not available on this platform yet".to_owned());
+                return;
+            }
             if let Some(path) = self.picker.save(&suggested, &dir) {
                 let _ = self.handle(&mut host, FlowCommand::SaveAs(path));
             }
@@ -442,11 +453,13 @@ impl PrintController {
 
     /// The window's setup controls (paper, orientation, margins, scale).
     pub(crate) fn setup_changed(&mut self, setup: PageSetup) {
+        self.notice = None;
         let mut host = NoHost;
         let _ = self.handle(&mut host, FlowCommand::SetupChanged(setup, Instant::now()));
     }
 
     pub(crate) fn pages_text_edited(&mut self, text: String) {
+        self.notice = None;
         self.selection_text = text.clone();
         let mut host = NoHost;
         let _ = self.handle(&mut host, FlowCommand::SelectionChanged(text));
@@ -482,11 +495,13 @@ impl PrintController {
     }
 
     pub(crate) fn copies_changed(&mut self, copies: u32) {
+        self.notice = None;
         let mut host = NoHost;
         let _ = self.handle(&mut host, FlowCommand::CopiesChanged(copies));
     }
 
     pub(crate) fn destination_changed(&mut self, destination: Destination) {
+        self.notice = None;
         self.destination = destination.clone();
         let mut host = NoHost;
         let _ = self.handle(&mut host, FlowCommand::DestinationChanged(destination));
@@ -586,6 +601,8 @@ impl PrintController {
                     let result = self.show_panel(job);
                     let _ = self.handle(host, FlowCommand::JobFinished(result, Instant::now()));
                 }
+                FlowEffect::Notify(message) => self.notice = Some(message),
+                FlowEffect::FocusWindow => self.focus.set(true),
                 other => for_window.push(other),
             }
         }
