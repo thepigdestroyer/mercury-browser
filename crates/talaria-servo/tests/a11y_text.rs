@@ -189,6 +189,24 @@ fn headless_servo_resizing_the_window_rewraps_the_runs() {
     assert_eq!(text, WRAP_TEXT, "the narrower window keeps all the text");
 }
 
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_text_run_bounds_follow_the_label_transform() {
+    let page = A11yPage::load_page("text-runs-transform.html");
+    let run = page
+        .nodes()
+        .into_iter()
+        .find(|node| node.role() == Role::TextRun && node.data().value() == Some("Rotated words"))
+        .expect("the text has a run");
+    let bounds = run.data().bounds().expect("the run has bounds");
+    // The text is rotated by 90 degrees: the axis-aligned box of the run is taller than it is
+    // wide (untransformed it is wider than tall).
+    assert!(
+        bounds.height() > bounds.width(),
+        "the run's bounds are transformed with its label: {bounds:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // selection and caret (EE6-C)
 // ---------------------------------------------------------------------------------------------

@@ -104,19 +104,57 @@ fn spatial_node(node: ServoLayoutNode<'_>) -> Option<ScrollTreeNodeId> {
 }
 
 /// Whether scrolling the scroll node with index `scrolled` moves the node `child`: its spatial
-/// chain contains that scroll node. A node with no box (text, an out-of-flow placeholder) is
-/// treated as moving with the content, as before.
+/// chain contains that scroll node. `None` for a node with no box (text, an out-of-flow
+/// placeholder): the caller treats it as moving with its parent.
 pub(super) fn scroll_applies_to_child(
     scroll_tree: &ScrollTree,
     child: OpaqueNode,
     scrolled: u64,
-) -> bool {
-    match spatial_node(layout_node(child)) {
-        Some(spatial) => {
-            mercury_a11y::geometry::scroll_applies(&spatial_chain(scroll_tree, spatial), scrolled)
-        },
-        None => true,
+) -> Option<bool> {
+    let spatial = spatial_node(layout_node(child))?;
+    Some(mercury_a11y::geometry::scroll_applies(
+        &spatial_chain(scroll_tree, spatial),
+        scrolled,
+    ))
+}
+
+/// The transform that applies to a DOM node's fragments: the reference-frame transform of the
+/// nearest node (itself or an ancestor) with a box. Text nodes have no box of their own.
+pub(super) fn reference_frame_transform_for_dom_node(
+    dom_node: &ServoLayoutNode<'_>,
+    context: &AccessibilityContext<'_>,
+) -> FastLayoutTransform {
+    let mut current = Some(*dom_node);
+    while let Some(node) = current {
+        if let Some(spatial) = spatial_node(node) {
+            return reference_frame_transform(
+                &context.stacking_context_tree.paint_info.scroll_tree,
+                spatial,
+            );
+        }
+        current = super::dom_adapter::flat_tree_parent(node);
     }
+    FastLayoutTransform::identity()
+}
+
+/// An AccessKit rectangle through a layout transform; unchanged when the result is not finite.
+pub(super) fn transform_bounds(rect: Rect, transform: FastLayoutTransform) -> Rect {
+    let to_layout = |rect: &Rect| {
+        euclid::Rect::new(
+            euclid::Point2D::new(rect.x0 as f32, rect.y0 as f32),
+            euclid::Size2D::new((rect.x1 - rect.x0) as f32, (rect.y1 - rect.y0) as f32),
+        )
+    };
+    let Some(transformed) = crate::query::transform_f32_rectangle(to_layout(&rect), transform)
+    else {
+        return rect;
+    };
+    Rect::new(
+        transformed.min_x() as f64,
+        transformed.min_y() as f64,
+        transformed.max_x() as f64,
+        transformed.max_y() as f64,
+    )
 }
 
 /// The bounds of a box from its fragments: the union of the border-box rectangles, transformed

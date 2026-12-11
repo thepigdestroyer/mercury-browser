@@ -234,6 +234,9 @@ pub(super) fn update_children(
         None => collect_text_fragments(context),
     };
     let mut desired = Vec::new();
+    // The runs of one text node share the reference-frame transform of its nearest box: the
+    // fragment rectangles are document space, like the box bounds `bounds_for` transforms.
+    let transform = super::geometry::reference_frame_transform_for_dom_node(dom_node, context);
     for run_data in &run_data {
         let Some(lines) = fragments.get(&Arc::as_ptr(run_data)) else {
             continue;
@@ -272,7 +275,7 @@ pub(super) fn update_children(
                 }
                 let mut accesskit_node = accesskit::Node::new(Role::TextRun);
                 accesskit_node.set_value(run.text.clone());
-                accesskit_node.set_bounds(line.rect);
+                accesskit_node.set_bounds(super::geometry::transform_bounds(line.rect, transform));
                 accesskit_node.set_character_lengths(run.character_lengths.clone());
                 accesskit_node.set_word_starts(run.word_starts.clone());
                 accesskit_node.set_text_direction(match run.direction {
