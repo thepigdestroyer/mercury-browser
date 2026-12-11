@@ -401,6 +401,11 @@ fn scan_dirty_region(dirty_root: ServoLayoutNode<'_>) -> DirtyScan {
                 // Mercury: TXT-1b. `start`, `reversed` and `value` are read from the DOM by this
                 // pass (`html_hint`), not through a style property: a script change of one of them
                 // carries no counter style, so the element itself says that the region matters.
+                // This is deliberately conservative (an `ol`/`ul`/`li` in any damaged region
+                // re-runs the pass whenever the old table has any observer): a visible number
+                // usually has an observer already (a numbered marker or a `counter()` use), but
+                // `li::marker { content: counter(list-item) }` with `list-style-type: none` shows
+                // one without being walked, and the walk is cheap (2.1 ms for 10,000 items).
                 scan.relevant |= html_hint(node) != HtmlHint::None;
             }
         }
