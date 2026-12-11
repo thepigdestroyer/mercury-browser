@@ -355,11 +355,36 @@ impl CookieStorage {
     }
 
     pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {
-        self.cookies_map
-            .keys()
-            .cloned()
-            .map(SiteDescriptor::new)
-            .collect()
+        // Mercury: the partitions are listed too, under their top-level site and under every host
+        // they hold, so a site whose only cookies are partitioned is visible (and clearable).
+        let mut sites: Vec<String> = self.cookies_map.keys().cloned().collect();
+        for (partition_site, partition) in &self.partitions {
+            sites.push(partition_site.clone());
+            sites.extend(
+                partition
+                    .cookie_site_descriptors()
+                    .into_iter()
+                    .map(|descriptor| descriptor.name),
+            );
+        }
+        sites.sort();
+        sites.dedup();
+        sites.into_iter().map(SiteDescriptor::new).collect()
+    }
+
+    // Mercury: every cookie that matches `url`, the partitioned ones (of every partition) included.
+    // The embedder's site listing uses it; `document.cookie` keeps `cookies_data_for_url`, which
+    // sees the first-party cookies only, as CHIPS requires.
+    pub fn cookies_data_for_url_including_partitions(
+        &mut self,
+        url: &ServoUrl,
+        source: CookieSource,
+    ) -> Vec<Cookie<'static>> {
+        let mut cookies: Vec<Cookie<'static>> = self.cookies_data_for_url(url, source).collect();
+        for partition in self.partitions.values_mut() {
+            cookies.extend(partition.cookies_data_for_url(url, source));
+        }
+        cookies
     }
 }
 

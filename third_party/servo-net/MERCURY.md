@@ -374,6 +374,10 @@ has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one 
   `CookieAccess::Full`. `cookies_for_scope` sends the unpartitioned cookies (Full only) and the cookies of the partition of the
   top-level site, sorted by `cookie_comparator`, in one cookie string. At most `MAX_PARTITIONS` (2048) partitions: a new
   one over the cap is refused, with a `warn!` that carries no cookie value. The clearing functions walk the partitions too.
+  `cookie_site_descriptors` lists each partition under its top-level site and under every host it holds (so a
+  partitioned-only site is visible), and `cookies_data_for_url_including_partitions` is the embedder's cookie query over
+  all partitions (`resource_thread.rs`'s `GetCookiesForUrl`); `document.cookie` keeps the first-party-only path.
+  `mercury_cache.rs` matches an IP host as its own site (the PSL alone gives `"0.1"` for `127.0.0.1`).
   The field is `#[serde(default)]`, so a jar written before this change still loads; `version` becomes 2 once a partition exists.
 - **Deviations from the plan:** `CookieScope`, `CookieAccess`, `MAX_PARTITIONS`, `push_scoped`, `cookies_for_scope` and
   `partition_count` are `pub` (not `pub(crate)`): the integration tests in `tests/` are a separate crate and cannot reach
@@ -386,7 +390,8 @@ has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one 
   mode; full mode sends the unpartitioned cookies and the partition of the top-level site; a partitioned cookie needs `Secure`
   and a key; the 2049th partition is refused and the first 2048 keep working; clearing a site clears its cookies in every
   partition; a jar with partitions round-trips through postcard and through `cookie_jar.json` (via `servo_base`), and an
-  old-format JSON jar without the `partitions` field still loads.
+  old-format JSON jar without the `partitions` field still loads; a partitioned cookie is listed for both sites,
+  counted for its URL and cleared.
 - **Three modes (EC7, NET-2 task 2):** `NetPolicy::cookie_access(&RequestSites)` gives `CookieAccess::Full` (first party, an
   allowed site, a pair that may use cookies (task 3)), `PartitionedOnly` (a third-party request with CHIPS on and a known
   top-level site: only its partition is read and written) or `Nothing` (everything else). `cookies_allowed` is now

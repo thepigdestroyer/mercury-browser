@@ -594,8 +594,10 @@ impl ResourceChannelManager {
             CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                 let mut cookie_jar = http_state.cookie_jar.write();
                 cookie_jar.remove_expired_cookies_for_url(&url);
+                // Mercury: the partitions' cookies are listed too (the site-information popover).
                 let cookies = cookie_jar
-                    .cookies_data_for_url(&url, source)
+                    .cookies_data_for_url_including_partitions(&url, source)
+                    .into_iter()
                     .map(Serde)
                     .collect();
                 consumer.send_or_ignore(cookies);

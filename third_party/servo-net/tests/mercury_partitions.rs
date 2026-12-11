@@ -274,3 +274,40 @@ fn an_expires_in_the_past_still_deletes_the_cookie() {
         "a cap must not resurrect a deletion"
     );
 }
+
+// Mercury: the listing and the cookie query walk the partitions (EC11, net-2).
+#[test]
+fn a_partitioned_cookie_is_listed_for_both_sites_counted_for_its_url_and_clearable() {
+    let mut jar = CookieStorage::new(150);
+    let url = ServoUrl::parse("https://embed.test/x").unwrap();
+    let a = scope(CookieAccess::Full, "a.test");
+    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
+
+    // The listing names the top-level site and the host the cookie belongs to.
+    let mut names: Vec<String> = jar
+        .cookie_site_descriptors()
+        .into_iter()
+        .map(|descriptor| descriptor.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["a.test".to_owned(), "embed.test".to_owned()]);
+
+    // The popover's cookie query sees it; `document.cookie` does not (it is partitioned).
+    let cookies = jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP);
+    assert_eq!(cookies.len(), 1);
+    assert_eq!(cookies[0].name(), "sid");
+    assert_eq!(
+        jar.cookies_data_for_url(&url, CookieSource::HTTP).count(),
+        0
+    );
+
+    // Clearing every listed name clears it.
+    jar.delete_cookies_for_sites(&names);
+    jar.remove_all_expired_cookies();
+    assert_eq!(jar.partition_count(), 0);
+    assert_eq!(
+        jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP)
+            .len(),
+        0
+    );
+}
