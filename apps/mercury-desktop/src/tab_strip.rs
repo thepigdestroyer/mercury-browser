@@ -47,15 +47,17 @@ pub(crate) fn strip_rows(controller: &BrowserController) -> Vec<BrowserTab> {
         .tabs()
         .map(|tab| (tab.id(), tab.is_pinned(), tab.group()))
         .collect::<Vec<_>>();
+    // One pass for every tab's menu flags, not a scan of the strip per tab.
+    let actions = talaria_core::menu_actions_all(&strip);
     controller
         .tabs()
-        .map(|tab| {
+        .zip(actions)
+        .map(|(tab, actions)| {
             let state = tab.state();
             let (icon, has_icon) = match state.page_icon() {
                 Some(icon) => (slint_image_from_page_icon(icon), true),
                 None => (Image::default(), false),
             };
-            let actions = talaria_core::menu_actions(&strip, tab.id());
             BrowserTab {
                 title: crate::pdf::tab_title(tab.id(), state.page_title()).into(), // pdf-viewer lane
                 icon,

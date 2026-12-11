@@ -73,30 +73,56 @@ pub struct TabMenuActions {
 /// The move flags are false exactly where `move_tab` would clamp the tab back into its region
 /// (the pinned region, its group's run, or the unpinned strip); the close flags are false
 /// exactly where the side close would close nothing.
+///
+/// One tab at a time: a caller that wants every tab's actions calls [`menu_actions_all`], which
+/// is one pass over the strip.
 pub fn menu_actions(tabs: &[StripTab], target: TabId) -> TabMenuActions {
     let Some(index) = tabs.iter().position(|(id, _, _)| *id == target) else {
         return TabMenuActions::default();
     };
-    let (_, pinned, group) = tabs[index];
-    let mut actions = TabMenuActions::default();
-    if !pinned {
-        // The run is contiguous for a group; loose tabs are scattered, so scan the side.
-        actions.close_left = tabs[..index].iter().any(|(_, p, g)| !p && *g == group);
-        actions.close_right = tabs[index + 1..].iter().any(|(_, p, g)| !p && *g == group);
-    }
-    let neighbour = |other: usize| {
-        let (_, other_pinned, other_group) = tabs[other];
-        if pinned {
-            other_pinned
-        } else if group.is_some() {
-            !other_pinned && other_group == group
-        } else {
-            // A loose tab steps over runs; only the pinned region blocks it.
-            !other_pinned
+    menu_actions_all(tabs)[index]
+}
+
+/// Every tab's menu actions, in strip order, from one pass over the strip: the side flags
+/// count each run's unpinned tabs seen so far instead of scanning the side per tab, so a strip
+/// sync is O(n) rather than O(n^2) in the number of tabs.
+pub fn menu_actions_all(tabs: &[StripTab]) -> Vec<TabMenuActions> {
+    use std::collections::HashMap;
+    // The unpinned tabs of each run (a group, or the loose tabs) on the whole strip, then how
+    // many of them are left of the tab being read.
+    let mut totals: HashMap<Option<GroupId>, usize> = HashMap::new();
+    for (_, pinned, group) in tabs {
+        if !pinned {
+            *totals.entry(*group).or_default() += 1;
         }
-    };
-    actions.move_left = index > 0 && neighbour(index - 1);
-    actions.move_right = index + 1 < tabs.len() && neighbour(index + 1);
+    }
+    let mut seen: HashMap<Option<GroupId>, usize> = HashMap::new();
+    let mut actions = Vec::with_capacity(tabs.len());
+    for (index, (_, pinned, group)) in tabs.iter().enumerate() {
+        let mut action = TabMenuActions::default();
+        if !pinned {
+            let before = seen.get(group).copied().unwrap_or(0);
+            let total = totals.get(group).copied().unwrap_or(0);
+            action.close_left = before > 0;
+            // One of the run's tabs is this one.
+            action.close_right = total > before + 1;
+            *seen.entry(*group).or_default() += 1;
+        }
+        let neighbour = |other: usize| {
+            let (_, other_pinned, other_group) = tabs[other];
+            if *pinned {
+                other_pinned
+            } else if group.is_some() {
+                !other_pinned && other_group == *group
+            } else {
+                // A loose tab steps over runs; only the pinned region blocks it.
+                !other_pinned
+            }
+        };
+        action.move_left = index > 0 && neighbour(index - 1);
+        action.move_right = index + 1 < tabs.len() && neighbour(index + 1);
+        actions.push(action);
+    }
     actions
 }
 
@@ -310,6 +336,30 @@ mod tests {
             }
         );
         assert_eq!(menu_actions(&tabs, id(99)), TabMenuActions::default());
+    }
+
+    #[test]
+    fn the_whole_strips_actions_are_each_tabs_actions_from_one_pass() {
+        // Pinned tabs, a group run and loose tabs: every kind of neighbour in one strip.
+        let tabs = [
+            (id(1), true, None),
+            (id(2), true, None),
+            (id(3), false, group(7)),
+            (id(4), false, group(7)),
+            (id(5), false, None),
+            (id(6), false, None),
+        ];
+        let all = menu_actions_all(&tabs);
+        assert_eq!(all.len(), tabs.len());
+        for (index, (tab, _, _)) in tabs.iter().enumerate() {
+            assert_eq!(all[index], menu_actions(&tabs, *tab), "tab {index}");
+        }
+        // A strip with one tab, and the empty one, have an action each (none).
+        assert_eq!(
+            menu_actions_all(&[(id(1), false, None)]),
+            [TabMenuActions::default()]
+        );
+        assert!(menu_actions_all(&[]).is_empty());
     }
 
     #[test]

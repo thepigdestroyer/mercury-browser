@@ -97,7 +97,8 @@ pub use tab::{RestoredTab, Tab, TabActivation, TabCommand, TabEvent, TabId};
 // tab-organise-1
 pub use tab_organise::{
     AutoCloseTab, CloseSide, NewTabPosition, StripTab, TabMenuActions, auto_close_targets,
-    close_side_targets, duplicate_targets, insertion_index, menu_actions, same_page,
+    close_side_targets, duplicate_targets, insertion_index, menu_actions, menu_actions_all,
+    same_page,
 };
 pub use tab_selection::TabSelection;
 // txt-1
