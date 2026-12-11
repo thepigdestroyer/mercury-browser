@@ -348,12 +348,18 @@ fn a_source_one_byte_over_the_highlight_limit_is_plain_at_once() {
 
 #[test]
 fn a_source_at_the_limit_is_highlighted() {
-    let mut text = String::from("var a = 1;\n");
-    while text.len() < MAX_HIGHLIGHT_BYTES - 16 {
-        text.push_str("var b = 2;\n");
-    }
+    // One long string literal: it fills the limit but is cheap to highlight, so the test is about
+    // the size gate, not about beating the 2 s bound on a loaded machine (the hostile-input
+    // tests below are the ones for the bound).
+    let mut text = String::from("var a = '");
+    text.push_str(&"x".repeat(MAX_HIGHLIGHT_BYTES - text.len() - 2));
+    text.push_str("';");
     assert!(text.len() <= MAX_HIGHLIGHT_BYTES);
     let html = render(SourceKind::JavaScript, &text);
+    assert!(
+        !html.contains("highlighting did not finish"),
+        "the highlighter was cut off at the limit"
+    );
     assert!(has_token(&html, "k", "var"));
     assert!(!html.contains("Colours and links are not shown"));
 }
