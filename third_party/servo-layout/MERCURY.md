@@ -177,18 +177,23 @@ tasks that fill them in are named in each entry.
 - **What:** `update_node_from_layout` asks `geometry::bounds_for(self, dom_node, context)` for
   this node's bounds and keeps the answer in preference to the box-area query. `bounds_for` is
   the union of the node's border boxes, transformed by the reference-frame transforms of the
-  stacking context tree (`reference_frame_transform` walks the scroll tree and multiplies only
-  `ReferenceFrame` nodes, never a scroll offset), as an axis-aligned `accesskit::Rect`. A
-  `display: contents` node has no box: `geometry::contents_bounds` (a second hook at the end of
-  `update_subtree`, after the children were updated) sets its bounds to the union of its
-  children's, so nested contents nodes resolve bottom-up. `set_scroll_offset` takes the scroll
-  tree node being applied and a predicate: a child whose spatial chain does not contain that
-  scroll node (a `position: fixed` header) is not translated, and any old translation is cleared
-  (`AccessibilityTree::handle_pending_scroll_updates` finds the scroll node by its external id).
-  `AccessibilityNode` keeps the last applied scroll index for the re-apply after new children.
+  stacking context tree (`reference_frame_transform` walks the scroll tree, multiplies only
+  `ReferenceFrame` nodes - each conjugated by its `frame_origin_for_query`, `T(o)·M·T(-o)`, as
+  `ScrollTree::cumulative_node_transform_inner` does - adds every `Sticky` node's own offset, and
+  never a scroll offset), as an axis-aligned `accesskit::Rect`. A
+  `display: contents` node has no box: it is flagged from its style and, at the end of every
+  `update_subtree` that reaches it, `geometry::contents_bounds` sets its bounds to the union of its
+  children's, so nested contents nodes resolve bottom-up and a partial update (only
+  `DescendantHasDamage`, no DOM node of its own) cannot leave them stale. `set_scroll_offset`
+  takes the scroll tree node being applied and a predicate: a subtree whose spatial chain does not
+  contain that scroll node (a `position: fixed` header, however deep) gets the inverse translation
+  at its outermost node so the composed transform stays identity, and each node keeps the
+  transform of every scroller that reached it (by scroller index) so a re-apply is idempotent and
+  nested scrollers compose (`AccessibilityTree::handle_pending_scroll_updates` finds the scroll
+  node by its external id). Text runs get the same reference-frame transform.
 - **Why:** a node's bounds must come from its fragments, including nodes whose box has no area
-  of its own (the `TODO(#47164)` case), a rotated element must have its AABB, and a fixed header
-  must not drift when the page scrolls.
+  of its own (the `TODO(#47164)` case), a rotated element must have its AABB placed around its own
+  origin, and a fixed header must not drift when the page scrolls.
 - **Tested by:** `cargo check` of this crate; the pure helpers in `crates/mercury-a11y/tests/geometry.rs`;
   the engine tests `crates/talaria-servo/tests/a11y_geometry.rs` (`headless_servo_*`, run by
   `make test-a11y-pages` where Servo can render).
@@ -197,16 +202,18 @@ tasks that fill them in are named in each entry.
 ### Update-gate hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/damage.rs`
 
 - **What:** `update_tree` builds the `AccessibilityUpdate`, marks whether it is layout-only (no
-  DOM damage, no action, no announcement, no focus change) and asks `damage::gate(self, &update)`
+  DOM damage, no action, no announcement, no focus change) and asks `damage::gate(self, &mut update)`
   before it walks anything: a layout-only update that comes less than 250 ms after the last sent
-  one is dropped entirely (it has no structural change and the next reflow recomputes the same
-  bounds; `UpdateGate` from `mercury_a11y::gate`). A first tree, a focus change, a DOM change,
+  one is dropped, but its damage is kept (`DamageGate::pending_layout_damage`): the next call puts
+  `Layout` damage on the root (so every node's bounds are recomputed, scoped or not) and sends, and
+  `handle_accessibility_tree_update` re-arms `force_accessibility_update_if_active` while it is
+  pending, so script schedules another rendering opportunity instead of losing the trailing edge
+  (`UpdateGate` from `mercury_a11y::gate`). A first tree, a focus change, a DOM change,
   an action and an announcement always flush. The other half is scoping: the layout-roots path in
   `layout_impl.rs` calls `damage::note_layout_roots`, which puts `Layout` damage on the laid-out
-  roots instead of the document root, so the tree updates only those subtrees. There is no timer
-  for the trailing edge: the next reflow after the interval sends, so the last frame of an
-  animation can stay unsent until the next reflow of any kind.
-- **Why:** a page that changes every frame must not send a tree update every frame.
+  roots instead of the document root, so the tree updates only those subtrees.
+- **Why:** a page that changes every frame must not send a tree update every frame, and the last
+  frame must still arrive.
 - **Tested by:** the pure `UpdateGate` tests in `crates/mercury-a11y/tests/gate.rs`;
   `crates/talaria-servo/tests/a11y_perf.rs` (`headless_servo_layout_only_damage_is_coalesced` and
   the printed counters, run by hand where Servo can render).
@@ -216,14 +223,20 @@ tasks that fill them in are named in each entry.
 
 - **What:** `update_tree` calls `live::finish(self, &mut update, announcements)`, where `announcements`
   are the `ariaNotify()` announcements drained from the reflow request into `AccessibilityContext`.
-  `live.rs` keeps the regions it has seen, their last text and a 20-per-second speech budget
-  (`mercury_a11y::live::Announcer`). A live node gets AccessKit's `live` and `live_atomic`; the text
-  spoken by `Announcer::observe` (nothing on first sight, the whole text of an atomic region, the
-  added text otherwise, nothing while `aria-busy`) becomes the node's `value` and `label`. Each
+  `live.rs` keeps the regions it has seen, their last source text and a 20-per-second speech budget
+  (`mercury_a11y::live::Announcer`). A live node gets AccessKit's `live` and `live_atomic`; its
+  source text is the DOM subtree's text (never its own `value`/`label`, which hold the previous
+  announcement and are cleared when nothing is spoken), and the text spoken by
+  `Announcer::observe` (nothing on first sight, the whole text of an atomic region, the added text
+  otherwise, nothing while `aria-busy`) becomes the node's `value` and `label` for that update. A
+  generic container with `aria-live` gets `Status`/`Alert` as its platform role
+  (`mercury_a11y::live::platform_role`), or the consumer filter would exclude it. Each
   announcement becomes a transient `Alert` (`priority: "high"`) or `Status` child of the root with a
-  fresh node id, `live`, `value` and `label`; the next update removes it. The helpers this needs in
+  fresh node id, `live`, `value` and `label`; the next update removes it. A removed subtree's
+  descendant ids are released from the region bookkeeping as well. The helpers this needs in
   the tree's own files: `AccessibilityNode::{set_live, push_child, remove_child}`,
-  `AccessibilityTree::{opaque_for_id, root_node, insert_node}` and the shared `allocate_node_id`.
+  `AccessibilityTree::{opaque_for_id, root_node, create_synthetic_node}` and the shared
+  `next_node_id`.
 - **Why:** live regions must reach the platform adapter as `live` nodes in the same update as the
   change, and loading a page must stay silent (the value is held back on first sight).
 - **Tested by:** the pure rules in `crates/mercury-a11y/tests/{live,announce}.rs`; engine

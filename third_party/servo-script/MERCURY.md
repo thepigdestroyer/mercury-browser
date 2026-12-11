@@ -241,9 +241,11 @@ SpiderMonkey's security fixes); the same line is changed in `servo-script-bindin
   `ARIANotifyMixin` of `ARIANotify.webidl`, see `servo-script-bindings/MERCURY.md`) call
   `accessibility_notify::queue`, which does nothing unless accessibility is active and otherwise
   appends to a bounded queue in `AccessibilityData` (64 entries, 1,000 characters each, oldest
-  dropped, text truncated; never logged). `window.rs`: the `ReflowRequestAccessibility` literal
-  gains one field, the queue drained (`accessibility_data_mut().drain_announcements()`), so layout
-  turns each announcement into a transient live node.
+  dropped, text truncated; never logged) and adds `RestyleReason::DOMChanged`, so an otherwise
+  idle page gets the rendering update that drains the queue. `window.rs`: the
+  `ReflowRequestAccessibility` literal gains one field, the queue drained
+  (`accessibility_data_mut().drain_announcements()`), so layout turns each announcement into a
+  transient live node.
 - **Why:** there is no embedder API for announcements; a page must be able to speak through the
   same tree update as everything else, and must not learn whether an assistive technology is
   attached (the method returns `undefined` either way).
