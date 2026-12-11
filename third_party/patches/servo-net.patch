@@ -864,12 +864,12 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +        let result = cookie_list
 +            .inspect(|_| sent_count += 1)
 +            .fold(String::new(), reducer);
-
--        info!(" === COOKIES SENT: {}", result);
++
 +        // Mercury: log only the number of cookies, never the cookie string (it holds the values of session
 +        // cookies). Servo logs the string at info level (EC13).
 +        info!(" === COOKIES SENT: {} cookie(s)", sent_count);
-+
+
+-        info!(" === COOKIES SENT: {}", result);
          match result.len() {
              0 => None,
              _ => Some(result),
@@ -899,7 +899,45 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
              .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
                  // The user agent SHOULD sort the cookie-list
                  CookieStorage::cookie_comparator(a, b)
-@@ -299,7 +363,12 @@
+@@ -291,15 +355,45 @@
+     }
+
+     pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {
+-        self.cookies_map
+-            .keys()
+-            .cloned()
+-            .map(SiteDescriptor::new)
+-            .collect()
++        // Mercury: the partitions are listed too, under their top-level site and under every host
++        // they hold, so a site whose only cookies are partitioned is visible (and clearable).
++        let mut sites: Vec<String> = self.cookies_map.keys().cloned().collect();
++        for (partition_site, partition) in &self.partitions {
++            sites.push(partition_site.clone());
++            sites.extend(
++                partition
++                    .cookie_site_descriptors()
++                    .into_iter()
++                    .map(|descriptor| descriptor.name),
++            );
++        }
++        sites.sort();
++        sites.dedup();
++        sites.into_iter().map(SiteDescriptor::new).collect()
++    }
++
++    // Mercury: every cookie that matches `url`, the partitioned ones (of every partition) included.
++    // The embedder's site listing uses it; `document.cookie` keeps `cookies_data_for_url`, which
++    // sees the first-party cookies only, as CHIPS requires.
++    pub fn cookies_data_for_url_including_partitions(
++        &mut self,
++        url: &ServoUrl,
++        source: CookieSource,
++    ) -> Vec<Cookie<'static>> {
++        let mut cookies: Vec<Cookie<'static>> = self.cookies_data_for_url(url, source).collect();
++        for partition in self.partitions.values_mut() {
++            cookies.extend(partition.cookies_data_for_url(url, source));
++        }
++        cookies
      }
  }
 
@@ -913,7 +951,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      let host_for_ip_parse = url
          .strip_prefix('[')
          .and_then(|url| url.strip_suffix(']'))
-@@ -312,7 +381,7 @@
+@@ -312,7 +406,7 @@
      reg_suffix(url).to_lowercase()
  }
 
@@ -2050,7 +2088,7 @@ diff --git a/mercury_cache.rs b/mercury_cache.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_cache.rs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,96 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: per-site clearing and persistence of the HTTP cache (EF11/EC11, net-2 lane). A new Mercury file,
@@ -2072,12 +2110,27 @@ new file mode 100644
 +
 +use crate::http_cache::{CacheEntry, CacheKey, HttpCache};
 +
-+/// Whether `url` belongs to one of `sites`: its host's registrable domain is one of them.
++/// The site of a host: an IP literal is its own site (the network partition key keeps it as it
++/// is), a domain is its registrable domain. Without the IP arm `reg_suffix("127.0.0.1")` is `"0.1"`.
++// Mercury: IP hosts are their own site (EC11, net-2).
++fn site_of_host(host: &str) -> String {
++    let bare = host
++        .strip_prefix('[')
++        .and_then(|rest| rest.strip_suffix(']'))
++        .unwrap_or(host);
++    if bare.parse::<std::net::IpAddr>().is_ok() {
++        // Kept as written: an IPv6 literal keeps its brackets.
++        return host.to_ascii_lowercase();
++    }
++    reg_suffix(host).to_ascii_lowercase()
++}
++
++/// Whether `url` belongs to one of `sites`: its host's site is one of them.
 +fn url_belongs_to_sites(url: &ServoUrl, sites: &[String]) -> bool {
 +    let Some(host) = url.host_str() else {
 +        return false;
 +    };
-+    let site = reg_suffix(host).to_ascii_lowercase();
++    let site = site_of_host(host);
 +    sites
 +        .iter()
 +        .any(|wanted| wanted.eq_ignore_ascii_case(&site))
@@ -6157,7 +6210,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  self.resource_manager.set_cookie_for_url(
                      &url,
                      cookie.into_inner().to_owned(),
-@@ -536,6 +570,27 @@
+@@ -536,16 +570,44 @@
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
              },
@@ -6185,7 +6238,13 @@ diff --git a/resource_thread.rs b/resource_thread.rs
              CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
-@@ -546,6 +601,11 @@
++                // Mercury: the partitions' cookies are listed too (the site-information popover).
+                 let cookies = cookie_jar
+-                    .cookies_data_for_url(&url, source)
++                    .cookies_data_for_url_including_partitions(&url, source)
++                    .into_iter()
+                     .map(Serde)
+                     .collect();
                  consumer.send_or_ignore(cookies);
              },
              CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
@@ -6197,7 +6256,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookie = cookie_jar
-@@ -556,6 +616,11 @@
+@@ -556,6 +618,11 @@
                  self.send_cookie_response(cookie_store_id, CookieData::Get(cookie));
              },
              CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
@@ -6209,7 +6268,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookies = cookie_jar
-@@ -646,6 +711,18 @@
+@@ -646,6 +713,37 @@
                      sender.send_or_ignore(());
                  }
              },
@@ -6224,6 +6283,25 @@ diff --git a/resource_thread.rs b/resource_thread.rs
 +            CoreResourceMsg::StoreCacheToDisk(sender) => {
 +                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
 +                sender.send_or_ignore(());
++            },
++            // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
++            // client, dropping the connections opened under the exception.
++            CoreResourceMsg::RevokeCertificateException(host, sender) => {
++                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
++            },
++            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
++                let restored = http_state
++                    .restore_certificate_exception(&host, &certificate)
++                    .map_err(|refusal| refusal.code().to_owned());
++                sender.send_or_ignore(restored);
++            },
++            CoreResourceMsg::ListCertificateExceptions(sender) => {
++                let entries = http_state
++                    .certificate_exceptions()
++                    .into_iter()
++                    .map(|entry| (entry.host, entry.sha256))
++                    .collect();
++                sender.send_or_ignore(entries);
 +            },
              CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
              CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
@@ -9535,7 +9613,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
 diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 --- a/tests/http_cache.rs
 +++ b/tests/http_cache.rs
-@@ -349,3 +349,163 @@
+@@ -349,3 +349,186 @@
      println!("cache {:?}", cache);
      assert!(result.is_some());
  }
@@ -9658,11 +9736,13 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +    store_test_entry(&cache, "https://a.test/page", b"a").await;
 +    store_test_entry(&cache, "https://x.a.test/other", b"x").await;
 +    store_test_entry(&cache, "https://b.test/page", b"b").await;
++    // Mercury: an IP host is its own site; the PSL alone would call it "0.1" (EC11, net-2).
++    store_test_entry(&cache, "http://127.0.0.1/page", b"ip").await;
 +    cache.persist_to_disk().await;
 +
 +    cache.clear_for_sites(&["a.test".to_owned()]).await;
 +
-+    // Memory: the x.a.test entry goes with a.test, b.test stays.
++    // Memory: the x.a.test entry goes with a.test, b.test and 127.0.0.1 stay.
 +    assert!(
 +        cache
 +            .construct_response(&request_for("https://a.test/page"), &mut None)
@@ -9681,6 +9761,13 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +            .await
 +            .is_some()
 +    );
++    assert!(
++        cache
++            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
++            .await
++            .is_some(),
++        "a clear for a.test does not touch an IP site"
++    );
 +
 +    // Disk: the same entries are gone, b.test is still there.
 +    for url in ["https://a.test/page", "https://x.a.test/other"] {
@@ -9696,6 +9783,20 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +            .disk_entry_exists_for_test(ServoUrl::parse("https://b.test/page").unwrap())
 +            .await,
 +        "b.test should still be on disk"
++    );
++
++    // Clearing by the IP address itself finds it, on disk and in memory.
++    cache.clear_for_sites(&["127.0.0.1".to_owned()]).await;
++    assert!(
++        cache
++            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        !cache
++            .disk_entry_exists_for_test(ServoUrl::parse("http://127.0.0.1/page").unwrap())
++            .await
 +    );
 +    servo_config::prefs::set(Preferences::default());
 +}
@@ -10486,7 +10587,7 @@ diff --git a/tests/mercury_partitions.rs b/tests/mercury_partitions.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_partitions.rs
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,313 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the partitioned cookie jar (EC7, storage side): a `Partitioned` cookie is kept per
@@ -10761,6 +10862,43 @@ new file mode 100644
 +    assert!(
 +        cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()),
 +        "a cap must not resurrect a deletion"
++    );
++}
++
++// Mercury: the listing and the cookie query walk the partitions (EC11, net-2).
++#[test]
++fn a_partitioned_cookie_is_listed_for_both_sites_counted_for_its_url_and_clearable() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++
++    // The listing names the top-level site and the host the cookie belongs to.
++    let mut names: Vec<String> = jar
++        .cookie_site_descriptors()
++        .into_iter()
++        .map(|descriptor| descriptor.name)
++        .collect();
++    names.sort();
++    assert_eq!(names, vec!["a.test".to_owned(), "embed.test".to_owned()]);
++
++    // The popover's cookie query sees it; `document.cookie` does not (it is partitioned).
++    let cookies = jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP);
++    assert_eq!(cookies.len(), 1);
++    assert_eq!(cookies[0].name(), "sid");
++    assert_eq!(
++        jar.cookies_data_for_url(&url, CookieSource::HTTP).count(),
++        0
++    );
++
++    // Clearing every listed name clears it.
++    jar.delete_cookies_for_sites(&names);
++    jar.remove_all_expired_cookies();
++    assert_eq!(jar.partition_count(), 0);
++    assert_eq!(
++        jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP)
++            .len(),
++        0
 +    );
 +}
 diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
@@ -14365,6 +14503,71 @@ new file mode 100644
 +        party: Party::Unknown,
 +    };
 +    assert_eq!(policy.cookie_access(&opaque), CookieAccess::Nothing);
++}
+diff --git a/tests/resource_thread.rs b/tests/resource_thread.rs
+--- a/tests/resource_thread.rs
++++ b/tests/resource_thread.rs
+@@ -171,3 +171,61 @@
+         *hosts_table.get("servo.test.server").unwrap()
+     );
+ }
++
++// Mercury: the certificate-exception messages reach both network stacks (EC27, net-2).
++/// The certificate-exception messages go to both network stacks (public and private): a restore is
++/// listed, a revoke forgets it (and rebuilds that stack's HTTP client), on each.
++#[test]
++fn certificate_exceptions_round_trip_on_the_public_and_private_stacks() {
++    let (tx, _rx) = generic_channel::channel().unwrap();
++    let (mtx, _mrx) = generic_channel::channel().unwrap();
++    let (resource_thread, private_resource_thread) = new_core_resource_thread(
++        None,
++        ProfilerChan(Some(tx)),
++        MemProfilerChan(mtx),
++        create_generic_embedder_proxy(),
++        None,
++        CACertificates::Default,
++        false, /* ignore_certificate_errors */
++        std::sync::Arc::new(ProtocolRegistry::default()),
++    );
++    let certificate = vec![1u8, 2, 3];
++    for thread in [&resource_thread, &private_resource_thread] {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::RestoreCertificateException(
++                "nas.local".to_owned(),
++                certificate.clone(),
++                sender,
++            ))
++            .unwrap();
++        receiver.recv().unwrap().unwrap();
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::ListCertificateExceptions(sender))
++            .unwrap();
++        let entries = receiver.recv().unwrap();
++        assert_eq!(entries.len(), 1);
++        assert_eq!(entries[0].0, "nas.local");
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::RevokeCertificateException(
++                "nas.local".to_owned(),
++                sender,
++            ))
++            .unwrap();
++        assert_eq!(receiver.recv().unwrap(), 1);
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::ListCertificateExceptions(sender))
++            .unwrap();
++        assert!(receiver.recv().unwrap().is_empty());
++    }
++    drop(private_resource_thread);
++    let (sender, receiver) = generic_channel::oneshot().unwrap();
++    resource_thread.send(CoreResourceMsg::Exit(sender)).unwrap();
++    receiver.recv().unwrap();
 +}
 diff --git a/websocket_loader.rs b/websocket_loader.rs
 --- a/websocket_loader.rs

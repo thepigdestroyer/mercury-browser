@@ -155,7 +155,7 @@ new file mode 100644
 diff --git a/network_manager.rs b/network_manager.rs
 --- a/network_manager.rs
 +++ b/network_manager.rs
-@@ -83,6 +83,18 @@
+@@ -83,6 +83,47 @@
          self.private_resource_threads.clear_cache();
      }
 
@@ -169,6 +169,35 @@ diff --git a/network_manager.rs b/network_manager.rs
 +    pub fn store_http_cache_to_disk(&self) {
 +        self.public_resource_threads.store_cache_to_disk();
 +        self.private_resource_threads.store_cache_to_disk();
++    }
++
++    // Mercury: certificate exceptions of both network stacks (EC27, net-2). A revoke replaces the
++    // HTTP client of each, so the connections opened under the exception are dropped in a normal
++    // window and in a private one.
++    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
++        let mut entries = self.public_resource_threads.certificate_exceptions();
++        entries.extend(self.private_resource_threads.certificate_exceptions());
++        entries.sort();
++        entries.dedup();
++        entries
++    }
++
++    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
++        self.public_resource_threads
++            .revoke_certificate_exception(host) +
++            self.private_resource_threads
++                .revoke_certificate_exception(host)
++    }
++
++    pub fn restore_certificate_exception(
++        &self,
++        host: &str,
++        certificate: &[u8],
++    ) -> Result<(), String> {
++        self.public_resource_threads
++            .restore_certificate_exception(host, certificate)?;
++        self.private_resource_threads
++            .restore_certificate_exception(host, certificate)
 +    }
 +
      /// Set the network online state. This controls the value of [`navigator.onLine`]
@@ -254,7 +283,12 @@ diff --git a/servo_delegate.rs b/servo_delegate.rs
 diff --git a/site_data_manager.rs b/site_data_manager.rs
 --- a/site_data_manager.rs
 +++ b/site_data_manager.rs
-@@ -12,6 +12,8 @@
+@@ -7,11 +7,12 @@
+ use bitflags::bitflags;
+ use cookie::Cookie;
+ use log::warn;
+-use net_traits::pub_domains::registered_domain_name;
+ use net_traits::{CookieOperationId, ResourceThreads, SiteDescriptor};
  use rustc_hash::FxHashMap;
  use servo_url::ServoUrl;
  use storage_traits::StorageThreads;
@@ -263,7 +297,7 @@ diff --git a/site_data_manager.rs b/site_data_manager.rs
  use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageType};
  use url::Url;
 
-@@ -38,6 +40,15 @@
+@@ -38,6 +39,15 @@
          /// Corresponds to the `sessionStorage` Web API:
          /// <https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage>
          const Session = 1 << 2;
@@ -279,7 +313,25 @@ diff --git a/site_data_manager.rs b/site_data_manager.rs
      }
  }
 
-@@ -226,6 +237,29 @@
+@@ -156,11 +166,15 @@
+                 let url =
+                     ServoUrl::parse(&origin.name).expect("Should always be able to parse origins.");
+
+-                let Some(domain) = registered_domain_name(&url) else {
++                // Mercury: a synthetic partition origin is listed under the site of the host it
++                // holds, not as `partition.invalid` (EC11, net-2).
++                let Some(domain) = storage_traits::mercury_partition::listed_site_of_origin(
++                    &url.origin(),
++                    &|host| net_traits::pub_domains::reg_suffix(host).to_owned(),
++                ) else {
+                     warn!("Failed to get a registered domain name for: {url}.");
+                     continue;
+                 };
+-                let domain = domain.to_string();
+
+                 all_sites
+                     .entry(domain)
+@@ -226,6 +240,29 @@
              self.private_storage_threads
                  .clear_webstorage_for_sites(WebStorageType::Session, sites);
          }
