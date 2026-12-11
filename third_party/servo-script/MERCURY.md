@@ -460,7 +460,9 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   `<len>.<top-level site>.<host>.partition.invalid` origin in a third-party one. The mechanical rule: every
   `X.origin().immutable().clone()` handed to a storage thread (web storage, StorageManager, IndexedDB, Cache Storage),
   and the origins of BroadcastChannel messages and the SharedWorker storage key, becomes `X.storage_origin()`;
-  `SharedWorkerStorageKey::for_window` uses it too. `domain` is added in `dom/globalscope/mod.rs`.
+  `SharedWorkerStorageKey::for_window` uses it too. `domain` is added in `dom/globalscope/mod.rs`. The site is computed
+  with `mercury_partition::site_of_host`, so an IP literal (an IPv4 page, `reg_suffix` gives `"0.1"`) is first party to
+  itself instead of being partitioned.
 - **Why:** EC8: a third party's storage is partitioned by top-level site without changing any storage protocol enum
   (decision N2-D5). The key function and its tests are in `servo-storage-traits/mercury_partition.rs` and
   `servo-storage/tests`.

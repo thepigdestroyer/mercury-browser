@@ -17,7 +17,7 @@ use net_traits::pub_domains::reg_suffix;
 use rusqlite::{Connection, OptionalExtension};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use storage_traits::client_storage::StorageIdentifier;
-use storage_traits::mercury_partition::origin_belongs_to_site;
+use storage_traits::mercury_partition::{origin_belongs_to_site, site_of_host};
 
 /// The origin of a stored origin descriptor name, if it parses.
 pub fn origin_of_descriptor(name: &str) -> Option<ImmutableOrigin> {
@@ -40,9 +40,12 @@ pub fn descriptor_belongs_to_sites(name: &str, sites: &[String]) -> bool {
 
 /// Whether `origin` belongs to one of `sites` (by its own site or by its partition key).
 pub fn origin_belongs_to_sites(origin: &ImmutableOrigin, sites: &[String]) -> bool {
-    sites
-        .iter()
-        .any(|site| origin_belongs_to_site(origin, site, &|host| reg_suffix(host).to_owned()))
+    sites.iter().any(|site| {
+        // Mercury: an IP host is its own site, as `origin_belongs_to_site` compares it.
+        origin_belongs_to_site(origin, site, &|host| {
+            site_of_host(host, &|h| reg_suffix(h).to_owned())
+        })
+    })
 }
 
 /// Clears the client-side storage bottles of the requested `identifiers` for every shelf of the local shed

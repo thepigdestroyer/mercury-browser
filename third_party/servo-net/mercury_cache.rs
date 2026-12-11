@@ -19,12 +19,27 @@ use servo_url::ServoUrl;
 
 use crate::http_cache::{CacheEntry, CacheKey, HttpCache};
 
-/// Whether `url` belongs to one of `sites`: its host's registrable domain is one of them.
+/// The site of a host: an IP literal is its own site (the network partition key keeps it as it
+/// is), a domain is its registrable domain. Without the IP arm `reg_suffix("127.0.0.1")` is `"0.1"`.
+// Mercury: IP hosts are their own site (EC11, net-2).
+fn site_of_host(host: &str) -> String {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        // Kept as written: an IPv6 literal keeps its brackets.
+        return host.to_ascii_lowercase();
+    }
+    reg_suffix(host).to_ascii_lowercase()
+}
+
+/// Whether `url` belongs to one of `sites`: its host's site is one of them.
 fn url_belongs_to_sites(url: &ServoUrl, sites: &[String]) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    let site = reg_suffix(host).to_ascii_lowercase();
+    let site = site_of_host(host);
     sites
         .iter()
         .any(|wanted| wanted.eq_ignore_ascii_case(&site))

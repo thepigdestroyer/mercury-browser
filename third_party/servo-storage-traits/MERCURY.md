@@ -18,7 +18,9 @@ Changes made by lane net-1 (Web Locks, ED4) and lane net-2 (storage keys, EC8).
 
 - **What:** `mercury_partition.rs` (new, PolyForm) encodes the storage key of a third-party context as the synthetic
   origin `scheme://<len>.<top-level site>.<host>.partition.invalid:port`, decodes it and answers whether an origin
-  belongs to a site (for clearing). `lib.rs` has `pub mod mercury_partition;`.
+  belongs to a site (for clearing). `site_of_host` gives a host's site with IP literals as their own site (the PSL alone
+  calls `127.0.0.1` `"0.1"`), and `listed_site_of_origin` names the site a stored origin is listed under (a partition is
+  listed under the host it holds). `lib.rs` has `pub mod mercury_partition;`.
 - **Why:** the storage code keys everything by `ImmutableOrigin`; a synthetic tuple origin partitions web storage,
   IndexedDB, Cache Storage, BroadcastChannel and SharedWorker without changing any protocol enum (decision N2-D5).
   `partition.invalid` is reserved (RFC 2606) and never resolves, so a page cannot forge a partition.

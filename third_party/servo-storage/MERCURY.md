@@ -18,7 +18,7 @@ Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and
 
 - **What:** `mercury_clear.rs` (new, PolyForm) matches a stored origin descriptor to a site: by the site of its
   host, or by a partition key (`storage_traits::mercury_partition`) either keyed by the site or holding it as the
-  embedded host. `webstorage/mod.rs`'s `take_origins_for_sites` uses it instead of `ServoUrl::parse(..).expect(..)`
+  embedded host, with an IP host as its own site. `webstorage/mod.rs`'s `take_origins_for_sites` uses it instead of `ServoUrl::parse(..).expect(..)`
   + `registered_domain_name`, so a partition descriptor is clearable and a corrupt one is skipped with a `warn!`
   instead of panicking. `lib.rs` has `pub(crate) mod mercury_clear;`.
 - **Why:** EC8 keeps a third party's web storage under a synthetic partition origin; EC11 clears it when the

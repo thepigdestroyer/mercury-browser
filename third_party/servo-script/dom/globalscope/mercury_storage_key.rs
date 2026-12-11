@@ -13,7 +13,7 @@
 //! `network_partition_key`), as its requests do.
 
 use servo_url::ImmutableOrigin;
-use storage_traits::mercury_partition::storage_origin;
+use storage_traits::mercury_partition::{site_of_host, storage_origin};
 
 use crate::dom::globalscope::GlobalScope;
 
@@ -22,8 +22,11 @@ impl GlobalScope {
     pub(crate) fn storage_origin(&self) -> ImmutableOrigin {
         let mutable_origin = self.origin();
         let origin = mutable_origin.immutable();
+        // Mercury: an IP literal is its own site (`site_of_host`), not the PSL's last two labels.
         let site = match origin.host() {
-            Some(host) => net_traits::pub_domains::reg_suffix(&host.to_string()).to_owned(),
+            Some(host) => site_of_host(&host.to_string(), &|host| {
+                net_traits::pub_domains::reg_suffix(host).to_owned()
+            }),
             None => return origin.clone(),
         };
         let top_level_site = self.network_partition_key().map(|site| match site {
