@@ -242,7 +242,12 @@ jobs:
             --all-features \
             -- \
             -D warnings
-          cargo test --locked --workspace
+          # The playback scenarios in mercury-mse-gst are real-time tests with
+          # software decoders; they flake under load when the whole workspace
+          # runs in a debug build, so they run on their own with two threads
+          # (as the developer guide says for a shared machine).
+          cargo test --locked --workspace --exclude mercury-mse-gst
+          RUST_TEST_THREADS=2 cargo test --locked -p mercury-mse-gst
 
   # The whole browser on Apple Silicon: format, release build, bundle, bundle
   # checks, a rendering smoke test, then clippy and the tests. Everything uses
