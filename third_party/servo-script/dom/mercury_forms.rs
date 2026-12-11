@@ -8,27 +8,97 @@
 //! The data of the page context menu (TXT-2 T6) and the helpers of the password hooks.
 
 use embedder_traits::{
-    ContextMenuDetails, EditableDetails, InputMethodType, MAX_CONTEXT_SELECTION_CHARS,
-    MAX_LINK_TEXT_CHARS, MediaDetails, MediaKind, clamp_chars,
+    ContextMenuDetails, DateTimeKind, DateTimePickerRequest, EditableDetails,
+    EmbedderControlRequest, InputMethodType, MAX_CONTEXT_SELECTION_CHARS, MAX_LINK_TEXT_CHARS,
+    MediaDetails, MediaKind, clamp_chars,
 };
 use js::context::JSContext;
 use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
 use script_bindings::codegen::GenericBindings::HTMLElementBinding::HTMLElementMethods;
+use script_bindings::codegen::GenericBindings::HTMLInputElementBinding::HTMLInputElementMethods;
 use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
 use script_bindings::inheritance::Castable;
-use script_bindings::root::DomRoot;
+use script_bindings::root::{Dom, DomRoot};
 use url::Url;
 
 use crate::dom::document::Document;
 use crate::dom::element::Element;
+use crate::dom::document::document_embedder_controls::ControlElement;
 use crate::dom::document::editing::EditingContext;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
+use crate::dom::html::form_controls::input_type::InputType;
 use crate::dom::html::form_controls::text_control::TextControlElement;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::iterators::ShadowIncluding;
-use crate::dom::node::Node;
+use crate::dom::node::{Node, NodeTraits};
 use crate::dom::types::{HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement};
+
+/// The picker request for a date/time input, or `None` for any other type. The value is the
+/// input's sanitised value (empty when invalid); min, max and step are the attributes verbatim.
+pub(crate) fn date_time_request(input: &HTMLInputElement) -> Option<DateTimePickerRequest> {
+    let kind = match *input.input_type() {
+        InputType::Date(_) => DateTimeKind::Date,
+        InputType::Time(_) => DateTimeKind::Time,
+        InputType::Month(_) => DateTimeKind::Month,
+        InputType::Week(_) => DateTimeKind::Week,
+        InputType::DatetimeLocal(_) => DateTimeKind::DatetimeLocal,
+        _ => return None,
+    };
+    let attribute = |name: &str| {
+        input
+            .upcast::<Element>()
+            .get_attribute_string_value(&html5ever::LocalName::from(name))
+            .filter(|value| !value.is_empty())
+    };
+    Some(DateTimePickerRequest {
+        kind,
+        value: input.Value().to_string(),
+        min: attribute("min"),
+        max: attribute("max"),
+        step: attribute("step"),
+    })
+}
+
+/// Asks the browser to show the picker of `input` (a date/time input).
+pub(crate) fn show_date_time_picker(cx: &mut JSContext, input: &HTMLInputElement) {
+    let Some(request) = date_time_request(input) else {
+        return;
+    };
+    input
+        .owner_document()
+        .embedder_controls()
+        .show_embedder_control(
+            cx,
+            ControlElement::DateTimeInput(Dom::from_ref(input)),
+            EmbedderControlRequest::DateTimePicker(request),
+            None,
+        );
+}
+
+/// Hides the picker of `input` if it is open (the input left the document).
+pub(crate) fn hide_date_time_picker(input: &HTMLInputElement) {
+    input
+        .owner_document()
+        .embedder_controls()
+        .hide_embedder_control(input.upcast());
+}
+
+/// A picker answer through the input's own value sanitisation. `None` when the answer is
+/// invalid for the input's kind, or sanitises to nothing while the input had a value (both are
+/// ignored, as the spec says the answer is never trusted).
+pub(crate) fn sanitise_picker_value(
+    input: &HTMLInputElement,
+    answer: Option<String>,
+) -> Option<script_bindings::str::DOMString> {
+    let answer = answer?;
+    let mut value = script_bindings::str::DOMString::from(answer);
+    input.sanitize_value(&mut value);
+    if value.is_empty() && !input.Value().is_empty() {
+        return None;
+    }
+    Some(value)
+}
 
 /// The details of the page context menu: what Mercury's own entries need.
 pub(crate) fn context_menu_details(

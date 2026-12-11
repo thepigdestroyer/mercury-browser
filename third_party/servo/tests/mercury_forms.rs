@@ -70,7 +70,7 @@ impl FormTest {
         click_at_point(&self.webview, point, MouseButton::Primary);
         let delegate = Rc::clone(&self.delegate);
         self.servo_test.spin(move || {
-            delegate.controls_shown.borrow().iter().any(|control| {
+            !delegate.controls_shown.borrow().iter().any(|control| {
                 matches!(
                     control,
                     EmbedderControl::DateTimePicker(_) | EmbedderControl::ValidationBubble(_)
@@ -95,10 +95,30 @@ impl FormTest {
     }
 
     fn click_date_input(&self) -> DateTimePicker {
-        self.click_and_take(DevicePoint::new(20.0, 20.0), |control| match control {
-            EmbedderControl::DateTimePicker(picker) => Ok(picker),
-            other => Err(other),
-        })
+        // A script activation: the picker path, not the click geometry (clicked by the tests
+        // that need a real activation).
+        self.evaluate("document.getElementById('d').click()");
+        self.take_picker()
+    }
+
+    fn take_picker(&self) -> DateTimePicker {
+        let delegate = Rc::clone(&self.delegate);
+        self.servo_test.spin(move || {
+            !delegate
+                .controls_shown
+                .borrow()
+                .iter()
+                .any(|control| matches!(control, EmbedderControl::DateTimePicker(_)))
+        });
+        let mut controls = self.delegate.controls_shown.borrow_mut();
+        let index = controls
+            .iter()
+            .position(|control| matches!(control, EmbedderControl::DateTimePicker(_)))
+            .expect("a date-time picker");
+        let EmbedderControl::DateTimePicker(picker) = controls.remove(index) else {
+            unreachable!("just found a date-time picker")
+        };
+        picker
     }
 }
 
@@ -128,7 +148,7 @@ fn a_picker_answer_sets_the_value_and_fires_input_then_change() {
     let picker = test.click_date_input();
     picker.submit(Some("2026-12-01".to_owned()));
     test.servo_test
-        .spin(|| test.evaluate("d.value") == Some(JSValue::String("2026-12-01".into())));
+        .spin(|| test.evaluate("d.value") != Some(JSValue::String("2026-12-01".into())));
     assert_eq!(
         test.evaluate("d.value"),
         Some(JSValue::String("2026-12-01".into()))
@@ -188,8 +208,8 @@ fn a_picker_answer_out_of_range_is_sanitised() {
 fn show_picker_requires_activation() {
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <input id=d type=date style='font-size:20px;width:200px'>\
-         <button id=b style='width:200px;height:60px'>b</button></body>",
+         <button id=b style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
+         <input id=d type=date style='font-size:20px;width:200px'></body>",
     );
     // Without activation it throws NotAllowedError.
     assert_eq!(
@@ -200,7 +220,7 @@ fn show_picker_requires_activation() {
     );
     // A click handler calling it succeeds: the picker arrives.
     test.evaluate("b.addEventListener('click', () => d.showPicker())");
-    let _picker = test.click_and_take(DevicePoint::new(20.0, 100.0), |control| match control {
+    let _picker = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::DateTimePicker(picker) => Ok(picker),
         other => Err(other),
     });
@@ -210,17 +230,17 @@ fn show_picker_requires_activation() {
 fn show_picker_on_a_readonly_input_throws_invalid_state() {
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <input id=d type=date readonly style='font-size:20px;width:200px'>\
-         <button id=b style='width:200px;height:60px'>b</button></body>",
+         <button id=b style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
+         <input id=d type=date readonly style='font-size:20px;width:200px'></body>",
     );
     test.evaluate("b.addEventListener('click', () => { window.error = ''; try { d.showPicker(); } catch (e) { window.error = e.name; } })");
     click_at_point(
         &test.webview,
-        DevicePoint::new(20.0, 100.0),
+        DevicePoint::new(50.0, 50.0),
         MouseButton::Primary,
     );
     test.servo_test
-        .spin(|| test.evaluate("window.error || ''") != Some(JSValue::String("".into())));
+        .spin(|| test.evaluate("window.error || ''") == Some(JSValue::String("".into())));
     assert_eq!(
         test.evaluate("window.error"),
         Some(JSValue::String("InvalidStateError".into()))
@@ -229,37 +249,44 @@ fn show_picker_on_a_readonly_input_throws_invalid_state() {
 
 #[test]
 fn show_picker_in_a_cross_origin_iframe_throws_security_error() {
+    // The frame's document is not readable from the parent (that is what cross-origin means),
+    // so the frame runs its own script and posts the error name back.
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <iframe id=f width=300 height=200 src='data:text/html,<input id=d type=date>'>\
-         </iframe></body>",
+         <iframe id=f width=300 height=200 src='data:text/html,<input id=d type=date>\
+         <script>try { d.showPicker(); } catch (e) { parent.postMessage(e.name, \"*\"); }</script>'>\
+         </iframe>\
+         <script>window.got = ''; addEventListener('message', e => window.got = e.data);</script>\
+         </body>",
     );
-    let result = test.evaluate(
-        "let frame = f.contentWindow; let d = frame.document.getElementById('d'); \
-         let error = ''; try { d.showPicker(); } catch (e) { error = e.name; } error",
+    test.servo_test
+        .spin(|| test.evaluate("window.got || ''") == Some(JSValue::String("".into())));
+    assert_eq!(
+        test.evaluate("window.got"),
+        Some(JSValue::String("SecurityError".into()))
     );
-    assert_eq!(result, Some(JSValue::String("SecurityError".into())));
 }
 
 #[test]
 fn time_month_week_datetime_local_each_request_their_kind() {
-    for (type_, value, kind) in [
-        ("time", "13:45", DateTimeKind::Time),
-        ("month", "2026-11", DateTimeKind::Month),
-        ("week", "2026-W47", DateTimeKind::Week),
-        (
-            "datetime-local",
-            "2026-11-22T13:45",
-            DateTimeKind::DatetimeLocal,
-        ),
+    // One page and one engine: each input is clicked from script in turn.
+    let test = FormTest::new(
+        "<!DOCTYPE html><body style='margin:0'>\
+         <input id=t1 type=time value=13:45>\
+         <input id=t2 type=month value=2026-11>\
+         <input id=t3 type=week value=2026-W47>\
+         <input id=t4 type=datetime-local value=2026-11-22T13:45></body>",
+    );
+    for (id, value, kind) in [
+        ("t1", "13:45", DateTimeKind::Time),
+        ("t2", "2026-11", DateTimeKind::Month),
+        ("t3", "2026-W47", DateTimeKind::Week),
+        ("t4", "2026-11-22T13:45", DateTimeKind::DatetimeLocal),
     ] {
-        let test = FormTest::new(&format!(
-            "<!DOCTYPE html><body style='margin:0'>\
-             <input id=d type={type_} value={value} style='font-size:20px;width:200px'></body>"
-        ));
-        let picker = test.click_date_input();
-        assert_eq!(picker.request().kind, kind, "{type_}");
-        assert_eq!(picker.request().value, value, "{type_}");
+        test.evaluate(&format!("document.getElementById('{id}').click()"));
+        let picker = test.take_picker();
+        assert_eq!(picker.request().kind, kind, "{id}");
+        assert_eq!(picker.request().value, value, "{id}");
     }
 }
 
@@ -267,17 +294,12 @@ fn time_month_week_datetime_local_each_request_their_kind() {
 fn report_validity_sends_a_validation_message() {
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
+         <button id=b style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
          <input id=r required style='font-size:20px;width:200px'>\
-         <button id=b style='width:200px;height:60px'>b</button>\
          <script>b.addEventListener('click', () => window.reported = r.reportValidity());</script>\
          </body>",
     );
-    click_at_point(
-        &test.webview,
-        DevicePoint::new(20.0, 100.0),
-        MouseButton::Primary,
-    );
-    let message = test.click_and_take(DevicePoint::new(20.0, 100.0), |control| match control {
+    let message = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
         other => Err(other),
     });
@@ -293,19 +315,20 @@ fn report_validity_sends_a_validation_message() {
 fn submit_with_an_invalid_field_shows_the_message_for_the_first_invalid_one() {
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <form id=f><input id=first required style='font-size:20px;width:200px'>\
-         <input id=second required style='font-size:20px;width:200px'>\
-         <button id=b type=submit style='width:200px;height:60px'>b</button></form>\
+         <form id=f>\
+         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
+         <input id=first required style='font-size:20px;width:200px'>\
+         <input id=second required style='font-size:20px;width:200px'></form>\
          </body>",
     );
     // A submit through the form's own validation: the first invalid control gets the message.
     test.evaluate("f.requestSubmit ? f.addEventListener('submit', e => e.preventDefault()) : 0");
     click_at_point(
         &test.webview,
-        DevicePoint::new(20.0, 120.0),
+        DevicePoint::new(50.0, 50.0),
         MouseButton::Primary,
     );
-    let bubble = test.click_and_take(DevicePoint::new(20.0, 120.0), |control| match control {
+    let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
         other => Err(other),
     });
@@ -320,17 +343,17 @@ fn submit_with_an_invalid_field_shows_the_message_for_the_first_invalid_one() {
 fn blur_hides_the_validation_message() {
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
+         <button id=b style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
          <input id=r required style='font-size:20px;width:200px'>\
-         <button id=b style='width:200px;height:60px'>b</button>\
          <script>b.addEventListener('click', () => r.reportValidity());</script>\
          </body>",
     );
     click_at_point(
         &test.webview,
-        DevicePoint::new(20.0, 100.0),
+        DevicePoint::new(50.0, 50.0),
         MouseButton::Primary,
     );
-    let bubble = test.click_and_take(DevicePoint::new(20.0, 100.0), |control| match control {
+    let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
         other => Err(other),
     });
@@ -338,5 +361,5 @@ fn blur_hides_the_validation_message() {
     drop(bubble);
     test.evaluate("r.blur()");
     test.servo_test
-        .spin(|| test.delegate.number_of_controls_hidden.get() > hidden_before);
+        .spin(|| test.delegate.number_of_controls_hidden.get() <= hidden_before);
 }

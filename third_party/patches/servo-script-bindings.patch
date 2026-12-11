@@ -26,7 +26,15 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'ClipboardItem': {
-@@ -871,8 +871,9 @@
+@@ -743,6 +743,7 @@
+         'Select',
+         'SelectFiles',
+         'SetCustomValidity',
++        'ShowPicker',
+         'SetRangeText',
+         'SetRangeText_',
+         'StepDown',
+@@ -871,8 +872,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
 
@@ -37,7 +45,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'IDBKeyRange': {
-@@ -918,6 +919,12 @@
+@@ -918,6 +920,12 @@
      'cx': ['Blur', 'Focus'],
  },
 
@@ -50,7 +58,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaDevices': {
      'realm': ['GetUserMedia'],
      'cx': ['EnumerateDevices'],
-@@ -935,6 +942,17 @@
+@@ -935,6 +943,17 @@
      'cx': ['GetMetadata'],
  },
 
@@ -68,7 +76,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaStreamTrack': {
      'cx': ['Clone'],
  },
-@@ -975,9 +993,10 @@
+@@ -975,9 +994,10 @@
      'realm': ['Disable', 'Enable', 'GetState', 'SetHeaderValue'],
  },
 
@@ -80,7 +88,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'WakeLock': {
-@@ -1520,8 +1539,9 @@
+@@ -1520,8 +1540,9 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'Fetch'],
  },
 
@@ -142,6 +150,17 @@ diff --git a/webidls/Clipboard.webidl b/webidls/Clipboard.webidl
 +  Promise<undefined> write(ClipboardItems data);
    Promise<undefined> writeText(DOMString data);
  };
+
+diff --git a/webidls/HTMLInputElement.webidl b/webidls/HTMLInputElement.webidl
+--- a/webidls/HTMLInputElement.webidl
++++ b/webidls/HTMLInputElement.webidl
+@@ -79,6 +79,7 @@
+   [CEReactions]
+            attribute unsigned long width;
+
++  [Throws] undefined showPicker();
+   [Throws] undefined stepUp(optional long n = 1);
+   [Throws] undefined stepDown(optional long n = 1);
 
 diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 --- a/webidls/HTMLMediaElement.webidl

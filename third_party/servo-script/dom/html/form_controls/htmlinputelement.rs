@@ -1272,6 +1272,11 @@ impl HTMLInputElementMethods<crate::DomTypeHolder> for HTMLInputElement {
     // https://html.spec.whatwg.org/multipage/#dom-input-size
     make_limited_uint_setter!(SetSize, "size", DEFAULT_INPUT_SIZE);
 
+    /// <https://html.spec.whatwg.org/multipage/#dom-input-showpicker>
+    fn ShowPicker(&self, cx: &mut JSContext) -> ErrorResult {
+        self.show_picker(cx)
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-input-type>
     fn Type(&self) -> DOMString {
         DOMString::from(self.input_type().as_str())
@@ -2047,7 +2052,8 @@ impl HTMLInputElement {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#value-sanitization-algorithm>
-    fn sanitize_value(&self, value: &mut DOMString) {
+    // Mercury: also called by the picker's answer (ED15).
+    pub(crate) fn sanitize_value(&self, value: &mut DOMString) {
         self.input_type().as_specific().sanitize_value(self, value);
     }
 
@@ -2183,10 +2189,17 @@ impl HTMLInputElement {
 
     /// <https://html.spec.whatwg.org/multipage/#show-the-picker,-if-applicable>
     pub(crate) fn show_the_picker_if_applicable(&self, cx: &mut JSContext) {
-        // FIXME: Implement most of this algorithm
-
-        // Step 2. If element is not mutable, then return.
+        // Step 1. If element is not mutable, then return.
         if !self.is_mutable() {
+            return;
+        }
+
+        // Step 3. If element's relevant global object is not in a secure context and its type
+        // attribute is not in the File or Color state, then return (the same frame rule as the
+        // async clipboard: a cross-origin frame does not get another page's picker). The
+        // backport of #50032 asks for a transient activation; a click has one already.
+        let type_is_exempt = matches!(*self.input_type(), InputType::File(_) | InputType::Color(_));
+        if !type_is_exempt && !crate::dom::mercury_clipboard::origin_of(&self.owner_window()).same_origin_with_top {
             return;
         }
 
@@ -2195,6 +2208,52 @@ impl HTMLInputElement {
         self.input_type()
             .as_specific()
             .show_the_picker_if_applicable(cx, self);
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/#dom-input-showpicker> (the #50032 backport)
+    pub(crate) fn show_picker(&self, cx: &mut JSContext) -> ErrorResult {
+        // Step 1. If this is not mutable, throw InvalidStateError.
+        if !self.is_mutable() {
+            return Err(Error::InvalidState(None));
+        }
+        // Step 2. If this's relevant settings object's origin is not same origin with its
+        // top-level browsing context's origin, and type is not file or color, throw a
+        // SecurityError.
+        let type_is_exempt = matches!(*self.input_type(), InputType::File(_) | InputType::Color(_));
+        if !type_is_exempt && !crate::dom::mercury_clipboard::origin_of(&self.owner_window()).same_origin_with_top {
+            return Err(Error::Security(None));
+        }
+        // Step 3. If this does not have transient activation, throw NotAllowedError.
+        if !self.owner_window().has_transient_activation() {
+            return Err(Error::NotAllowed(None));
+        }
+        // Step 4. Show the picker, if applicable.
+        self.show_the_picker_if_applicable(cx);
+        Ok(())
+    }
+
+    /// The picker's answer (Mercury, ED15): the value is sanitised by this input, set as a user
+    /// edit, and `input` then `change` fire only when it really changed.
+    pub(crate) fn handle_date_time_picker_response(
+        &self,
+        cx: &mut JSContext,
+        response: Option<String>,
+    ) {
+        // A dismissed picker changes nothing; a type that changed since the request is ignored.
+        if crate::dom::mercury_forms::date_time_request(self).is_none() {
+            return;
+        }
+        let Some(value) = crate::dom::mercury_forms::sanitise_picker_value(self, response) else {
+            return;
+        };
+        if self.Value() == value {
+            return;
+        }
+        let _ = self.SetValue(cx, value);
+        self.fire_value_change_events(
+            cx,
+            ValueChangeEvents::Input | ValueChangeEvents::Change,
+        );
     }
 
     pub(crate) fn handle_color_picker_response(

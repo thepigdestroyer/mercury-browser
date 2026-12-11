@@ -49,6 +49,9 @@ pub(crate) enum ControlElement {
     FileInput(Dom<HTMLInputElement>),
     Ime(Dom<HTMLElement>),
     ContextMenu(ContextMenuNodes),
+    // Mercury: the picker of a date/time input and the validation bubble of an invalid control.
+    DateTimeInput(Dom<HTMLInputElement>),
+    ValidationMessage(Dom<HTMLElement>),
 }
 
 impl ControlElement {
@@ -59,6 +62,8 @@ impl ControlElement {
             ControlElement::FileInput(element) => element.upcast::<Node>(),
             ControlElement::Ime(element) => element.upcast::<Node>(),
             ControlElement::ContextMenu(context_menu_nodes) => &context_menu_nodes.node,
+            ControlElement::DateTimeInput(element) => element.upcast::<Node>(),
+            ControlElement::ValidationMessage(element) => element.upcast::<Node>(),
         }
     }
 }
@@ -145,12 +150,12 @@ impl DocumentEmbedderControls {
             EmbedderControlRequest::SelectElement(..) |
             EmbedderControlRequest::ColorPicker(..) |
             EmbedderControlRequest::InputMethod(..) |
-            EmbedderControlRequest::ContextMenu(..) => self
+            EmbedderControlRequest::ContextMenu(..) |
+            // Mercury: the picker and the validation bubble are shown by the browser (ED15).
+            EmbedderControlRequest::DateTimePicker(..) |
+            EmbedderControlRequest::ValidationMessage(..) => self
                 .window
                 .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
-            // Mercury: not shown yet, as before the text lane. txt-2 T6/T7 fills this.
-            EmbedderControlRequest::DateTimePicker(..) |
-            EmbedderControlRequest::ValidationMessage(..) => {},
             EmbedderControlRequest::FilePicker(file_picker_request) => {
                 let main_thread_sender = self.window.main_thread_script_chan().clone();
                 let callback =
@@ -178,6 +183,29 @@ impl DocumentEmbedderControls {
                     .unwrap();
             },
         }
+    }
+
+    /// Shows the validation bubble of `element` with `message` (Mercury, ED15). The browser
+    /// dismisses it (blur, input, a few seconds); the engine hides it here by the element.
+    pub(crate) fn show_validation_message(
+        &self,
+        cx: &mut JSContext,
+        element: &HTMLElement,
+        message: &str,
+    ) {
+        // One message per control: a second replaces the first.
+        self.hide_embedder_control(element.upcast());
+        self.show_embedder_control(
+            cx,
+            ControlElement::ValidationMessage(Dom::from_ref(element)),
+            EmbedderControlRequest::ValidationMessage(embedder_traits::ValidationMessage {
+                message: embedder_traits::clamp_chars(
+                    message,
+                    embedder_traits::MAX_VALIDATION_MESSAGE_CHARS,
+                ),
+            }),
+            None,
+        );
     }
 
     pub(crate) fn hide_embedder_control(&self, element: &Element) {
@@ -242,6 +270,13 @@ impl DocumentEmbedderControls {
                 EmbedderControlResponse::ContextMenu(action),
             ) => {
                 context_menu_nodes.handle_context_menu_action(action, cx);
+            },
+            // Mercury: the picker's answer is sanitised by the input (ED15).
+            (
+                ControlElement::DateTimeInput(input_element),
+                EmbedderControlResponse::DateTimePicker(value),
+            ) => {
+                input_element.handle_date_time_picker_response(cx, value);
             },
             (_, _) => unreachable!(
                 "The response to a form control should always match it's originating type."

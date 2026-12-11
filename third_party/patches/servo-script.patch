@@ -1881,17 +1881,82 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
  };
  use crate::messaging::MainThreadScriptMsg;
 
-@@ -147,6 +148,9 @@
-             EmbedderControlRequest::ContextMenu(..) => self
+@@ -48,6 +49,9 @@
+     FileInput(Dom<HTMLInputElement>),
+     Ime(Dom<HTMLElement>),
+     ContextMenu(ContextMenuNodes),
++    // Mercury: the picker of a date/time input and the validation bubble of an invalid control.
++    DateTimeInput(Dom<HTMLInputElement>),
++    ValidationMessage(Dom<HTMLElement>),
+ }
+
+ impl ControlElement {
+@@ -58,6 +62,8 @@
+             ControlElement::FileInput(element) => element.upcast::<Node>(),
+             ControlElement::Ime(element) => element.upcast::<Node>(),
+             ControlElement::ContextMenu(context_menu_nodes) => &context_menu_nodes.node,
++            ControlElement::DateTimeInput(element) => element.upcast::<Node>(),
++            ControlElement::ValidationMessage(element) => element.upcast::<Node>(),
+         }
+     }
+ }
+@@ -144,7 +150,10 @@
+             EmbedderControlRequest::SelectElement(..) |
+             EmbedderControlRequest::ColorPicker(..) |
+             EmbedderControlRequest::InputMethod(..) |
+-            EmbedderControlRequest::ContextMenu(..) => self
++            EmbedderControlRequest::ContextMenu(..) |
++            // Mercury: the picker and the validation bubble are shown by the browser (ED15).
++            EmbedderControlRequest::DateTimePicker(..) |
++            EmbedderControlRequest::ValidationMessage(..) => self
                  .window
                  .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
-+            // Mercury: not shown yet, as before the text lane. txt-2 T6/T7 fills this.
-+            EmbedderControlRequest::DateTimePicker(..) |
-+            EmbedderControlRequest::ValidationMessage(..) => {},
              EmbedderControlRequest::FilePicker(file_picker_request) => {
-                 let main_thread_sender = self.window.main_thread_script_chan().clone();
-                 let callback =
-@@ -266,6 +270,7 @@
+@@ -176,6 +185,29 @@
+         }
+     }
+
++    /// Shows the validation bubble of `element` with `message` (Mercury, ED15). The browser
++    /// dismisses it (blur, input, a few seconds); the engine hides it here by the element.
++    pub(crate) fn show_validation_message(
++        &self,
++        cx: &mut JSContext,
++        element: &HTMLElement,
++        message: &str,
++    ) {
++        // One message per control: a second replaces the first.
++        self.hide_embedder_control(element.upcast());
++        self.show_embedder_control(
++            cx,
++            ControlElement::ValidationMessage(Dom::from_ref(element)),
++            EmbedderControlRequest::ValidationMessage(embedder_traits::ValidationMessage {
++                message: embedder_traits::clamp_chars(
++                    message,
++                    embedder_traits::MAX_VALIDATION_MESSAGE_CHARS,
++                ),
++            }),
++            None,
++        );
++    }
++
+     pub(crate) fn hide_embedder_control(&self, element: &Element) {
+         self.visible_elements
+             .borrow_mut()
+@@ -239,6 +271,13 @@
+             ) => {
+                 context_menu_nodes.handle_context_menu_action(action, cx);
+             },
++            // Mercury: the picker's answer is sanitised by the input (ED15).
++            (
++                ControlElement::DateTimeInput(input_element),
++                EmbedderControlResponse::DateTimePicker(value),
++            ) => {
++                input_element.handle_date_time_picker_response(cx, value);
++            },
+             (_, _) => unreachable!(
+                 "The response to a form control should always match it's originating type."
+             ),
+@@ -266,6 +305,7 @@
 
          let mut anchor_element = None;
          let mut image_element = None;
@@ -1899,7 +1964,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          for node in hit_test_result
              .node
              .inclusive_ancestors(ShadowIncluding::Yes)
-@@ -282,6 +287,12 @@
+@@ -282,6 +322,12 @@
              {
                  image_element = Some(DomRoot::from_ref(candidate_image_element))
              }
@@ -1912,7 +1977,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          }
 
          let mut info = ContextMenuElementInformation::default();
-@@ -324,6 +335,46 @@
+@@ -324,13 +370,62 @@
                      action: ContextMenuAction::CopyImageLink,
                      enabled: true,
                  },
@@ -1922,10 +1987,10 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::CopyImage,
 +                    enabled: true,
 +                },
-+                ContextMenuItem::Separator,
-+            ]);
-+        }
-+
+                 ContextMenuItem::Separator,
+             ]);
+         }
+
 +        if let Some(media_element) = media_element.as_ref() {
 +            items.extend(vec![
 +                ContextMenuItem::Item {
@@ -1956,10 +2021,10 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::Media(MediaContextAction::Controls),
 +                    enabled: true,
 +                },
-                 ContextMenuItem::Separator,
-             ]);
-         }
-@@ -331,6 +382,15 @@
++                ContextMenuItem::Separator,
++            ]);
++        }
++
          let document = self.window.Document();
          let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
 
@@ -1975,7 +2040,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          let has_selection = editing_context.has_uncollapsed_selection();
          if has_selection {
              info.flags
-@@ -337,9 +397,9 @@
+@@ -337,9 +432,9 @@
                  .insert(ContextMenuElementInformationFlags::Selection);
          }
 
@@ -1987,7 +2052,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          if can_paste {
              info.flags
                  .insert(ContextMenuElementInformationFlags::EditableText);
-@@ -392,6 +452,7 @@
+@@ -392,6 +487,7 @@
                  node: hit_test_result.node.as_traced(),
                  anchor_element: anchor_element.map(|element| element.as_traced()),
                  image_element: image_element.map(|element| element.as_traced()),
@@ -1995,7 +2060,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
              }),
              EmbedderControlRequest::ContextMenu(ContextMenuRequest {
                  element_info: info,
-@@ -411,6 +472,8 @@
+@@ -411,6 +507,8 @@
      anchor_element: Option<Dom<HTMLAnchorElement>>,
      /// The first inclusive ancestor of this node that is an `<img>` if one exists.
      image_element: Option<Dom<HTMLImageElement>>,
@@ -2004,7 +2069,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
  }
 
  impl ContextMenuNodes {
-@@ -493,6 +556,41 @@
+@@ -493,6 +591,41 @@
                  let editing_context = document.editing_context(cx.no_gc(), &self.node);
                  editing_context.select_all(cx);
              },
@@ -5147,6 +5212,37 @@ diff --git a/dom/file/blob.rs b/dom/file/blob.rs
      /// Get a copy of the type_string
      pub(crate) fn type_string(&self) -> String {
          self.global().get_blob_type_string(&self.blob_id)
+diff --git a/dom/form/validation.rs b/dom/form/validation.rs
+--- a/dom/form/validation.rs
++++ b/dom/form/validation.rs
+@@ -12,7 +12,7 @@
+ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::html::htmldatalistelement::HTMLDataListElement;
+ use crate::dom::html::htmlelement::HTMLElement;
+-use crate::dom::node::Node;
++use crate::dom::node::{Node, NodeTraits};
+ use crate::dom::validitystate::{ValidationFlags, ValidityState};
+
+ /// Trait for elements with constraint validation support
+@@ -73,11 +73,14 @@
+         // report the problem, run focusing steps, scroll into view.
+         if report {
+             let flags = self.validity_state(cx).invalid_flags();
+-            println!(
+-                "Validation error: {}",
+-                validation_message_for_flags(&self.validity_state(cx), flags)
+-            );
++            let message = validation_message_for_flags(&self.validity_state(cx), flags);
+             if let Some(html_elem) = self.as_element().downcast::<HTMLElement>() {
++                // Mercury: the browser shows the message at the control instead of the
++                // console (ED15).
++                html_elem
++                    .owner_document()
++                    .embedder_controls()
++                    .show_validation_message(cx, &html_elem, &message.str());
+                 // Run focusing steps and scroll into view.
+                 html_elem.Focus(cx, &FocusOptions::default());
+             }
 diff --git a/dom/gamepad/gamepad.rs b/dom/gamepad/gamepad.rs
 --- a/dom/gamepad/gamepad.rs
 +++ b/dom/gamepad/gamepad.rs
@@ -6013,6 +6109,37 @@ diff --git a/dom/html/embedded_content/htmlvideoelement.rs b/dom/html/embedded_c
  use script_bindings::error::Fallible;
  use servo_media::player::video::VideoFrame;
  use servo_url::ServoUrl;
+diff --git a/dom/html/form_controls/htmlformelement.rs b/dom/html/form_controls/htmlformelement.rs
+--- a/dom/html/form_controls/htmlformelement.rs
++++ b/dom/html/form_controls/htmlformelement.rs
+@@ -1166,9 +1166,9 @@
+         let mut first = true;
+
+         for elem in unhandled_invalid_controls {
+-            if let Some(validatable) = elem.as_maybe_validatable() {
+-                error!("Validation error: {}", validatable.validation_message(cx));
+-            }
++            let message = elem
++                .as_maybe_validatable()
++                .map(|validatable| validatable.validation_message(cx));
+             if first && let Some(html_elem) = elem.downcast::<HTMLElement>() {
+                 // Step 3.1: User agents may focus one of those elements in the process,
+                 // by running the focusing steps for that element,
+@@ -1175,6 +1175,14 @@
+                 // and may change the scrolling position of the document, or perform
+                 // some other action that brings the element to the user's attention.
+
++                // Mercury: the browser shows the message at the first invalid control
++                // instead of the console (ED15).
++                if let Some(message) = message {
++                    html_elem
++                        .owner_document()
++                        .embedder_controls()
++                        .show_validation_message(cx, &html_elem, &message.str());
++                }
+                 // Here we run focusing steps and scroll element into view.
+                 html_elem.Focus(cx, &FocusOptions::default());
+                 first = false;
 diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls/htmlinputelement.rs
 --- a/dom/html/form_controls/htmlinputelement.rs
 +++ b/dom/html/form_controls/htmlinputelement.rs
@@ -6103,7 +6230,29 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
              },
              KeyReaction::RedrawSelection => {
                  self.maybe_update_shared_selection();
-@@ -2090,6 +2143,11 @@
+@@ -1219,6 +1272,11 @@
+     // https://html.spec.whatwg.org/multipage/#dom-input-size
+     make_limited_uint_setter!(SetSize, "size", DEFAULT_INPUT_SIZE);
+
++    /// <https://html.spec.whatwg.org/multipage/#dom-input-showpicker>
++    fn ShowPicker(&self, cx: &mut JSContext) -> ErrorResult {
++        self.show_picker(cx)
++    }
++
+     /// <https://html.spec.whatwg.org/multipage/#dom-input-type>
+     fn Type(&self) -> DOMString {
+         DOMString::from(self.input_type().as_str())
+@@ -1994,7 +2052,8 @@
+     }
+
+     /// <https://html.spec.whatwg.org/multipage/#value-sanitization-algorithm>
+-    fn sanitize_value(&self, value: &mut DOMString) {
++    // Mercury: also called by the picker's answer (ED15).
++    pub(crate) fn sanitize_value(&self, value: &mut DOMString) {
+         self.input_type().as_specific().sanitize_value(self, value);
+     }
+
+@@ -2090,6 +2149,11 @@
      }
 
      fn value_changed(&self, cx: &mut JSContext) {
@@ -6115,7 +6264,84 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          self.maybe_update_shared_selection();
          self.update_related_validity_states(cx);
          if self.upcast::<Node>().is_connected() {
-@@ -2170,6 +2228,12 @@
+@@ -2125,13 +2189,20 @@
+
+     /// <https://html.spec.whatwg.org/multipage/#show-the-picker,-if-applicable>
+     pub(crate) fn show_the_picker_if_applicable(&self, cx: &mut JSContext) {
+-        // FIXME: Implement most of this algorithm
+-
+-        // Step 2. If element is not mutable, then return.
++        // Step 1. If element is not mutable, then return.
+         if !self.is_mutable() {
+             return;
+         }
+
++        // Step 3. If element's relevant global object is not in a secure context and its type
++        // attribute is not in the File or Color state, then return (the same frame rule as the
++        // async clipboard: a cross-origin frame does not get another page's picker). The
++        // backport of #50032 asks for a transient activation; a click has one already.
++        let type_is_exempt = matches!(*self.input_type(), InputType::File(_) | InputType::Color(_));
++        if !type_is_exempt && !crate::dom::mercury_clipboard::origin_of(&self.owner_window()).same_origin_with_top {
++            return;
++        }
++
+         // Step 6. Otherwise, the user agent should show the relevant user interface for selecting a value for element,
+         // in the way it normally would when the user interacts with the control.
+         self.input_type()
+@@ -2139,6 +2210,52 @@
+             .show_the_picker_if_applicable(cx, self);
+     }
+
++    /// <https://html.spec.whatwg.org/multipage/#dom-input-showpicker> (the #50032 backport)
++    pub(crate) fn show_picker(&self, cx: &mut JSContext) -> ErrorResult {
++        // Step 1. If this is not mutable, throw InvalidStateError.
++        if !self.is_mutable() {
++            return Err(Error::InvalidState(None));
++        }
++        // Step 2. If this's relevant settings object's origin is not same origin with its
++        // top-level browsing context's origin, and type is not file or color, throw a
++        // SecurityError.
++        let type_is_exempt = matches!(*self.input_type(), InputType::File(_) | InputType::Color(_));
++        if !type_is_exempt && !crate::dom::mercury_clipboard::origin_of(&self.owner_window()).same_origin_with_top {
++            return Err(Error::Security(None));
++        }
++        // Step 3. If this does not have transient activation, throw NotAllowedError.
++        if !self.owner_window().has_transient_activation() {
++            return Err(Error::NotAllowed(None));
++        }
++        // Step 4. Show the picker, if applicable.
++        self.show_the_picker_if_applicable(cx);
++        Ok(())
++    }
++
++    /// The picker's answer (Mercury, ED15): the value is sanitised by this input, set as a user
++    /// edit, and `input` then `change` fire only when it really changed.
++    pub(crate) fn handle_date_time_picker_response(
++        &self,
++        cx: &mut JSContext,
++        response: Option<String>,
++    ) {
++        // A dismissed picker changes nothing; a type that changed since the request is ignored.
++        if crate::dom::mercury_forms::date_time_request(self).is_none() {
++            return;
++        }
++        let Some(value) = crate::dom::mercury_forms::sanitise_picker_value(self, response) else {
++            return;
++        };
++        if self.Value() == value {
++            return;
++        }
++        let _ = self.SetValue(cx, value);
++        self.fire_value_change_events(
++            cx,
++            ValueChangeEvents::Input | ValueChangeEvents::Change,
++        );
++    }
++
+     pub(crate) fn handle_color_picker_response(
+         &self,
+         cx: &mut JSContext,
+@@ -2170,6 +2287,12 @@
              document
                  .embedder_controls()
                  .hide_embedder_control(self.upcast());
@@ -6128,7 +6354,7 @@ diff --git a/dom/html/form_controls/htmlinputelement.rs b/dom/html/form_controls
          } else if *event_type == *"focus" {
              let input_type = &*self.input_type();
              let Ok(input_method_type) = input_type.try_into() else {
-@@ -2199,6 +2263,10 @@
+@@ -2199,6 +2322,10 @@
                  }),
                  None,
              );
@@ -6253,6 +6479,166 @@ diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_contr
              },
              KeyReaction::RedrawSelection => {
                  self.maybe_update_shared_selection();
+diff --git a/dom/html/form_controls/input_type/date_input_type.rs b/dom/html/form_controls/input_type/date_input_type.rs
+--- a/dom/html/form_controls/input_type/date_input_type.rs
++++ b/dom/html/form_controls/input_type/date_input_type.rs
+@@ -9,6 +9,7 @@
+ use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
++use crate::dom::node::UnbindContext;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -18,6 +19,23 @@
+ }
+
+ impl SpecificInputType for DateInputType {
++    // Mercury: the picker of this date/time type (ED15).
++    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
++        crate::dom::mercury_forms::show_date_time_picker(cx, input);
++    }
++
++    fn unbind_from_tree(
++        &self,
++        _cx: &mut JSContext,
++        input: &HTMLInputElement,
++        _form_owner: Option<script_bindings::root::DomRoot<
++            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
++        >>,
++        _context: &UnbindContext,
++    ) {
++        crate::dom::mercury_forms::hide_date_time_picker(input);
++    }
++
+     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
+         Some(&self.text_input_widget)
+     }
+diff --git a/dom/html/form_controls/input_type/datetime_local_input_type.rs b/dom/html/form_controls/input_type/datetime_local_input_type.rs
+--- a/dom/html/form_controls/input_type/datetime_local_input_type.rs
++++ b/dom/html/form_controls/input_type/datetime_local_input_type.rs
+@@ -8,6 +8,7 @@
+ use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
++use crate::dom::node::UnbindContext;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -17,6 +18,23 @@
+ }
+
+ impl SpecificInputType for DatetimeLocalInputType {
++    // Mercury: the picker of this date/time type (ED15).
++    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
++        crate::dom::mercury_forms::show_date_time_picker(cx, input);
++    }
++
++    fn unbind_from_tree(
++        &self,
++        _cx: &mut JSContext,
++        input: &HTMLInputElement,
++        _form_owner: Option<script_bindings::root::DomRoot<
++            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
++        >>,
++        _context: &UnbindContext,
++    ) {
++        crate::dom::mercury_forms::hide_date_time_picker(input);
++    }
++
+     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
+         Some(&self.text_input_widget)
+     }
+diff --git a/dom/html/form_controls/input_type/mod.rs b/dom/html/form_controls/input_type/mod.rs
+--- a/dom/html/form_controls/input_type/mod.rs
++++ b/dom/html/form_controls/input_type/mod.rs
+@@ -162,6 +162,8 @@
+     Button(ButtonInputActivation),
+     Checkbox(CheckboxInputActivation),
+     Color(ColorInputActivation),
++    // Mercury: the date and time pickers (ED15).
++    DateTime(DateTimeInputActivation),
+     File(FileInputActivation),
+     Image(ImageInputActivation),
+     Radio(RadioInputActivation),
+@@ -175,6 +177,11 @@
+             InputType::Button(_) => Some(Self::Button(ButtonInputActivation)),
+             InputType::Checkbox(_) => Some(Self::Checkbox(CheckboxInputActivation)),
+             InputType::Color(_) => Some(Self::Color(ColorInputActivation)),
++            InputType::Date(_) |
++            InputType::Time(_) |
++            InputType::Month(_) |
++            InputType::Week(_) |
++            InputType::DatetimeLocal(_) => Some(Self::DateTime(DateTimeInputActivation)),
+             InputType::File(_) => Some(Self::File(FileInputActivation)),
+             InputType::Image(_) => Some(Self::Image(ImageInputActivation)),
+             InputType::Radio(_) => Some(Self::Radio(RadioInputActivation)),
+@@ -189,6 +196,7 @@
+             Self::Button(input_type) => input_type as &dyn SpecificInputActivationType,
+             Self::Checkbox(input_type) => input_type as &dyn SpecificInputActivationType,
+             Self::Color(input_type) => input_type as &dyn SpecificInputActivationType,
++            Self::DateTime(input_type) => input_type as &dyn SpecificInputActivationType,
+             Self::File(input_type) => input_type as &dyn SpecificInputActivationType,
+             Self::Image(input_type) => input_type as &dyn SpecificInputActivationType,
+             Self::Radio(input_type) => input_type as &dyn SpecificInputActivationType,
+@@ -510,6 +518,22 @@
+     }
+ }
+
++/// Mercury: the click activation of a date/time input opens its picker (ED15).
++#[derive(Clone, Copy)]
++pub(crate) struct DateTimeInputActivation;
++
++impl SpecificInputActivationType for DateTimeInputActivation {
++    fn activation_behavior(
++        &self,
++        cx: &mut js::context::JSContext,
++        input: &HTMLInputElement,
++        _event: &Event,
++        _target: &EventTarget,
++    ) {
++        input.show_the_picker_if_applicable(cx);
++    }
++}
++
+ pub(crate) trait SpecificInputActivationType {
+     fn activation_behavior(
+         &self,
+diff --git a/dom/html/form_controls/input_type/month_input_type.rs b/dom/html/form_controls/input_type/month_input_type.rs
+--- a/dom/html/form_controls/input_type/month_input_type.rs
++++ b/dom/html/form_controls/input_type/month_input_type.rs
+@@ -10,6 +10,7 @@
+ use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
++use crate::dom::node::UnbindContext;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -19,6 +20,23 @@
+ }
+
+ impl SpecificInputType for MonthInputType {
++    // Mercury: the picker of this date/time type (ED15).
++    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
++        crate::dom::mercury_forms::show_date_time_picker(cx, input);
++    }
++
++    fn unbind_from_tree(
++        &self,
++        _cx: &mut JSContext,
++        input: &HTMLInputElement,
++        _form_owner: Option<script_bindings::root::DomRoot<
++            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
++        >>,
++        _context: &UnbindContext,
++    ) {
++        crate::dom::mercury_forms::hide_date_time_picker(input);
++    }
++
+     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
+         Some(&self.text_input_widget)
+     }
 diff --git a/dom/html/form_controls/input_type/text_input_widget.rs b/dom/html/form_controls/input_type/text_input_widget.rs
 --- a/dom/html/form_controls/input_type/text_input_widget.rs
 +++ b/dom/html/form_controls/input_type/text_input_widget.rs
@@ -6319,6 +6705,76 @@ diff --git a/dom/html/form_controls/input_type/text_input_widget.rs b/dom/html/f
  }
 
  #[derive(JSTraceable, MallocSizeOf, PartialEq)]
+diff --git a/dom/html/form_controls/input_type/time_input_type.rs b/dom/html/form_controls/input_type/time_input_type.rs
+--- a/dom/html/form_controls/input_type/time_input_type.rs
++++ b/dom/html/form_controls/input_type/time_input_type.rs
+@@ -8,6 +8,7 @@
+ use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
++use crate::dom::node::UnbindContext;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -17,6 +18,23 @@
+ }
+
+ impl SpecificInputType for TimeInputType {
++    // Mercury: the picker of this date/time type (ED15).
++    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
++        crate::dom::mercury_forms::show_date_time_picker(cx, input);
++    }
++
++    fn unbind_from_tree(
++        &self,
++        _cx: &mut JSContext,
++        input: &HTMLInputElement,
++        _form_owner: Option<script_bindings::root::DomRoot<
++            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
++        >>,
++        _context: &UnbindContext,
++    ) {
++        crate::dom::mercury_forms::hide_date_time_picker(input);
++    }
++
+     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
+         Some(&self.text_input_widget)
+     }
+diff --git a/dom/html/form_controls/input_type/week_input_type.rs b/dom/html/form_controls/input_type/week_input_type.rs
+--- a/dom/html/form_controls/input_type/week_input_type.rs
++++ b/dom/html/form_controls/input_type/week_input_type.rs
+@@ -8,6 +8,7 @@
+ use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
+ use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+ use crate::dom::html::form_controls::input_type::SpecificInputType;
++use crate::dom::node::UnbindContext;
+ use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
+
+ #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
+@@ -17,6 +18,23 @@
+ }
+
+ impl SpecificInputType for WeekInputType {
++    // Mercury: the picker of this date/time type (ED15).
++    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
++        crate::dom::mercury_forms::show_date_time_picker(cx, input);
++    }
++
++    fn unbind_from_tree(
++        &self,
++        _cx: &mut JSContext,
++        input: &HTMLInputElement,
++        _form_owner: Option<script_bindings::root::DomRoot<
++            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
++        >>,
++        _context: &UnbindContext,
++    ) {
++        crate::dom::mercury_forms::hide_date_time_picker(input);
++    }
++
+     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
+         Some(&self.text_input_widget)
+     }
 diff --git a/dom/html/form_controls/text_control.rs b/dom/html/form_controls/text_control.rs
 --- a/dom/html/form_controls/text_control.rs
 +++ b/dom/html/form_controls/text_control.rs
@@ -10395,7 +10851,7 @@ diff --git a/dom/mercury_forms.rs b/dom/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mercury_forms.rs
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,227 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -10406,27 +10862,97 @@ new file mode 100644
 +//! The data of the page context menu (TXT-2 T6) and the helpers of the password hooks.
 +
 +use embedder_traits::{
-+    ContextMenuDetails, EditableDetails, InputMethodType, MAX_CONTEXT_SELECTION_CHARS,
-+    MAX_LINK_TEXT_CHARS, MediaDetails, MediaKind, clamp_chars,
++    ContextMenuDetails, DateTimeKind, DateTimePickerRequest, EditableDetails,
++    EmbedderControlRequest, InputMethodType, MAX_CONTEXT_SELECTION_CHARS, MAX_LINK_TEXT_CHARS,
++    MediaDetails, MediaKind, clamp_chars,
 +};
 +use js::context::JSContext;
 +use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
 +use script_bindings::codegen::GenericBindings::HTMLElementBinding::HTMLElementMethods;
++use script_bindings::codegen::GenericBindings::HTMLInputElementBinding::HTMLInputElementMethods;
 +use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
 +use script_bindings::inheritance::Castable;
-+use script_bindings::root::DomRoot;
++use script_bindings::root::{Dom, DomRoot};
 +use url::Url;
 +
 +use crate::dom::document::Document;
 +use crate::dom::element::Element;
++use crate::dom::document::document_embedder_controls::ControlElement;
 +use crate::dom::document::editing::EditingContext;
 +use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 +use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
++use crate::dom::html::form_controls::input_type::InputType;
 +use crate::dom::html::form_controls::text_control::TextControlElement;
 +use crate::dom::inputevent::HitTestResult;
 +use crate::dom::iterators::ShadowIncluding;
-+use crate::dom::node::Node;
++use crate::dom::node::{Node, NodeTraits};
 +use crate::dom::types::{HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement};
++
++/// The picker request for a date/time input, or `None` for any other type. The value is the
++/// input's sanitised value (empty when invalid); min, max and step are the attributes verbatim.
++pub(crate) fn date_time_request(input: &HTMLInputElement) -> Option<DateTimePickerRequest> {
++    let kind = match *input.input_type() {
++        InputType::Date(_) => DateTimeKind::Date,
++        InputType::Time(_) => DateTimeKind::Time,
++        InputType::Month(_) => DateTimeKind::Month,
++        InputType::Week(_) => DateTimeKind::Week,
++        InputType::DatetimeLocal(_) => DateTimeKind::DatetimeLocal,
++        _ => return None,
++    };
++    let attribute = |name: &str| {
++        input
++            .upcast::<Element>()
++            .get_attribute_string_value(&html5ever::LocalName::from(name))
++            .filter(|value| !value.is_empty())
++    };
++    Some(DateTimePickerRequest {
++        kind,
++        value: input.Value().to_string(),
++        min: attribute("min"),
++        max: attribute("max"),
++        step: attribute("step"),
++    })
++}
++
++/// Asks the browser to show the picker of `input` (a date/time input).
++pub(crate) fn show_date_time_picker(cx: &mut JSContext, input: &HTMLInputElement) {
++    let Some(request) = date_time_request(input) else {
++        return;
++    };
++    input
++        .owner_document()
++        .embedder_controls()
++        .show_embedder_control(
++            cx,
++            ControlElement::DateTimeInput(Dom::from_ref(input)),
++            EmbedderControlRequest::DateTimePicker(request),
++            None,
++        );
++}
++
++/// Hides the picker of `input` if it is open (the input left the document).
++pub(crate) fn hide_date_time_picker(input: &HTMLInputElement) {
++    input
++        .owner_document()
++        .embedder_controls()
++        .hide_embedder_control(input.upcast());
++}
++
++/// A picker answer through the input's own value sanitisation. `None` when the answer is
++/// invalid for the input's kind, or sanitises to nothing while the input had a value (both are
++/// ignored, as the spec says the answer is never trusted).
++pub(crate) fn sanitise_picker_value(
++    input: &HTMLInputElement,
++    answer: Option<String>,
++) -> Option<script_bindings::str::DOMString> {
++    let answer = answer?;
++    let mut value = script_bindings::str::DOMString::from(answer);
++    input.sanitize_value(&mut value);
++    if value.is_empty() && !input.Value().is_empty() {
++        return None;
++    }
++    Some(value)
++}
 +
 +/// The details of the page context menu: what Mercury's own entries need.
 +pub(crate) fn context_menu_details(

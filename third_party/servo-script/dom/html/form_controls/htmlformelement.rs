@@ -1166,15 +1166,23 @@ impl HTMLFormElement {
         let mut first = true;
 
         for elem in unhandled_invalid_controls {
-            if let Some(validatable) = elem.as_maybe_validatable() {
-                error!("Validation error: {}", validatable.validation_message(cx));
-            }
+            let message = elem
+                .as_maybe_validatable()
+                .map(|validatable| validatable.validation_message(cx));
             if first && let Some(html_elem) = elem.downcast::<HTMLElement>() {
                 // Step 3.1: User agents may focus one of those elements in the process,
                 // by running the focusing steps for that element,
                 // and may change the scrolling position of the document, or perform
                 // some other action that brings the element to the user's attention.
 
+                // Mercury: the browser shows the message at the first invalid control
+                // instead of the console (ED15).
+                if let Some(message) = message {
+                    html_elem
+                        .owner_document()
+                        .embedder_controls()
+                        .show_validation_message(cx, &html_elem, &message.str());
+                }
                 // Here we run focusing steps and scroll element into view.
                 html_elem.Focus(cx, &FocusOptions::default());
                 first = false;

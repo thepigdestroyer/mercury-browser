@@ -508,6 +508,13 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `third_party/servo/tests/mercury_context_menu.rs`.
 - **Drop when:** Servo's `ContextMenuElementInformation` carries this and the media actions are upstream.
 
+### 28. Date and time pickers, `showPicker()` and the validation message (ED15) — `dom/html/form_controls/htmlinputelement.rs` (backport of servo/servo#50032), `dom/html/form_controls/input_type/{date,time,month,week,datetime_local}_input_type.rs`, `dom/html/form_controls/input_type/mod.rs`, `dom/document/document_embedder_controls.rs`, `dom/document/editing.rs`, `dom/form/validation.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/mercury_forms.rs`
+
+- **What:** a click (or `showPicker()`) on a date/time input sends `EmbedderControlRequest::DateTimePicker` with the kind, the sanitised value and the raw min/max/step; the answer is sanitised by the input and fires `input` then `change` only when the value changed (`Drop` cancels). `showPicker()` throws `InvalidStateError` (not mutable), `SecurityError` (cross-origin frame, except file and color) and `NotAllowedError` (no transient activation), the steps of servo/servo#50032. `reportValidity()` and a form's interactive validation send `EmbedderControlRequest::ValidationMessage` (300-char cap) instead of printing to the console, and the input's blur hides it.
+- **Why:** the browser can only show a picker or a validation bubble if the engine asks it to; printing a validation error to stdout is not user-visible (ED15, spec D9/D10).
+- **Tested by:** `third_party/servo/tests/mercury_forms.rs`.
+- **Drop when:** Servo has showPicker() (#50032) and sends the validation message to the embedder.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in
