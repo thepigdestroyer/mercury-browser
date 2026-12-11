@@ -631,7 +631,7 @@ diff --git a/lib.rs b/lib.rs
  pub use largest_contentful_paint_candidate::LCPCandidate;
  pub use layout_damage::LayoutDamage;
  pub use layout_dom::{
-@@ -91,8 +98,19 @@
+@@ -91,7 +98,18 @@
      fn as_any(&self) -> &dyn Any;
 
      /// Returns whether `new_range` was successfully set on an existing text run
@@ -642,17 +642,53 @@ diff --git a/lib.rs b/lib.rs
 +        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 +        new_paints_caret: bool,
 +    ) -> bool;
-
++
 +    // Mercury: new method (lane txt-1, EB7), next to `set_text_run_selection` and independent of it.
 +    /// Returns whether `highlights` was successfully set on an existing text run. The highlights
 +    /// replace the previous ones of the text run (an empty set clears them); they are painted
 +    /// beside the selection and a new display list (not a new layout) is enough to show them.
 +    fn set_text_run_highlights(&self, highlights: TextHighlights) -> bool;
-+
+
      /// Set whether or not this node is selected when it is an element. Returns `true`
      /// if anything changed that requires a new display list.
-     fn set_element_selection(&self, selected: bool) -> bool;
-@@ -655,6 +673,8 @@
+@@ -421,6 +439,12 @@
+         animation_timeline_value: f64,
+     ) -> Option<ServoArc<Font>>;
+     fn query_scrolling_area(&self, node: Option<TrustedNodeAddress>) -> Rect<i32, CSSPixel>;
++    /// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node`, or of the root element
++    /// when `node` is `None` (the viewport's scroller).
++    fn query_scroll_behavior(
++        &self,
++        node: Option<TrustedNodeAddress>,
++    ) -> ScrollBehaviorQueryResponse;
+     /// Find the closest character offset of the point within descendants of the given
+     /// node, if it has text content. This works even if the point is outside of all of
+     /// the layout boxes of the node.
+@@ -584,6 +608,14 @@
+     Element(UntrustedNodeAddress, AxesOverflow),
+ }
+
++/// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of an element, or of the root element
++/// for the viewport: whether a scroll with `behavior: 'auto'` animates.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum ScrollBehaviorQueryResponse {
++    Auto,
++    Smooth,
++}
++
+ #[derive(Debug, PartialEq)]
+ pub enum QueryMsg {
+     BoxArea,
+@@ -597,6 +629,8 @@
+     NodesFromPointQuery,
+     OffsetParentQuery,
+     ScrollParentQuery,
++    // Mercury: SCR-1 (ED20), the computed `scroll-behavior` of a scroller.
++    ScrollBehaviorQuery,
+     ResolvedFontStyleQuery,
+     /// A style query, with an optional [`PropertyId`], used to limit the phases
+     /// of layout run before the query.
+@@ -655,6 +689,8 @@
  }
 
  malloc_size_of_is_0!(RestyleReason);

@@ -6555,6 +6555,26 @@ new file mode 100644
 diff --git a/layout_impl.rs b/layout_impl.rs
 --- a/layout_impl.rs
 +++ b/layout_impl.rs
+@@ -27,8 +27,8 @@
+     LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory, LayoutNode, NodeRenderingType,
+     OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest,
+     ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult, ReflowStatistics,
+-    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
+-    with_layout_state,
++    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
++    SegmentGranularity, TrustedNodeAddress, with_layout_state,
+ };
+ use log::{debug, warn};
+ use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
+@@ -41,7 +41,7 @@
+     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
+ };
+ use profile_traits::{path, time_profile};
+-use rustc_hash::FxHashMap;
++use rustc_hash::{FxHashMap, FxHashSet};
+ use script::layout_dom::{
+     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
+ };
 @@ -89,6 +89,7 @@
  use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
  use crate::display_list::{DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree};
@@ -6563,7 +6583,19 @@ diff --git a/layout_impl.rs b/layout_impl.rs
  use crate::query::{
      BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
      process_box_area_request, process_box_areas_request, process_client_rect_request,
-@@ -197,6 +198,9 @@
+@@ -96,8 +97,10 @@
+     process_current_css_zoom_query, process_effective_overflow_query,
+     process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
+     process_resolved_font_style_query, process_resolved_style_request,
+-    process_scroll_container_query,
++    process_scroll_behavior_query, process_scroll_container_query,
+ };
++// Mercury: SCR-1 (ED21), the anchor snapshot around a reflow.
++use crate::scroll_anchor_snapshot::ScrollAnchorSnapshot;
+ use crate::selection::PositionInInlineFormattingContext;
+ use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
+ use crate::{BoxTree, FragmentTree};
+@@ -197,9 +200,20 @@
      /// The box tree.
      box_tree: RefCell<Option<Arc<BoxTree>>>,
 
@@ -6573,15 +6605,128 @@ diff --git a/layout_impl.rs b/layout_impl.rs
      /// The fragment tree.
      fragment_tree: RefCell<Option<Rc<FragmentTree>>>,
 
-@@ -906,6 +910,7 @@
++    /// Mercury: SCR-1 (ED21). The anchors of the old fragment tree, captured just before it is
++    /// replaced, adjusted after the new stacking context tree (and its scroll tree) is built.
++    scroll_anchor_snapshot: RefCell<Option<ScrollAnchorSnapshot>>,
++
++    /// Mercury: SCR-1 (ED21). The scrollers moved by script or by the renderer since the last
++    /// anchoring pass; anchoring leaves them alone for that reflow.
++    suppressed_scrolls: RefCell<FxHashSet<ExternalScrollId>>,
++
+     /// The [`StackingContextTree`] cached from previous layouts.
+     stacking_context_tree: RefCell<Option<StackingContextTree>>,
+
+@@ -607,6 +621,18 @@
+         })
+     }
+
++    /// Mercury: SCR-1 (ED20).
++    #[servo_tracing::instrument(skip_all)]
++    fn query_scroll_behavior(
++        &self,
++        node: Option<TrustedNodeAddress>,
++    ) -> ScrollBehaviorQueryResponse {
++        with_layout_state(|| {
++            let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
++            process_scroll_behavior_query(node)
++        })
++    }
++
+     #[servo_tracing::instrument(skip_all)]
+     fn query_text_index(
+         &self,
+@@ -760,6 +786,15 @@
+             return;
+         };
+
++        // Mercury: SCR-1 (ED21). The renderer moved these scrollers: the next anchoring pass
++        // must not move them back.
++        {
++            let mut suppressed = self.suppressed_scrolls.borrow_mut();
++            for scroll_id in scroll_states.keys() {
++                suppressed.insert(*scroll_id);
++            }
++        }
++
+         let offsets = stacking_context_tree
+             .paint_info
+             .scroll_tree
+@@ -906,7 +941,10 @@
              need_new_display_list: Cell::new(false),
              need_new_stacking_context_tree: Cell::new(false),
              box_tree: Default::default(),
 +            counters: Default::default(), // Mercury: ED5
              fragment_tree: Default::default(),
++            scroll_anchor_snapshot: Default::default(), // Mercury: SCR-1 (ED21)
++            suppressed_scrolls: Default::default(),      // Mercury: SCR-1 (ED21)
              stacking_context_tree: Default::default(),
              paint_api: config.paint_api,
-@@ -1351,6 +1356,8 @@
+             stylist: Stylist::new(device, QuirksMode::NoQuirks),
+@@ -1011,6 +1049,11 @@
+     fn handle_update_scroll_node_request(&self, reflow_request: &ReflowRequest) -> bool {
+         if let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
+         {
++            // Mercury: SCR-1 (ED21). The next anchoring pass leaves this scroller alone (this
++            // reflow may have skipped the adjust entirely, so the suppression outlives it).
++            self.suppressed_scrolls
++                .borrow_mut()
++                .insert(external_scroll_id);
+             self.set_scroll_offset_from_script(external_scroll_id, offset)
+         } else {
+             false
+@@ -1099,6 +1142,15 @@
+     fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
+         self.maybe_print_reflow_event(&reflow_request);
+
++        // Mercury: SCR-1 (ED21). A script scroll suppresses anchoring of its scroller for this
++        // reflow: the scroll is applied later in it, and anchoring against the old offset would
++        // only be undone.
++        if let ReflowGoal::UpdateScrollNode(external_scroll_id, _) = reflow_request.reflow_goal {
++            self.suppressed_scrolls
++                .borrow_mut()
++                .insert(external_scroll_id);
++        }
++
+         if self.can_skip_reflow_request_entirely(&reflow_request) {
+             // We can skip layout, but we might need to update a scroll node.
+             return self
+@@ -1109,6 +1161,21 @@
+                 });
+         }
+
++        // Mercury: SCR-1 (ED21). The anchors of the old tree, taken before layout runs: layout
++        // reuses and mutates the old fragments in place, so a later capture would already see
++        // the new geometry. They are compared with the new tree after the stacking context tree
++        // (and its scroll tree) is rebuilt.
++        {
++            let fragment_tree = self.fragment_tree.borrow();
++            let stacking_context_tree = self.stacking_context_tree.borrow();
++            *self.scroll_anchor_snapshot.borrow_mut() = Some(ScrollAnchorSnapshot::capture(
++                fragment_tree.as_deref(),
++                stacking_context_tree
++                    .as_ref()
++                    .map(|tree| &tree.paint_info.scroll_tree),
++            ));
++        }
++
+         let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
+         let document = unsafe { document.dangerous_style_node() }
+             .as_document()
+@@ -1148,7 +1215,13 @@
+
+         if self.build_stacking_context_tree_for_reflow(&reflow_request) {
+             reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
++            // Mercury: SCR-1 (ED21). The scroll tree of the new tree exists: keep each anchor
++            // where it was on screen.
++            self.adjust_scroll_anchors();
+         }
++        // Mercury: SCR-1 (ED21). A reflow that did not rebuild the stacking context tree keeps
++        // no anchor snapshot for a later one.
++        let _ = self.scroll_anchor_snapshot.borrow_mut().take();
+         if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
+             reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
+         }
+@@ -1351,6 +1424,8 @@
              parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
              parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
              device_size: reflow_request.viewport_details.device_size.cast_unit(),
@@ -6590,7 +6735,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let restyle = reflow_request
-@@ -1387,7 +1394,19 @@
+@@ -1387,7 +1462,19 @@
          }
 
          let root_node = root_element.as_node();
@@ -6611,7 +6756,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1394,6 +1413,9 @@
+@@ -1394,6 +1481,9 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
@@ -6621,6 +6766,52 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let mut layout_roots = Vec::new();
          let damage = {
              let box_tree = &mut *box_tree;
+@@ -1687,6 +1777,37 @@
+         true
+     }
+
++    /// Mercury: SCR-1 (ED21). After the stacking context tree (and its scroll tree) is rebuilt
++    /// from the new fragment tree, move every scroller whose anchor moved so the anchor stays
++    /// where it was on screen, and send the applied absolute offsets to paint.
++    fn adjust_scroll_anchors(&self) {
++        let Some(snapshot) = self.scroll_anchor_snapshot.borrow_mut().take() else {
++            return;
++        };
++        let fragment_tree = self.fragment_tree.borrow();
++        let Some(fragment_tree) = fragment_tree.as_ref() else {
++            return;
++        };
++        let mut stacking_context_tree = self.stacking_context_tree.borrow_mut();
++        let Some(stacking_context_tree) = stacking_context_tree.as_mut() else {
++            return;
++        };
++        let suppressed = std::mem::take(&mut *self.suppressed_scrolls.borrow_mut());
++        let adjusted = snapshot.adjust(
++            fragment_tree,
++            &mut stacking_context_tree.paint_info.scroll_tree,
++            &suppressed,
++        );
++        for (external_scroll_id, offset) in adjusted {
++            self.paint_api.scroll_node_by_delta(
++                self.webview_id,
++                self.id.into(),
++                offset,
++                external_scroll_id,
++            );
++        }
++    }
++
+     fn set_scroll_offset_from_script(
+         &self,
+         external_scroll_id: ExternalScrollId,
+@@ -2132,6 +2253,7 @@
+                 QueryMsg::InnerWindowDimensionsQuery |
+                 QueryMsg::PaddingQuery |
+                 QueryMsg::ResolvedFontStyleQuery |
++                QueryMsg::ScrollBehaviorQuery |
+                 QueryMsg::ScrollParentQuery |
+                 QueryMsg::StyleQuery => Self::empty(),
+             },
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -6647,6 +6838,16 @@ diff --git a/lib.rs b/lib.rs
  mod layout_box_base;
  mod layout_impl;
  mod taffy;
+@@ -29,6 +37,9 @@
+ mod query;
+ mod quotes;
+ mod replaced;
++// Mercury: lane scr-1 (ED21): scroll anchoring, and its fragment-tree adapter.
++mod scroll_anchor_snapshot;
++mod scroll_anchoring;
+ mod selection;
+ mod sizing;
+ mod style_ext;
 diff --git a/lists.rs b/lists.rs
 --- a/lists.rs
 +++ b/lists.rs
@@ -6833,6 +7034,26 @@ diff --git a/lists.rs b/lists.rs
 diff --git a/query.rs b/query.rs
 --- a/query.rs
 +++ b/query.rs
+@@ -15,8 +15,8 @@
+ use euclid::{Point2D, Rect, Size2D};
+ use layout_api::{
+     AxesOverflow, BoxAreaType, CSSPixelRectVec, DangerousStyleElementOf, LayoutElement,
+-    LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse, ScrollContainerQueryFlags,
+-    ScrollContainerResponse,
++    LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse,
++    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
+ };
+ use paint_api::display_list::ScrollTree;
+ use script::layout_dom::ServoLayoutNode;
+@@ -42,7 +42,7 @@
+ use style::stylist::RuleInclusion;
+ use style::traversal::resolve_style;
+ use style::values::computed::transform::Matrix3D;
+-use style::values::computed::{Float, Size};
++use style::values::computed::{Float, ScrollBehavior, Size};
+ use style::values::generics::font::LineHeight;
+ use style::values::generics::position::AspectRatio;
+ use style::values::specified::GenericGridTemplateComponent;
 @@ -450,7 +450,8 @@
          Fragment::AbsoluteOrFixedPositionedPlaceholder(_) |
          Fragment::Image(_) |
@@ -6843,6 +7064,33 @@ diff --git a/query.rs b/query.rs
      }
  }
 
+@@ -933,6 +934,26 @@
+     }
+ }
+
++/// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node`, or `Auto` when the node has
++/// no box (and for the viewport, whose root element the caller passes). The property exists in
++/// Stylo for Servo behind the static preference `layout.css.scroll-behavior.enabled`.
++pub(crate) fn process_scroll_behavior_query(
++    node: Option<ServoLayoutNode<'_>>,
++) -> ScrollBehaviorQueryResponse {
++    let Some(node) = node else {
++        return ScrollBehaviorQueryResponse::Auto;
++    };
++    let Some(scroll_behavior) =
++        node.with_layout_box_base(|base| base.style.get_box().scroll_behavior)
++    else {
++        return ScrollBehaviorQueryResponse::Auto;
++    };
++    match scroll_behavior {
++        ScrollBehavior::Smooth => ScrollBehaviorQueryResponse::Smooth,
++        ScrollBehavior::Auto => ScrollBehaviorQueryResponse::Auto,
++    }
++}
++
+ /// <https://html.spec.whatwg.org/multipage/#get-the-text-steps>
+ pub fn get_the_text_steps(node: ServoLayoutNode<'_>) -> String {
+     // Step 1: If element is not being rendered or if the user agent is a non-CSS user agent, then
 diff --git a/replaced.rs b/replaced.rs
 --- a/replaced.rs
 +++ b/replaced.rs
@@ -6910,6 +7158,393 @@ new file mode 100644
 +match_block_trailing_comma = true
 +reorder_imports = true
 +style_edition = "2024"
+diff --git a/scroll_anchor_snapshot.rs b/scroll_anchor_snapshot.rs
+new file mode 100644
+--- /dev/null
++++ b/scroll_anchor_snapshot.rs
+@@ -0,0 +1,310 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file for SCR-1 (ED21 scroll anchoring): the fragment-tree adapter around the pure
++// selection and offset math in `scroll_anchoring.rs`. The rules follow CSS Scroll Anchoring 1
++// (<https://drafts.csswg.org/css-scroll-anchoring-1/>) and Gecko's ScrollAnchorContainer
++// (layout/generic/ScrollAnchorContainer.cpp, MPL-2.0) as a design; no Gecko code is copied.
++// It lives in its own file, not in `scroll_anchoring.rs`, because that file is compiled as a
++// module of the pure test target (`tests/scroll_anchoring.rs`), where this crate's fragment tree
++// types do not exist.
++
++use app_units::Au;
++use paint_api::display_list::{ScrollTree, ScrollType, SpatialTreeNodeInfo};
++use rustc_hash::{FxHashMap, FxHashSet};
++use servo_config::pref;
++use style::computed_values::position::T as Position;
++use webrender_api::ExternalScrollId;
++use webrender_api::units::LayoutVector2D;
++
++use crate::fragment_tree::{Fragment, FragmentFlags, FragmentTree};
++use crate::geom::PhysicalRect;
++use crate::scroll_anchoring::{
++    AnchorCandidate, AnchorKey, AnchorPoint, AnchorRect, anchored_offset, select_anchor,
++};
++
++/// One scroller's anchor from before a reflow: what to find again, and where it was.
++struct ScrollAnchorEntry {
++    scroll_id: ExternalScrollId,
++    key: AnchorKey,
++    /// The anchor's border-box origin in the scroller's content coordinates.
++    position: AnchorPoint,
++}
++
++/// The anchors of every scroller before a reflow, so that after it each scroller can be moved by
++/// the displacement of its anchor.
++#[derive(Default)]
++pub(crate) struct ScrollAnchorSnapshot(Vec<ScrollAnchorEntry>);
++
++/// The external scroll id of the outermost scroll node of `scroll_tree` (the viewport's).
++fn root_scroll_id(scroll_tree: &ScrollTree) -> Option<ExternalScrollId> {
++    for node in &scroll_tree.nodes {
++        let SpatialTreeNodeInfo::Scroll(info) = &node.info else {
++            continue;
++        };
++        let mut ancestor = node.parent;
++        let mut is_nested = false;
++        while let Some(id) = ancestor {
++            let ancestor_node = scroll_tree.get_node(id);
++            if matches!(ancestor_node.info, SpatialTreeNodeInfo::Scroll(_)) {
++                is_nested = true;
++                break;
++            }
++            ancestor = ancestor_node.parent;
++        }
++        if !is_nested {
++            return Some(info.external_id);
++        }
++    }
++    None
++}
++
++/// The scrollport of `scroll_id` in its scroller's content coordinates: the offset the content is
++/// shown at, and the size of the visible box.
++fn scrollport_in_content_space(
++    scroll_tree: &ScrollTree,
++    scroll_id: ExternalScrollId,
++) -> Option<AnchorRect> {
++    let node = scroll_tree
++        .nodes
++        .iter()
++        .find(|node| node.external_id() == Some(scroll_id))?;
++    let SpatialTreeNodeInfo::Scroll(info) = &node.info else {
++        return None;
++    };
++    Some(AnchorRect::new(
++        AnchorPoint::new(
++            Au::from_f32_px(info.offset.x),
++            Au::from_f32_px(info.offset.y),
++        ),
++        euclid::Size2D::new(
++            Au::from_f32_px(info.clip_rect.size().width),
++            Au::from_f32_px(info.clip_rect.size().height),
++        ),
++    ))
++}
++
++/// Whether `box_fragment` is excluded from anchor selection by its own properties (the subtree is
++/// excluded with it). `overflow-anchor: none` joins this check with SCR-1 T5, when the property is
++/// in Servo's Stylo.
++fn box_fragment_is_excluded(box_fragment: &crate::fragment_tree::BoxFragment) -> bool {
++    let style = box_fragment.style();
++    if style.get_box().position == Position::Fixed {
++        return true;
++    }
++    if box_fragment
++        .base
++        .flags
++        .intersects(FragmentFlags::DO_NOT_PAINT | FragmentFlags::IS_OUTSIDE_LIST_ITEM_MARKER)
++    {
++        return true;
++    }
++    false
++}
++
++/// Walk `fragment` depth first in tree order, collecting one candidate per box fragment for the
++/// scroller it belongs to. `position` is the origin of the parent's content rectangle in
++/// `scroller`'s content coordinates.
++fn walk_fragments(
++    fragment: &Fragment,
++    position: AnchorPoint,
++    scroller: ExternalScrollId,
++    excluded: bool,
++    scroll_tree: &ScrollTree,
++    candidates: &mut Vec<(ExternalScrollId, AnchorCandidate)>,
++) {
++    let mut child_position = position;
++    let mut child_scroller = scroller;
++    let mut child_excluded = excluded;
++
++    if let Some(box_fragment) = fragment.retrieve_box_fragment().as_deref() {
++        let is_excluded = excluded || box_fragment_is_excluded(box_fragment);
++        if let Some(tag) = box_fragment.base.tag {
++            candidates.push((
++                scroller,
++                AnchorCandidate {
++                    key: AnchorKey(tag.to_display_list_fragment_id()),
++                    rect: to_anchor_rect(
++                        box_fragment
++                            .border_rect()
++                            .translate(position.to_vector().cast_unit()),
++                    ),
++                    excluded: is_excluded,
++                },
++            ));
++        }
++
++        // A fragment that generates its own scroll frame starts a new scroller for its children:
++        // they no longer belong to the outer one, and their coordinates start at its content.
++        child_position = AnchorPoint::zero();
++        child_excluded = false;
++        if let Some(scroll_id) = box_fragment
++            .generated_scroll_tree_node_id()
++            .and_then(|node_id| scroll_tree.get_node(node_id).external_id())
++        {
++            child_scroller = scroll_id;
++        } else {
++            child_position = position + box_fragment.content_rect().origin.to_vector().cast_unit();
++            child_excluded = is_excluded;
++        }
++    } else if let Some(base) = fragment.base() {
++        child_position = position + base.rect().origin.to_vector().cast_unit();
++    }
++
++    let Some(children) = fragment.children() else {
++        return;
++    };
++    for child in children.iter() {
++        walk_fragments(
++            child,
++            child_position,
++            child_scroller,
++            child_excluded,
++            scroll_tree,
++            candidates,
++        );
++    }
++}
++
++fn to_anchor_rect(rect: PhysicalRect<Au>) -> AnchorRect {
++    AnchorRect::new(
++        AnchorPoint::new(rect.origin.x, rect.origin.y),
++        euclid::Size2D::new(rect.size.width, rect.size.height),
++    )
++}
++
++impl ScrollAnchorSnapshot {
++    /// Walk the fragment tree and the scroll tree; empty when either is missing or the
++    /// preference is off.
++    pub(crate) fn capture(
++        fragment_tree: Option<&FragmentTree>,
++        scroll_tree: Option<&ScrollTree>,
++    ) -> Self {
++        if !pref!(layout_css_scroll_anchoring_enabled) {
++            return Self::default();
++        }
++        let (Some(fragment_tree), Some(scroll_tree)) = (fragment_tree, scroll_tree) else {
++            return Self::default();
++        };
++        let Some(root_scroll_id) = root_scroll_id(scroll_tree) else {
++            return Self::default();
++        };
++
++        let mut candidates = Vec::new();
++        for fragment in &fragment_tree.root_fragments {
++            walk_fragments(
++                fragment,
++                AnchorPoint::zero(),
++                root_scroll_id,
++                false,
++                scroll_tree,
++                &mut candidates,
++            );
++        }
++
++        let mut entries = Vec::new();
++        for scroll_id in candidates.iter().map(|(scroll_id, _)| *scroll_id) {
++            if entries.iter().any(|entry: &ScrollAnchorEntry| entry.scroll_id == scroll_id) {
++                continue;
++            }
++            let Some(scrollport) = scrollport_in_content_space(scroll_tree, scroll_id) else {
++                continue;
++            };
++            let scroller_candidates = || {
++                candidates
++                    .iter()
++                    .filter(|(candidate_scroller, _)| *candidate_scroller == scroll_id)
++                    .map(|(_, candidate)| AnchorCandidate {
++                        key: candidate.key,
++                        rect: candidate.rect,
++                        excluded: candidate.excluded,
++                    })
++            };
++            let Some(key) = select_anchor(scroller_candidates(), scrollport) else {
++                continue;
++            };
++            let Some(position) = candidates
++                .iter()
++                .filter(|(candidate_scroller, _)| *candidate_scroller == scroll_id)
++                .find(|(_, candidate)| candidate.key == key)
++                .map(|(_, candidate)| candidate.rect.origin)
++            else {
++                continue;
++            };
++            entries.push(ScrollAnchorEntry {
++                scroll_id,
++                key,
++                position,
++            });
++        }
++        Self(entries)
++    }
++
++    /// Find each anchor in the new fragment tree and move its scroller by the anchor's
++    /// displacement. Returns the absolute offsets to send to paint, one per adjusted scroller.
++    pub(crate) fn adjust(
++        &self,
++        fragment_tree: &FragmentTree,
++        scroll_tree: &mut ScrollTree,
++        suppressed: &FxHashSet<ExternalScrollId>,
++    ) -> Vec<(ExternalScrollId, LayoutVector2D)> {
++        if self.0.is_empty() {
++            return Vec::new();
++        }
++        let Some(root_scroll_id) = root_scroll_id(scroll_tree) else {
++            return Vec::new();
++        };
++
++        let mut candidates = Vec::new();
++        for fragment in &fragment_tree.root_fragments {
++            walk_fragments(
++                fragment,
++                AnchorPoint::zero(),
++                root_scroll_id,
++                false,
++                scroll_tree,
++                &mut candidates,
++            );
++        }
++
++        // The first fragment of a key wins (a tag is unique in a tree).
++        let mut positions: FxHashMap<u64, (ExternalScrollId, AnchorPoint, bool)> =
++            FxHashMap::default();
++        for (scroll_id, candidate) in candidates {
++            positions
++                .entry(candidate.key.0)
++                .or_insert((scroll_id, candidate.rect.origin, candidate.excluded));
++        }
++
++        let mut adjusted = Vec::new();
++        for entry in &self.0 {
++            // A script or user scroll of this scroller since the last reflow: do not fight it.
++            if suppressed.contains(&entry.scroll_id) {
++                continue;
++            }
++            let Some((scroll_id, new_position, excluded)) = positions.get(&entry.key.0) else {
++                continue;
++            };
++            // The anchor must still belong to the same scroller, and not have become excluded
++            // (an element in an `overflow-anchor: none` subtree is as good as removed).
++            if *scroll_id != entry.scroll_id || *excluded {
++                continue;
++            }
++            let Some(current) = scroll_tree.scroll_offset(entry.scroll_id) else {
++                continue;
++            };
++            let offset = anchored_offset(current, entry.position, *new_position);
++            // Despite its name the setter takes the absolute offset, and it returns the one the
++            // scroll tree clamped to; paint gets that, never the requested delta.
++            if let Some(offset) = scroll_tree.set_scroll_offset_for_node_with_external_scroll_id(
++                entry.scroll_id,
++                offset,
++                ScrollType::Script,
++            ) {
++                adjusted.push((entry.scroll_id, offset));
++            }
++        }
++        adjusted
++    }
++}
+diff --git a/scroll_anchoring.rs b/scroll_anchoring.rs
+new file mode 100644
+--- /dev/null
++++ b/scroll_anchoring.rs
+@@ -0,0 +1,67 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file for SCR-1 (ED21 scroll anchoring). The selection and the offset math follow
++// CSS Scroll Anchoring 1 §2.1 (<https://drafts.csswg.org/css-scroll-anchoring-1/>) and Gecko's
++// ScrollAnchorContainer::FindAnchor (layout/generic/ScrollAnchorContainer.cpp, MPL-2.0) as a
++// design; no Gecko code is copied. The fragment-tree adapter is SCR-1 T6.
++
++use app_units::Au;
++use euclid::{Point2D, Rect, UnknownUnit};
++use webrender_api::units::LayoutVector2D;
++
++/// The identity of an anchor candidate: `Tag::to_display_list_fragment_id()`, stable across a
++/// reflow and across a rebuilt fragment tree.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) struct AnchorKey(pub(crate) u64);
++
++pub(crate) type AnchorRect = Rect<Au, UnknownUnit>;
++pub(crate) type AnchorPoint = Point2D<Au, UnknownUnit>;
++
++/// One element that can anchor a scroller, with its border-box rectangle in the scroller's
++/// scrollport coordinates.
++pub(crate) struct AnchorCandidate {
++    pub(crate) key: AnchorKey,
++    pub(crate) rect: AnchorRect,
++    pub(crate) excluded: bool,
++}
++
++/// CSS Scroll Anchoring 1 §2.1 (Gecko's `ScrollAnchorContainer::FindAnchor`): the first candidate
++/// in tree order that is fully visible in the scrollport and not excluded; otherwise the first
++/// partially visible one. `None` when nothing intersects the scrollport.
++pub(crate) fn select_anchor(
++    candidates: impl Iterator<Item = AnchorCandidate>,
++    scrollport: AnchorRect,
++) -> Option<AnchorKey> {
++    let mut first_partially_visible = None;
++    for candidate in candidates {
++        if candidate.excluded {
++            continue;
++        }
++        if candidate.rect.intersection(&scrollport).is_none() {
++            continue;
++        }
++        if scrollport.contains_rect(&candidate.rect) {
++            return Some(candidate.key);
++        }
++        if first_partially_visible.is_none() {
++            first_partially_visible = Some(candidate.key);
++        }
++    }
++    first_partially_visible
++}
++
++/// O' = O + (P' - P), per axis: keep the anchor where it was on screen by moving the offset by
++/// its displacement. The scroll tree clamps the result to the scroll range.
++pub(crate) fn anchored_offset(
++    current: LayoutVector2D,
++    old_anchor_position: AnchorPoint,
++    new_anchor_position: AnchorPoint,
++) -> LayoutVector2D {
++    let displacement = new_anchor_position - old_anchor_position;
++    LayoutVector2D::new(
++        current.x + displacement.x.to_f32_px(),
++        current.y + displacement.y.to_f32_px(),
++    )
++}
 diff --git a/stylesheets/user-agent.css b/stylesheets/user-agent.css
 --- a/stylesheets/user-agent.css
 +++ b/stylesheets/user-agent.css
@@ -9969,4 +10604,126 @@ new file mode 100644
 +        assert!(map_highlights(&[], identity).is_empty());
 +        assert!(place_segments(simple_glyphs(3), run(0, 3), &[]).is_empty());
 +    }
++}
+diff --git a/tests/scroll_anchoring.rs b/tests/scroll_anchoring.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/scroll_anchoring.rs
+@@ -0,0 +1,117 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file for SCR-1 (ED21). Tests of `scroll_anchoring.rs`, which names no Servo or
++// Stylo type and is therefore included by path: this test needs no engine at all.
++
++#[path = "../scroll_anchoring.rs"]
++#[allow(dead_code)]
++mod scroll_anchoring;
++
++use app_units::Au;
++use euclid::{Point2D, Rect, Size2D, UnknownUnit};
++use webrender_api::units::LayoutVector2D;
++
++use scroll_anchoring::{AnchorCandidate, AnchorKey, anchored_offset, select_anchor};
++
++fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect<Au, UnknownUnit> {
++    Rect::new(
++        Point2D::new(Au::from_f32_px(x), Au::from_f32_px(y)),
++        Size2D::new(Au::from_f32_px(w), Au::from_f32_px(h)),
++    )
++}
++
++#[test]
++fn a_fully_visible_candidate_beats_a_partially_visible_one() {
++    // scrollport 0,0 100x100; candidate A peeks in at the top (partly visible),
++    // candidate B is fully inside and comes later in tree order.
++    let candidates = vec![
++        AnchorCandidate {
++            key: AnchorKey(1),
++            rect: rect(0.0, -50.0, 100.0, 60.0),
++            excluded: false,
++        },
++        AnchorCandidate {
++            key: AnchorKey(2),
++            rect: rect(0.0, 20.0, 100.0, 40.0),
++            excluded: false,
++        },
++    ];
++    assert_eq!(
++        select_anchor(candidates.into_iter(), rect(0.0, 0.0, 100.0, 100.0)),
++        Some(AnchorKey(2))
++    );
++}
++
++#[test]
++fn without_a_fully_visible_candidate_the_first_partial_one_wins() {
++    let candidates = vec![
++        AnchorCandidate {
++            key: AnchorKey(7),
++            rect: rect(0.0, 80.0, 100.0, 40.0),
++            excluded: false,
++        },
++        AnchorCandidate {
++            key: AnchorKey(8),
++            rect: rect(0.0, -10.0, 100.0, 20.0),
++            excluded: false,
++        },
++    ];
++    assert_eq!(
++        select_anchor(candidates.into_iter(), rect(0.0, 0.0, 100.0, 100.0)),
++        Some(AnchorKey(7))
++    );
++}
++
++#[test]
++fn an_excluded_candidate_is_skipped() {
++    let candidates = vec![
++        AnchorCandidate {
++            key: AnchorKey(1),
++            rect: rect(0.0, 10.0, 50.0, 50.0),
++            excluded: true,
++        },
++        AnchorCandidate {
++            key: AnchorKey(2),
++            rect: rect(0.0, 30.0, 50.0, 50.0),
++            excluded: false,
++        },
++    ];
++    assert_eq!(
++        select_anchor(candidates.into_iter(), rect(0.0, 0.0, 100.0, 100.0)),
++        Some(AnchorKey(2))
++    );
++}
++
++#[test]
++fn nothing_visible_has_no_anchor() {
++    let candidates = vec![AnchorCandidate {
++        key: AnchorKey(1),
++        rect: rect(0.0, 200.0, 50.0, 50.0),
++        excluded: false,
++    }];
++    assert_eq!(
++        select_anchor(candidates.into_iter(), rect(0.0, 0.0, 100.0, 100.0)),
++        None
++    );
++}
++
++#[test]
++fn anchored_offset_moves_with_the_anchor() {
++    let current = LayoutVector2D::new(40.0, 300.0);
++    // Content moved down 500 px: keep the anchor in place by scrolling 500 more.
++    let offset = anchored_offset(
++        current,
++        Point2D::new(Au(0), Au::from_f32_px(100.0)),
++        Point2D::new(Au(0), Au::from_f32_px(600.0)),
++    );
++    assert_eq!(offset, LayoutVector2D::new(40.0, 800.0));
++    // Content moved up: the offset shrinks; the scroll tree clamps the negative result.
++    let offset = anchored_offset(
++        current,
++        Point2D::new(Au(0), Au::from_f32_px(600.0)),
++        Point2D::new(Au(0), Au::from_f32_px(100.0)),
++    );
++    assert_eq!(offset, LayoutVector2D::new(40.0, -200.0));
 +}

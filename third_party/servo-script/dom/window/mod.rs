@@ -9,6 +9,7 @@ mod layout_image;
 pub(crate) mod location;
 pub(crate) mod screen;
 pub(crate) mod scrolling_box;
+// Mercury: SCR-1 (ED20), the smooth-scroll state and its easing live in their own module.
 pub(crate) mod smooth_scroll;
 pub(crate) mod useractivation;
 #[allow(clippy::module_inception, reason = "The interface name is Window")]

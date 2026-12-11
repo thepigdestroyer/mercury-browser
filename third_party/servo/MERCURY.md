@@ -84,6 +84,23 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+Changes made by lane scr-1 (scrolling, 10 Dec 2026).
+
+### Scrolling engine rows — `tests/mercury_scrolling.rs` (new)
+
+- **What:** 14 headless-webview rows for ED20 (smooth scrolling: `scroll-behavior: smooth`, `behavior: 'smooth'`,
+  clamping, an interrupted animation, a user scroll cancelling it, a removed element stopping it, one `scrollend`, the
+  pref off meaning instant) and ED21 (scroll anchoring: content inserted above the viewport, inner scrollers, script
+  scrolls not re-anchored, a removed anchor not jumping, the pref off not anchoring). Kept out of Servo's own test
+  files so that a Servo bump does not conflict with them; built through `crates/mercury-engine-tests`
+  (`[[test]] name = "mercury_scrolling"`) and run by `make engine-tests` (`scripts/ci/engine-tests.sh`, one test per
+  process, since Servo allows one engine per process).
+- **Why:** Mercury's scrolling spans servo-script, servo-layout and servo-config; only a real engine run proves the
+  pieces together.
+- **Tested by:** itself: `make engine-tests`, 14 rows, 0 failed.
+- **Gap:** the `overflow-anchor: none` exclusion row waits for Stylo to be vendored (OD-10, T5).
+- **Drop when:** the rows are ported to Servo's own `tests/` upstream, or Mercury stops patching these crates.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
