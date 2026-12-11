@@ -12,10 +12,14 @@ tab | Passwords | | unselected, item 5 of 8
 tab | Site settings | | selected, item 6 of 8
 tab | Advanced | | unselected, item 7 of 8
 text | Site settings | |
+text | Defaults for every site | |
+text | What a site gets when it has no rule of its own. A site's own rule wins. | |
 text | Camera | |
 combobox | Camera | | collapsed, value "Ask"
 text | Microphone | |
 combobox | Microphone | | collapsed, value "Ask"
+text | For www.example.com | |
+text | A change here applies to this site only. | |
 text | Zoom: 125% | |
 text | This site | |
 button | Reset Zoom: 125% | |
@@ -24,11 +28,12 @@ text | Your default | |
 button | Reset Popups: Block | |
 text | Camera for this site | |
 combobox | Camera for this site | | collapsed, value "Allow"
+text | Web apps for links | |
+text | A web app can ask to open links of one kind (mailto: links, for example). | |
 text | Web Mail (mailto: links from https://mail.example.com) | |
 text | Default | |
 button | Make Web Mail the default for mailto | | disabled
 button | Remove Web Mail for mailto | |
 text | Calendar (webcal: links from https://calendar.example.com) | |
-text | | |
 button | Make Calendar the default for webcal | |
 button | Remove Calendar for webcal | |
