@@ -93,6 +93,19 @@ pub(crate) fn connect_ui_callbacks(
         }
     });
 
+    // nav-basics: the toolbar's ✕ while the page loads (the same button as Reload).
+    let stop_controller = Rc::clone(&controller);
+    let stop_window = window.as_weak();
+    window.on_stop(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        stop_controller
+            .borrow_mut()
+            .queue_command(BrowserCommand::Stop);
+        if let Some(window) = stop_window.upgrade() {
+            window.window().request_redraw();
+        }
+    });
+
     let new_tab_controller = Rc::clone(&controller);
     let new_tab_window = window.as_weak();
     window.on_new_tab(move || {
@@ -257,6 +270,40 @@ mod tests {
         }
 
         assert_eq!(consumed, vec![true, false]);
+    }
+
+    // nav-basics
+    /// The toolbar's Stop button (the Reload button while the page loads) reaches the
+    /// controller. Nothing is connected here: a window without `on_stop` fails this.
+    #[test]
+    fn the_toolbar_stop_button_stops_the_active_tab() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        use mercury_ui::MainWindow;
+        use talaria_core::{BrowserCommand, BrowserController, BrowserEvent};
+
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the main window can be created");
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        super::connect_ui_callbacks(&window, Rc::clone(&controller), Rc::new(Cell::new(false)));
+        // A tab the engine has answered for accepts page commands.
+        let tab = controller.borrow().active_tab_id();
+        controller.borrow_mut().handle_event(
+            tab,
+            BrowserEvent::AddressChanged {
+                url: "https://a.test/".to_owned(),
+            },
+        );
+        assert_eq!(controller.borrow_mut().next_command(), None);
+
+        window.invoke_stop();
+
+        let queued = controller
+            .borrow_mut()
+            .next_command()
+            .expect("Stop was queued for the tab");
+        assert_eq!(queued.into_command(), BrowserCommand::Stop);
     }
 
     // tabs-plus
