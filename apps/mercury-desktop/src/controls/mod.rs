@@ -14,6 +14,7 @@
 
 mod color;
 mod context_menu;
+mod date_time;
 pub(crate) mod file_panel; // bookmarks lane: its file panels are here too
 mod geometry;
 mod select;
@@ -23,7 +24,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use mercury_ui::{ContextMenuRow, MainWindow, SelectPopupRow};
+use mercury_ui::date_picker::PickerKind;
+use mercury_ui::{ContextMenuRow, DateCell, MainWindow, SelectPopupRow};
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::dpi::{LogicalPosition, LogicalSize};
 use slint::winit_030::winit::event::{ElementState, KeyEvent};
@@ -31,7 +33,7 @@ use slint::winit_030::winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalK
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use talaria_core::{
     BrowserController, BrowserState, ControlAnswer, ControlId, ControlRect, ControlRequest,
-    PointerButton, PointerButtonAction, Rgb, TabActivation, TabId,
+    DateTimeKind, PointerButton, PointerButtonAction, Rgb, TabActivation, TabId,
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
@@ -39,6 +41,7 @@ use self::context_menu::with_view_source; // sh-pages
 use self::context_menu::{
     MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow, build_menu, with_login_chooser,
 };
+use self::date_time::{DateKey, DateModel, DateOutcome};
 use self::geometry::{Rect, element_in_window, place_at_point, place_beside};
 use self::select::{SelectKey, SelectModel, SelectRow};
 use crate::activation::consume_user_activation;
@@ -56,6 +59,8 @@ const POPUP_NONE: i32 = 0;
 const POPUP_SELECT: i32 = 1;
 const POPUP_COLOR: i32 = 2;
 const POPUP_MENU: i32 = 3;
+const POPUP_DATE_TIME: i32 = 4;
+const POPUP_VALIDATION: i32 = 5;
 
 /// Sizes in logical pixels, mirrored in `crates/mercury-ui/ui/controls/*.slint`.
 const SELECT_CAPTION_HEIGHT: f32 = 20.0;
@@ -65,6 +70,12 @@ const SELECT_MAX_WIDTH: f32 = 480.0;
 const SELECT_MAX_HEIGHT: f32 = 360.0;
 const COLOR_PICKER_WIDTH: f32 = 232.0;
 const COLOR_PICKER_HEIGHT: f32 = 282.0;
+const DATE_PICKER_WIDTH: f32 = 280.0;
+const DATE_PICKER_CALENDAR_HEIGHT: f32 = 336.0;
+const DATE_PICKER_TIME_HEIGHT: f32 = 110.0;
+const DATE_PICKER_DATETIME_HEIGHT: f32 = 372.0;
+const VALIDATION_WIDTH: f32 = 240.0;
+const VALIDATION_HEIGHT: f32 = 44.0;
 const MENU_WIDTH: f32 = 220.0;
 const MENU_PADDING: f32 = 8.0;
 
@@ -124,6 +135,40 @@ pub(crate) fn connect_controls(window: &MainWindow, controller: Rc<RefCell<Brows
     window.on_controls_color_done(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         with_controls(Controls::colour_done);
+    });
+    window.on_controls_date_day_picked(|index| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        if let Ok(index) = usize::try_from(index) {
+            with_controls(|controls| controls.date_day_picked(index));
+        }
+    });
+    window.on_controls_date_previous_month(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(Controls::date_previous_month);
+    });
+    window.on_controls_date_next_month(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(Controls::date_next_month);
+    });
+    window.on_controls_date_hour_changed(|hour| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(|controls| controls.date_hour_changed(hour));
+    });
+    window.on_controls_date_minute_changed(|minute| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(|controls| controls.date_minute_changed(minute));
+    });
+    window.on_controls_date_done(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(Controls::date_done);
+    });
+    window.on_controls_date_cancelled(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(|controls| controls.close(ControlAnswer::DateTime(None)));
+    });
+    window.on_controls_validation_dismissed(|| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        with_controls(|controls| controls.close(ControlAnswer::Dismiss));
     });
     // The page area moved or changed size: popups and the input-method area follow. Deferred,
     // because Slint reports the change while it lays out, possibly inside a state update.
@@ -223,6 +268,13 @@ enum Popup {
     },
     Color {
         model: ColorModel,
+        anchor: ControlRect,
+    },
+    DateTime {
+        model: DateModel,
+        anchor: ControlRect,
+    },
+    Validation {
         anchor: ControlRect,
     },
     Menu {
@@ -384,6 +436,21 @@ impl Controls {
                     }
                 }
             }
+            Popup::DateTime { model, .. } => {
+                if let Some(key) = date_key(&event.logical_key) {
+                    match model.key(key) {
+                        DateOutcome::Close(answer) => {
+                            closing = Some((ControlAnswer::DateTime(answer), None))
+                        }
+                        DateOutcome::Stay => refresh_date(&window, model),
+                    }
+                }
+            }
+            Popup::Validation { .. } => {
+                if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                    closing = Some((ControlAnswer::Dismiss, None));
+                }
+            }
             Popup::Menu { model, .. } => {
                 if let Some(key) = menu_key(&event.logical_key) {
                     match model.key(key) {
@@ -533,6 +600,64 @@ impl Controls {
             _ => return,
         };
         self.finish(answer, None);
+    }
+
+    fn date_day_picked(&self, index: usize) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if let Popup::DateTime { model, .. } = &mut self.state.borrow_mut().popup {
+            model.day_picked(index);
+            refresh_date(&window, model);
+        }
+    }
+
+    fn date_previous_month(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if let Popup::DateTime { model, .. } = &mut self.state.borrow_mut().popup {
+            model.previous_month();
+            refresh_date(&window, model);
+        }
+    }
+
+    fn date_next_month(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if let Popup::DateTime { model, .. } = &mut self.state.borrow_mut().popup {
+            model.next_month();
+            refresh_date(&window, model);
+        }
+    }
+
+    fn date_hour_changed(&self, hour: i32) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if let Popup::DateTime { model, .. } = &mut self.state.borrow_mut().popup {
+            model.hour_changed(hour);
+            refresh_date(&window, model);
+        }
+    }
+
+    fn date_minute_changed(&self, minute: i32) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        if let Popup::DateTime { model, .. } = &mut self.state.borrow_mut().popup {
+            model.minute_changed(minute);
+            refresh_date(&window, model);
+        }
+    }
+
+    fn date_done(&self) {
+        let answer = match &self.state.borrow().popup {
+            Popup::DateTime { model, .. } => model.answer(),
+            _ => return,
+        };
+        self.finish(ControlAnswer::DateTime(Some(answer)), None);
     }
 
     fn files_chosen(&self, tab_id: TabId, id: ControlId, paths: Vec<PathBuf>) {
@@ -739,17 +864,66 @@ fn open_popup(
                 sheet: Rc::default(),
             }
         }
-        // txt-2 T6/T7: this branch has no date-time picker or validation bubble UI. The
-        // requests are not sent by servo-script yet; if one arrives, dismiss it so the engine
-        // does not wait for an answer forever.
-        ControlRequest::DateTime { .. } | ControlRequest::ValidationMessage { .. } => {
-            slint::Timer::single_shot(Duration::ZERO, move || {
-                let _slint = crate::callback_scope::InSlintCallback::enter();
-                with_controls(|controls| controls.reject(tab_id, id));
-            });
-            Popup::None
+        // txt-2 T11b: the date/time picker and the validation message are drawn by the
+        // browser's own popovers (Slint), over the page.
+        ControlRequest::DateTime {
+            rect,
+            kind,
+            value,
+            min,
+            max,
+            step: _,
+        } => {
+            let model = DateModel::new(
+                picker_kind(*kind),
+                value,
+                min.as_deref(),
+                max.as_deref(),
+            );
+            refresh_date(window, &model);
+            Popup::DateTime {
+                model,
+                anchor: *rect,
+            }
+        }
+        ControlRequest::ValidationMessage { rect, message } => {
+            window.set_controls_validation_message(message.as_str().into());
+            Popup::Validation { anchor: *rect }
         }
     }
+}
+
+fn picker_kind(kind: DateTimeKind) -> PickerKind {
+    match kind {
+        DateTimeKind::Date => PickerKind::Date,
+        DateTimeKind::Time => PickerKind::Time,
+        DateTimeKind::Month => PickerKind::Month,
+        DateTimeKind::Week => PickerKind::Week,
+        DateTimeKind::DatetimeLocal => PickerKind::DatetimeLocal,
+    }
+}
+
+/// Copies the picker model into the window's properties.
+fn refresh_date(window: &MainWindow, model: &DateModel) {
+    window.set_controls_date_title(model.title().into());
+    window.set_controls_date_days(ModelRc::new(VecModel::from(
+        model
+            .grid()
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| DateCell {
+                day: cell.date.day as i32,
+                in_month: cell.in_month,
+                disabled: cell.disabled,
+                selected: index == model.selected(),
+            })
+            .collect::<Vec<_>>(),
+    )));
+    window.set_controls_date_selected(model.selected() as i32);
+    window.set_controls_date_show_calendar(model.shows_calendar());
+    window.set_controls_date_show_time(model.shows_time());
+    window.set_controls_date_hour(model.hour() as i32);
+    window.set_controls_date_minute(model.minute() as i32);
 }
 
 // passwords-ui
@@ -825,6 +999,37 @@ fn show_popup(window: &MainWindow, popup: &Popup, page: Rect, zoom: u16, opened:
                     element,
                     COLOR_PICKER_WIDTH,
                     COLOR_PICKER_HEIGHT,
+                    page,
+                )),
+            )
+        }
+        Popup::DateTime { model, anchor } => {
+            let element = element_in_window(*anchor, page, zoom);
+            let height = match model.kind() {
+                PickerKind::Time => DATE_PICKER_TIME_HEIGHT,
+                PickerKind::DatetimeLocal => DATE_PICKER_DATETIME_HEIGHT,
+                PickerKind::Date | PickerKind::Month | PickerKind::Week => {
+                    DATE_PICKER_CALENDAR_HEIGHT
+                }
+            };
+            (
+                POPUP_DATE_TIME,
+                Some(place_beside(
+                    element,
+                    DATE_PICKER_WIDTH,
+                    height,
+                    page,
+                )),
+            )
+        }
+        Popup::Validation { anchor } => {
+            let element = element_in_window(*anchor, page, zoom);
+            (
+                POPUP_VALIDATION,
+                Some(place_beside(
+                    element,
+                    VALIDATION_WIDTH,
+                    VALIDATION_HEIGHT,
                     page,
                 )),
             )
@@ -1057,6 +1262,20 @@ fn color_key(key: &Key) -> Option<ColorKey> {
         Key::Named(NamedKey::Escape) => ColorKey::Escape,
         Key::Named(NamedKey::Backspace) => ColorKey::Backspace,
         Key::Character(text) => ColorKey::Character(text.chars().next()?),
+        _ => return None,
+    })
+}
+
+fn date_key(key: &Key) -> Option<DateKey> {
+    Some(match key {
+        Key::Named(NamedKey::ArrowLeft) => DateKey::Left,
+        Key::Named(NamedKey::ArrowRight) => DateKey::Right,
+        Key::Named(NamedKey::ArrowUp) => DateKey::Up,
+        Key::Named(NamedKey::ArrowDown) => DateKey::Down,
+        Key::Named(NamedKey::PageUp) => DateKey::PageUp,
+        Key::Named(NamedKey::PageDown) => DateKey::PageDown,
+        Key::Named(NamedKey::Enter) => DateKey::Return,
+        Key::Named(NamedKey::Escape) => DateKey::Escape,
         _ => return None,
     })
 }

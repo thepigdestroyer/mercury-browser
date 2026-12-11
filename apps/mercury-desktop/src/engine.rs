@@ -968,6 +968,13 @@ mod tests {
         ) -> Result<(), Self::Error> {
             Ok(())
         }
+        fn fill_input(
+            &mut self,
+            _id: talaria_core::ControlId,
+            _text: String,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
         // dialogs
         fn answer_page_request(
             &mut self,

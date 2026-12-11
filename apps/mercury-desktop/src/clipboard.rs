@@ -22,6 +22,7 @@ use talaria_core::{
 use talaria_servo::{ActivationUse, ServoRuntime};
 
 use crate::activation::{consume_user_activation, has_user_activation};
+use crate::rich_pasteboard::{png_to_rgba, rgba_to_png, wanted};
 
 /// The starting text of an automated run's clipboard.
 pub(crate) const TEST_CLIPBOARD_TEXT_VARIABLE: &str = "MERCURY_TEST_CLIPBOARD_TEXT";
@@ -119,16 +120,38 @@ impl Pasteboard for SystemPasteboard {
     }
 
     fn write_items(&self, items: &[PasteboardItem], image: Option<&PasteboardImage>) {
-        if let Some(item) = items.iter().find(|item| is_text_plain(&item.mime)) {
-            self.write_text(&String::from_utf8_lossy(&item.bytes));
+        let text = items
+            .iter()
+            .find(|item| is_text_plain(&item.mime))
+            .map(|item| String::from_utf8_lossy(&item.bytes).into_owned());
+        let html = items
+            .iter()
+            .find(|item| mime_essence(&item.mime).eq_ignore_ascii_case("text/html"))
+            .map(|item| String::from_utf8_lossy(&item.bytes).into_owned());
+        if let Some(html) = html {
+            // arboard writes the HTML and its plain-text alternative together, as one paste.
+            let _written = self.with(|clipboard| clipboard.set().html(html, text));
             return;
         }
+        if let Some(text) = text {
+            self.write_text(&text);
+            return;
+        }
+        // The engine sends copied images as PNG items; a decoded image wins over them.
+        let image = image
+            .cloned()
+            .or_else(|| {
+                items
+                    .iter()
+                    .find(|item| mime_essence(&item.mime).eq_ignore_ascii_case("image/png"))
+                    .and_then(|item| png_to_rgba(&item.bytes))
+            });
         if let Some(image) = image {
             let _written = self.with(|clipboard| {
-                clipboard.set_image(arboard::ImageData {
+                clipboard.set().image(arboard::ImageData {
                     width: image.width as usize,
                     height: image.height as usize,
-                    bytes: image.rgba.clone().into(),
+                    bytes: image.rgba.into(),
                 })
             });
             return;
@@ -138,14 +161,8 @@ impl Pasteboard for SystemPasteboard {
     }
 
     fn read_items(&self, mimes: &[String]) -> Vec<PasteboardItem> {
-        let wants = |mime: &str| {
-            mimes.is_empty()
-                || mimes
-                    .iter()
-                    .any(|wanted| mime_essence(wanted).eq_ignore_ascii_case(mime))
-        };
         let mut items = Vec::new();
-        if wants(TEXT_PLAIN_MIME) {
+        if wanted(mimes, TEXT_PLAIN_MIME) {
             if let Some(text) = self.read_text() {
                 items.push(PasteboardItem {
                     mime: TEXT_PLAIN_MIME.to_owned(),
@@ -153,10 +170,24 @@ impl Pasteboard for SystemPasteboard {
                 });
             }
         }
-        if wants("image/png") {
+        if wanted(mimes, "text/html") {
+            if let Some(html) = self.with(|clipboard| clipboard.get().html()) {
+                items.push(PasteboardItem {
+                    mime: "text/html".to_owned(),
+                    bytes: html.into_bytes(),
+                });
+            }
+        }
+        if wanted(mimes, "image/png") {
             if let Some(png) = self
-                .with(|clipboard| clipboard.get_image())
-                .and_then(png_of_image)
+                .with(|clipboard| clipboard.get().image())
+                .and_then(|image| {
+                    rgba_to_png(&PasteboardImage {
+                        width: image.width as u32,
+                        height: image.height as u32,
+                        rgba: image.bytes.into_owned(),
+                    })
+                })
             {
                 items.push(PasteboardItem {
                     mime: "image/png".to_owned(),
@@ -166,21 +197,6 @@ impl Pasteboard for SystemPasteboard {
         }
         items
     }
-}
-
-/// The PNG encoding of an image from the system clipboard, for `read_items`.
-fn png_of_image(image: arboard::ImageData<'_>) -> Option<Vec<u8>> {
-    use image::ImageEncoder;
-    let mut png = Vec::new();
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(
-            &image.bytes,
-            image.width as u32,
-            image.height as u32,
-            image::ExtendedColorType::Rgba8,
-        )
-        .ok()?;
-    Some(png)
 }
 
 #[cfg(test)]

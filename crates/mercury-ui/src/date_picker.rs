@@ -188,7 +188,7 @@ pub fn parse_value(kind: PickerKind, value: &str) -> Option<DateTime> {
                 day: 4,
                 ..DateTime::default()
             };
-            let monday = add_days(jan4, -((weekday(jan4) + 6) % 7) as i64);
+            let monday = add_days(jan4, -(((weekday(jan4) + 6) % 7) as i64));
             date = add_days(monday, (week - 1) * 7);
         }
         PickerKind::DatetimeLocal => {
@@ -202,21 +202,24 @@ pub fn parse_value(kind: PickerKind, value: &str) -> Option<DateTime> {
             date.minute = minute.parse().ok()?;
         }
     }
-    valid(date).then_some(date)
+    valid(kind, date).then_some(date)
 }
 
-fn parts<const N: usize>(value: &str, separator: &str) -> Option<[&str; N]> {
+fn parts<'a, const N: usize>(value: &'a str, separator: &str) -> Option<[&'a str; N]> {
     let pieces: Vec<&str> = value.split(separator).collect();
     pieces.try_into().ok()
 }
 
-/// Whether the fields name a real date and a real time.
-fn valid(date: DateTime) -> bool {
+/// Whether the fields name a real date and a real time (the time kind carries no date).
+fn valid(kind: PickerKind, date: DateTime) -> bool {
+    let time_ok = date.hour < 24 && date.minute < 60;
+    if kind == PickerKind::Time {
+        return time_ok;
+    }
     (1..=12).contains(&date.month)
         && date.day >= 1
         && date.day <= days_in_month(date.year, date.month)
-        && date.hour < 24
-        && date.minute < 60
+        && time_ok
 }
 
 /// The HTML-format value of `kind` for `date`.
@@ -293,6 +296,22 @@ pub fn is_outside(date: DateTime, min: Option<DateTime>, max: Option<DateTime>) 
 
 fn time_of(date: DateTime) -> (u32, u32) {
     (date.hour, date.minute)
+}
+
+/// Today's date (UTC), the starting point of a picker opened on an empty value.
+pub fn today() -> DateTime {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| (elapsed.as_secs() / 86_400) as i64)
+        .unwrap_or(0);
+    let (year, month, day) = civil_from_days(days);
+    DateTime {
+        year,
+        month,
+        day,
+        hour: 0,
+        minute: 0,
+    }
 }
 
 /// The date after a key press in the popover: arrows move by a day or a week, PageUp/PageDown by a

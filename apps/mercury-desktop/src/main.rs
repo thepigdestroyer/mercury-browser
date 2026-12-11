@@ -75,6 +75,7 @@ mod profile;
 mod profile_data;
 mod quit;
 mod rendering;
+mod rich_pasteboard; // txt-2: the rich half of the system clipboard
 mod screen_metrics;
 mod screenshot;
 mod session;

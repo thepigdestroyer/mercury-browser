@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+import { PopupColors, PopupStyle } from "page-popup.slint";
+
+// The engine's validation message for an invalid form control (TXT-2 T11b): a small bubble
+// under the control with the message the engine sanitised (at most 300 characters). It has no
+// buttons; the engine hides it when the control loses focus, and pressing it dismisses it.
+export component ValidationBubble inherits Rectangle {
+    in property <string> origin;
+    in property <string> message;
+    callback dismissed();
+
+    property <PopupColors> colors: PopupStyle.colors;
+
+    preferred-width: 240px;
+    preferred-height: 44px;
+    min-width: 120px;
+    background: root.colors.background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.colors.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: root.colors.shadow;
+    accessible-role: groupbox;
+    accessible-label: root.origin == "" ? "Validation message" : "Validation message from " + root.origin;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 2px;
+
+        Text {
+            height: 14px;
+            text: root.origin;
+            color: root.colors.muted;
+            font-size: 10px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        Text {
+            text: root.message;
+            color: root.colors.text;
+            font-size: 12px;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: root.message;
+        }
+    }
+
+    dismissed-touch := TouchArea {
+        clicked => { root.dismissed(); }
+    }
+}

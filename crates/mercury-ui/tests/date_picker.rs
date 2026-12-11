@@ -52,9 +52,13 @@ fn format_and_parse_round_trip_for_all_five_kinds() {
         // The week value parses to its Monday, the 16th.
         if kind == PickerKind::Week {
             assert_eq!(parsed, date(2026, 11, 16));
-        } else {
+        } else if kind == PickerKind::DatetimeLocal {
             assert_eq!(parsed, moment, "{kind:?}");
+        } else if kind == PickerKind::Time {
+            assert_eq!((parsed.hour, parsed.minute), (moment.hour, moment.minute));
         }
+        // The date-only kinds drop the time, so the round trip is checked on the formatted value.
+        assert_eq!(format_value(kind, parsed), formatted, "{kind:?}");
     }
 }
 
