@@ -27,8 +27,8 @@ use layout_api::{
     LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory, LayoutNode, NodeRenderingType,
     OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest,
     ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult, ReflowStatistics,
-    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
-    with_layout_state,
+    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
+    SegmentGranularity, TrustedNodeAddress, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
@@ -97,7 +97,7 @@ use crate::query::{
     process_current_css_zoom_query, process_effective_overflow_query,
     process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
     process_resolved_font_style_query, process_resolved_style_request,
-    process_scroll_container_query,
+    process_scroll_behavior_query, process_scroll_container_query,
 };
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
@@ -608,6 +608,18 @@ impl Layout for LayoutThread {
         with_layout_state(|| {
             let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
             process_node_scroll_area_request(self, node, self.fragment_tree.borrow().clone())
+        })
+    }
+
+    /// Mercury: SCR-1 (ED20).
+    #[servo_tracing::instrument(skip_all)]
+    fn query_scroll_behavior(
+        &self,
+        node: Option<TrustedNodeAddress>,
+    ) -> ScrollBehaviorQueryResponse {
+        with_layout_state(|| {
+            let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
+            process_scroll_behavior_query(node)
         })
     }
 
@@ -2154,6 +2166,7 @@ impl ReflowPhases {
                 QueryMsg::InnerWindowDimensionsQuery |
                 QueryMsg::PaddingQuery |
                 QueryMsg::ResolvedFontStyleQuery |
+                QueryMsg::ScrollBehaviorQuery |
                 QueryMsg::ScrollParentQuery |
                 QueryMsg::StyleQuery => Self::empty(),
             },

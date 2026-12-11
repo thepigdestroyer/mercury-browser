@@ -151,6 +151,20 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Drop when:** the Servo bump that contains #42394 (or its successor): restore `fragment.rs`, `line.rs`, `inline/mod.rs`,
   `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `text_run.rs`; delete `ellipsis.rs` and its test.
 
+## Changes: smooth scrolling (lane scr-1, 10 Dec 2026)
+
+### The `scroll-behavior` query (ED20) — `query.rs`, `layout_impl.rs`
+
+- **What:** `query.rs` gets `process_scroll_behavior_query(node: Option<ServoLayoutNode<'_>>) ->
+  ScrollBehaviorQueryResponse`: the node's box style `get_box().scroll_behavior` (`Auto` with no box).
+  `layout_impl.rs` implements `Layout::query_scroll_behavior` next to `query_scrolling_area`, and
+  `QueryMsg::ScrollBehaviorQuery` sits in the `Self::empty()` group of `ReflowPhases::necessary` (a
+  style query: no stacking context tree).
+- **Why:** see `third_party/servo-layout-api/MERCURY.md`.
+- **Upstream:** nothing (Servo has no smooth scrolling yet).
+- **Tested by:** the engine test `mercury_scrolling` (`scroll_behavior_css_animates`).
+- **Drop when:** Servo implements smooth scrolling and its own version of this query.
+
 ## Changes: scroll anchoring (lane scr-1, 10 Dec 2026)
 
 ### The scroll-anchoring selection and offset core (ED21) — new `scroll_anchoring.rs`, `lib.rs`, `tests/scroll_anchoring.rs`

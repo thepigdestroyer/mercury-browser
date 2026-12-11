@@ -439,6 +439,12 @@ pub trait Layout {
         animation_timeline_value: f64,
     ) -> Option<ServoArc<Font>>;
     fn query_scrolling_area(&self, node: Option<TrustedNodeAddress>) -> Rect<i32, CSSPixel>;
+    /// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node`, or of the root element
+    /// when `node` is `None` (the viewport's scroller).
+    fn query_scroll_behavior(
+        &self,
+        node: Option<TrustedNodeAddress>,
+    ) -> ScrollBehaviorQueryResponse;
     /// Find the closest character offset of the point within descendants of the given
     /// node, if it has text content. This works even if the point is outside of all of
     /// the layout boxes of the node.
@@ -602,6 +608,14 @@ pub enum ScrollContainerResponse {
     Element(UntrustedNodeAddress, AxesOverflow),
 }
 
+/// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of an element, or of the root element
+/// for the viewport: whether a scroll with `behavior: 'auto'` animates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollBehaviorQueryResponse {
+    Auto,
+    Smooth,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum QueryMsg {
     BoxArea,
@@ -615,6 +629,8 @@ pub enum QueryMsg {
     NodesFromPointQuery,
     OffsetParentQuery,
     ScrollParentQuery,
+    // Mercury: SCR-1 (ED20), the computed `scroll-behavior` of a scroller.
+    ScrollBehaviorQuery,
     ResolvedFontStyleQuery,
     /// A style query, with an optional [`PropertyId`], used to limit the phases
     /// of layout run before the query.
