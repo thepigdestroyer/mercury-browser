@@ -176,7 +176,7 @@ diff --git a/dom/contentscriptglobalscope.rs b/dom/contentscriptglobalscope.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/contentscriptglobalscope.rs
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,146 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -200,8 +200,10 @@ new file mode 100644
 +use servo_url::MutableOrigin;
 +
 +use crate::dom::bindings::codegen::Bindings::ContentScriptGlobalScopeBinding;
++use crate::dom::bindings::root::MutNullableDom;
 +use crate::dom::bindings::utils::define_all_exposed_interfaces;
 +use crate::dom::globalscope::GlobalScope;
++use crate::dom::mercuryextensionbridge::MercuryExtensionBridge;
 +use crate::dom::window::Window;
 +use crate::realms::enter_auto_realm;
 +
@@ -215,6 +217,8 @@ new file mode 100644
 +    webview_id: WebViewId,
 +    #[no_trace]
 +    origin: MutableOrigin,
++    /// The extension bridge of this world (EE24).
++    bridge: MutNullableDom<MercuryExtensionBridge>,
 +}
 +
 +impl ContentScriptGlobalScope {
@@ -222,7 +226,7 @@ new file mode 100644
 +    /// compartment, whose interface prototype's prototype is the page window seen through a
 +    /// cross-compartment wrapper.
 +    #[expect(unsafe_code)]
-+    pub(crate) fn new(cx: &mut JSContext, window: &Window, _extension_id: &str) -> DomRoot<Self> {
++    pub(crate) fn new(cx: &mut JSContext, window: &Window, extension_id: &str) -> DomRoot<Self> {
 +        let page = window.as_global_scope();
 +        let origin = page.origin();
 +        let global = Box::new(Self {
@@ -245,6 +249,7 @@ new file mode 100644
 +            pipeline_id: window.pipeline_id(),
 +            webview_id: window.webview_id(),
 +            origin: origin.clone(),
++            bridge: Default::default(),
 +        });
 +
 +        // The compartment request (interface.rs reads it in create_global_object).
@@ -279,7 +284,21 @@ new file mode 100644
 +        if !unsafe { JS_SetPrototype(cx, prototype.handle(), page_window.handle()) } {
 +            warn!("ext: the page window could not become the content-script world's prototype");
 +        }
++
++        // The bridge of this world, in this realm (EE24).
++        let bridge = MercuryExtensionBridge::install(
++            cx,
++            global.upcast::<GlobalScope>(),
++            true,
++            Some(extension_id.to_owned()),
++        );
++        global.bridge().set(Some(&bridge));
 +        global
++    }
++
++    /// The extension bridge of this world (EE24).
++    pub(crate) fn bridge(&self) -> &MutNullableDom<MercuryExtensionBridge> {
++        &self.bridge
 +    }
 +
 +    pub(crate) fn as_global_scope(&self) -> &GlobalScope {
@@ -9378,6 +9397,222 @@ diff --git a/dom/media/mediastreamtrack.rs b/dom/media/mediastreamtrack.rs
 +        }
      }
  }
+diff --git a/dom/mercuryextensionbridge.rs b/dom/mercuryextensionbridge.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/mercuryextensionbridge.rs
+@@ -0,0 +1,211 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE24, the extension bridge). One bridge per
++// document (and per content-script world): `mercuryExtension`. A call goes
++// script -> constellation -> embedder; the answer comes back through
++// `ScriptThreadMessage::Mercury` and resolves the promise kept here.
++
++use std::cell::Cell;
++
++use dom_struct::dom_struct;
++use js::context::JSContext;
++use js::conversions::ToJSValConvertible;
++use js::jsval::UndefinedValue;
++use script_bindings::cell::DomRefCell;
++use script_bindings::interfaces::MercuryExtensionBridgeHelpers;
++use script_bindings::reflector::{DomObject, reflect_dom_object};
++use script_bindings::root::{Dom, DomRoot};
++use stylo_atoms::Atom;
++
++use crate::dom::bindings::codegen::Bindings::MercuryExtensionBridgeBinding::MercuryExtensionBridgeMethods;
++use crate::dom::bindings::inheritance::Castable;
++use crate::dom::bindings::str::DOMString;
++use crate::dom::event::Event;
++use crate::dom::event::messageevent::MessageEvent;
++use crate::dom::eventtarget::EventTarget;
++use crate::dom::globalscope::GlobalScope;
++use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
++use embedder_traits::{ContextWorld, ExtensionApiResult, MAX_API_PAYLOAD_BYTES, is_valid_api_name};
++use servo_constellation_traits::{
++    ExtScriptMsg, MercuryScriptToConstellation, ScriptToConstellationMessage,
++};
++
++/// The extension bridge of one document or content-script world (EE24): the only door from
++/// script to the extension APIs.
++#[dom_struct]
++pub(crate) struct MercuryExtensionBridge {
++    eventtarget: EventTarget,
++    /// The document's (or world's) global; it also gives the sender.
++    global: Dom<GlobalScope>,
++    /// Whether this bridge belongs to a content-script world or to a page.
++    content_script: bool,
++    /// The extension of the world, if it has one.
++    extension_id: Option<String>,
++    /// The unanswered calls, by call id.
++    calls: DomRefCell<Vec<(u64, TracedPromise)>>,
++    next_call_id: Cell<u64>,
++}
++
++impl MercuryExtensionBridge {
++    fn new_inherited(
++        global: &GlobalScope,
++        content_script: bool,
++        extension_id: Option<String>,
++    ) -> Self {
++        Self {
++            eventtarget: EventTarget::new_inherited(),
++            global: Dom::from_ref(global),
++            content_script,
++            extension_id,
++            calls: DomRefCell::new(Vec::new()),
++            next_call_id: Cell::new(0),
++        }
++    }
++
++    /// Create the bridge of `global` (a content-script world when `content_script`).
++    pub(crate) fn new(
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        content_script: bool,
++        extension_id: Option<String>,
++    ) -> DomRoot<Self> {
++        reflect_dom_object(
++            cx,
++            Box::new(Self::new_inherited(global, content_script, extension_id)),
++            global,
++        )
++    }
++
++    /// Define `mercuryExtension` on `global`'s global object and return the bridge. The global
++    /// object holds it, so the page's own GC keeps it (and its pending promises) alive.
++    pub(crate) fn install(
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        content_script: bool,
++        extension_id: Option<String>,
++    ) -> DomRoot<Self> {
++        use script_bindings::js::{JS_DefineProperty, PropertyFlags};
++
++        let bridge = Self::new(cx, global, content_script, extension_id);
++        rooted!(&in(cx) let mut value = UndefinedValue());
++        value.set(js::jsval::ObjectValue(
++            bridge.reflector().get_jsobject().get(),
++        ));
++        let _ = JS_DefineProperty(
++            cx,
++            global.reflector().get_jsobject(),
++            c"mercuryExtension",
++            value.handle(),
++            PropertyFlags::ENUMERABLE | PropertyFlags::CONFIGURABLE,
++        );
++        bridge
++    }
++
++    /// Resolve (a JSON string) or reject (a message) the call `call_id`.
++    pub(crate) fn answer(&self, cx: &mut JSContext, call_id: u64, result: ExtensionApiResult) {
++        let Some(index) = self
++            .calls
++            .borrow()
++            .iter()
++            .position(|(id, _)| *id == call_id)
++        else {
++            log::debug!("ext: an answer for an unknown call id was dropped");
++            return;
++        };
++        let (_, promise) = self.calls.borrow_mut().remove(index);
++        let promise = promise.root(cx);
++        match result {
++            ExtensionApiResult::Ok(json) => promise.resolve_native(cx, &DOMString::from(json)),
++            ExtensionApiResult::Err(message) => {
++                promise.reject_native(cx, &DOMString::from(message))
++            }
++        }
++    }
++
++    /// Fire the event `name` with `payload_json` as its `data`, at this bridge.
++    pub(crate) fn dispatch_event(&self, cx: &mut JSContext, name: &str, payload_json: &str) {
++        rooted!(&in(cx) let mut data = UndefinedValue());
++        DOMString::from(payload_json).to_jsval(cx, data.handle_mut());
++        let event = MessageEvent::new(
++            cx,
++            &self.global,
++            Atom::from(name),
++            false,
++            false,
++            data.handle(),
++            DOMString::new(),
++            None,
++            DOMString::new(),
++            vec![],
++        );
++        event
++            .upcast::<Event>()
++            .fire(cx, self.upcast::<EventTarget>());
++    }
++}
++
++impl MercuryExtensionBridgeHelpers for MercuryExtensionBridge {
++    /// The `Func` gate of the WebIDL: an extension page, a content-script world, or nothing.
++    fn is_extension_context(cx: &mut JSContext, _global: js::rust::HandleObject) -> bool {
++        let mut realm = js::realm::CurrentRealm::assert(cx);
++        let global_scope = GlobalScope::from_current_realm(&mut realm);
++        global_scope.is::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
++            || global_scope.get_url().scheme() == "mercury-extension"
++    }
++}
++
++impl MercuryExtensionBridgeMethods<crate::DomTypeHolder> for MercuryExtensionBridge {
++    /// `mercuryExtension.call(namespace, function, argsJson)`: validate, send to the
++    /// constellation, and keep the promise for the answer.
++    fn Call(
++        &self,
++        cx: &mut JSContext,
++        namespace: DOMString,
++        function: DOMString,
++        args_json: DOMString,
++    ) -> Result<RootedPromise, crate::dom::bindings::error::Error> {
++        let promise = Promise::new(cx, &self.global);
++        let (namespace, function, args_json) = (
++            namespace.to_string(),
++            function.to_string(),
++            args_json.to_string(),
++        );
++        if !is_valid_api_name(&namespace) || !is_valid_api_name(&function) {
++            promise.reject_error(
++                cx,
++                crate::dom::bindings::error::Error::Type(c"invalid API name".to_owned()),
++            );
++            return Ok(promise);
++        }
++        if args_json.len() > MAX_API_PAYLOAD_BYTES {
++            promise.reject_error(
++                cx,
++                crate::dom::bindings::error::Error::Type(c"the arguments are too long".to_owned()),
++            );
++            return Ok(promise);
++        }
++
++        let call_id = self.next_call_id.get();
++        self.next_call_id.set(call_id + 1);
++        self.calls.borrow_mut().push((call_id, promise.to_traced()));
++
++        let message = ScriptToConstellationMessage::Mercury(MercuryScriptToConstellation::Ext(
++            ExtScriptMsg::ApiCall {
++                world: if self.content_script {
++                    ContextWorld::ContentScript
++                } else {
++                    ContextWorld::Page
++                },
++                extension_id: self.extension_id.clone(),
++                call_id,
++                namespace,
++                function,
++                args_json,
++            },
++        ));
++        let _ = self.global.script_to_constellation_chan().send(message);
++        Ok(promise)
++    }
++}
 diff --git a/dom/mod.rs b/dom/mod.rs
 --- a/dom/mod.rs
 +++ b/dom/mod.rs
@@ -9391,15 +9626,16 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod types {
      include!(concat!(env!("OUT_DIR"), "/InterfaceTypes.rs"));
  }
-@@ -233,6 +234,7 @@
+@@ -233,6 +234,8 @@
  pub(crate) mod closewatcher;
  pub(crate) use self::closewatcher::*;
  pub(crate) mod console;
 +pub(crate) mod contentscriptglobalscope;
++pub(crate) mod mercuryextensionbridge;
  pub(crate) mod cookiestore;
  pub(crate) use self::cookiestore::*;
  pub(crate) mod credentialmanagement;
-@@ -275,6 +277,8 @@
+@@ -275,6 +278,8 @@
  pub(crate) use self::geometry::*;
  pub(crate) mod globalscope;
  pub(crate) use self::globalscope::*;
@@ -9408,7 +9644,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod html;
  pub(crate) use self::html::*;
  pub(crate) mod indexeddb;
-@@ -287,6 +291,9 @@
+@@ -287,6 +292,9 @@
  pub(crate) use self::media::*;
  pub(crate) mod mimetype;
  pub(crate) use self::mimetype::*;
@@ -9418,7 +9654,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +364,9 @@
+@@ -357,6 +365,9 @@
  pub(crate) mod gpucanvascontext;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
@@ -12639,16 +12875,17 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
  use crate::dom::medialist::MediaList;
  use crate::dom::mediaquerylist::{MediaQueryList, MediaQueryListMatchState};
  use crate::dom::mediaquerylistevent::MediaQueryListEvent;
-@@ -190,6 +193,8 @@
+@@ -190,6 +193,9 @@
  use crate::dom::testrunner::TestRunner;
  use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
  use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
-+// Mercury: the ext lane's content-script world (EE21).
++// Mercury: the ext lane's content-script world (EE21) and bridge (EE24).
 +use crate::dom::contentscriptglobalscope::ContentScriptGlobalScope;
++use crate::dom::mercuryextensionbridge::MercuryExtensionBridge;
  use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
  #[cfg(feature = "webgpu")]
  use crate::dom::webgpu::identityhub::IdentityHub;
-@@ -453,6 +458,15 @@
+@@ -453,6 +459,18 @@
      #[conditional_malloc_size_of]
      user_scripts: Rc<Vec<UserScript>>,
 
@@ -12661,10 +12898,13 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 +    /// `mercury/ext/world.rs`.
 +    content_script_globals: DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>>,
 +
++    /// Mercury: the ext lane's extension bridge of an extension page (EE24).
++    extension_bridge: MutNullableDom<MercuryExtensionBridge>,
++
      /// Window's GL context from application
      #[no_trace]
      player_context: WindowGLContext,
-@@ -569,6 +583,8 @@
+@@ -569,6 +587,8 @@
 
      fn clear_js_runtime_common(&self) {
          self.stop_geolocation_watches();
@@ -12673,7 +12913,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          self.as_global_scope()
              .remove_web_messaging_and_dedicated_workers_infra();
          self.current_state.set(WindowState::Zombie);
-@@ -599,6 +615,18 @@
+@@ -599,6 +619,18 @@
          self.navigator.get()?.maybe_geolocation()
      }
 
@@ -12692,7 +12932,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      /// A convenience method for
      /// <https://html.spec.whatwg.org/multipage/#a-browsing-context-is-discarded>
      pub(crate) fn discard_browsing_context(&self) {
-@@ -797,19 +825,19 @@
+@@ -797,19 +829,19 @@
                  match ancillary_data.destination {
                      LayoutImageDestination::BoxTreeConstruction => {
                          ancillary_data.node.dirty(no_gc, NodeDamage::Other);
@@ -12716,7 +12956,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }
      }
 
-@@ -850,10 +878,10 @@
+@@ -850,10 +882,10 @@
          }
 
          match response.response {
@@ -12729,7 +12969,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }
 
          let _ = std::mem::replace(&mut *self.pending_image_callbacks.borrow_mut(), images);
-@@ -867,6 +895,20 @@
+@@ -867,6 +899,25 @@
          &self.user_scripts
      }
 
@@ -12747,10 +12987,15 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 +        &self.content_script_globals
 +    }
 +
++    // Mercury: the ext lane's extension bridge of an extension page (EE24).
++    pub(crate) fn extension_bridge(&self) -> &MutNullableDom<MercuryExtensionBridge> {
++        &self.extension_bridge
++    }
++
      pub(crate) fn get_player_context(&self) -> WindowGLContext {
          self.player_context.clone()
      }
-@@ -1080,10 +1122,13 @@
+@@ -1080,10 +1131,13 @@
              insecure_requests_policy,
              has_trustworthy_ancestor_origin,
              network_partition_key,
@@ -12764,7 +13009,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn gc(&self, cx: &mut JSContext) {
          unsafe { JS_GC(cx, GCReason::API) };
      }
-@@ -1356,7 +1401,7 @@
+@@ -1356,7 +1410,7 @@
              Err(_) => {
                  warn!("Confirm dialog was cancelled or failed to show.");
                  false
@@ -12773,7 +13018,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }
      }
 
-@@ -1411,7 +1456,7 @@
+@@ -1411,7 +1465,7 @@
              Err(_) => {
                  warn!("Prompt dialog was cancelled or failed to show.");
                  None
@@ -12782,7 +13027,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }
      }
 
-@@ -1478,7 +1523,7 @@
+@@ -1478,7 +1532,7 @@
              None => {
                  retval.set(NullValue());
                  return Ok(());
@@ -12791,7 +13036,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          };
          // Still step 2, since the window's BC is the associated doc's BC,
          // see https://html.spec.whatwg.org/multipage/#window-bc
-@@ -1542,9 +1587,9 @@
+@@ -1542,9 +1596,9 @@
              let is_auxiliary = window_proxy.is_auxiliary();
 
              // https://html.spec.whatwg.org/multipage/#script-closable
@@ -12804,7 +13049,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
              // TODO: rest of Step 3:
              // Is the incumbent settings object's responsible browsing context familiar with current?
-@@ -1721,10 +1766,10 @@
+@@ -1721,10 +1775,10 @@
          let callback = match callback {
              TrustedScriptOrStringOrFunction::String(i) => {
                  TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
@@ -12817,7 +13062,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
          };
          self.as_global_scope().set_timeout_or_interval(
-@@ -1752,10 +1797,10 @@
+@@ -1752,10 +1806,10 @@
          let callback = match callback {
              TrustedScriptOrStringOrFunction::String(i) => {
                  TimerCallback::StringTimerCallback(TrustedScriptOrString::String(i))
@@ -12830,7 +13075,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              TrustedScriptOrStringOrFunction::Function(i) => TimerCallback::FunctionTimerCallback(i),
          };
          self.as_global_scope().set_timeout_or_interval(
-@@ -1993,8 +2038,8 @@
+@@ -1993,8 +2047,8 @@
                  iframe
                      .browsing_context_id()
                      .as_ref()
@@ -12841,7 +13086,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              })
              .and_then(|iframe| iframe.GetContentWindow())
      }
-@@ -2040,10 +2085,10 @@
+@@ -2040,10 +2094,10 @@
          let pseudo = match pseudo {
              Some(ref pseudo) if pseudo == ":before" || pseudo == "::before" => {
                  Some(PseudoElement::Before)
@@ -12854,7 +13099,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              Some(ref pseudo) if pseudo == "::selection" => Some(PseudoElement::Selection),
              Some(ref pseudo) if pseudo == "::marker" => Some(PseudoElement::Marker),
              Some(ref pseudo) if pseudo == "::placeholder" => Some(PseudoElement::Placeholder),
-@@ -2052,7 +2097,7 @@
+@@ -2052,7 +2106,7 @@
                  // pseudo-element, let obj be null.
                  is_null = true;
                  None
@@ -12863,7 +13108,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              _ => None,
          };
 
-@@ -2438,12 +2483,12 @@
+@@ -2438,12 +2492,12 @@
                      return true;
                  }
                  match type_ {
@@ -12881,7 +13126,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
                      _ => false,
                  }
              }
-@@ -2698,6 +2743,8 @@
+@@ -2698,6 +2752,8 @@
 
      /// Prepares to tick animations and then does a reflow which also advances the
      /// layout animation clock.
@@ -12890,7 +13135,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      pub(crate) fn advance_animation_clock(&self, no_gc: &NoGC, delta: TimeDuration) {
          self.Document()
              .advance_animation_timeline_for_testing(delta);
-@@ -2732,8 +2779,8 @@
+@@ -2732,8 +2788,8 @@
          match reflow_goal {
              ReflowGoal::LayoutQuery(_) | ReflowGoal::UpdateScrollNode(..) => {
                  self.flush_ancestor_layouts_if_necessary(cx);
@@ -12901,7 +13146,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }
 
          // If layouts are blocked, we block all layouts that are for display only. Other
-@@ -2740,8 +2787,8 @@
+@@ -2740,8 +2796,8 @@
          // layouts (for queries and scrolling) are not blocked, as they do not display
          // anything and script expects the layout to be up-to-date after they run.
          let pipeline_id = self.pipeline_id();
@@ -12912,7 +13157,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          {
              debug!("Suppressing pre-load-event reflow pipeline {pipeline_id}");
              return Default::default();
-@@ -2759,6 +2806,8 @@
+@@ -2759,6 +2815,8 @@
          if let Some(selection) = document.selection() {
              selection.update_overlaps_document_selection_flags(cx.no_gc());
          }
@@ -12921,7 +13166,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 
          let restyle_reason = document.restyle_reason(cx.no_gc());
          document.clear_restyle_reasons();
-@@ -2772,8 +2821,8 @@
+@@ -2772,8 +2830,8 @@
              // If the viewport changed and viewport units were used, all nodes need
              // to be restyled, because we currently do not track which ones rely on
              // viewport units.
@@ -12932,7 +13177,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              {
                  document.dirty_all_nodes(cx.no_gc());
              }
-@@ -2838,10 +2887,10 @@
+@@ -2838,10 +2896,10 @@
              animations: document.animation_manager().sets(),
              animating_images: document.animation_manager().animating_images(),
              highlighted_dom_node: document.highlighted_dom_node().map(|node| node.to_opaque()),
@@ -12947,7 +13192,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              paint_timing_eligible: document.paint_timing_eligible(),
              paint_timing_info: document.paint_timing_info(),
              document_context,
-@@ -2918,8 +2967,8 @@
+@@ -2918,8 +2976,8 @@
          // See http://testthewebforward.org/docs/reftests.html
          // and https://web-platform-tests.org/writing-tests/crashtest.html
          if document.GetDocumentElement().is_some_and(|elem| {
@@ -12958,7 +13203,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          }) {
              return;
          }
-@@ -2932,8 +2981,8 @@
+@@ -2932,8 +2990,8 @@
              return;
          }
 
@@ -12969,7 +13214,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          {
              return;
          }
-@@ -3324,7 +3373,7 @@
+@@ -3324,7 +3382,7 @@
                  Some(match response {
                      ScrollContainerResponse::Viewport(overflow) => {
                          (ScrollingBoxSource::Viewport(self.Document()), overflow)
@@ -12978,7 +13223,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
                      ScrollContainerResponse::Element(parent_node_address, overflow) => {
                          let node = unsafe { from_untrusted_node_address(parent_node_address) };
                          (
-@@ -3331,7 +3380,7 @@
+@@ -3331,7 +3389,7 @@
                              ScrollingBoxSource::Element(DomRoot::downcast(node)?),
                              overflow,
                          )
@@ -12987,7 +13232,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
                  })
              })
              .map(|(source, overflow)| ScrollingBox::new(source, overflow))
-@@ -3534,8 +3583,8 @@
+@@ -3534,8 +3592,8 @@
      ) {
          // We doesn't need to do anything if the following condition is fulfilled. Since there are no JS listener
          // to fire and we could reconstruct visual viewport from layout viewport in case JS access it.
@@ -12998,7 +13243,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          {
              return;
          }
-@@ -3849,8 +3898,8 @@
+@@ -3849,8 +3907,8 @@
              fonts.notify_font_face_rules_removed(&changed_web_fonts.removed_font_faces);
          }
 
@@ -13009,7 +13254,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          {
              // TODO: This should only dirty nodes that are rendered using any of the removed
              // web fonts!
-@@ -3997,26 +4046,21 @@
+@@ -3997,26 +4055,21 @@
          }
      }
 
@@ -13041,7 +13286,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#history-action-activation>
-@@ -4032,10 +4076,9 @@
+@@ -4032,10 +4085,9 @@
          // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, and less than the last activation
          // > timestamp in W plus the transient activation duration, then W is said to have transient activation.
          let current_time = CrossProcessInstant::now();
@@ -13055,7 +13300,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      pub(crate) fn consume_last_activation_timestamp(&self) {
-@@ -4140,6 +4183,8 @@
+@@ -4140,6 +4192,8 @@
          unminify_css: bool,
          local_script_source: Option<String>,
          user_scripts: Rc<Vec<UserScript>>,
@@ -13064,18 +13309,19 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          player_context: WindowGLContext,
          #[cfg(feature = "webgpu")] gpu_id_hub: Arc<IdentityHub>,
          inherited_secure_context: Option<bool>,
-@@ -4224,6 +4269,10 @@
+@@ -4224,6 +4278,11 @@
              exists_mut_observer: Cell::new(false),
              paint_api,
              user_scripts,
 +            // Mercury: the ext lane's new-style scripts (EE20).
 +            ext_user_content: RefCell::new(ext_user_content),
-+            // Mercury: the ext lane's content-script worlds (EE21) start empty.
++            // Mercury: the ext lane's content-script worlds (EE21) and bridge (EE24) start empty.
 +            content_script_globals: DomRefCell::new(Vec::new()),
++            extension_bridge: Default::default(),
              player_context,
              throttled: Cell::new(false),
              layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
-@@ -4479,10 +4528,10 @@
+@@ -4479,10 +4538,10 @@
      };
      matches!(
          type_,
@@ -13363,7 +13609,18 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
              })
              .collect();
          Self {
-@@ -3366,6 +3372,8 @@
+@@ -1781,6 +1787,10 @@
+             ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id) => {
+                 self.handle_stop_delaying_load_events_mode(pipeline_id)
+             },
++            // Mercury: ext lane: the bridge's answers, events and world evaluation (EE24).
++            ScriptThreadMessage::Mercury(message) => {
++                crate::mercury::ext::bridge::handle_constellation_message(cx, message);
++            },
+             ScriptThreadMessage::NavigateIframe(
+                 parent_pipeline_id,
+                 browsing_context_id,
+@@ -3366,6 +3376,8 @@
      }
 
      /// Handles animation tick requested during testing.
@@ -13372,7 +13629,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      pub(crate) fn handle_tick_all_animations_for_testing(no_gc: &NoGC, id: PipelineId) {
          with_script_thread(|script_thread| {
              let Some(document) = script_thread.documents.borrow().find_document(id) else {
-@@ -3506,7 +3514,7 @@
+@@ -3506,7 +3518,7 @@
              font_resolver,
          );
 
@@ -13381,7 +13638,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
              .user_content_manager_id
              .and_then(|user_content_manager_id| {
                  self.user_contents_for_manager_id
-@@ -3521,6 +3529,38 @@
+@@ -3521,6 +3533,38 @@
              })
              .unwrap_or_default();
 
@@ -13420,7 +13677,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          let layout_config = LayoutConfig {
              id: incomplete.pipeline_id,
              webview_id,
-@@ -3597,6 +3637,8 @@
+@@ -3597,6 +3641,8 @@
                      self.unminify_css,
                      self.local_script_source.clone(),
                      user_contents,
@@ -13429,12 +13686,14 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
                      self.player_context.clone(),
                      #[cfg(feature = "webgpu")]
                      self.gpu_id_hub.clone(),
-@@ -3828,6 +3870,28 @@
+@@ -3828,6 +3874,30 @@
              ))
              .unwrap();
 
-+        // Mercury: ext lane: document-start injection, after the window proxy exists and the
-+        // document is activated, before the parser starts (EE20).
++        // Mercury: ext lane: the bridge of an extension page, then document-start injection,
++        // after the window proxy exists and the document is activated, before the parser
++        // starts (EE20, EE24).
++        crate::mercury::ext::bridge::install_for_window(cx, &window);
 +        crate::mercury::ext::user_content::run(
 +            cx,
 +            &window,
@@ -13458,7 +13717,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          // Notify devtools that a new script global exists.
          let incomplete_browsing_context_id: BrowsingContextId = webview_id.into();
          let is_top_level_global = incomplete_browsing_context_id == incomplete.browsing_context_id;
-@@ -4170,7 +4234,8 @@
+@@ -4170,7 +4240,8 @@
              .borrow_mut()
              .push((incomplete.pipeline_id, context));
 
@@ -13468,7 +13727,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
          incomplete.controller = FetchController::new(
              request_builder.id,
              false,
-@@ -4310,6 +4375,17 @@
+@@ -4310,6 +4381,17 @@
          }
      }
 
@@ -13486,7 +13745,7 @@ diff --git a/event_loop/script_thread.rs b/event_loop/script_thread.rs
      fn handle_navigation_redirect(&self, id: PipelineId, metadata: &Metadata) {
          // TODO(mrobinson): This tries to accomplish some steps from
          // <https://html.spec.whatwg.org/multipage/#process-a-navigate-fetch>, but it's
-@@ -4332,7 +4408,8 @@
+@@ -4332,7 +4414,8 @@
                  metadata.final_url.clone(),
              ));
 
@@ -13537,11 +13796,179 @@ diff --git a/lib.rs b/lib.rs
  pub mod layout_dom;
  pub(crate) mod messaging;
  pub(crate) mod mime;
+diff --git a/mercury/ext/bridge.rs b/mercury/ext/bridge.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext/bridge.rs
+@@ -0,0 +1,163 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE24, the bridge's engine side). It delivers the
++// constellation's messages to the bridge of a document or world and evaluates scripts in an
++// isolated world, reporting through the existing evaluation path.
++
++use js::context::JSContext;
++use js::jsval::UndefinedValue;
++use script_bindings::root::DomRoot;
++use script_traits::{ExtToScriptMsg, MercuryConstellationToScript};
++use servo_base::id::PipelineId;
++use servo_constellation_traits::ScriptToConstellationMessage;
++
++use crate::dom::globalscope::GlobalScope;
++use crate::dom::mercuryextensionbridge::MercuryExtensionBridge;
++use crate::dom::window::Window;
++use crate::event_loop::script_thread::ScriptThread;
++use crate::event_loop::webdriver_handlers::jsval_to_webdriver;
++use crate::mercury::ext::world::world_for;
++use crate::realms::enter_auto_realm;
++use embedder_traits::{ContextWorld, JavaScriptEvaluationError};
++
++/// Handle one `ScriptThreadMessage::Mercury` message.
++pub(crate) fn handle_constellation_message(
++    cx: &mut JSContext,
++    message: MercuryConstellationToScript,
++) {
++    match message {
++        MercuryConstellationToScript::Ext(message) => match message {
++            ExtToScriptMsg::ApiResponse {
++                pipeline_id,
++                world,
++                extension_id,
++                call_id,
++                result,
++            } => {
++                if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
++                    bridge.answer(cx, call_id, result);
++                } else {
++                    log::debug!("ext: an answer for a document that is gone was dropped");
++                }
++            }
++            ExtToScriptMsg::DispatchEvent {
++                pipeline_id,
++                world,
++                extension_id,
++                name,
++                payload_json,
++            } => {
++                if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
++                    bridge.dispatch_event(cx, &name, &payload_json);
++                } else {
++                    log::debug!("ext: an event for a document that is gone was dropped");
++                }
++            }
++            ExtToScriptMsg::EvaluateInWorld {
++                pipeline_id,
++                extension_id,
++                evaluation_id,
++                script,
++                ..
++            } => {
++                evaluate_in_world(cx, pipeline_id, &extension_id, evaluation_id, script);
++            }
++        },
++    }
++}
++
++/// The bridge of `pipeline_id`'s document: the content-script world's when `world` is
++/// `ContentScript` (the extension's world), else the page's own.
++fn find_bridge(
++    pipeline_id: PipelineId,
++    world: ContextWorld,
++    extension_id: Option<&str>,
++) -> Option<DomRoot<MercuryExtensionBridge>> {
++    let window = window_for(pipeline_id)?;
++    match world {
++        ContextWorld::Page => window.extension_bridge().get(),
++        ContextWorld::ContentScript => {
++            let extension_id = extension_id?;
++            let worlds = window.content_script_globals().borrow();
++            worlds
++                .iter()
++                .find(|(id, _)| id == extension_id)
++                .and_then(|(_, world)| world.bridge().get())
++        }
++    }
++}
++
++fn window_for(pipeline_id: PipelineId) -> Option<DomRoot<Window>> {
++    let document = ScriptThread::find_document(pipeline_id)?;
++    Some(DomRoot::from_ref(document.window()))
++}
++
++/// Evaluate `script` in `extension_id`'s world of the document and report the result on the
++/// existing `FinishJavaScriptEvaluation` path.
++fn evaluate_in_world(
++    cx: &mut JSContext,
++    pipeline_id: PipelineId,
++    extension_id: &str,
++    evaluation_id: embedder_traits::JavaScriptEvaluationId,
++    script: String,
++) {
++    let Some(window) = window_for(pipeline_id) else {
++        log::debug!("ext: an evaluation for a document that is gone was dropped");
++        return;
++    };
++    let send =
++        |global_scope: &GlobalScope,
++         result: Result<embedder_traits::JSValue, JavaScriptEvaluationError>| {
++            let _ = global_scope.script_to_constellation_chan().send(
++                ScriptToConstellationMessage::FinishJavaScriptEvaluation(evaluation_id, result),
++            );
++        };
++
++    let Some(world) = world_for(cx, &window, extension_id) else {
++        send(
++            window.as_global_scope(),
++            Err(JavaScriptEvaluationError::InternalError),
++        );
++        return;
++    };
++    let global_scope = world.as_global_scope();
++    let mut realm = enter_auto_realm(cx, global_scope);
++    let cx = &mut realm.current_realm();
++    rooted!(&in(cx) let mut return_value = UndefinedValue());
++    if let Err(error) = global_scope.evaluate_js_on_global(
++        cx,
++        script.into(),
++        "",
++        None,
++        Some(return_value.handle_mut()),
++    ) {
++        send(global_scope, Err(error));
++        return;
++    }
++    send(
++        global_scope,
++        jsval_to_webdriver(cx, global_scope, return_value.handle()),
++    );
++}
++
++/// The bridge of an extension page (`mercury-extension://`), installed on its window.
++pub(crate) fn install_for_window(cx: &mut JSContext, window: &Window) {
++    if window.as_global_scope().get_url().scheme() != "mercury-extension" {
++        return;
++    }
++    if window.extension_bridge().get().is_some() {
++        return;
++    }
++    let host = window
++        .as_global_scope()
++        .get_url()
++        .host_str()
++        .unwrap_or("")
++        .to_owned();
++    let mut realm = enter_auto_realm(cx, window.as_global_scope());
++    let cx = &mut realm.current_realm();
++    let bridge = MercuryExtensionBridge::install(cx, window.as_global_scope(), false, Some(host));
++    window.extension_bridge().set(Some(&bridge));
++}
 diff --git a/mercury/ext/mod.rs b/mercury/ext/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/ext/mod.rs
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -13555,6 +13982,7 @@ new file mode 100644
 +//! [`user_content`]: URL-filtered user scripts and styles at their injection points (EE20).
 +//! [`world`]: the content-script world, one global per (window, extension) (EE21).
 +
++pub(crate) mod bridge;
 +pub(crate) mod user_content;
 +pub(crate) mod world;
 diff --git a/mercury/ext/user_content.rs b/mercury/ext/user_content.rs
@@ -13818,6 +14246,107 @@ new file mode 100644
 +//! The script thread's Mercury code, one submodule per lane feature.
 +
 +pub(crate) mod ext;
+diff --git a/messaging.rs b/messaging.rs
+--- a/messaging.rs
++++ b/messaging.rs
+@@ -62,7 +62,7 @@
+             MixedMessage::FromConstellation(inner_msg) => match inner_msg {
+                 ScriptThreadMessage::UpdateServiceWorkerState { pipeline_id, .. } => {
+                     Some(*pipeline_id)
+-                },
++                }
+                 ScriptThreadMessage::StopDelayingLoadEventsMode(id) => Some(*id),
+                 ScriptThreadMessage::SpawnPipeline(new_pipeline_info) => new_pipeline_info
+                     .parent_info
+@@ -117,11 +117,13 @@
+                 ScriptThreadMessage::ForwardAccessibilityAction(id, _) => Some(*id),
+                 ScriptThreadMessage::TriggerGarbageCollection => None,
+                 ScriptThreadMessage::SetNetworkOnlineState(_) => None,
++                // Mercury: ext lane: the bridge and world messages name their pipeline.
++                ScriptThreadMessage::Mercury(message) => message.pipeline_id(),
+             },
+             MixedMessage::FromScript(inner_msg) => match inner_msg {
+                 MainThreadScriptMsg::Common(CommonScriptMsg::Task(_, _, pipeline_id, _)) => {
+                     *pipeline_id
+-                },
++                }
+                 MainThreadScriptMsg::Common(CommonScriptMsg::CollectReports(_)) => None,
+                 MainThreadScriptMsg::Common(CommonScriptMsg::ReportCspViolations(
+                     pipeline_id,
+@@ -140,10 +142,10 @@
+             MixedMessage::FromImageCache(response) => match response {
+                 ImageCacheResponseMessage::NotifyPendingImageLoadStatus(response) => {
+                     Some(response.pipeline_id)
+-                },
++                }
+                 ImageCacheResponseMessage::VectorImageRasterizationComplete(response) => {
+                     Some(response.pipeline_id)
+-                },
++                }
+             },
+             #[cfg(feature = "devtools")]
+             MixedMessage::FromDevtools(_) => None,
+@@ -206,7 +208,7 @@
+             CommonScriptMsg::CollectReports(_) => write!(f, "CollectReports(...)"),
+             CommonScriptMsg::Task(ref category, ref task, _, _) => {
+                 f.debug_tuple("Task").field(category).field(task).finish()
+-            },
++            }
+             CommonScriptMsg::ReportCspViolations(..) => write!(f, "ReportCspViolations(...)"),
+         }
+     }
+@@ -262,7 +264,7 @@
+                         common_message,
+                     ))
+                     .map_err(|_| SendError(()))
+-            },
++            }
+             Self::Worklet(executor) => executor.send_common_message(message),
+         }
+     }
+@@ -291,7 +293,7 @@
+             Self::SharedWorker(receiver) => match receiver.recv() {
+                 Ok(SharedWorkerScriptMsg::CommonWorker(WorkerScriptMsg::Common(message))) => {
+                     Ok(message)
+-                },
++                }
+                 Ok(_) => panic!("unexpected shared worker event message!"),
+                 Err(_) => Err(()),
+             },
+@@ -298,7 +300,7 @@
+             Self::DedicatedWorker(receiver) => match receiver.recv() {
+                 Ok(DedicatedWorkerScriptMsg::CommonWorker(_, WorkerScriptMsg::Common(message))) => {
+                     Ok(message)
+-                },
++                }
+                 Ok(_) => panic!("unexpected worker event message!"),
+                 Err(_) => Err(()),
+             },
+@@ -318,13 +320,13 @@
+             Self::SharedWorker(receiver) => match receiver.recv_deadline(deadline)? {
+                 SharedWorkerScriptMsg::CommonWorker(WorkerScriptMsg::Common(message)) => {
+                     Ok(message)
+-                },
++                }
+                 _ => panic!("unexpected shared worker event message!"),
+             },
+             Self::DedicatedWorker(receiver) => match receiver.recv_deadline(deadline)? {
+                 DedicatedWorkerScriptMsg::CommonWorker(_, WorkerScriptMsg::Common(message)) => {
+                     Ok(message)
+-                },
++                }
+                 _ => panic!("unexpected worker event message!"),
+             },
+         }
+@@ -351,7 +353,7 @@
+         let (event_category, task, pipeline_id, task_source) = match script_msg {
+             CommonScriptMsg::Task(category, boxed, pipeline_id, task_source) => {
+                 (category, boxed, pipeline_id, task_source)
+-            },
++            }
+             _ => return None,
+         };
+         Some(QueuedTask {
 diff --git a/navigation.rs b/navigation.rs
 --- a/navigation.rs
 +++ b/navigation.rs

@@ -11,5 +11,6 @@
 //! [`user_content`]: URL-filtered user scripts and styles at their injection points (EE20).
 //! [`world`]: the content-script world, one global per (window, extension) (EE21).
 
+pub(crate) mod bridge;
 pub(crate) mod user_content;
 pub(crate) mod world;

@@ -21,8 +21,10 @@ use servo_base::id::{PipelineId, WebViewId};
 use servo_url::MutableOrigin;
 
 use crate::dom::bindings::codegen::Bindings::ContentScriptGlobalScopeBinding;
+use crate::dom::bindings::root::MutNullableDom;
 use crate::dom::bindings::utils::define_all_exposed_interfaces;
 use crate::dom::globalscope::GlobalScope;
+use crate::dom::mercuryextensionbridge::MercuryExtensionBridge;
 use crate::dom::window::Window;
 use crate::realms::enter_auto_realm;
 
@@ -36,6 +38,8 @@ pub(crate) struct ContentScriptGlobalScope {
     webview_id: WebViewId,
     #[no_trace]
     origin: MutableOrigin,
+    /// The extension bridge of this world (EE24).
+    bridge: MutNullableDom<MercuryExtensionBridge>,
 }
 
 impl ContentScriptGlobalScope {
@@ -43,7 +47,7 @@ impl ContentScriptGlobalScope {
     /// compartment, whose interface prototype's prototype is the page window seen through a
     /// cross-compartment wrapper.
     #[expect(unsafe_code)]
-    pub(crate) fn new(cx: &mut JSContext, window: &Window, _extension_id: &str) -> DomRoot<Self> {
+    pub(crate) fn new(cx: &mut JSContext, window: &Window, extension_id: &str) -> DomRoot<Self> {
         let page = window.as_global_scope();
         let origin = page.origin();
         let global = Box::new(Self {
@@ -66,6 +70,7 @@ impl ContentScriptGlobalScope {
             pipeline_id: window.pipeline_id(),
             webview_id: window.webview_id(),
             origin: origin.clone(),
+            bridge: Default::default(),
         });
 
         // The compartment request (interface.rs reads it in create_global_object).
@@ -100,7 +105,21 @@ impl ContentScriptGlobalScope {
         if !unsafe { JS_SetPrototype(cx, prototype.handle(), page_window.handle()) } {
             warn!("ext: the page window could not become the content-script world's prototype");
         }
+
+        // The bridge of this world, in this realm (EE24).
+        let bridge = MercuryExtensionBridge::install(
+            cx,
+            global.upcast::<GlobalScope>(),
+            true,
+            Some(extension_id.to_owned()),
+        );
+        global.bridge().set(Some(&bridge));
         global
+    }
+
+    /// The extension bridge of this world (EE24).
+    pub(crate) fn bridge(&self) -> &MutNullableDom<MercuryExtensionBridge> {
+        &self.bridge
     }
 
     pub(crate) fn as_global_scope(&self) -> &GlobalScope {

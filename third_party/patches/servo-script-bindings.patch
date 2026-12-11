@@ -17,7 +17,21 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 --- a/codegen/Bindings.conf
 +++ b/codegen/Bindings.conf
-@@ -159,6 +159,13 @@
+@@ -147,6 +147,13 @@
+     'cx': ['Subscribe', 'GetSubscriptions', 'Unsubscribe'],
+ },
+
++# Mercury: the extension bridge of the ext lane (ext-engine-a, EE24): `call` takes the realm,
++# and the lane's own helper trait declares its `Func` gate.
++'MercuryExtensionBridge': {
++    'cx': ['Call'],
++    'additionalTraits': ["crate::interfaces::MercuryExtensionBridgeHelpers"],
++},
++
+ 'CountQueuingStrategy': {
+     'cx': ['GetSize'],
+ },
+@@ -159,6 +166,13 @@
      'realm': ['Get', 'Store', 'Create', 'PreventSilentAccess'],
  },
 
@@ -31,7 +45,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'CSS': {
      'cx': ['PaintWorklet'],
  },
-@@ -871,8 +878,9 @@
+@@ -871,8 +885,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
 
@@ -42,7 +56,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'IDBKeyRange': {
-@@ -918,6 +926,12 @@
+@@ -918,6 +933,12 @@
      'cx': ['Blur', 'Focus'],
  },
 
@@ -55,7 +69,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaDevices': {
      'realm': ['GetUserMedia'],
      'cx': ['EnumerateDevices'],
-@@ -935,6 +949,17 @@
+@@ -935,6 +956,17 @@
      'cx': ['GetMetadata'],
  },
 
@@ -73,7 +87,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaStreamTrack': {
      'cx': ['Clone'],
  },
-@@ -975,9 +1000,10 @@
+@@ -975,9 +1007,10 @@
      'realm': ['Disable', 'Enable', 'GetState', 'SetHeaderValue'],
  },
 
@@ -85,7 +99,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'WakeLock': {
-@@ -1520,8 +1546,9 @@
+@@ -1520,8 +1553,9 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'Fetch'],
  },
 
@@ -139,6 +153,21 @@ diff --git a/interface.rs b/interface.rs
              {
                  return Err(());
              }
+diff --git a/interfaces.rs b/interfaces.rs
+--- a/interfaces.rs
++++ b/interfaces.rs
+@@ -138,6 +138,11 @@
+     fn is_servo_internal(cx: &mut JSContext, global: HandleObject) -> bool;
+ }
+
++// Mercury: the ext lane's extension bridge (ext-engine-a, EE24): its `Func` gate.
++pub trait MercuryExtensionBridgeHelpers {
++    fn is_extension_context(cx: &mut JSContext, global: HandleObject) -> bool;
++}
++
+ pub trait TestBindingHelpers {
+     fn condition_satisfied(cx: &mut JSContext, global: HandleObject) -> bool;
+     fn condition_unsatisfied(cx: &mut JSContext, global: HandleObject) -> bool;
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -420,6 +449,24 @@ diff --git a/webidls/MediaStreamTrack.webidl b/webidls/MediaStreamTrack.webidl
 +enum MediaStreamTrackState {
 +    "live",
 +    "ended"
++};
+diff --git a/webidls/MercuryExtensionBridge.webidl b/webidls/MercuryExtensionBridge.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/MercuryExtensionBridge.webidl
+@@ -0,0 +1,13 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file is Mercury's own (lane ext-engine-a, EE24). The extension bridge: a page
++// gets one as `mercuryExtension` only when it is an extension page (mercury-extension://) or a
++// content-script world, never an ordinary page (the Func gate).
++
++[Exposed=(Window,ContentScript), Func="MercuryExtensionBridge::is_extension_context"]
++interface MercuryExtensionBridge : EventTarget {
++  // The arguments and the result are JSON strings; the engine never parses them.
++  [Throws] Promise<DOMString> call(DOMString namespace, DOMString function, DOMString argsJson);
 +};
 diff --git a/webidls/Navigator.webidl b/webidls/Navigator.webidl
 --- a/webidls/Navigator.webidl

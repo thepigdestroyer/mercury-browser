@@ -1787,6 +1787,10 @@ impl ScriptThread {
             ScriptThreadMessage::StopDelayingLoadEventsMode(pipeline_id) => {
                 self.handle_stop_delaying_load_events_mode(pipeline_id)
             },
+            // Mercury: ext lane: the bridge's answers, events and world evaluation (EE24).
+            ScriptThreadMessage::Mercury(message) => {
+                crate::mercury::ext::bridge::handle_constellation_message(cx, message);
+            },
             ScriptThreadMessage::NavigateIframe(
                 parent_pipeline_id,
                 browsing_context_id,
@@ -3870,8 +3874,10 @@ impl ScriptThread {
             ))
             .unwrap();
 
-        // Mercury: ext lane: document-start injection, after the window proxy exists and the
-        // document is activated, before the parser starts (EE20).
+        // Mercury: ext lane: the bridge of an extension page, then document-start injection,
+        // after the window proxy exists and the document is activated, before the parser
+        // starts (EE20, EE24).
+        crate::mercury::ext::bridge::install_for_window(cx, &window);
         crate::mercury::ext::user_content::run(
             cx,
             &window,

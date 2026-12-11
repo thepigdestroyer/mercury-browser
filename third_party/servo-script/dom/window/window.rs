@@ -193,8 +193,9 @@ use crate::dom::storage::Storage;
 use crate::dom::testrunner::TestRunner;
 use crate::dom::trustedtypes::trustedtypepolicyfactory::TrustedTypePolicyFactory;
 use crate::dom::types::{FontFace, ImageBitmap, SVGSVGElement, UIEvent};
-// Mercury: the ext lane's content-script world (EE21).
+// Mercury: the ext lane's content-script world (EE21) and bridge (EE24).
 use crate::dom::contentscriptglobalscope::ContentScriptGlobalScope;
+use crate::dom::mercuryextensionbridge::MercuryExtensionBridge;
 use crate::dom::visualviewport::{VisualViewport, VisualViewportChanges};
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
@@ -466,6 +467,9 @@ pub(crate) struct Window {
     /// Mercury: the ext lane's content-script worlds, one per extension id (EE21); see
     /// `mercury/ext/world.rs`.
     content_script_globals: DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>>,
+
+    /// Mercury: the ext lane's extension bridge of an extension page (EE24).
+    extension_bridge: MutNullableDom<MercuryExtensionBridge>,
 
     /// Window's GL context from application
     #[no_trace]
@@ -907,6 +911,11 @@ impl Window {
         &self,
     ) -> &DomRefCell<Vec<(String, Dom<ContentScriptGlobalScope>)>> {
         &self.content_script_globals
+    }
+
+    // Mercury: the ext lane's extension bridge of an extension page (EE24).
+    pub(crate) fn extension_bridge(&self) -> &MutNullableDom<MercuryExtensionBridge> {
+        &self.extension_bridge
     }
 
     pub(crate) fn get_player_context(&self) -> WindowGLContext {
@@ -4271,8 +4280,9 @@ impl Window {
             user_scripts,
             // Mercury: the ext lane's new-style scripts (EE20).
             ext_user_content: RefCell::new(ext_user_content),
-            // Mercury: the ext lane's content-script worlds (EE21) start empty.
+            // Mercury: the ext lane's content-script worlds (EE21) and bridge (EE24) start empty.
             content_script_globals: DomRefCell::new(Vec::new()),
+            extension_bridge: Default::default(),
             player_context,
             throttled: Cell::new(false),
             layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
