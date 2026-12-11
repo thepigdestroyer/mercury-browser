@@ -79,6 +79,7 @@ interface HTMLInputElement : HTMLElement {
   [CEReactions]
            attribute unsigned long width;
 
+  // Mercury: showPicker() is the backport of servo/servo#50032 (ED15).
   [Throws] undefined showPicker();
   [Throws] undefined stepUp(optional long n = 1);
   [Throws] undefined stepDown(optional long n = 1);
