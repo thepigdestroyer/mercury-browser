@@ -425,6 +425,24 @@ fn check_events(f: &Fuzz) {
                 f.rig.rec.completions(*id)
             );
         } else {
+            // A completion event is delivered after `updating` clears, so `wait_idle` alone
+            // can return one event early; wait for the event itself, bounded.
+            let completions = |log: &[Recorded]| {
+                log.iter()
+                    .filter(|r| {
+                        matches!(r.event, MseEvent::AppendDone { id: i }
+                            | MseEvent::AppendError { id: i, .. }
+                            | MseEvent::RemoveDone { id: i } if i == *id)
+                    })
+                    .count()
+            };
+            assert!(
+                f.rig
+                    .rec
+                    .wait_for(WAIT, |log| completions(log) >= *accepted),
+                "buffer {id}: {} completions for {accepted} accepted operations",
+                f.rig.rec.completions(*id)
+            );
             assert_eq!(
                 f.rig.rec.completions(*id),
                 *accepted,

@@ -159,9 +159,18 @@ impl RealSource {
     }
 
     pub fn end_of_stream(&self) {
-        self.backend
-            .end_of_stream(None::<EosError>)
-            .expect("end_of_stream");
+        // Like a page: a buffer may still be updating (the DASH loop does not wait for its
+        // removes), so retry the refusal, bounded, instead of failing on it.
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match self.backend.end_of_stream(None::<EosError>) {
+                Ok(()) => return,
+                Err(mercury_mse::MseError::InvalidState(_)) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("end_of_stream: {e}"),
+            }
+        }
     }
 
     /// The events so far (for notes and failure messages).
