@@ -509,10 +509,11 @@ impl PinchTracker {
     }
 }
 
-/// Orbit takes a pinch only when it exists in this layout and is not already open.
+/// Orbit takes a pinch only when it exists in this layout, "Pinch to open Orbit" is on and it is
+/// not already open. With the setting off the pinch zooms the page.
 fn orbit_pinch_enabled() -> bool {
-    // input-hooks: item 3 adds the orbit_pinch setting
-    crate::input_hooks::orbit_host().is_some_and(|host| host.available() && !host.is_open())
+    crate::input_hooks::orbit_host()
+        .is_some_and(|host| host.available() && host.pinch_enabled() && !host.is_open())
 }
 
 pub(crate) fn physical_key_string(key: PhysicalKey) -> String {
@@ -675,6 +676,57 @@ mod tests {
     // input-hooks (SPEC section 6.1): the pinch route.
     const TAB_A: TabId = TabId::new(1);
     const TAB_B: TabId = TabId::new(2);
+
+    struct FakeOrbit {
+        available: bool,
+        pinch: bool,
+        open: bool,
+    }
+
+    impl crate::input_hooks::OrbitHost for FakeOrbit {
+        fn available(&self) -> bool {
+            self.available
+        }
+        fn pinch_enabled(&self) -> bool {
+            self.pinch
+        }
+        fn is_open(&self) -> bool {
+            self.open
+        }
+        fn handle_key(
+            &self,
+            _key: mercury_ui::orbit_view::Key,
+            _mods: mercury_ui::orbit_view::Mods,
+            _context: mercury_ui::orbit_view::KeyContext,
+        ) -> bool {
+            false
+        }
+        fn pinch_open_end(&self, _commit: bool) {}
+    }
+
+    #[test]
+    fn the_pinch_drives_orbit_only_when_the_setting_is_on() {
+        let host = |available, pinch, open| {
+            Rc::new(FakeOrbit {
+                available,
+                pinch,
+                open,
+            })
+        };
+        crate::input_hooks::clear_hosts();
+        crate::input_hooks::register_orbit_host(host(true, false, false));
+        assert!(
+            !orbit_pinch_enabled(),
+            "Pinch to open Orbit off: the pinch zooms the page"
+        );
+        crate::input_hooks::register_orbit_host(host(true, true, false));
+        assert!(orbit_pinch_enabled());
+        crate::input_hooks::register_orbit_host(host(true, true, true));
+        assert!(!orbit_pinch_enabled(), "Orbit is already open");
+        crate::input_hooks::register_orbit_host(host(false, true, false));
+        assert!(!orbit_pinch_enabled(), "Orbit is not in this layout");
+        crate::input_hooks::clear_hosts();
+    }
 
     fn assert_drives_orbit(route: PinchRoute, expected_progress: f32) {
         match route {

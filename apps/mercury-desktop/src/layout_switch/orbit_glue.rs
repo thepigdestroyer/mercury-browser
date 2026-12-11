@@ -380,6 +380,10 @@ impl OrbitHostSeam for OrbitSeam {
         orbit_available(self.offered.get())
     }
 
+    fn pinch_enabled(&self) -> bool {
+        self.offered.get().orbit_pinch
+    }
+
     fn is_open(&self) -> bool {
         self.orbit.is_open()
     }

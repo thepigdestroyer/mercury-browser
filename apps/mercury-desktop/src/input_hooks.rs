@@ -37,6 +37,11 @@ pub(crate) trait CardHost {
 pub(crate) trait OrbitHost {
     /// Orbit exists in the current layout and `tab_groups.orbit` is on.
     fn available(&self) -> bool;
+    /// The page pinch may drive Orbit ("Pinch to open Orbit" in the settings is on). Orbit is
+    /// available while it is off: the pinch then zooms the page.
+    fn pinch_enabled(&self) -> bool {
+        self.available()
+    }
     /// Orbit is up (its overlay covers the page).
     fn is_open(&self) -> bool;
     /// A key while Orbit is open (`OrbitController::handle_key`). `true` = Orbit acted, so the key
