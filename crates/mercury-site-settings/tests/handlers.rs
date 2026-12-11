@@ -106,11 +106,21 @@ fn register_refuses_a_bad_template_or_scheme() {
 }
 
 #[test]
-fn a_loopback_http_template_is_accepted_for_any_origin() {
+fn a_loopback_http_template_is_accepted_only_from_a_loopback_origin() {
     let mut s = SiteSettings::new();
     s.register_handler(
         "mailto",
         &origin("https://mail.a.com"),
+        "http://localhost:3000/x?u=%s",
+        "Local",
+        NOW,
+    )
+    .expect_err("a remote page cannot name a localhost handler");
+    assert!(s.handlers_for("mailto").is_empty());
+
+    s.register_handler(
+        "mailto",
+        &origin("http://localhost:8123"),
         "http://localhost:3000/x?u=%s",
         "Local",
         NOW,
@@ -120,7 +130,7 @@ fn a_loopback_http_template_is_accepted_for_any_origin() {
 }
 
 #[test]
-fn the_first_handler_for_a_scheme_becomes_the_default_and_a_second_does_not() {
+fn registering_a_handler_does_not_make_it_the_default() {
     let mut s = SiteSettings::new();
     let a = origin("https://mail.a.com");
     let b = origin("https://mail.b.com");
@@ -131,9 +141,8 @@ fn the_first_handler_for_a_scheme_becomes_the_default_and_a_second_does_not() {
 
     let handlers = s.handlers_for("mailto");
     assert_eq!(handlers[0].origin, a);
-    assert!(handlers[0].is_default);
-    assert!(!handlers[1].is_default);
-    assert_eq!(s.default_handler("mailto").expect("default").origin, a);
+    assert!(handlers.iter().all(|handler| !handler.is_default));
+    assert!(s.default_handler("mailto").is_none());
 }
 
 #[test]
@@ -179,6 +188,7 @@ fn re_registering_updates_template_and_title_and_keeps_added_at_and_default() {
     let a = origin("https://mail.a.com");
     s.register_handler("mailto", &a, "https://mail.a.com/?to=%s", "A", NOW)
         .expect("a");
+    assert!(s.set_default_handler("mailto", &a));
 
     s.register_handler(
         "mailto",
@@ -194,7 +204,7 @@ fn re_registering_updates_template_and_title_and_keeps_added_at_and_default() {
     assert_eq!(handlers[0].url_template, "https://mail.a.com/new?to=%s");
     assert_eq!(handlers[0].title, "A renamed");
     assert_eq!(handlers[0].added_at, NOW);
-    assert!(handlers[0].is_default);
+    assert!(handlers[0].is_default, "the user's default choice is kept");
 }
 
 #[test]
@@ -234,7 +244,7 @@ fn handler_changes_are_journaled() {
     let changes = s.take_changes();
     assert_eq!(
         changes.len(),
-        2,
+        1,
         "one PutHandler per changed row: {changes:?}"
     );
     assert!(
@@ -361,9 +371,9 @@ fn the_list_has_every_handler_with_each_scheme_grouped_and_its_default_first() {
     assert_eq!(
         rows,
         [
-            ("mailto", "mail.a.com", true),
+            ("mailto", "mail.a.com", false),
             ("mailto", "mail.b.com", false),
-            ("webcal", "cal.a.com", true),
+            ("webcal", "cal.a.com", false),
         ]
     );
 
@@ -384,7 +394,7 @@ fn the_list_has_every_handler_with_each_scheme_grouped_and_its_default_first() {
         [
             ("mailto", "mail.b.com", true),
             ("mailto", "mail.a.com", false),
-            ("webcal", "cal.a.com", true),
+            ("webcal", "cal.a.com", false),
         ]
     );
 }

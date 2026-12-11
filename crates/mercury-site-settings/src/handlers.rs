@@ -101,11 +101,6 @@ impl SiteSettings {
         if existing.is_none() && self.handlers.len() >= MAX_HANDLERS {
             return Err(Error::TooManyHandlers);
         }
-        let has_default = self
-            .handlers
-            .handlers
-            .values()
-            .any(|h| h.scheme == scheme && h.is_default);
         let handler = match existing {
             Some(mut kept) => {
                 kept.url_template = url_template.to_owned();
@@ -119,7 +114,7 @@ impl SiteSettings {
                 title: title.to_owned(),
                 added_at: now,
                 last_used_at: None,
-                is_default: !has_default,
+                is_default: false,
             },
         };
         self.journal
@@ -249,7 +244,9 @@ pub fn is_registrable_scheme(scheme: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
-/// Whether `template` is a valid URL template for `origin`'s app.
+/// Whether `template` is a valid URL template for `origin`'s app. The app is served from the
+/// registering origin (or from loopback, for a local helper); a remote page cannot name a
+/// localhost handler.
 fn template_is_valid(template: &str, origin: &Origin) -> bool {
     if template.len() > MAX_TEMPLATE_BYTES || !template.contains("%s") {
         return false;
@@ -264,9 +261,10 @@ fn template_is_valid(template: &str, origin: &Origin) -> bool {
         return false;
     };
     let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let origin_loopback = matches!(origin.host(), "localhost" | "127.0.0.1" | "[::1]");
     match url.scheme() {
-        "https" => host == origin.host() || loopback,
-        "http" => loopback,
+        "https" => host == origin.host() || (loopback && origin_loopback),
+        "http" => loopback && origin_loopback,
         _ => false,
     }
 }

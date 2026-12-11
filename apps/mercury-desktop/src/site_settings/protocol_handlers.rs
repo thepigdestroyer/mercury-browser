@@ -105,6 +105,7 @@ mod tests {
             this: this.clone(),
             model: RefCell::new(SiteSettings::new()),
             tabs: RefCell::default(),
+            applied_tab: Cell::new(None),
             last_sweep: Cell::new(0),
         })
     }
@@ -120,13 +121,14 @@ mod tests {
             "https://mail.a.test/compose?to=%s",
             true
         ));
+        let handlers = handle.model.borrow().handlers_for("mailto");
         assert_eq!(
-            handle
-                .model
-                .borrow()
-                .default_handler("mailto")
-                .map(|handler| handler.url_template),
-            Some("https://mail.a.test/compose?to=%s".to_owned())
+            handlers.first().map(|handler| handler.url_template.as_str()),
+            Some("https://mail.a.test/compose?to=%s")
+        );
+        assert!(
+            !handlers[0].is_default,
+            "registering does not make it the default"
         );
     }
 
