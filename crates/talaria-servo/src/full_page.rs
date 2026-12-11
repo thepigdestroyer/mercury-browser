@@ -33,6 +33,9 @@ use crate::web_view::ServoWebView;
 
 /// How long one step may wait for the engine before the capture gives up.
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the whole capture may take before it gives up, however many steps it has: a page
+/// with many tiles stays bounded even when every step answers.
+pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How the capture ended, as the desktop sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +80,10 @@ struct CaptureDriver<A: EngineApi> {
     cancel_requested: bool,
     sink_failed: Option<String>,
     outcome: Option<CaptureOutcome>,
+    /// When the capture first pumped: the start of its total budget.
+    started: Option<Instant>,
+    /// The total budget was reported; the restore still runs, but no new step starts.
+    budget_expired: bool,
 }
 
 impl<A: EngineApi> CaptureDriver<A> {
@@ -93,6 +100,8 @@ impl<A: EngineApi> CaptureDriver<A> {
             cancel_requested: false,
             sink_failed: None,
             outcome: None,
+            started: None,
+            budget_expired: false,
         }
     }
 
@@ -109,6 +118,18 @@ impl<A: EngineApi> CaptureDriver<A> {
         loop {
             if self.outcome.is_some() {
                 break;
+            }
+            // The whole capture has a budget too: a page with many tiles can keep a print
+            // alive for a long time even when every step answers. The restore still runs.
+            let started = *self.started.get_or_insert(now);
+            if !self.budget_expired && now.saturating_duration_since(started) >= TOTAL_TIMEOUT {
+                self.budget_expired = true;
+                self.in_flight = None;
+                self.pending.extend(
+                    self.machine
+                        .on_event(CaptureEvent::Failed("the capture took too long".to_owned())),
+                );
+                self.take_rows_to_sink();
             }
             // The next queued answer, if it is the answer to the step in flight. Answers to a
             // cancelled or timed-out step are dropped.
@@ -400,7 +421,16 @@ mod tests {
             match script {
                 SCROLL_STATE => 0.0,
                 HEIGHT_PROBE => self.page_css_height,
-                _ => 0.0,
+                _ => {
+                    // A scroll request: the page reaches it unless it is past its end.
+                    let asked = script
+                        .strip_prefix("window.scrollTo(0, ")
+                        .and_then(|rest| rest.split(')').next())
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .unwrap_or(0.0);
+                    let view_css = f64::from(self.viewport.get().1) / 2.0;
+                    asked.min((self.page_css_height - view_css).max(0.0))
+                }
             }
         }
 
@@ -617,6 +647,35 @@ mod tests {
                 "timeout".to_owned()
             )))
         );
+    }
+
+    #[test]
+    fn a_capture_over_the_total_budget_gives_up() {
+        // Every step answers at once, but the page is so tall that the capture would take
+        // longer than TOTAL_TIMEOUT: the whole capture has a budget too, so it gives up (and
+        // still restores) instead of keeping the viewport for as long as the page wants.
+        let engine = FakeEngine::new(2_000_000.0);
+        let page = CaptureConfig {
+            max_height_device_px: u32::MAX,
+            ..config()
+        };
+        let mut driver = CaptureDriver::new(engine, page, Box::new(NullSink));
+        let mut now = Instant::now();
+        for _ in 0..2_000 {
+            now += Duration::from_secs(2);
+            if let CaptureStatus::Finished(outcome) = driver.pump_at(now) {
+                assert!(
+                    matches!(&outcome, CaptureOutcome::Failed(CaptureError::Engine(message)) if message.contains("too long")),
+                    "{outcome:?}"
+                );
+                assert!(
+                    driver.machine.is_finished(),
+                    "the restore finishes the machine"
+                );
+                return;
+            }
+        }
+        panic!("the capture never gave up");
     }
 
     /// A sink that refuses the first rows it is given.
