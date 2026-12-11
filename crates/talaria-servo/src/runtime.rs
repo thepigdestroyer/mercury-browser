@@ -320,6 +320,31 @@ impl ServoRuntime {
         self.accepted_certificates.take()
     }
 
+    /// The certificate exceptions the engine holds, as (host, SHA-256 of the certificate).
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        self.inner.network_manager().certificate_exceptions()
+    }
+
+    /// Forgets every certificate exception of `host` and drops the connections opened under it, in
+    /// both the public and the private network stack. Returns how many exceptions were forgotten.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        self.inner
+            .network_manager()
+            .revoke_certificate_exception(host)
+    }
+
+    /// Restores a certificate exception from a persisted user decision. The refusals are the same
+    /// as for accepting (except the ones about a recorded failure), given as their stable code.
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        self.inner
+            .network_manager()
+            .restore_certificate_exception(host, certificate)
+    }
+
     /// The cookies and web storage the engine keeps for the site of `url`.
     pub fn site_data_summary(&self, url: &Url) -> SiteDataSummary {
         site_information::site_data_summary(&self.inner, url)

@@ -725,6 +725,25 @@ impl ResourceChannelManager {
                 crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
                 sender.send_or_ignore(());
             },
+            // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
+            // client, dropping the connections opened under the exception.
+            CoreResourceMsg::RevokeCertificateException(host, sender) => {
+                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
+            },
+            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
+                let restored = http_state
+                    .restore_certificate_exception(&host, &certificate)
+                    .map_err(|refusal| refusal.code().to_owned());
+                sender.send_or_ignore(restored);
+            },
+            CoreResourceMsg::ListCertificateExceptions(sender) => {
+                let entries = http_state
+                    .certificate_exceptions()
+                    .into_iter()
+                    .map(|entry| (entry.host, entry.sha256))
+                    .collect();
+                sender.send_or_ignore(entries);
+            },
             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                 let total = self

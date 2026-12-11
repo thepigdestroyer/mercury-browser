@@ -47,6 +47,17 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** the engine side in `servo-net/tests/http_cache.rs`; the shell side in `talaria-servo`.
 - **Drop when:** Servo has the same messages (its #49033 has the store one).
 
+### Certificate exceptions through the network thread (EC27) — `lib.rs`
+
+Made by lane net-2 (2026-12-11, review fix). **What:** `CoreResourceMsg` gains
+`RevokeCertificateException(String, GenericSender<usize>)`,
+`RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>)` and
+`ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>)`, and `ResourceThreads` gains the three matching
+methods. **Why:** the shell can reach neither `HttpState` (one per network stack, public and private); the messages reach
+both, and a revoke rebuilds each stack's `ClientSlot` so pooled connections opened under the exception are dropped.
+**Tested by:** `servo-net/tests/resource_thread.rs` (restore, list, revoke on both stacks). **Drop when:** Servo has
+embedder messages for certificate exceptions.
+
 ### The ancestor chain of a document for SameSite (EC6b) — `request.rs`
 
 Made by lane net-2 (2026-12-10). **What:** `RequestClient` gets `cross_site_ancestor: bool`

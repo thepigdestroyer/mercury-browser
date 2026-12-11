@@ -95,6 +95,35 @@ impl NetworkManager {
         self.private_resource_threads.store_cache_to_disk();
     }
 
+    // Mercury: certificate exceptions of both network stacks (EC27, net-2). A revoke replaces the
+    // HTTP client of each, so the connections opened under the exception are dropped in a normal
+    // window and in a private one.
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let mut entries = self.public_resource_threads.certificate_exceptions();
+        entries.extend(self.private_resource_threads.certificate_exceptions());
+        entries.sort();
+        entries.dedup();
+        entries
+    }
+
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        self.public_resource_threads
+            .revoke_certificate_exception(host) +
+            self.private_resource_threads
+                .revoke_certificate_exception(host)
+    }
+
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        self.public_resource_threads
+            .restore_certificate_exception(host, certificate)?;
+        self.private_resource_threads
+            .restore_certificate_exception(host, certificate)
+    }
+
     /// Set the network online state. This controls the value of [`navigator.onLine`]
     /// and may fire `online` and `offline` events in web content.
     ///

@@ -638,6 +638,44 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
+    // Mercury: certificate exceptions (EC27, net-2). A revoke rebuilds this stack's HTTP client.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RevokeCertificateException(
+                host.to_owned(),
+                sender,
+            ));
+        receiver.recv().unwrap_or(0)
+    }
+
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RestoreCertificateException(
+                host.to_owned(),
+                certificate.to_vec(),
+                sender,
+            ));
+        receiver
+            .recv()
+            .unwrap_or_else(|_| Err("the network thread did not answer".to_owned()))
+    }
+
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ListCertificateExceptions(sender));
+        receiver.recv().unwrap_or_default()
+    }
+
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
         let (sender, receiver) = generic_channel::channel().unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
@@ -901,6 +939,12 @@ pub enum CoreResourceMsg {
     ClearCacheForSites(Vec<String>, GenericSender<()>),
     // Mercury: write the HTTP cache to disk (EF11, net-2).
     StoreCacheToDisk(GenericSender<()>),
+    // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
+    // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
+    // browser sends it to the public and the private stack.
+    RevokeCertificateException(String, GenericSender<usize>),
+    RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>),
+    ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
     /// Send the service worker network mediator for an origin to CoreResourceThread
     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
     /// Message forwarded to file manager's handler
