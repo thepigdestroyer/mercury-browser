@@ -429,6 +429,14 @@ pub(crate) fn filter_lists_changed() {
     }
 }
 
+/// The active tab's site changed: the Site settings section shows the active site, so an open
+/// settings window is filled again.
+pub(crate) fn active_site_changed() {
+    if let Some(handle) = HANDLE.with(|current| current.borrow().upgrade()) {
+        window::refresh(&handle);
+    }
+}
+
 /// The system appearance changed: under "Follow the system" the settings window follows it.
 pub(crate) fn system_theme_changed() {
     // After Slint has handled the same event, so that the browser window reports the new scheme.

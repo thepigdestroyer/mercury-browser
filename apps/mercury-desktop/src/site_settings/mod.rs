@@ -51,6 +51,7 @@ pub(crate) fn start(settings: &mercury_settings::Settings) -> Rc<SiteSettingsHan
         this: this.clone(),
         model: RefCell::new(SiteSettings::new()),
         tabs: RefCell::new(std::collections::HashMap::new()),
+        applied_tab: Cell::new(None),
         last_sweep: Cell::new(0),
     });
     HANDLE.with(|current| *current.borrow_mut() = Some(Rc::clone(&handle)));
@@ -83,6 +84,9 @@ pub(crate) struct SiteSettingsHandle {
     /// The origin each tab's current document was shown for, so a visit can end when the tab
     /// leaves it (`Lifetime::ThisVisit`).
     tabs: RefCell<std::collections::HashMap<talaria_core::TabId, Origin>>,
+    /// The active tab whose site's rules were last applied, so a tab that becomes active
+    /// (a restored one, say) gets them even when its site did not change.
+    applied_tab: Cell<Option<talaria_core::TabId>>,
     /// When timed rules were last swept, so the check is not run on every pump.
     last_sweep: Cell<UnixMillis>,
 }
@@ -325,27 +329,54 @@ impl SiteSettingsHandle {
 /// Called on every engine pump: ends the visits of tabs that left their site, applies the
 /// active page's rules when it changes, and drops expired ones.
 pub(crate) fn upkeep(controller: &mut talaria_core::BrowserController) {
-    let active_url = controller.active_state().url().to_owned();
     let active_tab = controller.active_tab_id();
+    // A restored tab's page does not exist yet: its initial URL is the only address it has.
+    let initials = talaria_core::tab_initials(controller);
+    let active_url = initials
+        .get(&active_tab)
+        .cloned()
+        .unwrap_or_else(|| controller.active_state().url().to_owned());
     let origin = url::Url::parse(&active_url)
         .ok()
         .and_then(|url| Origin::from_url(&url))
         .map(|origin| origin.to_string());
-    ACTIVE_ORIGIN.with(|current| *current.borrow_mut() = origin);
+    let origin_changed = ACTIVE_ORIGIN.with(|current| {
+        let mut current = current.borrow_mut();
+        if *current == origin {
+            false
+        } else {
+            *current = origin;
+            true
+        }
+    });
+    // The Site settings section shows the active site: refill it when the tab changes.
+    if origin_changed {
+        crate::settings::active_site_changed();
+    }
     let Some(handle) = handle() else {
         return;
     };
     let tabs: Vec<(talaria_core::TabId, String)> = controller
         .tabs()
-        .map(|tab| (tab.id(), tab.state().url().to_owned()))
+        .map(|tab| {
+            let url = initials
+                .get(&tab.id())
+                .cloned()
+                .unwrap_or_else(|| tab.state().url().to_owned());
+            (tab.id(), url)
+        })
         .collect();
     let mut active_changed = false;
     for (tab_id, url) in tabs {
         let changed = handle.note_shown(tab_id, &url);
         active_changed |= changed && tab_id == active_tab;
     }
-    if active_changed {
+    // A tab that becomes active gets its site's rules even when its site did not change
+    // (a restored tab is registered during the first pump, before it is shown).
+    let newly_active = handle.applied_tab.get() != Some(active_tab);
+    if active_changed || newly_active {
         handle.apply_rules_to_active(controller, &active_url);
+        handle.applied_tab.set(Some(active_tab));
     }
     handle.sweep_if_due();
 }
