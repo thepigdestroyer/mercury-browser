@@ -138,6 +138,8 @@ pub(crate) enum Place {
     Top,
     /// Right after the editing group (Select all, or the rows before its separator).
     AfterEditGroup,
+    /// Right after the Reload row (at the end when the menu has none).
+    AfterReload,
     /// After every row.
     Bottom,
 }
@@ -234,7 +236,7 @@ pub(crate) const REGISTRY: &[ContextEntry] = &[
     // sh-pages: after Reload, as before the registry existed
     ContextEntry {
         id: "view-source",
-        place: Place::Bottom,
+        place: Place::AfterReload,
         build: build_view_source,
         run: run_view_source,
     },
@@ -264,7 +266,12 @@ fn with_entries(
     env: &ContextEnv<'_>,
 ) -> Vec<MenuRow> {
     let mut rows = rows;
-    for place in [Place::Top, Place::AfterEditGroup, Place::Bottom] {
+    for place in [
+        Place::Top,
+        Place::AfterEditGroup,
+        Place::AfterReload,
+        Place::Bottom,
+    ] {
         let added = entries
             .iter()
             .filter(|entry| entry.place == place)
@@ -279,6 +286,10 @@ fn with_entries(
             }
             Place::AfterEditGroup => {
                 let at = after_edit_group(&rows);
+                rows.splice(at..at, added);
+            }
+            Place::AfterReload => {
+                let at = after_reload(&rows);
                 rows.splice(at..at, added);
             }
             Place::Bottom => rows.extend(added),
@@ -323,6 +334,21 @@ fn after_edit_group(rows: &[MenuRow]) -> usize {
         }
     }
     rows.len()
+}
+
+/// The index after the last Reload row, else the end.
+fn after_reload(rows: &[MenuRow]) -> usize {
+    rows.iter()
+        .rposition(|row| {
+            matches!(
+                row,
+                MenuRow::Item {
+                    command: MenuCommand::Engine(ContextMenuAction::Reload),
+                    ..
+                }
+            )
+        })
+        .map_or(rows.len(), |index| index + 1)
 }
 
 /// No separator leads, trails or repeats (as `build_menu` leaves them).
@@ -1064,6 +1090,26 @@ mod tests {
 
     // sh-pages
     #[test]
+    fn view_page_source_stays_right_after_reload_when_a_row_follows_it() {
+        let mut rows = page_menu().rows().to_vec();
+        rows.push(MenuRow::Item {
+            label: "Inspect".to_owned(),
+            enabled: true,
+            command: MenuCommand::Registered {
+                id: "inspect",
+                payload: String::new(),
+            },
+        });
+
+        let model = with_registry(MenuModel::new(rows), &viewable(), &env());
+
+        let shown = labels(model.rows());
+        let tail = &shown[shown.len() - 3..];
+        assert_eq!(tail, ["Reload", "View page source", "Inspect"]);
+    }
+
+    // sh-pages
+    #[test]
     fn view_page_source_is_left_out_of_link_and_image_menus_and_of_pages_without_a_source() {
         let link = Some("https://a.test/next");
         let image = Some("https://a.test/i.png");
@@ -1162,6 +1208,7 @@ mod tests {
         match label {
             "top" => |_, _| Some(fixture_row("top")),
             "middle" => |_, _| Some(fixture_row("middle")),
+            "after-reload" => |_, _| Some(fixture_row("after-reload")),
             "bottom" => |_, _| Some(fixture_row("bottom")),
             _ => |_, _| None,
         }
@@ -1171,6 +1218,7 @@ mod tests {
     fn the_registry_places_entries_and_keeps_their_order() {
         let entries = [
             fixture_entry("bottom", Place::Bottom, always("bottom")),
+            fixture_entry("after-reload", Place::AfterReload, always("after-reload")),
             fixture_entry("middle", Place::AfterEditGroup, always("middle")),
             fixture_entry("top", Place::Top, always("top")),
         ];
@@ -1188,6 +1236,7 @@ mod tests {
                 "Back",
                 "Forward",
                 "Reload",
+                "after-reload",
                 "bottom",
             ]
         );
