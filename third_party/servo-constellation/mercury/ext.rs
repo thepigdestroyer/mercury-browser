@@ -14,19 +14,16 @@
 //! * An `ApiCall` from a script thread is turned into an [`ExtensionApiRequest`] whose sender comes
 //!   from the constellation's own records (never from script, spec D11) and handed to the embedder.
 //!
-//! The reply paths (`ExtToScriptMsg::ApiResponse`, `DispatchEvent`, `EvaluateInWorld`) need a
-//! constellation-to-script channel that Servo 0.8 does not have; it is vendored as
-//! `servo-script-traits` in this lane (spec D3). Until it is in the build those paths answer with
-//! `InternalError` (evaluation) or are dropped with a debug line (bridge), and nothing can create
-//! them yet: the bridge object itself is EE21/EE24 work.
+//! The reply paths (`ExtToScriptMsg::ApiResponse`, `DispatchEvent`, `EvaluateInWorld`) go to the
+//! script thread through `ScriptThreadMessage::Mercury`, the variant of the vendored
+//! `servo-script-traits` (spec D3).
 
 use embedder_traits::{
     EmbedderMsg, EvalWorld, ExtMsg, ExtensionApiRequest, ExtensionSender, FrameId, FrameInfo,
     FrameTarget, JavaScriptEvaluationError, MercuryEmbedderMsg,
 };
 use layout_api::ScriptThreadFactory;
-use log::debug;
-use script_traits::ScriptThreadMessage;
+use script_traits::{ExtToScriptMsg, MercuryConstellationToScript, ScriptThreadMessage};
 use servo_base::id::{BrowsingContextId, PipelineId, WebViewId};
 use servo_constellation_traits::{ExtEmbedderMsg, ExtScriptMsg, ServiceWorkerManagerFactory};
 
@@ -90,21 +87,71 @@ where
                         }
                     }
                     EvalWorld::Isolated { extension_id } => {
-                        // EE21/EE24: a world is only reachable through the constellation-to-script
-                        // channel (spec D3, `servo-script-traits`), not yet in the build.
-                        debug!(
-                            "ext: isolated-world evaluation for extension {extension_id} has no channel yet"
-                        );
-                        self.handle_finish_javascript_evaluation(
-                            evaluation_id,
-                            Err(JavaScriptEvaluationError::InternalError),
-                        );
+                        // The world lives in the script thread: ask it to evaluate and to
+                        // report on the existing `FinishJavaScriptEvaluation` path (the
+                        // constellation-to-script channel is `servo-script-traits`, spec D3).
+                        let Some(pipeline) = self.pipelines.get(&pipeline_id) else {
+                            self.handle_finish_javascript_evaluation(
+                                evaluation_id,
+                                Err(JavaScriptEvaluationError::InternalError),
+                            );
+                            return;
+                        };
+                        let _ = pipeline.event_loop.send(ScriptThreadMessage::Mercury(
+                            MercuryConstellationToScript::Ext(ExtToScriptMsg::EvaluateInWorld {
+                                webview_id,
+                                pipeline_id,
+                                extension_id,
+                                evaluation_id,
+                                script,
+                            }),
+                        ));
                     }
                 }
             }
-            ExtEmbedderMsg::ApiResponse { .. } | ExtEmbedderMsg::DispatchEvent { .. } => {
-                // EE24: the answer goes back to a script thread through the same channel (D3).
-                debug!("ext: a bridge answer has no script channel yet");
+            ExtEmbedderMsg::ApiResponse {
+                webview_id: _,
+                pipeline_id,
+                world,
+                extension_id,
+                call_id,
+                result,
+            } => {
+                if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
+                    let _ = pipeline.event_loop.send(ScriptThreadMessage::Mercury(
+                        MercuryConstellationToScript::Ext(ExtToScriptMsg::ApiResponse {
+                            pipeline_id,
+                            world,
+                            extension_id,
+                            call_id,
+                            result,
+                        }),
+                    ));
+                }
+            }
+            ExtEmbedderMsg::DispatchEvent {
+                webview_id,
+                target,
+                world,
+                extension_id,
+                name,
+                payload_json,
+            } => {
+                // The target frame is resolved to its current pipeline, then the bridge of
+                // that document gets the event.
+                if let Some(pipeline_id) = self.ext_pipeline_for_target(webview_id, target) {
+                    if let Some(pipeline) = self.pipelines.get(&pipeline_id) {
+                        let _ = pipeline.event_loop.send(ScriptThreadMessage::Mercury(
+                            MercuryConstellationToScript::Ext(ExtToScriptMsg::DispatchEvent {
+                                pipeline_id,
+                                world,
+                                extension_id,
+                                name,
+                                payload_json,
+                            }),
+                        ));
+                    }
+                }
             }
         }
     }
