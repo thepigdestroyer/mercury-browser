@@ -317,8 +317,9 @@ The follow-ups of lane txt-1 (`lane-txt-1-report.md` "Open items" 7).
   damage at all and the markers kept their old numbers. `vtable_for` needs an arm for `HTMLOListElement` (it had none:
   only elements with a `VirtualMethods` impl of their own have one), so its override is reached at all.
 - **Why:** `list.start = 5` has to renumber the list, as it does in every browser.
-- **Tested by:** `servo/tests/mercury_lists.rs` (engine, `make engine-tests`): the width of an item whose `::before` shows
-  `counter(list-item)` grows after `start` is set to 100, after a reversed list gains a `start`, and after `<li value>`.
+- **Tested by:** `servo/tests/mercury_lists.rs` (engine, `make engine-tests`): the x of the text after the number of an
+  item whose `::before` shows `counter(list-item)` moves right after `start` is set to 100, after a reversed list gains a
+  `start`, and after `<li value>`.
 - **Drop when:** never (HTML attribute behaviour, not a backport).
 
 ### 24. The caret rectangle follows the writing mode and the direction (TXT-1b) — `dom/document/text_input_state.rs`

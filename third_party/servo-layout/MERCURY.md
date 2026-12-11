@@ -121,8 +121,8 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Script changes:** since lane txt-1b, `<ol start|reversed>` and `<li value>` changed by script renumber too:
   `attribute_mutated` in `htmlolistelement.rs`/`htmllielement.rs` dirties the node (the pass reads them from the DOM, not
   from a style property) and `scan_dirty_region` treats an HTML list element as counter-relevant.
-  `servo/tests/mercury_lists.rs` changes the attributes of a loaded page and reads the width of an item that shows the
-  counter. A change of `counter-reset`/`counter-increment` by style already renumbered.
+  `servo/tests/mercury_lists.rs` changes the attributes of a loaded page and reads the x of the text after the number of
+  an item that shows the counter. A change of `counter-reset`/`counter-increment` by style already renumbered.
 - **Drop when:** a Servo bump contains upstream counters (follow #30365): drop `counters.rs`, `counter_styles.rs`, the adapter in
   `lists.rs` and the hook; keep `compat-lists.html`.
 
