@@ -43,16 +43,16 @@ pub struct LegacyReport {
 }
 
 impl SiteSettings {
-    /// Imports `sources` once. The first call marks the profile done; later calls return
-    /// `already_done` and change nothing.
+    /// Imports `sources`. Never-save origins missing from the model are imported on every
+    /// call (the old list is still what the running code writes, so entries added after the
+    /// first run must not be lost); the pop-up and zoom defaults are imported once, and the
+    /// first call marks the profile done for them.
     pub fn import_legacy(&mut self, sources: &LegacySources<'_>, now: UnixMillis) -> LegacyReport {
-        if self.legacy_import_done() {
-            return LegacyReport {
-                already_done: true,
-                ..LegacyReport::default()
-            };
-        }
-        let mut report = LegacyReport::default();
+        let done = self.legacy_import_done();
+        let mut report = LegacyReport {
+            already_done: done,
+            ..LegacyReport::default()
+        };
         let mut seen = std::collections::BTreeSet::new();
         for text in sources.never_save_password_origins {
             let Ok(origin) = Origin::parse(text) else {
@@ -82,6 +82,9 @@ impl SiteSettings {
             } else {
                 report.never_save_skipped += 1;
             }
+        }
+        if done {
+            return report;
         }
         if !sources.block_popups {
             report.popups_default_written = self

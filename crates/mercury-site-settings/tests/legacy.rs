@@ -144,12 +144,17 @@ fn the_import_runs_once() {
     let report: LegacyReport = s.import_legacy(&sources(&second, false, 150), NOW + 1);
 
     assert!(report.already_done);
-    assert_eq!(report.never_save_imported, 0);
+    // A never-save origin added after the first run is still imported: the old list stays
+    // the source of truth for the running code.
+    assert_eq!(report.never_save_imported, 1);
     assert!(!report.popups_default_written);
     assert!(!report.zoom_default_written);
     assert!(s.legacy_import_done());
-    assert!(s.take_changes().is_empty());
-    assert_eq!(s.rules(NOW).len(), 1);
+    assert_eq!(s.rules(NOW).len(), 2);
+    // The defaults are not written again.
+    let changes = s.take_changes();
+    assert_eq!(changes.len(), 1);
+    assert!(matches!(changes[0], SiteSettingChange::Put(_)));
 }
 
 #[test]
