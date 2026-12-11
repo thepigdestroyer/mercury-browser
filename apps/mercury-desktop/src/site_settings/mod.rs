@@ -287,9 +287,10 @@ impl SiteSettingsHandle {
         {
             controller.set_active_zoom_percent(zoom);
         }
-        if self.mutes(url) {
-            controller.queue_command(talaria_core::BrowserCommand::SetAudioMuted { muted: true });
-        }
+        // Block mutes the tab; anything else unmutes it if a rule muted it, so leaving a
+        // blocked site does not leave the tab silent.
+        let tab = controller.active_tab_id();
+        controller.set_site_audio_muted(tab, self.mutes(url));
         if let Some(policy) = self.autoplay_for(url) {
             log::debug!(
                 "site settings: autoplay on {url} is {policy:?}; the engine applies it once its \

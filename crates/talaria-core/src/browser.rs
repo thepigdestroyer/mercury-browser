@@ -447,6 +447,8 @@ pub struct BrowserState {
     media: MediaState,
     /// The user's choice; kept across navigations in the tab.
     audio_muted: bool,
+    /// The mute came from a site's Sound rule (not the user): leaving the site unmutes it.
+    audio_muted_by_site_rule: bool,
     // find
     find: FindState,
     // passwords: the context menu and the password field it was opened over.
@@ -472,6 +474,7 @@ impl Default for BrowserState {
             // media session
             media: MediaState::default(),
             audio_muted: false,
+            audio_muted_by_site_rule: false,
             // find
             find: FindState::default(),
             password_field_menu: None,
@@ -565,6 +568,10 @@ impl BrowserState {
     pub fn is_audio_muted(&self) -> bool {
         self.audio_muted
     }
+    /// Whether the mute came from a site's Sound rule rather than the user.
+    pub fn is_audio_muted_by_site_rule(&self) -> bool {
+        self.audio_muted_by_site_rule
+    }
     pub fn audio_indicator(&self) -> TabAudio {
         if self.audio_muted {
             TabAudio::Muted
@@ -576,6 +583,13 @@ impl BrowserState {
     }
     pub(crate) fn set_audio_muted(&mut self, muted: bool) {
         self.audio_muted = muted;
+        // A choice of the user's: a site rule no longer owns the mute.
+        self.audio_muted_by_site_rule = false;
+    }
+    /// A site's Sound rule mutes (or, unmuting, releases) the tab.
+    pub(crate) fn set_audio_muted_by_site_rule(&mut self, muted: bool) {
+        self.audio_muted = muted;
+        self.audio_muted_by_site_rule = muted;
     }
     /// The tab's web view is about to be replaced by a new one.
     pub(crate) fn forget_media(&mut self) {
