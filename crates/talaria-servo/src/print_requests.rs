@@ -7,7 +7,8 @@
 //! The router (`mercury_messages.rs`) hands the lane's `PrintMsg` to [`handle`], which queues a
 //! [`PrintRequest`]. The desktop drains the queue with [`take`] on its own schedule, so nothing
 //! here opens a dialog or prints. The queue is bounded: a page that asks in a loop cannot fill
-//! memory, and its old script requests are dropped first. A user's own request is never dropped.
+//! memory, and its old script requests are dropped first. When only user requests wait, the
+//! oldest one is dropped (the newest request is the one the user means).
 //!
 //! Nothing here logs a payload.
 
