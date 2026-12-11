@@ -8,9 +8,6 @@
 // MPL-2.0) as a design; no Gecko code is copied. The animation itself is driven by
 // `AnimationFrameCallback::SmoothScrollTick` (SCR-1 T4).
 
-// Mercury: staged in SCR-1 T1; the driver that uses the rest lands in T4.
-#![allow(dead_code)]
-
 use webrender_api::ExternalScrollId;
 use webrender_api::units::LayoutVector2D;
 

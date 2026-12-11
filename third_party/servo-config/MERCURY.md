@@ -58,6 +58,18 @@ Changes made by lane K0 (engine base, 19 Nov 2026). Mercury's own additions, not
   applying the list) and `engine_prefs::tests::every_stylo_name_exists_and_is_applied_by_servo`.
 - **Drop when:** Stylo or Servo forwards preferences by name (nothing like it in Servo main on 19 Nov 2026).
 
+### 3. The smooth-scrolling switch (ED20, lane scr-1) — `prefs.rs`
+
+- **What:** `dom_smooth_scrolling_enabled: bool`, default `true`, read in
+  `servo-script/dom/window/window.rs` `perform_a_scroll`: when it is off every scroll is instant, exactly as
+  before smooth scrolling existed. It is the reduced-motion switch until `matchMedia` exists (EB17).
+- **Why:** a page or a test must be able to turn the animation off, and reduced motion has no other way in
+  yet.
+- **Upstream:** none (`components/config/prefs.rs`).
+- **Tested by:** `talaria-servo` `engine_prefs` tests (the name exists) and the engine test
+  `mercury_scrolling`.
+- **Drop when:** `prefers-reduced-motion` is available and the animation honours it (EB17).
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

@@ -59,6 +59,10 @@ pub(crate) const STYLO_PREFS: &[(&str, bool)] = &[
     // `text-overflow: clip | ellipsis | <string>` (ED7, lane txt-1), laid out by
     // `third_party/servo-layout/ellipsis.rs` and `flow/inline/line.rs`.
     ("layout.css.text-overflow.enabled", true),
+    // `scroll-behavior` (ED20, lane scr-1): without this line Stylo drops the property and
+    // every `scroll-behavior: smooth` reads as `auto`. The animation itself is in
+    // `third_party/servo-script/dom/window/smooth_scroll.rs`.
+    ("layout.css.scroll-behavior.enabled", true),
 ];
 
 /// `STYLO_PREFS` as the comma-separated list `Preferences::stylo_prefs` holds.
@@ -239,7 +243,7 @@ mod tests {
         assert_eq!(
             applied().stylo_prefs,
             "layout.css.nth-child-of.enabled=true,layout.css.counters.enabled=true,\
-             layout.css.text-overflow.enabled=true"
+             layout.css.text-overflow.enabled=true,layout.css.scroll-behavior.enabled=true"
         );
     }
 

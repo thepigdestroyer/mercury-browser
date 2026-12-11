@@ -52,8 +52,8 @@ use layout_api::{
     FragmentType, HitTestFlags, LCPCandidate, Layout, LayoutImageDestination, PendingImage,
     PendingImageState, PendingRasterizationImage, PhysicalSides, QueryMsg, ReflowGoal,
     ReflowPhasesRun, ReflowRequest, ReflowRequestAccessibility, ReflowRequestRestyle,
-    ReflowStatistics, RestyleReason, ScrollContainerQueryFlags, ScrollContainerResponse,
-    SegmentGranularity, TrustedNodeAddress, combine_id_with_fragment_type,
+    ReflowStatistics, RestyleReason, ScrollBehaviorQueryResponse, ScrollContainerQueryFlags,
+    ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress, combine_id_with_fragment_type,
 };
 use malloc_size_of::MallocSizeOf;
 use media::WindowGLContext;
@@ -124,6 +124,8 @@ use crate::dom::bindings::codegen::Bindings::ImageBitmapBinding::{
 };
 use crate::dom::bindings::codegen::Bindings::MediaQueryListBinding::MediaQueryList_Binding::MediaQueryListMethods;
 use crate::dom::bindings::codegen::Bindings::MessagePortBinding::StructuredSerializeOptions;
+// Mercury: SCR-1 (ED20), `performance.now()` for a smooth scroll's start time.
+use crate::dom::bindings::codegen::Bindings::PerformanceBinding::PerformanceMethods;
 use crate::dom::bindings::codegen::Bindings::ReportingObserverBinding::Report;
 use crate::dom::bindings::codegen::Bindings::RequestBinding::{RequestInfo, RequestInit};
 use crate::dom::bindings::codegen::Bindings::VoidFunctionBinding::VoidFunction;
@@ -199,6 +201,8 @@ use crate::dom::webgpu::identityhub::IdentityHub;
 use crate::dom::window::layout_image::fetch_image_for_layout;
 use crate::dom::window::screen::Screen;
 use crate::dom::window::scrolling_box::{ScrollingBox, ScrollingBoxSource};
+// Mercury: SCR-1 (ED20), the smooth-scroll state and its easing.
+use crate::dom::window::smooth_scroll::{SmoothScroll, SmoothScrollTarget};
 use crate::dom::window::useractivation::UserActivationTimestamp;
 use crate::dom::windowproxy::{WindowProxy, WindowProxyHandler};
 use crate::dom::worklet::Worklet;
@@ -2645,28 +2649,23 @@ impl Window {
     }
 
     /// <https://drafts.csswg.org/cssom-view/#perform-a-scroll>
+    // Mercury: SCR-1 (ED20). Step 5's smooth branch starts an animation that
+    // `Document::run_smooth_scrolls` drives; every step (the last one included) goes through
+    // `perform_a_scroll_instant`.
     pub(crate) fn perform_a_scroll(
         &self,
         cx: &mut JSContext,
         x: f32,
         y: f32,
         scroll_id: ExternalScrollId,
-        _behavior: ScrollBehavior,
+        behavior: ScrollBehavior,
         element: Option<&Element>,
     ) {
         // Step 1. Abort any ongoing smooth scroll for box.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 2. Resolve all pending scroll Promises whose scroll container is box with
-        // an interrupted scroll result.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 3. Let scrollPromise be a new Promise.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 4. Return scrollPromise, and run the remaining steps in parallel.
-        // TODO: Implement this when we have smooth scrolling.
-
+        // (`start_smooth_scroll` replaces an animation with the same scroll id, and the new
+        // one starts from the current position.)
+        // Steps 2-4 (the scroll Promise) are not implemented.
+        //
         // Step 5. If the user agent honors the scroll-behavior property and one of the
         // following is true:
         // * behavior is "auto" and element is not null and its computed value of the
@@ -2674,9 +2673,54 @@ impl Window {
         // * behavior is smooth
         // then perform a smooth scroll of box to position; otherwise, perform an instant
         // scroll of box to position.
-        //
-        // TODO(mrobinson, #18709): Add smooth scrolling support to WebRender so that we
-        // can properly process ScrollBehavior here.
+        let should_smooth = match behavior {
+            ScrollBehavior::Instant => false,
+            ScrollBehavior::Smooth => true,
+            ScrollBehavior::Auto => {
+                let node = match element {
+                    Some(element) => Some(element.upcast::<Node>().to_trusted_node_address()),
+                    None => self
+                        .Document()
+                        .GetDocumentElement()
+                        .map(|root| root.upcast::<Node>().to_trusted_node_address()),
+                };
+                self.scroll_behavior_query(node) == ScrollBehaviorQueryResponse::Smooth
+            }
+        };
+        // The preference is the switch for reduced motion until `matchMedia` exists (SCR-1 T4).
+        if !should_smooth || !pref!(dom_smooth_scrolling_enabled) {
+            self.perform_a_scroll_instant(cx, x, y, scroll_id, element);
+            return;
+        }
+
+        // `from` is read from an up-to-date scroll tree. The target is clamped by the scroll
+        // tree at every step, so the last step lands exactly on the clamped offset.
+        let from = self.scroll_offset_query_with_external_scroll_id(scroll_id);
+        let target = match element {
+            Some(element) => SmoothScrollTarget::Element(Dom::from_ref(element)),
+            None => SmoothScrollTarget::Window(Dom::from_ref(&*self.Document())),
+        };
+        // The same `performance.now()` clock the animation frame callbacks receive.
+        let start_time = *self.upcast::<GlobalScope>().performance(cx).Now();
+        self.Document().start_smooth_scroll(SmoothScroll::new(
+            scroll_id,
+            target,
+            from,
+            Vector2D::new(x, y),
+            start_time,
+        ));
+    }
+
+    /// The instant branch of [`Self::perform_a_scroll`]: one reflow and one scroll event when
+    /// the offset changed. Returns whether it did.
+    pub(crate) fn perform_a_scroll_instant(
+        &self,
+        cx: &mut JSContext,
+        x: f32,
+        y: f32,
+        scroll_id: ExternalScrollId,
+        element: Option<&Element>,
+    ) -> bool {
         let (reflow_phases_run, _) = self.reflow(
             cx,
             ReflowGoal::UpdateScrollNode(scroll_id, Vector2D::new(x, y)),
@@ -2686,22 +2730,26 @@ impl Window {
                 .generate_frame(vec![self.webview_id().into()]);
         }
 
-        // Step 6. Wait until either the position has finished updating, or scrollPromise
-        // has been resolved.
-        // TODO: Implement this when we have smooth scrolling.
-
-        // Step 7. If scrollPromise is still in the pending state:
-        // Step 7.1. If the scroll position changed as a result of this call, emit the
-        // scrollend event.
-        if reflow_phases_run.contains(ReflowPhasesRun::UpdatedScrollNodeOffset) {
-            match element {
-                Some(element) if !scroll_id.is_root() => element.handle_scroll_event(),
-                _ => self.Document().handle_viewport_scroll_event(),
-            };
+        // Step 7.1. If the scroll position changed as a result of this call, emit the scroll
+        // event (the scroll steps append `scrollend` once the animation is over).
+        if !reflow_phases_run.contains(ReflowPhasesRun::UpdatedScrollNodeOffset) {
+            return false;
         }
+        match element {
+            Some(element) if !scroll_id.is_root() => element.handle_scroll_event(),
+            _ => self.Document().handle_viewport_scroll_event(),
+        };
+        true
+    }
 
-        // Step 7.2. Resolve scrollPromise with a non-interrupted scroll result.
-        // TODO: Implement this when we have smooth scrolling.
+    /// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node` (the root element for the
+    /// viewport), after a reflow that makes the style up to date.
+    fn scroll_behavior_query(
+        &self,
+        node: Option<TrustedNodeAddress>,
+    ) -> ScrollBehaviorQueryResponse {
+        self.layout_reflow_deprecated(QueryMsg::ScrollBehaviorQuery);
+        self.layout.borrow().query_scroll_behavior(node)
     }
 
     pub(crate) fn device_pixel_ratio(&self) -> Scale<f32, CSSPixel, DevicePixel> {
