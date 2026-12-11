@@ -691,10 +691,13 @@ export component MainWindow inherits Window {
     callback window-drag-requested();
     callback window-zoom-requested();
     // F6 region entry points (input-hooks FocusHost): each moves the keyboard to its region.
-    // The toolbar's target is its first focusable button, the hub button (when it is shown).
+    // The toolbar's target is its first focusable button, the hub button. It is only declared
+    // while the hub is shown, so this bumps a request the button watches.
+    property <int> toolbar-focus-request: 0;
+    property <bool> hub-key-focused: false;
     public function focus-toolbar() {
         if (root.hub-shown) {
-            hub-button.take-focus();
+            root.toolbar-focus-request += 1;
         }
     }
     public function focus-tabs() {
@@ -711,10 +714,15 @@ export component MainWindow inherits Window {
         web-view-focus.focus();
     }
     // The F6 regions' focus, read by F6's host.
-    out property <bool> toolbar-focused: root.hub-shown && hub-button.has-focus;
+    out property <bool> toolbar-focused: root.hub-shown && root.hub-key-focused;
     out property <bool> tabs-focused: tab-strip.keys-focused;
     out property <bool> dock-focused: dock-host.keys-focused;
     out property <bool> page-focused: web-view-focus.has-focus;
+    changed hub-shown => {
+        if (!self.hub-shown) {
+            root.hub-key-focused = false;
+        }
+    }
     public function show-tab-ring() {
         tab-ring.show();
     }
@@ -877,10 +885,13 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                 }
 
-                // layout-switch: the hub button opens the tab ring (declared always, so F6 can
-                // name it; an invisible element takes no room in the layout)
-                hub-button := HubButton {
-                    visible: root.hub-shown;
+                // layout-switch: the hub button opens the tab ring. F6 asks for its focus
+                // through the request property (the button does not exist while hidden).
+                if root.hub-shown: HubButton {
+                    focus-request: root.toolbar-focus-request;
+                    changed has-focus => {
+                        root.hub-key-focused = self.has-focus;
+                    }
                     clicked => {
                         root.show-tab-ring();
                     }

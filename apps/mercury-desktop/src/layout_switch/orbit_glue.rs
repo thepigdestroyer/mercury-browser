@@ -392,15 +392,6 @@ impl OrbitHostSeam for OrbitSeam {
         self.orbit.handle_key(key, mods)
     }
 
-    fn pinch_open_progress(&self, progress: f32) {
-        if !self.offered.get().orbit_pinch {
-            return;
-        }
-        if let Some(window) = self.window.upgrade() {
-            window.invoke_orbit_set_pinch_progress(progress);
-        }
-    }
-
     fn pinch_open_end(&self, commit: bool) {
         if !self.offered.get().orbit_pinch {
             return;

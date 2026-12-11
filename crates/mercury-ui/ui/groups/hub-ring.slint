@@ -21,7 +21,10 @@ export component HubButton inherits Rectangle {
     callback clicked();
     // layout-switch: F6's Toolbar target (input-hooks `FocusHost`).
     out property <bool> has-focus: keys.has-focus;
-    public function take-focus() {
+    // layout-switch: F6's Toolbar target asks for the focus by bumping this (the window cannot
+    // name this button when it is not instantiated).
+    in property <int> focus-request: 0;
+    changed focus-request => {
         keys.focus();
     }
     keys := FocusScope { }

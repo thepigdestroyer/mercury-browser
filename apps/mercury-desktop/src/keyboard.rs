@@ -160,11 +160,10 @@ pub(crate) fn connect_native_keyboard_input(
                             ));
                             window.window().request_redraw();
                         }
-                        PinchRoute::DriveOrbit { progress } => {
-                            if let Some(orbit) = &orbit {
-                                orbit.pinch_open_progress(progress);
-                            }
-                        }
+                        // The overlay is not up during the gesture (it opens on commit, below),
+                        // so a progress write would be discarded by the window: nothing is
+                        // shown while the page pinch runs (review M4 dropped the dead write).
+                        PinchRoute::DriveOrbit { .. } => {}
                     }
                     if let (Some(commit), Some(orbit)) = (step.finished, &orbit) {
                         orbit.pinch_open_end(commit);

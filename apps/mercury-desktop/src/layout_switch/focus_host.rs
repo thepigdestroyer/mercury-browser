@@ -37,11 +37,10 @@ impl FocusHost for FocusSeam {
 
     fn current(&self) -> Option<Region> {
         let window = self.window.upgrade()?;
+        // The direct bindings first: the toolbar's mirror is written by a `changed` handler, which
+        // Slint runs after the event (so it may still hold the previous region for a moment).
         if window.get_address_focused() {
             return Some(Region::Address);
-        }
-        if window.get_toolbar_focused() {
-            return Some(Region::Toolbar);
         }
         if window.get_tabs_focused() {
             return Some(Region::Tabs);
@@ -51,6 +50,9 @@ impl FocusHost for FocusSeam {
         }
         if window.get_page_focused() {
             return Some(Region::Page);
+        }
+        if window.get_toolbar_focused() {
+            return Some(Region::Toolbar);
         }
         None
     }
@@ -88,6 +90,12 @@ mod tests {
         }
     }
 
+    /// The event loop runs Slint's queued change handlers after every event; a test has no loop,
+    /// so it runs them itself. (The hub's focus mirror is one: `main-window.slint`.)
+    fn flush() {
+        slint::platform::update_timers_and_animations();
+    }
+
     /// Mercury with the hub and the dock: no tab row.
     fn appearance() -> AppearanceSettings {
         let mut appearance = AppearanceSettings {
@@ -106,6 +114,9 @@ mod tests {
         window.set_hub_shown(true);
         window.set_dock_shown(true);
         window.set_web_view_visible(true);
+        // The hub button is a conditional element: showing the window instantiates it.
+        window.show().expect("the test backend shows the window");
+        flush();
         let seam = seam(&window, &appearance());
         let regions = seam.regions();
         assert_eq!(
@@ -114,6 +125,7 @@ mod tests {
         );
         for region in regions {
             seam.focus(region);
+            flush();
             assert_eq!(
                 seam.current(),
                 Some(region),
@@ -133,6 +145,7 @@ mod tests {
         let seam = seam(&window, &appearance);
         assert!(seam.regions().contains(&Region::Tabs));
         seam.focus(Region::Tabs);
+        flush();
         assert_eq!(seam.current(), Some(Region::Tabs));
     }
 
@@ -140,8 +153,10 @@ mod tests {
     fn the_toolbar_target_is_the_hub_button_not_the_address_field() {
         let window = window();
         window.set_hub_shown(true);
+        window.show().expect("the test backend shows the window");
         let seam = seam(&window, &appearance());
         seam.focus(Region::Toolbar);
+        flush();
         assert!(window.get_toolbar_focused(), "the hub button has the focus");
         assert!(!window.get_address_focused(), "not the address field");
         assert_eq!(seam.current(), Some(Region::Toolbar));

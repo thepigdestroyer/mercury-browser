@@ -52,9 +52,6 @@ pub(crate) trait OrbitHost {
         mods: orbit_view::Mods,
         context: orbit_view::KeyContext,
     ) -> bool;
-    /// Page to Orbit pinch (SPEC §6.1): the page lifts toward the ring while the gesture runs.
-    /// 0.0 is rest, 1.0 the committed distance.
-    fn pinch_open_progress(&self, progress: f32);
     /// The gesture ended: `true` opens Orbit (level 1, from the page), `false` springs back over
     /// 160 ms.
     fn pinch_open_end(&self, commit: bool);
