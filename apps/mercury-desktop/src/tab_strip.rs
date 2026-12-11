@@ -898,6 +898,33 @@ mod tests {
     }
 
     #[test]
+    fn strip_rows_move_a_pinned_tab_only_among_pinned_tabs() {
+        let (mut controller, ids) = controller_with_tabs(3);
+        assert!(controller.set_tab_pinned(ids[0], true));
+        assert!(controller.set_tab_pinned(ids[1], true));
+
+        let rows = strip_rows(&controller);
+        let menu = |id| {
+            rows.iter()
+                .find(|row| row.id == id_for_ui(id))
+                .expect("every tab has a row")
+                .menu
+                .clone()
+        };
+
+        // Two pinned tabs: the left one moves right, the right one moves left, and the right
+        // one does not step into the unpinned tab after it.
+        let left = menu(ids[0]);
+        assert!(!left.move_left && left.move_right);
+        let right = menu(ids[1]);
+        assert!(right.move_left && !right.move_right);
+        // A pinned tab closes nothing on either side, however many pinned tabs there are.
+        for pinned in [left, right] {
+            assert!(!pinned.close_left && !pinned.close_right);
+        }
+    }
+
+    #[test]
     fn the_tab_menu_pins_unpins_and_closes() {
         let (mut controller, ids) = controller_with_tabs(3);
 
