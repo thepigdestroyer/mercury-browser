@@ -45,7 +45,10 @@ impl Printing for MacPrintPanel {
             ));
         };
         let document = pdf_document(&job.pdf)?;
-        let pages: Vec<usize> = job.selection.pages().to_vec();
+        // The PDF holds exactly the selected pages, in selection order: the controller writes
+        // only `selection.pages()` (`PrintController::pdf_bytes`). The view therefore prints the
+        // document as it is; applying the selection again would print the wrong pages.
+        let pages = CGPDFDocument::number_of_pages(Some(&document));
         let view = PdfPagesView::new(mtm, document, pages);
         let _ = mtm;
         let print_info = NSPrintInfo::sharedPrintInfo();
@@ -124,18 +127,17 @@ pub(super) fn fit_page(page: (f64, f64), area: (f64, f64)) -> (f64, f64, f64) {
     (scale, x, y)
 }
 
-/// The PDF page number (from 1) the n-th page printed (from 1) shows: the n-th page of the
-/// selection, or none past its end.
-pub(super) fn pdf_page_for(printed: usize, selection: &[usize]) -> Option<usize> {
-    printed
-        .checked_sub(1)
-        .and_then(|index| selection.get(index).copied())
+/// The PDF page number (from 1) the n-th page printed (from 1) shows: the PDF handed to the
+/// panel already holds exactly the selected pages, in selection order, so the mapping is the
+/// identity within the document - never the original page number.
+pub(super) fn pdf_page(printed: usize, pages: usize) -> Option<usize> {
+    (1..=pages).contains(&printed).then_some(printed)
 }
 
 struct Ivars {
     document: objc2_core_foundation::CFRetained<CGPDFDocument>,
-    /// The PDF pages to print, in order, 1-based.
-    pages: Vec<usize>,
+    /// The PDF's page count: the selected pages, already filtered.
+    pages: usize,
 }
 
 define_class!(
@@ -151,7 +153,7 @@ define_class!(
         // SAFETY: the signature is NSView's `- (BOOL)knowsPageRange:(NSRangePointer)range`.
         #[unsafe(method(knowsPageRange:))]
         fn knows_page_range(&self, range: *mut NSRange) -> Bool {
-            let pages = self.ivars().pages.len() as NSUInteger;
+            let pages = self.ivars().pages as NSUInteger;
             if pages == 0 {
                 return Bool::NO;
             }
@@ -179,7 +181,7 @@ define_class!(
                 return;
             };
             let printed = operation.currentPage().max(1) as usize;
-            let Some(pdf_page) = pdf_page_for(printed, &self.ivars().pages) else {
+            let Some(pdf_page) = pdf_page(printed, self.ivars().pages) else {
                 return;
             };
             let Some(page) = CGPDFDocument::page(Some(&*self.ivars().document), pdf_page) else {
@@ -212,7 +214,7 @@ impl PdfPagesView {
     fn new(
         mtm: MainThreadMarker,
         document: objc2_core_foundation::CFRetained<CGPDFDocument>,
-        pages: Vec<usize>,
+        pages: usize,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars { document, pages });
         // SAFETY: NSView's designated initialiser, `- initWithFrame:`.
@@ -242,16 +244,20 @@ mod tests {
     }
 
     #[test]
-    fn page_count_of_a_selection() {
-        let selection = PageSelection::parse("2-3, 5", 8).expect("a range");
-        let pages = selection.pages();
-        // The view reports one printed page per selected page…
-        assert_eq!(pages.len(), 3);
-        // …and printed page n draws the n-th selected PDF page, never another.
-        assert_eq!(pdf_page_for(1, pages), Some(2));
-        assert_eq!(pdf_page_for(2, pages), Some(3));
-        assert_eq!(pdf_page_for(3, pages), Some(5));
-        assert_eq!(pdf_page_for(4, pages), None);
-        assert_eq!(pdf_page_for(0, pages), None);
+    fn the_pdf_already_holds_the_selection() {
+        // "2-5" of a 6-page document is written as a 4-page PDF (original pages 2, 3, 4, 5),
+        // so printed page n is PDF page n. Mapping through the selection again would print
+        // originals 3, 4, 5 and a blank page.
+        let selection = PageSelection::parse("2-5", 6).expect("a range");
+        let pages = selection.pages().len();
+        assert_eq!(pages, 4);
+        assert_eq!(
+            (1..=pages)
+                .map(|printed| pdf_page(printed, pages))
+                .collect::<Vec<_>>(),
+            vec![Some(1), Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(pdf_page(5, pages), None);
+        assert_eq!(pdf_page(0, pages), None);
     }
 }
