@@ -69,3 +69,8 @@ test = false
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
 test = false
+
+[[test]]
+name = "mercury_scrolling"
+path = "../../third_party/servo/tests/mercury_scrolling.rs"
+test = false
