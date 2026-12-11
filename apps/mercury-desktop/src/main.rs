@@ -594,17 +594,23 @@ mod tests {
         drop(profile);
         let _ = std::fs::remove_dir_all(&root);
 
+        // page-1: the display wake lock exists for a launch that uses the system services
+        // (interactive, macOS), and the handle is compared by presence (two handles are two
+        // different trait objects).
         assert_eq!(
-            runtime_options,
+            runtime_options.display_awake.is_some(),
+            media_session::uses_system_services(&options) && cfg!(target_os = "macos")
+        );
+        assert_eq!(
+            RuntimeOptions {
+                display_awake: None,
+                ..runtime_options
+            },
             RuntimeOptions {
                 gpu_canvas: false,
                 config_dir: Some(root.join("servo")),
                 experimental_web_features: false,
                 http_disk_cache_dir: Some(root.join("http-cache")),
-                // page-1: an interactive macOS launch gets the display assertion, others none.
-                display_awake: media_session::display_awake(media_session::uses_system_services(
-                    &options
-                )),
                 ..RuntimeOptions::default()
             }
         );
