@@ -499,7 +499,7 @@ pub(crate) fn follow_hyperlink(
             document.has_trustworthy_ancestor_origin(),
             document.creation_sandboxing_flag_set_considering_parent_iframe(),
         );
-        // Mercury (PERM-1, EC18): a hyperlink navigates an existing browsing
+        // Mercury: PERM-1 (EC18): a hyperlink navigates an existing browsing
         // context, which keeps its inherited Permissions Policy; without this
         // a frame denied camera, microphone or geolocation could regain them
         // by following a link.

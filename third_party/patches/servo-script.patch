@@ -5974,6 +5974,33 @@ diff --git a/dom/html/htmlelement.rs b/dom/html/htmlelement.rs
              // Adding or removing a "disabled" attribute may disable or enable a disableable
              // form control.
              (&local_name!("disabled"), _) => {
+diff --git a/dom/html/links/relations.rs b/dom/html/links/relations.rs
+--- a/dom/html/links/relations.rs
++++ b/dom/html/links/relations.rs
+@@ -487,7 +487,7 @@
+         //          with referrerPolicy set to referrerPolicy, userInvolvement set to
+         //          userInvolvement, and sourceElement set to subject.
+         let secure = target_window.as_global_scope().is_secure_context();
+-        let load_data = LoadData::new(
++        let mut load_data = LoadData::new(
+             LoadOrigin::Script(document.origin().snapshot()),
+             url,
+             document.about_base_url(),
+@@ -499,6 +499,14 @@
+             document.has_trustworthy_ancestor_origin(),
+             document.creation_sandboxing_flag_set_considering_parent_iframe(),
+         );
++        // Mercury: PERM-1 (EC18): a hyperlink navigates an existing browsing
++        // context, which keeps its inherited Permissions Policy; without this
++        // a frame denied camera, microphone or geolocation could regain them
++        // by following a link.
++        load_data.policy_container =
++            crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                &target_document.policy_container(),
++            );
+         let target = Trusted::new(target_window);
+         let task = task!(navigate_follow_hyperlink: move |cx| {
+             debug!("following hyperlink to {}", load_data.url);
 diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
 --- a/dom/indexeddb/idbcursor.rs
 +++ b/dom/indexeddb/idbcursor.rs
@@ -11518,7 +11545,7 @@ diff --git a/dom/permissionspolicy/mod.rs b/dom/permissionspolicy/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/permissionspolicy/mod.rs
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,635 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -11656,6 +11683,11 @@ new file mode 100644
 +/// microphone or geolocation could regain them by navigating itself. The
 +/// document's own `Permissions-Policy` header is re-applied from the new
 +/// response; only the inherited map has to survive.
++///
++/// The §9.7 inputs ([`FrameResolution`]) are kept too: the navigated document
++/// may have another origin, so `apply_response_policy` re-resolves the
++/// inherited map for it (a same-origin frame that goes cross-origin loses its
++/// grants, and the reverse regains them) exactly as it does for a redirect.
 +pub(crate) fn policy_container_for_self_navigation(
 +    container: &PolicyContainer,
 +) -> Option<Arc<PolicyContainer>> {
@@ -11663,7 +11695,7 @@ new file mode 100644
 +        permissions_policy: PermissionsPolicy {
 +            inherited: container.permissions_policy.inherited.clone(),
 +            declared: Default::default(),
-+            ..Default::default()
++            frame_resolution: container.permissions_policy.frame_resolution.clone(),
 +        },
 +        ..container.clone()
 +    }))
@@ -12004,7 +12036,10 @@ new file mode 100644
 +        ];
 +        let mut container = PolicyContainer::default();
 +        for feature in denied {
-+            container.permissions_policy.inherited.insert(feature, false);
++            container
++                .permissions_policy
++                .inherited
++                .insert(feature, false);
 +        }
 +
 +        // A reload carries the current policy container in its load data.
@@ -12029,6 +12064,96 @@ new file mode 100644
 +                "{feature:?} was regained by a self-navigation"
 +            );
 +        }
++    }
++
++    #[test]
++    fn permissionspolicy_self_navigation_re_resolves_for_the_new_origin() {
++        let parent_origin = origin("https://parent.example");
++        let cross_origin = origin("https://frame.example");
++        let parent_policy = PermissionsPolicy::default();
++        let empty_container = FxHashMap::default();
++
++        // The policy container of a frame whose inherited policy was resolved
++        // for `initial_origin`, with the §9.7 inputs kept for the next origin.
++        let frame_container = |initial_origin: &Origin| {
++            let mut inherited = FxHashMap::default();
++            for feature in PolicyFeature::ALL {
++                inherited.insert(
++                    *feature,
++                    define_inherited_policy(
++                        *feature,
++                        &parent_policy,
++                        &parent_origin,
++                        &empty_container,
++                        initial_origin,
++                    ),
++                );
++            }
++            let mut container = PolicyContainer::default();
++            container.permissions_policy = PermissionsPolicy {
++                inherited,
++                frame_resolution: Some(FrameResolution {
++                    parent_origin: parent_origin.ascii_serialization(),
++                    parent_inherited: parent_policy.inherited.clone(),
++                    parent_declared: parent_policy.declared.clone(),
++                    container: empty_container.clone(),
++                }),
++                ..Default::default()
++            };
++            container
++        };
++
++        // Same-origin frame (camera allowed by the 'self' default) navigates
++        // cross-origin: the carried policy is re-resolved and camera is lost.
++        let carried = policy_container_for_self_navigation(&frame_container(&parent_origin))
++            .expect("a self-navigation must carry the current policy container");
++        let mut navigated = (*carried).clone();
++        apply_response_policy(
++            &mut navigated,
++            &None,
++            &cross_origin,
++            &carried.permissions_policy,
++        );
++        assert!(
++            frame_container(&parent_origin)
++                .permissions_policy
++                .is_feature_enabled(
++                    PolicyFeature::Camera,
++                    Some(&parent_origin),
++                    allowlist_matches
++                )
++        );
++        assert!(!navigated.permissions_policy.is_feature_enabled(
++            PolicyFeature::Camera,
++            Some(&cross_origin),
++            allowlist_matches
++        ));
++
++        // The reverse: a cross-origin frame that was denied navigates to the
++        // parent's origin and regains camera.
++        let carried = policy_container_for_self_navigation(&frame_container(&cross_origin))
++            .expect("a self-navigation must carry the current policy container");
++        let mut navigated = (*carried).clone();
++        apply_response_policy(
++            &mut navigated,
++            &None,
++            &parent_origin,
++            &carried.permissions_policy,
++        );
++        assert!(
++            !frame_container(&cross_origin)
++                .permissions_policy
++                .is_feature_enabled(
++                    PolicyFeature::Camera,
++                    Some(&cross_origin),
++                    allowlist_matches
++                )
++        );
++        assert!(navigated.permissions_policy.is_feature_enabled(
++            PolicyFeature::Camera,
++            Some(&parent_origin),
++            allowlist_matches
++        ));
 +    }
 +
 +    #[test]
@@ -13636,6 +13761,22 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#sticky-activation>
+diff --git a/dom/window/windowproxy.rs b/dom/window/windowproxy.rs
+--- a/dom/window/windowproxy.rs
++++ b/dom/window/windowproxy.rs
+@@ -624,6 +624,12 @@
+                 has_trustworthy_ancestor_origin,
+                 target_document.creation_sandboxing_flag_set_considering_parent_iframe(),
+             );
++            // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
++            // context keeps its inherited Permissions Policy, like a hyperlink.
++            load_data.policy_container =
++                crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                    &target_document.policy_container(),
++                );
+
+             // Handle javascript: URLs specially to report CSP violations to the source window
+             // https://html.spec.whatwg.org/multipage/#navigate-to-a-javascript:-url
 diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedworkerglobalscope.rs
 --- a/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/dom/workers/dedicatedworkerglobalscope.rs

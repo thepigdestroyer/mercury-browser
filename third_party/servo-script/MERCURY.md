@@ -466,9 +466,10 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   response header once the document origin is known, `script_thread`'s `pre_page_load` passes the
   container policy from `LoadData`, and `htmliframeelement` resolves the child's inherited policy from
   its `allow`/`allowfullscreen` attributes at its three `LoadData` sites. A document that navigates
-  itself (reload, `location`, form submission, meta refresh) carries its inherited policy in the new
-  `LoadData`, so it cannot shed a denial; an iframe's policy also keeps its §9.7 inputs, so a redirect
-  is re-resolved against the final response origin. Enforcement is at the entry points that exist
+  itself (reload, `location`, form submission, meta refresh, or a hyperlink/`window.open` that
+  targets an existing frame) carries its inherited policy and its §9.7 inputs in the new `LoadData`,
+  so it cannot shed a denial and the carried policy is re-resolved for the navigated document's
+  origin (a redirect does the same against the final response origin). Enforcement is at the entry points that exist
   in this Servo version: fullscreen (`Document::get_allow_fullscreen`, so the header,
   `allow="fullscreen"` and `allowfullscreen` all decide), autoplay
   (`HTMLMediaElement::eligible_for_autoplay`) and clipboard read/write
@@ -480,13 +481,18 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   geolocation, fullscreen and WebAuthn in its embedder's name. R14c EC18.
 - **Upstream:** `document.rs:3614` (the function body), `servoparser/mod.rs` (`process_response`),
   `script_thread.rs` (`pre_page_load`), `htmliframeelement.rs:404, 525, 585`, `navigation.rs`
-  (`navigate`), `window/location.rs` and `document.rs` (the self-navigation policy),
+  (`navigate`), `window/location.rs`, `html/links/relations.rs` (`follow_hyperlink`),
+  `window/windowproxy.rs` (`open`) and `document.rs` (the self-navigation policy),
   `fullscreen/lib.rs` (`get_allow_fullscreen`), `embedded_content/htmlmediaelement.rs`
   (`eligible_for_autoplay`), `clipboard/clipboard.rs` (`ReadText`/`WriteText`). The new files are
   Mercury's.
 - **Tested by:** the unit tests in `dom/permissionspolicy/` (header, attribute, allowlist matching,
-  inheritance matrix), run by `make engine-tests` (`cargo test -p servo-script --lib`); the test page
-  `tests/pages/permissions-policy.html` (a real window, `deferred-hands-on.md`).
+  inheritance matrix, self-navigation re-resolution), run by `make engine-tests`
+  (`cargo test -p servo-script --lib`); the engine tests in
+  `third_party/servo/tests/mercury_permissions_policy.rs` (a denied frame keeps fullscreen denied
+  across hyperlink, `window.open` and reload; `form-action` blocks a form submission), run by
+  `make engine-tests`; the test page `tests/pages/permissions-policy.html` (a real window,
+  `deferred-hands-on.md`).
 - **Drop when:** Servo implements Permissions Policy.
 - **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
 

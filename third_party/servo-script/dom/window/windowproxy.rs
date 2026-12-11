@@ -624,7 +624,7 @@ impl WindowProxy {
                 has_trustworthy_ancestor_origin,
                 target_document.creation_sandboxing_flag_set_considering_parent_iframe(),
             );
-            // Mercury (PERM-1, EC18): `window.open` of an existing browsing
+            // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
             // context keeps its inherited Permissions Policy, like a hyperlink.
             load_data.policy_container =
                 crate::dom::permissionspolicy::policy_container_for_self_navigation(
