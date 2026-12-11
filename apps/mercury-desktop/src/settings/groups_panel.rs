@@ -16,6 +16,8 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
+use std::time::SystemTime;
+
 use mercury_appearance::keymap::LetterKey;
 use mercury_appearance::panels::key_panel::{
     Change, GroupInput, KeyPanel, KeyboardFacts, PanelAction, PanelView, set_capture, set_hold,
@@ -23,10 +25,10 @@ use mercury_appearance::panels::key_panel::{
 use mercury_appearance::panels::layout_panel::{
     AppearanceAction, layout_panel, set_choice, set_switch,
 };
-use mercury_settings::{GroupKeySettings, Settings};
+use mercury_settings::{GroupKeySettings, SavedGroupPreset, Settings};
 use mercury_ui::SettingsWindow;
 use mercury_ui::settings_sections::{TAB_GROUP_INTERFACE_LIVE, appearance, tab_groups};
-use talaria_core::{BrowserController, GroupError, GroupId, GroupKey};
+use talaria_core::{BrowserController, GroupError, GroupId, GroupKey, TabId};
 
 use super::{SettingsHandle, window};
 
@@ -54,6 +56,29 @@ pub(super) fn inputs_from_controller(controller: &BrowserController) -> (Vec<Gro
         })
         .collect();
     (groups, controller.loose_tabs().len())
+}
+
+/// The tabs a reopened saved group gathers: the multi-selection when one is chosen, else the
+/// active tab (a group always holds at least one tab).
+pub(super) fn reopen_tabs(controller: &BrowserController) -> Vec<TabId> {
+    if controller.selection().is_empty() {
+        vec![controller.active_tab_id()]
+    } else {
+        controller.selection().ids().to_vec()
+    }
+}
+
+/// Reopens the saved preset at `index` around the browser's chosen tabs (see [`reopen_tabs`]).
+/// An index past the list is refused like a group that is gone.
+pub(super) fn reopen_preset(
+    controller: &mut BrowserController,
+    presets: &[SavedGroupPreset],
+    index: usize,
+    now: SystemTime,
+) -> Result<GroupId, GroupError> {
+    let preset = presets.get(index).ok_or(GroupError::NotFound)?;
+    let tabs = reopen_tabs(controller);
+    crate::session::reopen_saved_group(controller, preset, &tabs, now)
 }
 
 /// Applies one change to the controller. A group that has gone, or a letter that is not a key,
@@ -175,6 +200,11 @@ impl GroupsPanel {
         *self.controller.borrow_mut() = Rc::downgrade(controller);
     }
 
+    /// The browser's controller, when it is still there (the handle never keeps it alive).
+    pub(super) fn controller(&self) -> Option<Rc<RefCell<BrowserController>>> {
+        self.controller.borrow().upgrade()
+    }
+
     /// Takes the groups as they are now and the key settings. Without a controller (the window
     /// was opened before the browser, or after it closed) the table is empty. A controller that
     /// is borrowed at this moment is left for the next refresh.
@@ -282,7 +312,7 @@ mod tests {
 
     use mercury_appearance::panels::key_panel::RowState;
     use mercury_appearance::panels::layout_panel::{Choice, Control};
-    use talaria_core::{GroupColour, GroupPreset, TabId};
+    use talaria_core::{GroupColour, GroupPreset, TabId, TabSelection};
 
     use super::*;
 
@@ -369,6 +399,43 @@ mod tests {
         assert_eq!(
             inputs.iter().map(|group| group.key).collect::<Vec<_>>(),
             [Some(letter('A')), Some(letter('S')), Some(letter('D'))]
+        );
+    }
+
+    #[test]
+    fn a_saved_group_reopens_around_the_selection_or_the_active_tab() {
+        let mut controller = BrowserController::default();
+        let first = controller.active_tab_id();
+        let second = controller.open_tab();
+        assert!(controller.select_tab(first));
+        let preset = SavedGroupPreset {
+            name: "Work".to_owned(),
+            colour: "mint".to_owned(),
+            key: Some("A".to_owned()),
+        };
+
+        // No selection: the active tab, with the preset's name, colour and key.
+        let group = reopen_preset(&mut controller, &[preset.clone()], 0, at(0)).expect("reopens");
+        assert_eq!(controller.group_tabs(group), [first]);
+        let made = controller.group(group).expect("there");
+        assert_eq!(made.name, "Work");
+        assert_eq!(made.colour, GroupColour::Preset(GroupPreset::Mint));
+        assert_eq!(made.key.map(GroupKey::letter), Some('A'));
+
+        // A selection: every selected tab (the first group is emptied and goes).
+        let strip = controller.tabs().map(|tab| tab.id()).collect::<Vec<_>>();
+        let mut selection = TabSelection::new();
+        selection.click(first, true, false, &strip);
+        selection.click(second, true, false, &strip);
+        controller.set_selection(selection);
+        let group = reopen_preset(&mut controller, &[preset], 0, at(1)).expect("reopens");
+        assert_eq!(controller.group_tabs(group), [first, second]);
+        assert_eq!(controller.groups().len(), 1);
+
+        // No such preset: refused, nothing made.
+        assert_eq!(
+            reopen_preset(&mut controller, &[], 0, at(2)),
+            Err(GroupError::NotFound)
         );
     }
 

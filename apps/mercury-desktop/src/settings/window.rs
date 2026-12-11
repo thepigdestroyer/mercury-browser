@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use mercury_settings::{Settings, Theme, builtin_engines};
-use mercury_ui::{SearchEngineRow, SettingsWindow};
+use mercury_ui::{SavedGroupRow, SearchEngineRow, SettingsWindow};
 use slint::language::ColorScheme as SlintColorScheme;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -151,6 +151,18 @@ pub(crate) fn fill(window: &SettingsWindow, settings: &Settings, save_problem: O
             .position(|&choice| choice == settings.tabs.auto_close_after)
             .map_or(0, to_i32),
     );
+    window.set_saved_groups(ModelRc::new(VecModel::from(
+        settings
+            .tabs
+            .saved_group_presets
+            .iter()
+            .map(|preset| SavedGroupRow {
+                name: preset.name.clone().into(),
+                colour: preset.colour.clone().into(),
+                key: preset.key.clone().unwrap_or_default().into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
 
     window.set_block_ads_and_trackers(settings.privacy.block_ads_and_trackers);
     // blocklists
@@ -260,6 +272,44 @@ fn connect(window: &SettingsWindow, handle: Weak<SettingsHandle>) {
                 log::warn!("settings window: unknown choice {name} {index}");
             }
         });
+    });
+
+    // tab-organise-1: a saved group preset reopens around the browser's chosen tabs.
+    let reopen_handle = handle.clone();
+    window.on_reopen_saved_group(move |index| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let Some(handle) = reopen_handle.upgrade() else {
+            return;
+        };
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        let presets = handle.settings().tabs.saved_group_presets;
+        let Some(controller) = handle.groups.controller() else {
+            log::info!("saved groups: the browser is gone; the preset was not reopened");
+            return;
+        };
+        let reopened = match controller.try_borrow_mut() {
+            Ok(mut controller) => super::groups_panel::reopen_preset(
+                &mut controller,
+                &presets,
+                index,
+                std::time::SystemTime::now(),
+            ),
+            Err(_) => {
+                log::info!("saved groups: the browser was busy; the preset was not reopened");
+                return;
+            }
+        };
+        match reopened {
+            Ok(_) => {
+                if let Some(main) = handle.main_window.borrow().upgrade() {
+                    crate::ui_sync::sync_ui(&main, &controller.borrow());
+                }
+            }
+            Err(error) => log::info!("saved groups: preset {index} did not reopen: {error}"),
+        }
+        refresh(&handle);
     });
 
     let text_handle = handle.clone();
@@ -802,6 +852,44 @@ mod tests {
         assert_eq!(
             handle.settings().appearance.layout,
             mercury_settings::LAYOUT_CLASSIC
+        );
+    }
+
+    #[test]
+    fn a_saved_group_preset_reopens_from_the_settings_window() {
+        use mercury_ui::settings_sections::section;
+        use talaria_core::BrowserController;
+
+        init_slint();
+        let handle = SettingsHandle::start(None);
+        handle.update(|settings| {
+            settings
+                .tabs
+                .saved_group_presets
+                .push(mercury_settings::SavedGroupPreset {
+                    name: "Work".to_owned(),
+                    colour: "mint".to_owned(),
+                    key: Some("A".to_owned()),
+                });
+        });
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        handle.groups.set_controller(&controller);
+        let window = open(&handle);
+        window.set_section(section::TABS);
+
+        element(&window, "Reopen saved group Work").invoke_accessible_default_action();
+
+        let controller = controller.borrow();
+        let group = controller
+            .groups()
+            .first()
+            .expect("the preset made a group");
+        assert_eq!(group.name, "Work");
+        assert_eq!(group.colour.to_name(), "mint");
+        assert_eq!(group.key.map(talaria_core::GroupKey::letter), Some('A'));
+        assert_eq!(
+            controller.group_tabs(group.id),
+            [controller.active_tab_id()]
         );
     }
 }

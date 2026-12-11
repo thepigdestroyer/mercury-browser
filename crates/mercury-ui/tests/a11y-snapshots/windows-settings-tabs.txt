@@ -19,3 +19,6 @@ checkbox | Return to the opener when a tab closes | | unchecked
 text | Return to the opener when a tab closes | |
 combobox | Close idle tabs | | collapsed, value "Never"
 text | Pinned, active, loading, audible and grouped tabs are kept, and so are tabs with a dialog or permission prompt open. Unsent form text is not protected yet. A tab's age starts when it was last active, and survives a restart. | |
+text | Saved groups | |
+text | No saved groups yet. | |
+text | Reopens the group around the selected tabs, or the active tab. | |

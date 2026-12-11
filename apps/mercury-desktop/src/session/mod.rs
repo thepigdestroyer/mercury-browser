@@ -53,6 +53,8 @@ use model::{
     observed_bounds, place_window, plan_restore, recovery_label, reopen_closed_run,
     restore_planned_groups, saved_origin,
 };
+// The group UI reopens a saved preset through the session model (tab-organise-1).
+pub(crate) use model::reopen_saved_group;
 use saving::{Resolve, SaveState, Written};
 
 /// The session is written at most this often while it keeps changing.
