@@ -632,3 +632,104 @@ fn restored_changes_go_back_ahead_of_newer_ones() {
     assert_eq!(changes[0], first);
     assert!(matches!(changes[1], SiteSettingChange::Put(_)));
 }
+
+#[test]
+fn merging_a_load_keeps_rules_set_while_it_ran() {
+    // What the rows on disk say: camera allowed for a.com, microphone blocked for b.com.
+    let (stored, _) = SiteSettings::load(
+        snapshot(vec![
+            row("site:a.com", "camera", "allow"),
+            row("site:b.com", "microphone", "block"),
+        ]),
+        NOW,
+    );
+    // What the user did while they were being read: a zoom, and a this-visit camera block
+    // that must sit over the stored camera allow.
+    let mut current = SiteSettings::new();
+    let a = origin("https://www.a.com");
+    current
+        .set(
+            &pattern("site:a.com"),
+            Axis::Zoom,
+            Value::Zoom(125),
+            Lifetime::Permanent,
+            NOW,
+        )
+        .expect("zoom");
+    current
+        .set(
+            &OriginPattern::for_origin(&a),
+            Axis::Camera,
+            block(),
+            Lifetime::ThisVisit,
+            NOW,
+        )
+        .expect("camera");
+
+    current.merge_loaded(stored);
+
+    assert_eq!(current.zoom_percent(Some(&a), NOW), 125);
+    assert_eq!(current.permission(Some(&a), Axis::Camera, NOW), Setting::Block);
+    // The visit ends: the stored allow is still there beneath it.
+    assert_eq!(current.end_visit(&a), 1);
+    assert_eq!(current.permission(Some(&a), Axis::Camera, NOW), Setting::Allow);
+    assert_eq!(
+        current.permission(Some(&origin("https://b.com")), Axis::Microphone, NOW),
+        Setting::Block
+    );
+}
+
+#[test]
+fn a_load_does_not_replace_a_rule_set_while_it_ran() {
+    let (stored, _) = SiteSettings::load(snapshot(vec![row("site:a.com", "camera", "allow")]), NOW);
+    let mut current = SiteSettings::new();
+    current
+        .set(
+            &pattern("site:a.com"),
+            Axis::Camera,
+            block(),
+            Lifetime::Permanent,
+            NOW,
+        )
+        .expect("rule");
+
+    current.merge_loaded(stored);
+
+    assert_eq!(
+        current.permission(Some(&origin("https://a.com")), Axis::Camera, NOW),
+        Setting::Block,
+        "the answer given during the load wins over the snapshot"
+    );
+}
+
+#[test]
+fn a_load_does_not_remove_a_row_the_user_set_again_while_it_ran() {
+    let expired = SiteSettingRow {
+        expires_at: Some(NOW - 1),
+        ..row("site:a.com", "camera", "allow")
+    };
+    let (stored, report) = SiteSettings::load(snapshot(vec![expired]), NOW);
+    assert_eq!(report.expired, 1);
+    let mut current = SiteSettings::new();
+    current
+        .set(
+            &pattern("site:a.com"),
+            Axis::Camera,
+            allow(),
+            Lifetime::Permanent,
+            NOW,
+        )
+        .expect("rule");
+    current.take_changes();
+
+    current.merge_loaded(stored);
+
+    assert!(
+        current.take_changes().is_empty(),
+        "the snapshot's removal is dropped: a newer rule holds the row"
+    );
+    assert_eq!(
+        current.permission(Some(&origin("https://a.com")), Axis::Camera, NOW),
+        Setting::Allow
+    );
+}

@@ -65,12 +65,20 @@ impl HandlerTable {
     pub(crate) fn len(&self) -> usize {
         self.handlers.len()
     }
+
+    /// Adds the handlers of `other` that are not registered here (a load that finished after
+    /// a registration): the ones here win.
+    pub(crate) fn merge(&mut self, other: HandlerTable) {
+        for (key, handler) in other.handlers {
+            self.handlers.entry(key).or_insert(handler);
+        }
+    }
 }
 
 impl SiteSettings {
     /// Registers `origin`'s web app for `scheme`, or updates its template and title when it is
-    /// already registered (keeping its `added_at` and default flag). The first handler for a
-    /// scheme becomes its default.
+    /// already registered (keeping its `added_at` and default flag). Registering never makes a
+    /// handler the default: only the user does, in Settings.
     pub fn register_handler(
         &mut self,
         scheme: &str,

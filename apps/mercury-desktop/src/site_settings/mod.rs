@@ -113,7 +113,9 @@ impl SiteSettingsHandle {
                         report.expired,
                         report.ignored
                     );
-                    *handle.model.borrow_mut() = model;
+                    // Merge rather than replace: an answer given while the rows were being
+                    // read is already journaled and must not be lost from memory.
+                    handle.model.borrow_mut().merge_loaded(model);
                     // Rows that ended while the browser was not running are removed from the
                     // file; nothing else was changed by loading.
                     handle.send_changes();

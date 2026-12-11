@@ -257,6 +257,52 @@ impl SiteSettings {
         (model, report)
     }
 
+    /// Merges a model loaded from the profile database into this one, rather than replacing
+    /// it: answers given while the load ran are kept. A rule already here wins; a stored rule
+    /// from the snapshot fills in beneath a temporary one. A row the snapshot had expired is
+    /// only removed when nothing has set it since.
+    pub fn merge_loaded(&mut self, loaded: SiteSettings) {
+        for (key, loaded_slot) in loaded.rules {
+            let slot = self.rules.entry(key).or_default();
+            if slot.persistent.is_none() {
+                slot.persistent = loaded_slot.persistent;
+            }
+            if slot.ephemeral.is_none() {
+                slot.ephemeral = loaded_slot.ephemeral;
+            }
+        }
+        self.handlers.merge(loaded.handlers);
+        for (key, value) in loaded.meta {
+            self.meta.entry(key).or_insert(value);
+        }
+        for change in loaded.journal {
+            let set_since = match &change {
+                SiteSettingChange::Remove {
+                    pattern,
+                    axis,
+                    qualifier,
+                } => OriginPattern::parse(pattern)
+                    .ok()
+                    .zip(Axis::parse(axis))
+                    .map(|(pattern, axis)| RuleKey {
+                        axis,
+                        qualifier: qualifier.clone(),
+                        pattern,
+                    })
+                    .is_some_and(|key| {
+                        self.rules
+                            .get(&key)
+                            .is_some_and(|slot| slot.persistent.is_some())
+                    }),
+                _ => false,
+            };
+            if !set_since {
+                self.journal.push(change);
+            }
+        }
+        self.unknown_rows += loaded.unknown_rows;
+    }
+
     fn load_row(&mut self, row: &SiteSettingRow, now: UnixMillis) -> LoadedRow {
         let Some(axis) = Axis::parse(&row.axis) else {
             return LoadedRow::Ignored;
