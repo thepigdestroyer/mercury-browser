@@ -1815,10 +1815,15 @@ impl Document {
             // let doc be the VisualViewport’s associated document and target be the
             // VisualViewport. Otherwise, box belongs to an element and let doc be the
             // element’s node document and target be the element.
-            let Some(element) = target.downcast::<Element>() else {
-                continue;
+            //
+            // Mercury: SCR-1 (ED20). The viewport case is handled: the target is this
+            // Document, and its `scrollend` was never queued before (the event target of a
+            // viewport scroll is the Document, not an Element).
+            let document = match target.downcast::<Element>() {
+                Some(element) => element.owner_document(),
+                None if target.is::<Document>() => DomRoot::from_ref(&*self),
+                None => continue,
             };
-            let document = element.owner_document();
 
             // Step 1.2: If box belongs to a snap container, snapcontainer, run the
             // update scrollsnapchange targets steps for snapcontainer.

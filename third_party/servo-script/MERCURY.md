@@ -484,6 +484,9 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   while the list is non-empty. `AnimationFrameCallback::SmoothScrollTick` is the callback.
   `run_the_scroll_steps` skips the `scrollend` of a target with an active animation (the finishing tick
   appends it), and `handle_embedder_scroll_event` cancels the animation of the box the user scrolled.
+  `run_the_scroll_steps` also queues `scrollend` for the viewport now: its Step 1.1 used to `continue`
+  when the event target was not an `Element`, so a viewport scroll (whose target is the Document)
+  never got one. That is the specification's viewport case, missing upstream.
 - **Why:** `behavior: 'smooth'` and CSS `scroll-behavior` must animate a scroll, `scrollend` fires once
   when the animation ends, and an interruption (a second scroll or a user scroll) replaces the animation
   instead of fighting it.
