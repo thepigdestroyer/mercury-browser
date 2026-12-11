@@ -15,9 +15,10 @@ use std::rc::Rc;
 
 use euclid::Point2D;
 use servo::{
-    ClipboardAction, ClipboardItem, ClipboardRead, ClipboardReadReply, ClipboardSource,
-    ClipboardWrite, ClipboardWriteReply, InputEvent, JSValue, MercuryEmbedderMsg, MouseButton,
-    Preferences, TextMsg, WebView, WebViewBuilder, WebViewDelegate,
+    ClipboardAction, ClipboardDelegate, ClipboardItem, ClipboardRead, ClipboardReadRequest,
+    ClipboardSource, ClipboardWrite, ClipboardWriteRequest, InputEvent, JSValue,
+    MercuryEmbedderMsg, MouseButton, Preferences, StringRequest, WebView, WebViewBuilder,
+    WebViewDelegate,
 };
 use url::Url;
 
@@ -33,26 +34,41 @@ struct ClipboardRecorder {
     inner: Rc<WebViewDelegateImpl>,
     writes: RefCell<Vec<ClipboardWrite>>,
     reads: RefCell<Vec<ClipboardRead>>,
+    /// The text held by the string-only clipboard methods (Copy Link and the like).
+    text: RefCell<String>,
     /// What a read is answered with (empty: nothing on the clipboard).
     read_answer: Vec<ClipboardItem>,
     drop_replies: bool,
 }
 
-// After TXT-2 T2 the clipboard messages go to the web view's `ClipboardDelegate`, not to
-// `notify_mercury_message`; this is the same recorder, answering the requests.
-impl servo::ClipboardDelegate for ClipboardRecorder {
-    fn set_items(&self, _webview: WebView, request: servo::ClipboardWriteRequest) {
-        self.writes.borrow_mut().push(request.write().clone());
-        if !self.drop_replies {
-            request.accept();
-        }
+impl ClipboardDelegate for ClipboardRecorder {
+    fn clear(&self, _webview: WebView) {
+        self.text.borrow_mut().clear();
     }
 
-    fn get_items(&self, _webview: WebView, request: servo::ClipboardReadRequest) {
-        self.reads.borrow_mut().push(request.read().clone());
-        if !self.drop_replies {
-            request.items(self.read_answer.clone());
+    fn get_text(&self, _webview: WebView, request: StringRequest) {
+        request.success(self.text.borrow().clone());
+    }
+
+    fn set_text(&self, _webview: WebView, new_contents: String) {
+        *self.text.borrow_mut() = new_contents;
+    }
+
+    fn set_items(&self, _webview: WebView, request: ClipboardWriteRequest) {
+        self.writes.borrow_mut().push(request.write().clone());
+        if self.drop_replies {
+            // Dropped unanswered on purpose: the request's `Drop` refuses the write.
+            return;
         }
+        request.accept();
+    }
+
+    fn get_items(&self, _webview: WebView, request: ClipboardReadRequest) {
+        self.reads.borrow_mut().push(request.read().clone());
+        if self.drop_replies {
+            return;
+        }
+        request.items(self.read_answer.clone());
     }
 }
 
@@ -64,25 +80,7 @@ impl WebViewDelegate for ClipboardRecorder {
     }
 
     fn notify_mercury_message(&self, webview: WebView, message: MercuryEmbedderMsg) {
-        match message {
-            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(msg)) => {
-                self.writes.borrow_mut().push(msg.write.clone());
-                if let Some(reply) = msg.reply {
-                    if !self.drop_replies {
-                        let _ = reply.send(ClipboardWriteReply::Written);
-                    }
-                }
-            },
-            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(msg)) => {
-                self.reads.borrow_mut().push(msg.read.clone());
-                if !self.drop_replies {
-                    let _ = msg
-                        .reply
-                        .send(ClipboardReadReply::Items(self.read_answer.clone()));
-                }
-            },
-            other => self.inner.notify_mercury_message(webview, other),
-        }
+        self.inner.notify_mercury_message(webview, message);
     }
 }
 
@@ -159,8 +157,8 @@ fn user_paste_into_textarea_reads_with_source_user_action() {
     assert_eq!(read.source, ClipboardSource::UserAction);
 }
 
-// The page's rejection on a dropped reply comes from the `Drop` of T2's
-// `ClipboardWriteRequest`; the lane has it merged.
+// A dropped reply (the embedder forgets the request, or the tab is gone) rejects the page's
+// promise through the request's `Drop` instead of leaving it pending.
 #[test]
 fn a_dropped_reply_rejects() {
     let test = ClipboardTest::with_recorder(
@@ -304,8 +302,9 @@ fn copy_in_a_password_field_sends_nothing() {
     test.evaluate("document.getElementById('p').focus(); document.getElementById('p').select()");
     test.webview
         .notify_input_event(InputEvent::EditingAction(ClipboardAction::Copy));
-    test.servo_test
-        .spin(|| !test.recorder.writes.borrow().is_empty());
+    // A later script runs after the input event was handled (same script thread, in order), so
+    // the assertion cannot pass before the copy was processed.
+    let _ = test.evaluate("1");
     assert!(test.recorder.writes.borrow().is_empty());
 }
 
@@ -330,6 +329,9 @@ fn cut_in_contenteditable_removes_the_selection() {
     let write = writes.first().expect("a cut sends one write");
     assert_eq!(item(&write.items, "text/plain").as_deref(), Some("ell"));
     drop(writes);
+    // The write is sent before the selection is removed: synchronise with the script thread
+    // before checking the document.
+    let _ = test.evaluate("1");
     assert_eq!(
         test.evaluate("document.getElementById('e').textContent"),
         JSValue::String("ho".into())
@@ -478,4 +480,80 @@ fn paste_event_sees_sanitised_html() {
     assert!(seen.contains("<b>x</b>"), "{seen}");
     assert!(!seen.contains("onclick"), "{seen}");
     assert!(!seen.contains("script"), "{seen}");
+}
+
+#[test]
+fn write_of_an_empty_sequence_rejects_with_type_error() {
+    let test = ClipboardTest::new("<body></body>");
+    let result = settle(&test, "navigator.clipboard.write([])");
+    assert_eq!(result, JSValue::String("error:TypeError".into()));
+    assert!(test.recorder.writes.borrow().is_empty());
+}
+
+#[test]
+fn write_of_an_oversized_blob_rejects_without_sending_it() {
+    let test = ClipboardTest::new("<button id=b style='width:400px;height:400px'>x</button>");
+    test.evaluate(
+        "document.getElementById('b').addEventListener('click', () => {\
+           let big = new Blob([new Uint8Array(9 * 1024 * 1024)], {type: 'text/plain'});\
+           let item = new ClipboardItem({'text/plain': big});\
+           navigator.clipboard.write([item]).then(\
+             () => window.writeResult = 'resolved', e => window.writeResult = e.name);\
+         })",
+    );
+    click_at_point(&test.webview, Point2D::new(50., 50.), MouseButton::Primary);
+    test.servo_test.spin(|| {
+        test.evaluate("window.writeResult === undefined")
+            .eq(&JSValue::Boolean(true))
+    });
+    assert_eq!(
+        test.evaluate("window.writeResult"),
+        JSValue::String("NotAllowedError".into())
+    );
+    assert!(test.recorder.writes.borrow().is_empty());
+}
+
+/// The context menu shown after a secondary click at `point`, taken out of the delegate.
+fn open_context_menu(test: &ClipboardTest, point: servo::DevicePoint) -> servo::ContextMenu {
+    click_at_point(&test.webview, point, MouseButton::Secondary);
+    let delegate = Rc::clone(&test.recorder.inner);
+    test.servo_test.spin(move || {
+        !delegate
+            .controls_shown
+            .borrow()
+            .iter()
+            .any(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
+    });
+    let mut controls = test.recorder.inner.controls_shown.borrow_mut();
+    let index = controls
+        .iter()
+        .position(|control| matches!(control, servo::EmbedderControl::ContextMenu(_)))
+        .expect("a context menu");
+    let servo::EmbedderControl::ContextMenu(menu) = controls.remove(index) else {
+        unreachable!("just found a context menu")
+    };
+    menu
+}
+
+#[test]
+fn copy_image_sends_raw_pixels() {
+    // A 2x2 RGBA PNG.
+    let test = ClipboardTest::new(
+        "<body style='margin:0'><img id=i width=50 height=50 \
+         src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
+         </body>",
+    );
+    // The image decodes asynchronously: wait (while it is zero) for its width.
+    test.servo_test.spin(|| {
+        test.evaluate("document.getElementById('i').naturalWidth || 0") == JSValue::Number(0.)
+    });
+    let menu = open_context_menu(&test, servo::DevicePoint::new(10., 10.));
+    menu.select(servo::ContextMenuAction::CopyImage);
+    test.servo_test
+        .spin(|| test.recorder.writes.borrow().is_empty());
+    let writes = test.recorder.writes.borrow();
+    let write = writes.first().expect("Copy Image sends one write");
+    let image = write.image.as_ref().expect("the pixels travel as an image");
+    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!(image.rgba.len(), 16);
 }

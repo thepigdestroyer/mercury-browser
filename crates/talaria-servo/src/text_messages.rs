@@ -39,7 +39,9 @@ pub(crate) fn handle(message: TextMsg, emit: &dyn Fn(BrowserEvent)) {
         TextMsg::PasswordSubmitted(submission) => emit(BrowserEvent::PasswordSubmitted(
             crate::forms_messages::password_submitted_info(*submission),
         )),
-        // txt-2: the clipboard messages are answered by the runtime's clipboard delegate.
+        // txt-2: the engine's `deliver` answers these through the web view's clipboard
+        // delegate (servo/mercury/mod.rs, TXT-2 T2) before they reach this router, so this arm
+        // is unreachable. It stays only because the match must name every variant.
         TextMsg::ClipboardWrite(_) | TextMsg::ClipboardRead(_) => {}
     }
 }

@@ -87,7 +87,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
             let text = match reply {
                 Ok(embedder_traits::ClipboardReadReply::Items(items)) => items
                     .into_iter()
-                    .find(|item| item.mime == "text/plain")
+                    .find(|item| is_text_plain(&item.mime))
                     .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                     .unwrap_or_default(),
                 _ => String::new(),
@@ -142,7 +142,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let mut trusted_promise = Some(TrustedPromise::from(&p));
         let task_source = global.task_manager().clipboard_task_source().to_sendable();
         let item = embedder_traits::ClipboardItem {
-            mime: "text/plain;charset=utf-8".to_owned(),
+            mime: TEXT_PLAIN_MIME.to_owned(),
             bytes: Vec::from(data),
         };
         let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
@@ -202,25 +202,30 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
                 let global = promise.global();
                 let window = global.as_window();
                 // One item with a representation per supported type the delegate returned.
-                let mut representations = Vec::new();
-                for item in items {
-                    if !SUPPORTED_MIME_TYPES.contains(&item.mime.as_str()) {
+                // The item is made first and each representation is stored in its traced cell
+                // as soon as it exists: a `TracedPromise` is not a GC root, and the next
+                // iteration's allocations (a Blob, a resolved Promise) can collect it.
+                let item = ClipboardItem::new_from_representations(cx, &window, Vec::new());
+                for clipboard_item in items {
+                    let mime = mime_essence(&clipboard_item.mime).to_owned();
+                    if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
                         continue;
                     }
-                    let Ok(mime_type) = Mime::from_str(&item.mime) else {
+                    let Ok(mime_type) = Mime::from_str(&clipboard_item.mime) else {
                         continue;
                     };
-                    let blob =
-                        Blob::new(cx, &global, BlobImpl::new_from_bytes(item.bytes, item.mime));
+                    let blob = Blob::new(
+                        cx,
+                        &global,
+                        BlobImpl::new_from_bytes(clipboard_item.bytes, mime),
+                    );
                     let data = Promise::new_resolved(cx, &global, blob).to_traced();
-                    representations.push(Representation {
+                    item.representations().borrow_mut().push(Representation {
                         mime_type,
                         is_custom: false,
                         data,
                     });
                 }
-                let item =
-                    ClipboardItem::new_from_representations(cx, &window, representations);
                 promise.resolve_native(cx, &vec![item]);
             }));
         };
@@ -234,6 +239,12 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
     fn Write(&self, realm: &mut CurrentRealm, data: Vec<DomRoot<ClipboardItem>>) -> RootedPromise {
         let global = self.global();
         let p = Promise::new_in_realm(realm);
+        // An empty sequence is a TypeError, as Chromium does: nothing is written and the
+        // clipboard is not cleared.
+        if data.is_empty() {
+            p.reject_error(realm, Error::Type(c"Nothing to write".to_owned()));
+            return p;
+        }
         let window = global.as_window();
         // Mercury: the same gate as writeText (EB13, spec D7).
         if !crate::dom::mercury_clipboard::async_gate_passes(window) {
@@ -255,7 +266,7 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let mut pending = Vec::new();
         for item in data.iter() {
             for representation in item.representations().borrow().iter() {
-                let mime = representation.mime_type.to_string();
+                let mime = mime_essence(&representation.mime_type.to_string()).to_owned();
                 if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
                     // Like Chromium, a type the engine cannot write rejects the whole call.
                     state.refused.set(true);
@@ -293,6 +304,21 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
 
 /// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
 const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
+
+/// The one MIME type of plain text: `writeText` writes it and every lookup compares its
+/// essence (a delegate may answer `text/plain;charset=utf-8`).
+const TEXT_PLAIN_MIME: &str = "text/plain";
+
+/// The essence of a MIME type, without its parameters: `text/plain;charset=utf-8` gives
+/// `text/plain`.
+fn mime_essence(mime: &str) -> &str {
+    mime.split(';').next().unwrap_or(mime).trim()
+}
+
+/// Whether `mime` is plain text, whatever its parameters.
+fn is_text_plain(mime: &str) -> bool {
+    mime_essence(mime).eq_ignore_ascii_case(TEXT_PLAIN_MIME)
+}
 
 /// The shared state of one `Clipboard.write()`: the page's promise and the representations still
 /// to convert. Every representation promise settles into here; the last one sends the request.
@@ -377,6 +403,11 @@ impl Callback for WriteFulfillmentHandler {
             }
         } else if let Ok(result) = DomRoot::<Blob>::from_jsval(cx, v, ()) &&
             let Some(blob) = result.get_success_value() &&
+            // Check the size before reading, and refuse file-backed data: its bytes are a
+            // blocking file-manager round trip on this thread, and anything over the item cap
+            // would be refused after the read anyway.
+            blob.size() <= embedder_traits::MAX_CLIPBOARD_ITEM_BYTES as u64 &&
+            !blob.is_file_backed() &&
             let Ok(bytes) = blob.get_bytes()
         {
             item = Some(embedder_traits::ClipboardItem {

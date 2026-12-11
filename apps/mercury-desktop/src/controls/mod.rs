@@ -692,6 +692,8 @@ fn open_popup(
             entries,
             link_url,
             image_url,
+            // The menu is built from the entries and URLs; the element details are not shown.
+            details: _,
         } => {
             let mut model = MenuModel::new(build_menu(
                 entries,
@@ -736,6 +738,16 @@ fn open_popup(
             Popup::File {
                 sheet: Rc::default(),
             }
+        }
+        // txt-2 T6/T7: this branch has no date-time picker or validation bubble UI. The
+        // requests are not sent by servo-script yet; if one arrives, dismiss it so the engine
+        // does not wait for an answer forever.
+        ControlRequest::DateTime { .. } | ControlRequest::ValidationMessage { .. } => {
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                let _slint = crate::callback_scope::InSlintCallback::enter();
+                with_controls(|controls| controls.reject(tab_id, id));
+            });
+            Popup::None
         }
     }
 }
@@ -986,6 +998,9 @@ fn admit(request: &ControlRequest, tab_id: TabId, now: Instant, sheet_attached: 
             consume_user_activation(tab_id, now)
         }
         ControlRequest::Select { .. } | ControlRequest::ContextMenu { .. } => true,
+        // The date-time picker follows the user's click on the input; a validation message is
+        // not a picker and shows nothing the page could not already tell the user.
+        ControlRequest::DateTime { .. } | ControlRequest::ValidationMessage { .. } => true,
     }
 }
 

@@ -137,22 +137,24 @@ pub trait Pasteboard {
     fn clear(&self);
 
     /// Replaces the clipboard's contents with `items` and `image`. A pasteboard without rich
-    /// types keeps the `text/plain` item only, so text copies keep working.
+    /// types keeps the `text/plain` item only, so text copies keep working. A write it cannot
+    /// perform at all (an image, or rich items without text) leaves the clipboard alone: a
+    /// write that carries nothing writable must never wipe what the user had copied.
     fn write_items(&self, items: &[PasteboardItem], image: Option<&PasteboardImage>) {
+        // This pasteboard cannot show an image; nothing else here is writable without text.
         let _ = image;
-        match items.iter().find(|item| item.mime == "text/plain") {
-            Some(item) => self.write_text(&String::from_utf8_lossy(&item.bytes)),
-            None => self.clear(),
+        if let Some(item) = items.iter().find(|item| is_text_plain(&item.mime)) {
+            self.write_text(&String::from_utf8_lossy(&item.bytes));
         }
     }
 
     /// The clipboard's items of the wanted types, in the order asked for; an empty `mimes`
     /// asks for every type. A pasteboard without rich types offers `text/plain` only.
     fn read_items(&self, mimes: &[String]) -> Vec<PasteboardItem> {
-        let wanted = mimes.is_empty() || mimes.iter().any(|mime| mime == "text/plain");
+        let wanted = mimes.is_empty() || mimes.iter().any(|mime| is_text_plain(mime));
         match self.read_text() {
             Some(text) if wanted => vec![PasteboardItem {
-                mime: "text/plain".to_owned(),
+                mime: TEXT_PLAIN_MIME.to_owned(),
                 bytes: text.into_bytes(),
             }],
             _ => Vec::new(),
@@ -160,22 +162,50 @@ pub trait Pasteboard {
     }
 }
 
-/// A clipboard that lives in memory only.
+/// The one MIME type of plain text, as it is written and compared.
+pub const TEXT_PLAIN_MIME: &str = "text/plain";
+
+/// The essence of a MIME type, without its parameters: `text/plain;charset=utf-8` gives
+/// `text/plain`.
+pub fn mime_essence(mime: &str) -> &str {
+    mime.split(';').next().unwrap_or(mime).trim()
+}
+
+/// Whether `mime` is plain text, whatever its parameters.
+pub fn is_text_plain(mime: &str) -> bool {
+    mime_essence(mime).eq_ignore_ascii_case(TEXT_PLAIN_MIME)
+}
+
+/// A clipboard that lives in memory only. It keeps every type, like a system clipboard that
+/// supports rich content, so tests can see what a write really put there.
 #[derive(Debug, Default)]
 pub struct MemoryPasteboard {
     text: RefCell<Option<String>>,
+    items: RefCell<Vec<PasteboardItem>>,
+    image: RefCell<Option<PasteboardImage>>,
 }
 
 impl MemoryPasteboard {
     pub fn with_text(text: impl Into<String>) -> Self {
         Self {
             text: RefCell::new(Some(text.into())),
+            ..Self::default()
         }
     }
 
-    /// What the clipboard holds.
+    /// The plain text the clipboard holds.
     pub fn text(&self) -> Option<String> {
         self.text.borrow().clone()
+    }
+
+    /// The items of the last rich write.
+    pub fn items(&self) -> Vec<PasteboardItem> {
+        self.items.borrow().clone()
+    }
+
+    /// The image of the last rich write.
+    pub fn image(&self) -> Option<PasteboardImage> {
+        self.image.borrow().clone()
     }
 }
 
@@ -186,10 +216,51 @@ impl Pasteboard for MemoryPasteboard {
 
     fn write_text(&self, text: &str) {
         *self.text.borrow_mut() = Some(text.to_owned());
+        self.items.borrow_mut().clear();
+        *self.image.borrow_mut() = None;
     }
 
     fn clear(&self) {
         *self.text.borrow_mut() = None;
+        self.items.borrow_mut().clear();
+        *self.image.borrow_mut() = None;
+    }
+
+    fn write_items(&self, items: &[PasteboardItem], image: Option<&PasteboardImage>) {
+        // In memory every type is supported: the write replaces the contents, as on a system
+        // clipboard, and an image-only write is a real copy (not a wipe).
+        *self.items.borrow_mut() = items.to_vec();
+        *self.image.borrow_mut() = image.cloned();
+        *self.text.borrow_mut() = items
+            .iter()
+            .find(|item| is_text_plain(&item.mime))
+            .map(|item| String::from_utf8_lossy(&item.bytes).into_owned());
+    }
+
+    fn read_items(&self, mimes: &[String]) -> Vec<PasteboardItem> {
+        let items = self.items.borrow();
+        let mut kept: Vec<PasteboardItem> = items
+            .iter()
+            .filter(|item| {
+                mimes.is_empty()
+                    || mimes
+                        .iter()
+                        .any(|mime| mime_essence(mime) == mime_essence(&item.mime))
+            })
+            .cloned()
+            .collect();
+        drop(items);
+        // A clipboard seeded with text only has no items: offer the text.
+        if kept.is_empty() &&
+            (mimes.is_empty() || mimes.iter().any(|mime| is_text_plain(mime))) &&
+            let Some(text) = self.text()
+        {
+            kept.push(PasteboardItem {
+                mime: TEXT_PLAIN_MIME.to_owned(),
+                bytes: text.into_bytes(),
+            });
+        }
+        kept
     }
 }
 
@@ -421,6 +492,90 @@ mod tests {
             MemoryPasteboard::with_text("seed").text().as_deref(),
             Some("seed")
         );
+    }
+
+    /// A pasteboard that can hold text only, like the system clipboard before rich types.
+    #[derive(Default)]
+    struct TextOnlyPasteboard(RefCell<Option<String>>);
+
+    impl Pasteboard for TextOnlyPasteboard {
+        fn read_text(&self) -> Option<String> {
+            self.0.borrow().clone()
+        }
+
+        fn write_text(&self, text: &str) {
+            *self.0.borrow_mut() = Some(text.to_owned());
+        }
+
+        fn clear(&self) {
+            *self.0.borrow_mut() = None;
+        }
+    }
+
+    fn one_pixel_image() -> PasteboardImage {
+        PasteboardImage {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        }
+    }
+
+    #[test]
+    fn an_image_only_write_leaves_a_text_only_pasteboard_alone() {
+        let pasteboard = TextOnlyPasteboard(RefCell::new(Some("the user's".to_owned())));
+        pasteboard.write_items(&[], Some(&one_pixel_image()));
+        assert_eq!(pasteboard.read_text().as_deref(), Some("the user's"));
+        // Rich items without text are not writable either: still no wipe.
+        pasteboard.write_items(
+            &[PasteboardItem {
+                mime: "text/html".to_owned(),
+                bytes: b"<b>x</b>".to_vec(),
+            }],
+            None,
+        );
+        assert_eq!(pasteboard.read_text().as_deref(), Some("the user's"));
+        // A text write still lands.
+        pasteboard.write_items(
+            &[PasteboardItem {
+                mime: "text/plain;charset=utf-8".to_owned(),
+                bytes: b"copied".to_vec(),
+            }],
+            None,
+        );
+        assert_eq!(pasteboard.read_text().as_deref(), Some("copied"));
+    }
+
+    #[test]
+    fn a_memory_pasteboard_keeps_an_image_only_write() {
+        let pasteboard = MemoryPasteboard::with_text("the user's");
+        let image = one_pixel_image();
+        pasteboard.write_items(&[], Some(&image));
+        // The image replaces the contents (a real copy), rather than clearing to nothing.
+        assert_eq!(pasteboard.text(), None);
+        assert_eq!(pasteboard.image(), Some(image));
+        assert!(pasteboard.items().is_empty());
+    }
+
+    #[test]
+    fn a_memory_pasteboard_reads_back_the_items_it_kept() {
+        let pasteboard = MemoryPasteboard::default();
+        let items = vec![
+            PasteboardItem {
+                mime: "text/plain".to_owned(),
+                bytes: b"a".to_vec(),
+            },
+            PasteboardItem {
+                mime: "text/html".to_owned(),
+                bytes: b"<b>a</b>".to_vec(),
+            },
+        ];
+        pasteboard.write_items(&items, None);
+        assert_eq!(pasteboard.read_items(&[]), items);
+        assert_eq!(
+            pasteboard.read_items(&["text/html".to_owned()]),
+            vec![items[1].clone()]
+        );
+        assert_eq!(pasteboard.read_text().as_deref(), Some("a"));
     }
 
     #[test]

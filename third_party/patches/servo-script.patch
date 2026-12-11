@@ -279,7 +279,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            p.reject_error(realm, Error::NotAllowed(None));
 +            return p;
 +        }
-
++
 +        // Step 3.3 Let data be a copy of the system clipboard data.
 +        let mut trusted_promise = Some(TrustedPromise::from(&p));
 +        let task_source = global.task_manager().clipboard_task_source().to_sendable();
@@ -294,7 +294,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            let text = match reply {
 +                Ok(embedder_traits::ClipboardReadReply::Items(items)) => items
 +                    .into_iter()
-+                    .find(|item| item.mime == "text/plain")
++                    .find(|item| is_text_plain(&item.mime))
 +                    .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
 +                    .unwrap_or_default(),
 +                _ => String::new(),
@@ -311,7 +311,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +        if crate::dom::mercury_clipboard::async_read(window, Vec::new(), on_reply).is_err() {
 +            p.reject_error(realm, Error::NotAllowed(None));
 +        }
-+
+
          // Step 3.4 Queue a global task on the clipboard task source,
          // given realm’s global object, to perform the below steps:
 -        // NOTE: We queue the task inside route_promise and perform the steps inside handle_response
@@ -319,7 +319,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 
          p
      }
-@@ -140,146 +128,283 @@
+@@ -140,146 +128,314 @@
          // to reject p with "NotAllowedError" DOMException in realm.
          // Step 3.2.2 Abort these steps.
 
@@ -341,7 +341,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +        let mut trusted_promise = Some(TrustedPromise::from(&p));
 +        let task_source = global.task_manager().clipboard_task_source().to_sendable();
 +        let item = embedder_traits::ClipboardItem {
-+            mime: "text/plain;charset=utf-8".to_owned(),
++            mime: TEXT_PLAIN_MIME.to_owned(),
 +            bytes: Vec::from(data),
 +        };
 +        let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
@@ -413,25 +413,30 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +                let global = promise.global();
 +                let window = global.as_window();
 +                // One item with a representation per supported type the delegate returned.
-+                let mut representations = Vec::new();
-+                for item in items {
-+                    if !SUPPORTED_MIME_TYPES.contains(&item.mime.as_str()) {
++                // The item is made first and each representation is stored in its traced cell
++                // as soon as it exists: a `TracedPromise` is not a GC root, and the next
++                // iteration's allocations (a Blob, a resolved Promise) can collect it.
++                let item = ClipboardItem::new_from_representations(cx, &window, Vec::new());
++                for clipboard_item in items {
++                    let mime = mime_essence(&clipboard_item.mime).to_owned();
++                    if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
 +                        continue;
 +                    }
-+                    let Ok(mime_type) = Mime::from_str(&item.mime) else {
++                    let Ok(mime_type) = Mime::from_str(&clipboard_item.mime) else {
 +                        continue;
 +                    };
-+                    let blob =
-+                        Blob::new(cx, &global, BlobImpl::new_from_bytes(item.bytes, item.mime));
++                    let blob = Blob::new(
++                        cx,
++                        &global,
++                        BlobImpl::new_from_bytes(clipboard_item.bytes, mime),
++                    );
 +                    let data = Promise::new_resolved(cx, &global, blob).to_traced();
-+                    representations.push(Representation {
++                    item.representations().borrow_mut().push(Representation {
 +                        mime_type,
 +                        is_custom: false,
 +                        data,
 +                    });
 +                }
-+                let item =
-+                    ClipboardItem::new_from_representations(cx, &window, representations);
 +                promise.resolve_native(cx, &vec![item]);
 +            }));
 +        };
@@ -447,6 +452,12 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +    fn Write(&self, realm: &mut CurrentRealm, data: Vec<DomRoot<ClipboardItem>>) -> RootedPromise {
 +        let global = self.global();
 +        let p = Promise::new_in_realm(realm);
++        // An empty sequence is a TypeError, as Chromium does: nothing is written and the
++        // clipboard is not cleared.
++        if data.is_empty() {
++            p.reject_error(realm, Error::Type(c"Nothing to write".to_owned()));
++            return p;
++        }
 +        let window = global.as_window();
 +        // Mercury: the same gate as writeText (EB13, spec D7).
 +        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
@@ -474,7 +485,7 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +        let mut pending = Vec::new();
 +        for item in data.iter() {
 +            for representation in item.representations().borrow().iter() {
-+                let mime = representation.mime_type.to_string();
++                let mime = mime_essence(&representation.mime_type.to_string()).to_owned();
 +                if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
 +                    // Like Chromium, a type the engine cannot write rejects the whole call.
 +                    state.refused.set(true);
@@ -520,12 +531,44 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -    ) {
 -        let global = self.global();
 -        let text = response.unwrap_or_default();
-+/// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
-+const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
-
+-
 -        // Step 3.4.1 For each systemClipboardItem in data:
 -        // Step 3.4.1.1 For each systemClipboardRepresentation in systemClipboardItem:
 -        // TODO: Arboard provide the first item that has a String representation
+-
+-        // Step 3.4.1.1.1 Let mimeType be the result of running the
+-        // well-known mime type from os specific format algorithm given systemClipboardRepresentation’s name.
+-        // Note: This is done by arboard, so we just convert the format to a MIME
+-        let mime_type = Mime::from_str("text/plain").unwrap();
++/// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
++const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
+
+-        // Step 3.4.1.1.2 If mimeType is null, continue this loop.
+-        // Note: Since the previous step is infallible, we don't need to handle this case
++/// The one MIME type of plain text: `writeText` writes it and every lookup compares its
++/// essence (a delegate may answer `text/plain;charset=utf-8`).
++const TEXT_PLAIN_MIME: &str = "text/plain";
+
+-        // Step 3.4.1.1.3 Let representation be a new representation.
+-        rooted!(&in(cx) let representation = Representation {
+-            mime_type,
+-            is_custom: false,
+-            data: Promise::new_resolved(cx, &global, DOMString::from(text)).to_traced(),
+-        });
++/// The essence of a MIME type, without its parameters: `text/plain;charset=utf-8` gives
++/// `text/plain`.
++fn mime_essence(mime: &str) -> &str {
++    mime.split(';').next().unwrap_or(mime).trim()
++}
+
+-        // Step 3.4.1.1.4 If representation’s MIME type essence is "text/plain", then:
++/// Whether `mime` is plain text, whatever its parameters.
++fn is_text_plain(mime: &str) -> bool {
++    mime_essence(mime).eq_ignore_ascii_case(TEXT_PLAIN_MIME)
++}
+
+-        // Step 3.4.1.1.4.1 Set representation’s MIME type to mimeType.
+-        // Note: Done when creating a new representation
 +/// The shared state of one `Clipboard.write()`: the page's promise and the representations still
 +/// to convert. Every representation promise settles into here; the last one sends the request.
 +#[derive(JSTraceable, MallocSizeOf)]
@@ -541,27 +584,36 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +    sent: Cell<bool>,
 +}
 
--        // Step 3.4.1.1.1 Let mimeType be the result of running the
--        // well-known mime type from os specific format algorithm given systemClipboardRepresentation’s name.
--        // Note: This is done by arboard, so we just convert the format to a MIME
--        let mime_type = Mime::from_str("text/plain").unwrap();
+-        // Step 3.4.1.1.4.2 Let representationDataPromise be the representation’s data.
+-        // Step 3.4.1.1.4.3 React to representationDataPromise:
+-        rooted!(&in(cx) let mut fulfillment_handler = Some(RepresentationDataPromiseFulfillmentHandler {
+-            promise: promise.to_traced(),
+-        }));
+-        rooted!(&in(cx) let mut rejection_handler = Some(RepresentationDataPromiseRejectionHandler {
+-            promise: promise.to_traced(),
+-        }));
+-        let handler = PromiseNativeHandler::new(
+-            cx,
+-            &global,
+-            fulfillment_handler
+-                .take()
+-                .map(|handler| Box::new(handler) as Box<dyn Callback>),
+-            rejection_handler
+-                .take()
+-                .map(|handler| Box::new(handler) as Box<dyn Callback>),
+-        );
+-        let mut realm = enter_auto_realm(cx, &*global);
+-        let cx = &mut realm.current_realm();
+-        representation.data.append_native_handler(cx, &handler);
 +impl WriteState {
 +    fn settle_one(&self, cx: &mut CurrentRealm) {
 +        self.pending.set(self.pending.get().saturating_sub(1));
 +        self.finish_if_done(cx);
 +    }
 
--        // Step 3.4.1.1.2 If mimeType is null, continue this loop.
--        // Note: Since the previous step is infallible, we don't need to handle this case
--
--        // Step 3.4.1.1.3 Let representation be a new representation.
--        rooted!(&in(cx) let representation = Representation {
--            mime_type,
--            is_custom: false,
--            data: Promise::new_resolved(cx, &global, DOMString::from(text)).to_traced(),
--        });
--
--        // Step 3.4.1.1.4 If representation’s MIME type essence is "text/plain", then:
+-        // Step 3.4.2 Reject p with "NotFoundError" DOMException in realm.
+-        // Step 3.4.3 Return p.
+-        // NOTE: We follow the same behaviour of Gecko by doing nothing if no text is available instead of rejecting p
 +    fn finish_if_done(&self, cx: &mut CurrentRealm) {
 +        if self.pending.get() > 0 || self.sent.get() {
 +            return;
@@ -595,11 +647,16 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +        if crate::dom::mercury_clipboard::async_write(&window, items, on_reply).is_err() {
 +            promise.reject_error(cx, Error::NotAllowed(None));
 +        }
-+    }
-+}
+     }
+ }
 
--        // Step 3.4.1.1.4.1 Set representation’s MIME type to mimeType.
--        // Note: Done when creating a new representation
+-/// <https://w3c.github.io/clipboard-apis/#write-blobs-and-option-to-the-clipboard>
+-fn write_blobs_and_option_to_the_clipboard(
+-    window: &Window,
+-    items: Vec<DomRoot<Blob>>,
+-    _presentation_style: PresentationStyle,
+-) {
+-    // TODO Step 1 Let webCustomFormats be a sequence<Blob>.
 +/// Turns one representation's data promise (a `Blob` or a `DOMString`) into clipboard bytes.
 +#[derive(JSTraceable, MallocSizeOf)]
 +#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -608,33 +665,13 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +    state: Rc<WriteState>,
 +    mime: String,
 +}
-
--        // Step 3.4.1.1.4.2 Let representationDataPromise be the representation’s data.
--        // Step 3.4.1.1.4.3 React to representationDataPromise:
--        rooted!(&in(cx) let mut fulfillment_handler = Some(RepresentationDataPromiseFulfillmentHandler {
--            promise: promise.to_traced(),
--        }));
--        rooted!(&in(cx) let mut rejection_handler = Some(RepresentationDataPromiseRejectionHandler {
--            promise: promise.to_traced(),
--        }));
--        let handler = PromiseNativeHandler::new(
--            cx,
--            &global,
--            fulfillment_handler
--                .take()
--                .map(|handler| Box::new(handler) as Box<dyn Callback>),
--            rejection_handler
--                .take()
--                .map(|handler| Box::new(handler) as Box<dyn Callback>),
--        );
--        let mut realm = enter_auto_realm(cx, &*global);
--        let cx = &mut realm.current_realm();
--        representation.data.append_native_handler(cx, &handler);
++
 +impl js::gc::Rootable for WriteFulfillmentHandler {}
 
--        // Step 3.4.2 Reject p with "NotFoundError" DOMException in realm.
--        // Step 3.4.3 Return p.
--        // NOTE: We follow the same behaviour of Gecko by doing nothing if no text is available instead of rejecting p
+-    // Step 2 For each item in items:
+-    for item in items {
+-        // TODO support more formats than just text/plain
+-        // Step 2.1 Let formatString be the result of running os specific well-known format given item’s type.
 +impl Callback for WriteFulfillmentHandler {
 +    fn callback(&self, cx: &mut CurrentRealm, v: SafeHandleValue) {
 +        let mut item = None;
@@ -650,6 +687,11 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            }
 +        } else if let Ok(result) = DomRoot::<Blob>::from_jsval(cx, v, ()) &&
 +            let Some(blob) = result.get_success_value() &&
++            // Check the size before reading, and refuse file-backed data: its bytes are a
++            // blocking file-manager round trip on this thread, and anything over the item cap
++            // would be refused after the read anyway.
++            blob.size() <= embedder_traits::MAX_CLIPBOARD_ITEM_BYTES as u64 &&
++            !blob.is_file_backed() &&
 +            let Ok(bytes) = blob.get_bytes()
 +        {
 +            item = Some(embedder_traits::ClipboardItem {
@@ -662,16 +704,10 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +            None => self.state.refused.set(true),
 +        }
 +        self.state.settle_one(cx);
-     }
- }
++    }
++}
 
--/// <https://w3c.github.io/clipboard-apis/#write-blobs-and-option-to-the-clipboard>
--fn write_blobs_and_option_to_the_clipboard(
--    window: &Window,
--    items: Vec<DomRoot<Blob>>,
--    _presentation_style: PresentationStyle,
--) {
--    // TODO Step 1 Let webCustomFormats be a sequence<Blob>.
+-        // Step 2.2 If formatString is empty then follow the below steps:
 +/// A representation's data promise failed: the whole write rejects.
 +#[derive(JSTraceable, MallocSizeOf)]
 +#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -680,14 +716,6 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 +    state: Rc<WriteState>,
 +}
 
--    // Step 2 For each item in items:
--    for item in items {
--        // TODO support more formats than just text/plain
--        // Step 2.1 Let formatString be the result of running os specific well-known format given item’s type.
-+impl js::gc::Rootable for WriteRejectionHandler {}
-
--        // Step 2.2 If formatString is empty then follow the below steps:
--
 -        // Step 2.2.1 Let webCustomFormatString be the item’s type.
 -        // Step 2.2.2 Let webCustomFormat be an empty type.
 -        // Step 2.2.3 If webCustomFormatString starts with "web " prefix,
@@ -697,7 +725,8 @@ diff --git a/dom/clipboard/clipboard.rs b/dom/clipboard/clipboard.rs
 -        // Step 2.2.6 Let webCustomFormat’s type's essence equal to webMimeType.
 -        // Step 2.2.7 Set item’s type to webCustomFormat.
 -        // Step 2.2.8 Append webCustomFormat to webCustomFormats.
--
++impl js::gc::Rootable for WriteRejectionHandler {}
+
 -        // Step 2.3 Let payload be the result of UTF-8 decoding item’s underlying byte sequence.
 -        // Step 2.4 Insert payload and presentationStyle into the system clipboard
 -        // using formatString as the native clipboard format.
@@ -1824,35 +1853,7 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
 diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_embedder_controls.rs
 --- a/dom/document/document_embedder_controls.rs
 +++ b/dom/document/document_embedder_controls.rs
-@@ -9,7 +9,7 @@
- use embedder_traits::{
-     ClipboardAction, ContextMenuAction, ContextMenuElementInformation,
-     ContextMenuElementInformationFlags, ContextMenuItem, ContextMenuRequest, EmbedderControlId,
--    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg,
-+    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg, MediaContextAction,
- };
- use euclid::{Point2D, Rect, Size2D};
- use js::context::JSContext;
-@@ -19,6 +19,7 @@
- use script_bindings::cell::DomRefCell;
- use script_bindings::codegen::GenericBindings::HTMLAnchorElementBinding::HTMLAnchorElementMethods;
- use script_bindings::codegen::GenericBindings::HTMLImageElementBinding::HTMLImageElementMethods;
-+use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
- use script_bindings::codegen::GenericBindings::HistoryBinding::HistoryMethods;
- use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
- use script_bindings::inheritance::Castable;
-@@ -35,8 +36,8 @@
- use crate::dom::links::htmlhyperlinkelementutils::HyperlinkElementTraits;
- use crate::dom::node::{Node, NodeTraits};
- use crate::dom::types::{
--    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement,
--    Window,
-+    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLMediaElement,
-+    HTMLSelectElement, Window,
- };
- use crate::messaging::MainThreadScriptMsg;
-
-@@ -147,6 +148,9 @@
+@@ -147,6 +147,9 @@
              EmbedderControlRequest::ContextMenu(..) => self
                  .window
                  .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
@@ -1862,28 +1863,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
              EmbedderControlRequest::FilePicker(file_picker_request) => {
                  let main_thread_sender = self.window.main_thread_script_chan().clone();
                  let callback =
-@@ -266,6 +270,7 @@
-
-         let mut anchor_element = None;
-         let mut image_element = None;
-+        let mut media_element = None;
-         for node in hit_test_result
-             .node
-             .inclusive_ancestors(ShadowIncluding::Yes)
-@@ -282,6 +287,12 @@
-             {
-                 image_element = Some(DomRoot::from_ref(candidate_image_element))
-             }
-+
-+            if media_element.is_none() &&
-+                let Some(candidate_media_element) = node.downcast::<HTMLMediaElement>()
-+            {
-+                media_element = Some(DomRoot::from_ref(candidate_media_element))
-+            }
-         }
-
-         let mut info = ContextMenuElementInformation::default();
-@@ -324,6 +335,46 @@
+@@ -324,6 +327,12 @@
                      action: ContextMenuAction::CopyImageLink,
                      enabled: true,
                  },
@@ -1893,60 +1873,10 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::CopyImage,
 +                    enabled: true,
 +                },
-+                ContextMenuItem::Separator,
-+            ]);
-+        }
-+
-+        if let Some(media_element) = media_element.as_ref() {
-+            items.extend(vec![
-+                ContextMenuItem::Item {
-+                    label: if media_element.Paused() {
-+                        "Play".into()
-+                    } else {
-+                        "Pause".into()
-+                    },
-+                    action: ContextMenuAction::Media(MediaContextAction::PlayPause),
-+                    enabled: true,
-+                },
-+                ContextMenuItem::Item {
-+                    label: if media_element.Muted() {
-+                        "Unmute".into()
-+                    } else {
-+                        "Mute".into()
-+                    },
-+                    action: ContextMenuAction::Media(MediaContextAction::Mute),
-+                    enabled: true,
-+                },
-+                ContextMenuItem::Item {
-+                    label: "Loop".into(),
-+                    action: ContextMenuAction::Media(MediaContextAction::Loop),
-+                    enabled: true,
-+                },
-+                ContextMenuItem::Item {
-+                    label: "Show Controls".into(),
-+                    action: ContextMenuAction::Media(MediaContextAction::Controls),
-+                    enabled: true,
-+                },
                  ContextMenuItem::Separator,
              ]);
          }
-@@ -331,6 +382,15 @@
-         let document = self.window.Document();
-         let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
-
-+        // Mercury: the page's data for the browser's own menu entries (EB12).
-+        info.details = Some(crate::dom::mercury_forms::context_menu_details(
-+            cx,
-+            &document,
-+            hit_test_result,
-+            &editing_context,
-+            anchor_element.as_deref(),
-+        ));
-+
-         let has_selection = editing_context.has_uncollapsed_selection();
-         if has_selection {
-             info.flags
-@@ -337,9 +397,9 @@
+@@ -337,9 +346,9 @@
                  .insert(ContextMenuElementInformationFlags::Selection);
          }
 
@@ -1958,24 +1888,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          if can_paste {
              info.flags
                  .insert(ContextMenuElementInformationFlags::EditableText);
-@@ -392,6 +452,7 @@
-                 node: hit_test_result.node.as_traced(),
-                 anchor_element: anchor_element.map(|element| element.as_traced()),
-                 image_element: image_element.map(|element| element.as_traced()),
-+                media_element: media_element.map(|element| element.as_traced()),
-             }),
-             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
-                 element_info: info,
-@@ -411,6 +472,8 @@
-     anchor_element: Option<Dom<HTMLAnchorElement>>,
-     /// The first inclusive ancestor of this node that is an `<img>` if one exists.
-     image_element: Option<Dom<HTMLImageElement>>,
-+    /// The first inclusive ancestor of this node that is a media element if one exists.
-+    media_element: Option<Dom<HTMLMediaElement>>,
- }
-
- impl ContextMenuNodes {
-@@ -493,6 +556,41 @@
+@@ -493,6 +502,24 @@
                  let editing_context = document.editing_context(cx.no_gc(), &self.node);
                  editing_context.select_all(cx);
              },
@@ -1995,25 +1908,8 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    true,
 +                );
 +            },
-+            // Mercury: the media rows act on the element the menu was opened on (EB12).
-+            ContextMenuAction::Media(action) => {
-+                let Some(media) = &self.media_element else {
-+                    return;
-+                };
-+                match action {
-+                    MediaContextAction::PlayPause => {
-+                        if media.Paused() {
-+                            let mut realm = js::realm::CurrentRealm::assert(cx);
-+                            let _ = media.Play(&mut realm);
-+                        } else {
-+                            media.Pause(cx);
-+                        }
-+                    },
-+                    MediaContextAction::Mute => media.SetMuted(cx, !media.Muted()),
-+                    MediaContextAction::Loop => media.SetLoop(cx, !media.Loop()),
-+                    MediaContextAction::Controls => media.SetControls(cx, !media.Controls()),
-+                }
-+            },
++            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
++            ContextMenuAction::Media(..) => {},
          }
      }
  }
@@ -5096,6 +4992,28 @@ diff --git a/dom/execcommand/execcommands.rs b/dom/execcommand/execcommands.rs
              );
              let event = event.upcast::<Event>();
              event.set_trusted(true);
+diff --git a/dom/file/blob.rs b/dom/file/blob.rs
+--- a/dom/file/blob.rs
++++ b/dom/file/blob.rs
+@@ -82,6 +82,18 @@
+         self.global().get_blob_bytes(&self.blob_id)
+     }
+
++    // Mercury: the size of the blob in bytes, without reading a file-backed one.
++    pub(crate) fn size(&self) -> u64 {
++        self.global().get_blob_size(&self.blob_id)
++    }
++
++    // Mercury: whether the bytes live in the file manager (directly or through a slice of a
++    // file-backed blob), so that [`Blob::get_bytes`] would block this thread on a
++    // file-manager round trip.
++    pub(crate) fn is_file_backed(&self) -> bool {
++        self.global().blob_is_file_backed(&self.blob_id)
++    }
++
+     /// Get a copy of the type_string
+     pub(crate) fn type_string(&self) -> String {
+         self.global().get_blob_type_string(&self.blob_id)
 diff --git a/dom/gamepad/gamepad.rs b/dom/gamepad/gamepad.rs
 --- a/dom/gamepad/gamepad.rs
 +++ b/dom/gamepad/gamepad.rs
@@ -5182,7 +5100,24 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
      /// Start tracking a blob
      pub(crate) fn track_blob(&self, dom_blob: &Blob, blob_impl: BlobImpl) {
          let blob_id = blob_impl.blob_id();
-@@ -2312,8 +2347,24 @@
+@@ -1557,6 +1592,16 @@
+
+     /// Get a slice to the inner data of a Blob,
+     /// In the case of a File-backed blob, this might incur synchronous read and caching.
++    // Mercury: whether a blob's bytes are in the file manager, directly or through a slice's
++    // parent, so that reading them here would block the script thread.
++    pub(crate) fn blob_is_file_backed(&self, blob_id: &BlobId) -> bool {
++        match *self.get_blob_data(blob_id) {
++            BlobData::File(_) => true,
++            BlobData::Memory(_) => false,
++            BlobData::Sliced(parent, _) => self.blob_is_file_backed(&parent),
++        }
++    }
++
+     pub(crate) fn get_blob_bytes(&self, blob_id: &BlobId) -> Result<Vec<u8>, ()> {
+         let parent = {
+             match *self.get_blob_data(blob_id) {
+@@ -2312,10 +2357,26 @@
              is_nested_browsing_context: false,
              insecure_requests_policy: self.insecure_requests_policy(),
              has_trustworthy_ancestor_origin: false,
@@ -5190,9 +5125,9 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +            // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
 +            network_partition_key: self.network_partition_key(),
 +            browser_initiated_navigation: false,
-+        }
-+    }
-+
+         }
+     }
+
 +    // Mercury: the top-level site that requests of this global carry as their network partition key: the
 +    // document's for a window, the creator's for a worker. A worklet global scope has none (its module
 +    // fetches carry the document's key themselves, see `worklet.rs`), and a request without a key is third
@@ -5203,11 +5138,13 @@ diff --git a/dom/globalscope/globalscope.rs b/dom/globalscope/globalscope.rs
 +        }
 +        if let Some(worker) = self.downcast::<WorkerGlobalScope>() {
 +            return worker.network_partition_key();
-         }
++        }
 +        None
-     }
-
++    }
++
      /// <https://html.spec.whatwg.org/multipage/#concept-settings-object-policy-container>
+     pub(crate) fn policy_container(&self) -> Arc<PolicyContainer> {
+         if let Some(window) = self.downcast::<Window>() {
 diff --git a/dom/highlights.rs b/dom/highlights.rs
 new file mode 100644
 --- /dev/null
@@ -10321,168 +10258,6 @@ new file mode 100644
 +        assert!(raw_image(snapshot).is_none());
 +    }
 +}
-diff --git a/dom/mercury_forms.rs b/dom/mercury_forms.rs
-new file mode 100644
---- /dev/null
-+++ b/dom/mercury_forms.rs
-@@ -0,0 +1,157 @@
-+/* This Source Code Form is subject to the terms of the Mozilla Public
-+ * License, v. 2.0. If a copy of the MPL was not distributed with this
-+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-+
-+// Mercury: new file (lane txt-2, EB12). The context menu's details: the selection and link
-+// text (clamped), the page and frame URLs, the media state and the editable state.
-+
-+//! The data of the page context menu (TXT-2 T6) and the helpers of the password hooks.
-+
-+use embedder_traits::{
-+    ContextMenuDetails, EditableDetails, InputMethodType, MAX_CONTEXT_SELECTION_CHARS,
-+    MAX_LINK_TEXT_CHARS, MediaDetails, MediaKind, clamp_chars,
-+};
-+use js::context::JSContext;
-+use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
-+use script_bindings::codegen::GenericBindings::HTMLElementBinding::HTMLElementMethods;
-+use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
-+use script_bindings::inheritance::Castable;
-+use script_bindings::root::DomRoot;
-+use url::Url;
-+
-+use crate::dom::document::Document;
-+use crate::dom::element::Element;
-+use crate::dom::document::editing::EditingContext;
-+use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
-+use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
-+use crate::dom::html::form_controls::text_control::TextControlElement;
-+use crate::dom::inputevent::HitTestResult;
-+use crate::dom::iterators::ShadowIncluding;
-+use crate::dom::node::Node;
-+use crate::dom::types::{HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement};
-+
-+/// The details of the page context menu: what Mercury's own entries need.
-+pub(crate) fn context_menu_details(
-+    cx: &mut JSContext,
-+    document: &Document,
-+    hit: &HitTestResult,
-+    editing: &EditingContext,
-+    anchor: Option<&HTMLAnchorElement>,
-+) -> Box<ContextMenuDetails> {
-+    let window = document.window();
-+    let is_password = editing
-+        .event_target()
-+        .downcast::<HTMLInputElement>()
-+        .is_some_and(|input| input.is_password_field());
-+
-+    // A password field carries no text, neither as a selection nor as a link.
-+    let selection_text = if is_password {
-+        None
-+    } else {
-+        editing
-+            .selection_content(cx)
-+            .map(|text| clamp_chars(&text, MAX_CONTEXT_SELECTION_CHARS))
-+    };
-+    let link_text = if is_password {
-+        None
-+    } else {
-+        anchor.map(|anchor| {
-+            let text = anchor
-+                .upcast::<Node>()
-+                .GetTextContent()
-+                .unwrap_or_default();
-+            clamp_chars(&text.str(), MAX_LINK_TEXT_CHARS)
-+        })
-+    };
-+
-+    // The page's URL is the top level's when it is local: a frame cannot claim another page.
-+    let page_url = if window.is_top_level() {
-+        Some(document.url().into_url())
-+    } else {
-+        window
-+            .top_level_document_if_local()
-+            .map(|top| top.url().into_url())
-+    };
-+
-+    Box::new(ContextMenuDetails {
-+        selection_text,
-+        link_text,
-+        page_url,
-+        frame_url: Some(document.url().into_url()),
-+        is_top_level_frame: window.is_top_level(),
-+        media: media_details(&hit.node),
-+        editable: editable_details(&hit.node),
-+        is_password,
-+    })
-+}
-+
-+/// The media element under the pointer and its state: the nearest `<video>` or `<audio>`
-+/// ancestor, its current source and its flags.
-+fn media_details(node: &Node) -> Option<MediaDetails> {
-+    // Shadow-including: the hit may be inside the UA shadow tree of the media controls.
-+    let media_node = node
-+        .inclusive_ancestors(ShadowIncluding::Yes)
-+        .find(|node| node.is::<HTMLMediaElement>())?;
-+    let media = media_node.downcast::<HTMLMediaElement>()?;
-+    let kind = if media_node.is::<HTMLVideoElement>() {
-+        MediaKind::Video
-+    } else {
-+        MediaKind::Audio
-+    };
-+    Some(MediaDetails {
-+        kind,
-+        // `currentSrc` is absolute and empty before a source is chosen.
-+        src: Url::parse(&media.CurrentSrc().to_string()).ok(),
-+        paused: media.Paused(),
-+        muted: media.Muted(),
-+        looping: media.Loop(),
-+        controls: media.Controls(),
-+    })
-+}
-+
-+/// The editable state of the hit node, when it is editable or inside an editing host.
-+fn editable_details(node: &Node) -> Option<EditableDetails> {
-+    let host = node.editing_host_of()?;
-+    let element = host.downcast::<Element>()?;
-+
-+    let input = node
-+        .inclusive_ancestors(ShadowIncluding::No)
-+        .find_map(|node| node.downcast::<HTMLInputElement>().map(DomRoot::from_ref));
-+    let textarea = node
-+        .inclusive_ancestors(ShadowIncluding::No)
-+        .find_map(|node| node.downcast::<HTMLTextAreaElement>().map(DomRoot::from_ref));
-+
-+    let input_type = input
-+        .as_ref()
-+        .and_then(|input| InputMethodType::try_from(&*input.input_type()).ok());
-+    let read_only = input
-+        .as_ref()
-+        .is_some_and(|input| input.read_only_or_disabled())
-+        || textarea
-+            .as_ref()
-+            .is_some_and(|textarea| textarea.read_only_or_disabled())
-+        || element
-+            .downcast::<crate::dom::types::HTMLElement>()
-+            .is_some_and(|element| element.ContentEditable().str() == "false");
-+    let multiline = textarea.is_some() || (input.is_none() && host.is::<crate::dom::types::HTMLElement>());
-+
-+    Some(EditableDetails {
-+        input_type,
-+        // `spellcheck` is not exposed by this Servo's HTMLElement binding yet.
-+        spellcheck: None,
-+        multiline,
-+        read_only,
-+    })
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    #[test]
-+    fn the_mod_is_not_empty() {
-+        // Real tests need a document; the context menu's are engine tests
-+        // (`third_party/servo/tests/mercury_context_menu.rs`).
-+        let _ = clamp_chars("a", 1);
-+    }
-+}
 diff --git a/dom/mod.rs b/dom/mod.rs
 --- a/dom/mod.rs
 +++ b/dom/mod.rs
@@ -10496,7 +10271,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod types {
      include!(concat!(env!("OUT_DIR"), "/InterfaceTypes.rs"));
  }
-@@ -275,6 +276,14 @@
+@@ -275,6 +276,12 @@
  pub(crate) use self::geometry::*;
  pub(crate) mod globalscope;
  pub(crate) use self::globalscope::*;
@@ -10506,12 +10281,10 @@ diff --git a/dom/mod.rs b/dom/mod.rs
 +pub(crate) mod mercury_clipboard;
 +// Mercury: new module (lane txt-2, EB13), the HTML beside a copied selection.
 +pub(crate) mod mercury_copy;
-+// Mercury: new module (lane txt-2, EB12 and EC47), context-menu details and form hooks.
-+pub(crate) mod mercury_forms;
  pub(crate) mod html;
  pub(crate) use self::html::*;
  pub(crate) mod indexeddb;
-@@ -287,6 +296,9 @@
+@@ -287,6 +294,9 @@
  pub(crate) use self::media::*;
  pub(crate) mod mimetype;
  pub(crate) use self::mimetype::*;
@@ -10521,7 +10294,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +369,9 @@
+@@ -357,6 +367,9 @@
  pub(crate) mod gpucanvascontext;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
