@@ -593,9 +593,10 @@ fn connect(window: &PrintWindow) {
             let printers = session.controller.printers().to_vec();
             let destination = match index {
                 0 => Destination::SavePdf,
-                1 if printers.is_empty() => Destination::Printer(None),
-                n if n as usize <= printers.len() => {
-                    Destination::Printer(Some(printers[n as usize - 1].id.clone()))
+                // "Print…" without printers, or "System default" with them.
+                1 => Destination::Printer(None),
+                n if n as usize <= printers.len() + 1 => {
+                    Destination::Printer(Some(printers[n as usize - 2].id.clone()))
                 }
                 _ => Destination::SavePdf,
             };
