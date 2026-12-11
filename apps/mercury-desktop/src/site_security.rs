@@ -220,8 +220,9 @@ fn site_info(
             .as_deref()
             .is_some_and(|host| controller.https_policy().has_exception(host)),
         certificate_exception: indicator == SecurityIndicator::CertificateException,
-        // site-settings: a page's settings can be opened from the popover.
-        can_open_settings: display_origin(url).is_some(),
+        // site-settings: a page's settings can be opened from the popover, for a page whose
+        // origin the section can act on (not a file, whose "origin" it cannot parse).
+        can_open_settings: mercury_site_settings::Origin::parse(url).is_ok(),
     }
 }
 
@@ -344,6 +345,32 @@ mod tests {
         let row = permission_row(PagePermission::PersistentStorage, PermissionDecision::Block);
         assert_eq!(row.name, "Store data permanently on this device");
         assert_eq!(row.state, "Blocked");
+    }
+
+    #[test]
+    fn site_settings_open_for_a_web_page_but_not_a_file() {
+        use talaria_core::BrowserEvent;
+
+        let mut controller = BrowserController::default();
+        let tab = controller.active_tab_id();
+        for (url, expected) in [
+            ("https://example.com/a", true),
+            ("http://127.0.0.1:8123/", true),
+            ("file:///tmp/a.html", false),
+            ("about:blank", false),
+        ] {
+            controller.handle_event(
+                tab,
+                BrowserEvent::AddressChanged {
+                    url: url.to_owned(),
+                },
+            );
+            assert_eq!(
+                site_info(&controller, url, None).can_open_settings,
+                expected,
+                "{url}"
+            );
+        }
     }
 
     #[test]
