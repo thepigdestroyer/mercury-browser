@@ -31,14 +31,63 @@ use crate::print::files::SystemFilePicker;
 
 use super::{PageInfo, PrintController, Printing};
 
+/// The models that do not change during a session.
+struct StaticModels {
+    paper: ModelRc<slint::SharedString>,
+    orientation: ModelRc<slint::SharedString>,
+    margins: ModelRc<slint::SharedString>,
+}
+
+/// What the window last showed, so that unchanged properties are not set again.
+#[derive(Default)]
+struct Shown {
+    paper_index: Option<i32>,
+    orientation_index: Option<i32>,
+    margins_index: Option<i32>,
+    scale_percent: Option<f32>,
+    preparing: Option<bool>,
+    truncated: Option<bool>,
+    status: Option<String>,
+}
+
+/// The keys of the thumbnail model: the page count and the selection. The model is rebuilt
+/// only when one of them changes, never on every pump.
+#[derive(Default)]
+struct CacheKeys {
+    page_count: usize,
+    selection: Vec<usize>,
+}
+
+impl CacheKeys {
+    /// True when the per-page thumbnails must be made again (the page count changed).
+    fn pages_changed(&mut self, page_count: usize) -> bool {
+        let changed = self.page_count != page_count;
+        self.page_count = page_count;
+        changed
+    }
+
+    /// True when the selection changed (the page count is read from `pages_changed`).
+    fn selection_changed(&mut self, selection: &[usize]) -> bool {
+        let changed = self.selection != selection;
+        self.selection = selection.to_vec();
+        changed
+    }
+}
+
 /// The Print window, once it is open.
 #[derive(Default)]
 pub(crate) struct PrintWindowUi {
     window: Option<PrintWindow>,
-    /// The page count the window's page text was set for, so that it is reset only when the
-    /// pages change, never while the user types.
-    pages_seen: usize,
+    /// The keys the cached thumbnails were made for.
+    cache: CacheKeys,
+    /// The thumbnails of the cached pages, resized once per page.
+    thumbnails: Vec<slint::Image>,
+    /// The names of the option models, built once.
+    models: Option<StaticModels>,
+    /// The printer names the destination model was built for.
+    printers_seen: Vec<String>,
     session: Option<u64>,
+    shown: Shown,
 }
 
 impl PrintWindowUi {
@@ -62,9 +111,14 @@ impl PrintWindowUi {
             None => match PrintWindow::new() {
                 Ok(window) => {
                     connect(&window);
+                    crate::settings::apply_chrome_theme(&window);
                     let _ = window.show();
                     self.window = Some(window.clone_strong());
-                    self.pages_seen = 0;
+                    self.cache = CacheKeys::default();
+                    self.thumbnails.clear();
+                    self.models = None;
+                    self.printers_seen.clear();
+                    self.shown = Shown::default();
                     window
                 }
                 Err(error) => {
@@ -73,57 +127,118 @@ impl PrintWindowUi {
                 }
             },
         };
+        if controller.take_focus() {
+            // A second request for the open print brings the window forward.
+            let _ = window.show();
+        }
         if self.session != controller.tab_number() {
             self.session = controller.tab_number();
             window.set_pages_text("All".into());
-            self.pages_seen = 0;
+            // A new session's pages replace the old ones even when the count is the same.
+            self.cache = CacheKeys::default();
+            self.thumbnails.clear();
         }
-        if self.pages_seen != pages.len() {
-            self.pages_seen = pages.len();
+        let pages_changed = self.cache.pages_changed(pages.len());
+        if pages_changed {
+            self.thumbnails = pages.iter().map(|page| image_of(&page.thumbnail)).collect();
+            // The pages text follows the session's model when the page count changes; a text
+            // the user is typing is already in the model, so it is never lost.
+            let text = controller.selection_text();
+            window.set_pages_text(if text.is_empty() { "All" } else { text }.into());
         }
         let selection = selected_pages(controller.selection_text(), pages.len());
-        let thumbs: Vec<PrintThumb> = pages
+        if pages_changed || self.cache.selection_changed(selection.pages()) {
+            let thumbs: Vec<PrintThumb> = self
+                .thumbnails
+                .iter()
+                .enumerate()
+                .map(|(index, image)| PrintThumb {
+                    image: image.clone(),
+                    number: index as i32 + 1,
+                    selected: selection.pages().contains(&(index + 1)),
+                })
+                .collect();
+            window.set_pages(ModelRc::new(VecModel::from(thumbs)));
+        }
+        if self.models.is_none() {
+            let models = StaticModels {
+                paper: names(
+                    &mercury_print::paper::PaperSize::ALL
+                        .map(mercury_print::paper::PaperSize::name),
+                ),
+                orientation: names(&["Portrait", "Landscape"]),
+                margins: names(&["Default margins", "No margins", "Minimum margins"]),
+            };
+            window.set_paper_names(models.paper.clone());
+            window.set_orientation_names(models.orientation.clone());
+            window.set_margins_names(models.margins.clone());
+            self.models = Some(models);
+        }
+        let printer_names: Vec<String> = printers
             .iter()
-            .enumerate()
-            .map(|(index, page)| PrintThumb {
-                image: image_of(&mercury_print::pdf::thumbnail(&page.rgba, 200)),
-                number: index as i32 + 1,
-                selected: selection.pages().contains(&(index + 1)),
-            })
+            .map(|printer| printer.name.clone())
             .collect();
-        window.set_pages(ModelRc::new(VecModel::from(thumbs)));
-        window.set_paper_names(names(
-            &mercury_print::paper::PaperSize::ALL.map(mercury_print::paper::PaperSize::name),
-        ));
-        window.set_orientation_names(names(&["Portrait", "Landscape"]));
-        window.set_margins_names(names(&["Default margins", "No margins", "Minimum margins"]));
+        if self.printers_seen != printer_names {
+            self.printers_seen = printer_names.clone();
+            let mut entries = vec!["Save as PDF".to_owned()];
+            if printer_names.is_empty() {
+                entries.push("Print…".to_owned());
+            } else {
+                // The CUPS default is reachable even when it is not a listed printer.
+                entries.push("System default".to_owned());
+                entries.extend(printer_names.iter().cloned());
+            }
+            let refs: Vec<&str> = entries.iter().map(String::as_str).collect();
+            window.set_destinations(names(&refs));
+        }
         let setup = controller.setup();
-        window.set_paper_index(index_of(&mercury_print::paper::PaperSize::ALL, setup.paper) as i32);
-        window.set_orientation_index(match setup.orientation {
+        let paper_index = index_of(&mercury_print::paper::PaperSize::ALL, setup.paper) as i32;
+        if self.shown.paper_index != Some(paper_index) {
+            window.set_paper_index(paper_index);
+            self.shown.paper_index = Some(paper_index);
+        }
+        let orientation_index = match setup.orientation {
             mercury_print::paper::Orientation::Portrait => 0,
             mercury_print::paper::Orientation::Landscape => 1,
-        });
-        window.set_margins_index(match setup.margins {
+        };
+        if self.shown.orientation_index != Some(orientation_index) {
+            window.set_orientation_index(orientation_index);
+            self.shown.orientation_index = Some(orientation_index);
+        }
+        let margins_index = match setup.margins {
             mercury_print::paper::MarginPreset::Default => 0,
             mercury_print::paper::MarginPreset::None => 1,
             mercury_print::paper::MarginPreset::Minimum => 2,
-        });
-        window.set_scale_percent(f32::from(setup.scale_percent));
-        let printer_names: Vec<&str> = printers
-            .iter()
-            .map(|printer| printer.name.as_str())
-            .collect();
-        window.set_printers(names(&printer_names));
-        let mut destinations = vec!["Save as PDF"];
-        if printer_names.is_empty() {
-            destinations.push("Print…");
-        } else {
-            destinations.extend(printer_names.iter().copied());
+        };
+        if self.shown.margins_index != Some(margins_index) {
+            window.set_margins_index(margins_index);
+            self.shown.margins_index = Some(margins_index);
         }
-        window.set_destinations(names(&destinations));
-        window.set_preparing(controller.state() == &FlowState::Preparing);
-        window.set_truncated(controller.truncated());
-        window.set_status(status(controller.state()).into());
+        let scale_percent = f32::from(setup.scale_percent);
+        if self.shown.scale_percent != Some(scale_percent) {
+            window.set_scale_percent(scale_percent);
+            self.shown.scale_percent = Some(scale_percent);
+        }
+        let preparing = controller.state() == &FlowState::Preparing;
+        if self.shown.preparing != Some(preparing) {
+            window.set_preparing(preparing);
+            self.shown.preparing = Some(preparing);
+        }
+        let truncated = controller.truncated();
+        if self.shown.truncated != Some(truncated) {
+            window.set_truncated(truncated);
+            self.shown.truncated = Some(truncated);
+        }
+        // An invalid range or a failed job has a message of its own; the flow's state is the
+        // fallback (an empty line when there is nothing to say).
+        let status = controller
+            .notice()
+            .map(str::to_owned)
+            .unwrap_or_else(|| status(controller.state()));
+        if self.shown.status.as_deref() != Some(status.as_str()) {
+            window.set_status(status.clone().into());
+            self.shown.status = Some(status);
+        }
     }
 
     /// Hides and forgets the window; the next print opens a new one.
@@ -131,8 +246,33 @@ impl PrintWindowUi {
         if let Some(window) = self.window.take() {
             let _ = window.hide();
         }
-        self.pages_seen = 0;
+        self.cache = CacheKeys::default();
+        self.thumbnails.clear();
+        self.models = None;
+        self.printers_seen.clear();
         self.session = None;
+        self.shown = Shown::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thumbnail_model_is_rebuilt_only_when_its_keys_change() {
+        let mut keys = CacheKeys::default();
+        // The first pump builds it…
+        assert!(keys.pages_changed(3));
+        assert!(!keys.pages_changed(3), "the same pages rebuild nothing");
+        assert!(keys.selection_changed(&[1, 2]));
+        assert!(
+            !keys.selection_changed(&[1, 2]),
+            "the same selection rebuilds nothing"
+        );
+        // …and a new page or a new selection does.
+        assert!(keys.pages_changed(4));
+        assert!(keys.selection_changed(&[2]));
     }
 }
 
