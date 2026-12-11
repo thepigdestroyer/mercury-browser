@@ -121,12 +121,18 @@ impl PrintHost for FakeHost {
 struct FakePicker {
     suggested: RefCell<Vec<String>>,
     path: Option<PathBuf>,
+    /// The platform has no save panel (the non-macOS stub).
+    unsupported: bool,
 }
 
 impl FilePicker for FakePicker {
     fn save(&self, suggested: &str, _dir: &Path) -> Option<PathBuf> {
         self.suggested.borrow_mut().push(suggested.to_owned());
         self.path.clone()
+    }
+
+    fn available(&self) -> bool {
+        !self.unsupported
     }
 }
 
@@ -434,4 +440,185 @@ fn selection_text_is_kept_and_pages_are_toggled() {
     controller.page_clicked(1);
     let parsed = PageSelection::parse(controller.selection_text(), 2).expect("a valid range");
     assert_eq!(parsed.pages(), &[2]);
+}
+
+#[test]
+fn a_screenshot_does_not_drop_a_running_capture() {
+    let (mut controller, mut host, _printing, _dir) = new_controller(FakePicker::default());
+    host.answers_capture = false;
+    controller.request(
+        TAB,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    assert_eq!(host.started.len(), 1);
+
+    controller.request(TAB, Source::Screenshot);
+    controller.pump(&mut host);
+    assert_eq!(
+        host.started.len(),
+        1,
+        "the screenshot must not replace the running capture"
+    );
+    assert!(controller.capture_active());
+
+    // Closing the print cancels and restores the capture; the screenshot then starts from
+    // the restored view, not from the capture's paper width, 2x and 100 % zoom.
+    controller.cancel();
+    controller.pump(&mut host); // the cancel reaches the capture
+    controller.pump(&mut host); // the screenshot starts
+    assert_eq!(host.started.len(), 2);
+    let (_, config) = &host.started[1];
+    assert_eq!(config.restore, view());
+    assert!(!config.fire_print_events);
+}
+
+#[test]
+fn an_active_tabs_request_goes_before_a_background_one() {
+    let (mut controller, mut host, _printing, _dir) = new_controller(FakePicker::default());
+    let other = TabId::new(9);
+    controller.request(
+        other,
+        Source::Page {
+            initiated_by_script: true,
+        },
+    );
+    controller.request(
+        TAB,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    assert_eq!(host.started.len(), 1);
+    assert_eq!(
+        host.started[0].0, TAB,
+        "the background tab must not starve the active one"
+    );
+}
+
+#[test]
+fn a_request_for_another_tab_does_not_move_the_session() {
+    let (mut controller, mut host, _printing, _dir) = new_controller(FakePicker::default());
+    host.answers_capture = false;
+    controller.request(
+        TAB,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    let other = TabId::new(9);
+    controller.set_active_tab(other);
+    controller.request(
+        other,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    // The session still belongs to TAB, so closing TAB still ends it.
+    controller.tab_closed(TAB);
+    assert_eq!(controller.state(), &FlowState::Idle);
+}
+
+#[test]
+fn captured_pages_are_stored_encoded_with_small_thumbnails() {
+    let (controller, _host, _printing, _dir) = ready_controller(FakePicker::default());
+    let pages = controller.pages();
+    assert_eq!(pages.len(), 2);
+    let raw_page = 1436u64 * 2092 * 4; // the fake page: A4 content at 2x
+    for page in pages {
+        let encoded = match &page.encoded.data {
+            mercury_print::pdf::EncodedData::Png(bytes)
+            | mercury_print::pdf::EncodedData::Jpeg(bytes) => bytes.len() as u64,
+        };
+        assert!(
+            encoded < raw_page / 2,
+            "the page is kept compressed: {encoded} of {raw_page}"
+        );
+        assert!(page.thumbnail.width() <= 200);
+        let thumbnail = u64::from(page.thumbnail.width()) * u64::from(page.thumbnail.height()) * 4;
+        assert!(
+            thumbnail < raw_page / 4,
+            "the thumbnail is small: {thumbnail}"
+        );
+    }
+}
+
+#[test]
+fn a_wide_screenshot_is_capped_by_the_pixel_budget() {
+    let (mut controller, mut host, _printing, _dir) = new_controller(FakePicker::default());
+    host.info = Some(PageInfo {
+        view: ViewState {
+            width_px: 20_000,
+            height_px: 1000,
+            device_scale: 1.0,
+            zoom_percent: 100,
+            scroll_y_css: Some(0.0),
+        },
+        ..info()
+    });
+    controller.request(TAB, Source::Screenshot);
+    controller.pump(&mut host);
+    let (_, config) = &host.started[0];
+    assert_eq!(
+        config.max_height_device_px, 20_000,
+        "400 M pixels over a 20 000 px width, below the height cap"
+    );
+}
+
+#[test]
+fn an_invalid_range_is_shown_to_the_user() {
+    let (mut controller, mut host, _printing, _dir) = ready_controller(FakePicker::default());
+    controller.pump(&mut host);
+    controller.destination_changed(Destination::Printer(Some("Brother_HL".to_owned())));
+    controller.pages_text_edited("3-1".to_owned());
+    controller.primary();
+    assert_eq!(controller.state(), &FlowState::Ready);
+    assert_eq!(
+        controller.notice(),
+        Some("the range 3-1 ends before it starts")
+    );
+    controller.pages_text_edited("1".to_owned());
+    assert_eq!(controller.notice(), None);
+}
+
+#[test]
+fn a_second_request_brings_the_window_forward() {
+    let (mut controller, mut host, _printing, _dir) = new_controller(FakePicker::default());
+    host.answers_capture = false;
+    controller.request(
+        TAB,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    controller.request(
+        TAB,
+        Source::Page {
+            initiated_by_script: false,
+        },
+    );
+    controller.pump(&mut host);
+    assert!(controller.take_focus());
+    assert!(!controller.take_focus(), "the focus is read once");
+}
+
+#[test]
+fn saving_without_a_save_panel_says_so() {
+    let (mut controller, mut host, _printing, _dir) = ready_controller(FakePicker {
+        unsupported: true,
+        ..FakePicker::default()
+    });
+    controller.pump(&mut host);
+    controller.primary();
+    assert_eq!(controller.state(), &FlowState::Ready);
+    assert_eq!(
+        controller.notice(),
+        Some("Saving files is not available on this platform yet")
+    );
 }
