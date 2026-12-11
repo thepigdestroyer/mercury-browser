@@ -623,7 +623,7 @@ diff --git a/tests/mercury_clipboard.rs b/tests/mercury_clipboard.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_clipboard.rs
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,580 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -707,6 +707,15 @@ new file mode 100644
 +
 +    fn notify_mercury_message(&self, webview: WebView, message: MercuryEmbedderMsg) {
 +        self.inner.notify_mercury_message(webview, message);
++    }
++
++    // The context-menu test reads the controls out of the inner delegate.
++    fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {
++        self.inner.show_embedder_control(webview, control);
++    }
++
++    fn hide_embedder_control(&self, webview: WebView, id: servo::EmbedderControlId) {
++        self.inner.hide_embedder_control(webview, id);
 +    }
 +}
 +
@@ -1140,10 +1149,7 @@ new file mode 100644
 +}
 +
 +/// The context menu shown after a secondary click at `point`, taken out of the delegate.
-+fn open_context_menu(
-+    test: &ClipboardTest,
-+    point: Point2D<f32, euclid::UnknownUnit>,
-+) -> servo::ContextMenu {
++fn open_context_menu(test: &ClipboardTest, point: servo::DevicePoint) -> servo::ContextMenu {
 +    click_at_point(&test.webview, point, MouseButton::Secondary);
 +    let delegate = Rc::clone(&test.recorder.inner);
 +    test.servo_test.spin(move || {
@@ -1172,13 +1178,23 @@ new file mode 100644
 +         src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
 +         </body>",
 +    );
-+    // The image decodes asynchronously: wait until it is complete.
-+    test.servo_test.spin(|| {
-+        test.evaluate(
-+            "document.getElementById('i').complete && document.getElementById('i').naturalWidth",
-+        ) != JSValue::Number(0.)
-+    });
-+    let mut menu = open_context_menu(&test, Point2D::new(10., 10.));
++    // The image decodes asynchronously: wait for its load event, then for two frames so it is
++    // painted (and has raster data) before the context menu asks for it.
++    test.evaluate(
++        "window.imageLoaded = false; \
++         let img = document.getElementById('i'); \
++         if (img.complete) { window.imageLoaded = true; } \
++         else { img.addEventListener('load', () => window.imageLoaded = true); }",
++    );
++    test.servo_test
++        .spin(|| test.evaluate("window.imageLoaded") != JSValue::Boolean(true));
++    test.evaluate(
++        "window.imagePainted = false; \
++         requestAnimationFrame(() => requestAnimationFrame(() => window.imagePainted = true));",
++    );
++    test.servo_test
++        .spin(|| test.evaluate("window.imagePainted") != JSValue::Boolean(true));
++    let menu = open_context_menu(&test, servo::DevicePoint::new(10., 10.));
 +    menu.select(servo::ContextMenuAction::CopyImage);
 +    test.servo_test
 +        .spin(|| test.recorder.writes.borrow().is_empty());
