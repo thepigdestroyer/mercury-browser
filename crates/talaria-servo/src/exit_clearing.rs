@@ -25,12 +25,6 @@ pub struct ExitClearing {
     pub cache: bool,
 }
 
-impl ExitClearing {
-    pub(crate) const fn clears_anything(self) -> bool {
-        self.cookies_and_site_data || self.cache
-    }
-}
-
 /// Settings the browser can change while the engine runs. Clones share one state, which the
 /// engine reads when it acts: the content blocker at every load, the clean-up at quit. So a
 /// change never waits for the engine, and the value used at quit is the last one set.
@@ -117,14 +111,41 @@ impl Default for EngineSwitches {
     }
 }
 
+/// The storage kinds that "cookies and site data" means in the shell: cookies, the two web storage
+/// kinds, and the net-2 additions (IndexedDB, Cache Storage, the HTTP cache, service workers).
+pub(crate) const SITE_DATA_STORAGE: StorageType = StorageType::Cookies
+    .union(StorageType::Local)
+    .union(StorageType::Session)
+    .union(StorageType::IndexedDb)
+    .union(StorageType::CacheStorage)
+    .union(StorageType::HttpCache)
+    .union(StorageType::ServiceWorkers);
+
 /// Clears what `clearing` names while Servo still runs, so that the files it writes at exit
 /// no longer hold it. A failure is logged (see `run_contained`).
 pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing) {
+    // EF11: a session that is not clearing its cache writes it to disk first, so that the
+    // per-site clear below cannot race the write. When the user asked for the cache to be
+    // cleared, clearing it wins.
+    run_contained("the HTTP cache at exit", || {
+        let network = servo.network_manager();
+        apply_cache_at_exit(
+            clearing,
+            || {
+                network.store_http_cache_to_disk();
+                log::info!("stored the HTTP cache at exit");
+            },
+            || {
+                network.clear_cache();
+                log::info!("cleared the HTTP cache at exit");
+            },
+        );
+    });
     if clearing.cookies_and_site_data {
         run_contained("clearing cookies and site data at exit", || {
             let site_data = servo.site_data_manager();
             site_data.clear_cookies(None);
-            let storage = StorageType::Local | StorageType::Session;
+            let storage = SITE_DATA_STORAGE;
             let sites = site_data
                 .site_data(storage)
                 .into_iter()
@@ -138,11 +159,15 @@ pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing) {
             );
         });
     }
+}
+
+/// What to do with the HTTP cache at exit: store it unless the user asked for it to be cleared.
+/// Taken apart from the engine calls so that a test records which one happens.
+fn apply_cache_at_exit(clearing: ExitClearing, store: impl FnOnce(), clear: impl FnOnce()) {
     if clearing.cache {
-        run_contained("clearing the cache at exit", || {
-            servo.network_manager().clear_cache();
-            log::info!("cleared the HTTP cache at exit");
-        });
+        clear();
+    } else {
+        store();
     }
 }
 
@@ -186,21 +211,62 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_is_cleared_by_default() {
-        assert!(!ExitClearing::default().clears_anything());
-        assert!(
-            ExitClearing {
-                cache: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
+        let clearing = ExitClearing::default();
+        assert!(!clearing.cookies_and_site_data);
+        assert!(!clearing.cache);
+    }
+
+    #[test]
+    fn the_http_cache_is_stored_at_exit_unless_it_is_being_cleared() {
+        use std::cell::Cell;
+        let happened = Cell::new(Vec::new());
+        let record = |what: &'static str| {
+            let mut log = happened.take();
+            log.push(what);
+            happened.set(log);
+        };
+
+        apply_cache_at_exit(
+            ExitClearing::default(),
+            || record("stored"),
+            || record("cleared"),
         );
-        assert!(
+        assert_eq!(happened.take(), vec!["stored"]);
+
+        apply_cache_at_exit(
             ExitClearing {
                 cookies_and_site_data: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
+                cache: false,
+            },
+            || record("stored"),
+            || record("cleared"),
         );
+        assert_eq!(happened.take(), vec!["stored"]);
+
+        apply_cache_at_exit(
+            ExitClearing {
+                cookies_and_site_data: false,
+                cache: true,
+            },
+            || record("stored"),
+            || record("cleared"),
+        );
+        assert_eq!(happened.take(), vec!["cleared"]);
+    }
+
+    #[test]
+    fn the_clearing_flags_include_the_client_storage_and_http_cache_kinds() {
+        for kind in [
+            StorageType::Cookies,
+            StorageType::Local,
+            StorageType::Session,
+            StorageType::IndexedDb,
+            StorageType::CacheStorage,
+            StorageType::HttpCache,
+            StorageType::ServiceWorkers,
+        ] {
+            assert!(SITE_DATA_STORAGE.contains(kind), "{kind:?}");
+        }
     }
 
     #[test]

@@ -10,8 +10,7 @@
 
 use std::panic::AssertUnwindSafe;
 
-use servo::StorageType;
-
+use crate::exit_clearing::SITE_DATA_STORAGE;
 use crate::runtime::ServoRuntime;
 
 /// What to clear.
@@ -32,7 +31,9 @@ impl ServoRuntime {
             if kinds.cookies_and_site_data {
                 let manager = servo.site_data_manager();
                 manager.clear_cookies(None);
-                let storage = StorageType::Local | StorageType::Session;
+                // Every kind "cookies and site data" covers, the net-2 additions included
+                // (IndexedDB, Cache Storage, the HTTP cache, service workers).
+                let storage = SITE_DATA_STORAGE;
                 let sites = manager
                     .site_data(storage)
                     .iter()

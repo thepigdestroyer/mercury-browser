@@ -66,7 +66,9 @@ pub(crate) fn site_data_summary(servo: &Servo, url: &Url) -> SiteDataSummary {
 /// (0 if the engine did not answer).
 pub(crate) fn clear_data_for_site(servo: &Servo, url: &Url) -> usize {
     contained("clearing the data of one site", || {
-        let all = StorageType::Cookies | StorageType::Local | StorageType::Session;
+        // Every kind the popover's Clear covers, the net-2 additions included (IndexedDB,
+        // Cache Storage, the HTTP cache, service workers).
+        let all = crate::exit_clearing::SITE_DATA_STORAGE;
         let sites = sites_for(servo, url, all)
             .into_iter()
             .map(|(name, _)| name)
