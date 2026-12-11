@@ -53,7 +53,6 @@ fn the_window_draws_in_both_schemes() {
         thumbnail(2, false),
         thumbnail(3, true),
     ])));
-    print.set_printers(ModelRc::new(VecModel::from(vec!["Brother HL".into()])));
     print.set_destinations(ModelRc::new(VecModel::from(vec![
         "Save as PDF".into(),
         "Brother HL".into(),
