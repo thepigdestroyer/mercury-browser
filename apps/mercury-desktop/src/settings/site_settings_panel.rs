@@ -135,6 +135,20 @@ fn zoom_of(value: Value) -> u16 {
     }
 }
 
+/// Whether something in the browser reads this axis today. The rest are stored (and shown)
+/// but only the engine patches named in the lane report will make them act.
+fn axis_enforced(axis: Axis) -> bool {
+    !matches!(
+        axis,
+        Axis::Autoplay
+            | Axis::Popups
+            | Axis::SavePasswords
+            | Axis::SiteData
+            | Axis::ProtocolHandlers
+            | Axis::ExternalLinks
+    )
+}
+
 fn axis_rows(
     origin: Option<&Origin>,
     now: i64,
@@ -150,6 +164,11 @@ fn axis_rows(
             let label = match origin {
                 Some(_) => format!("{} for this site", axis_label(axis)),
                 None => axis_label(axis),
+            };
+            let label = if axis_enforced(axis) {
+                label
+            } else {
+                format!("{label} (not yet enforced)")
             };
             SiteSettingAxisRow {
                 id: axis.id().into(),
