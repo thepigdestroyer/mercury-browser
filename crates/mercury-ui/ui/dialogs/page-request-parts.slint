@@ -34,6 +34,9 @@ export struct PageRequestView {
     // The checkbox under the message: "Don't allow this page to show more dialogs" or
     // "Remember for this site". Empty for none.
     choice-label: string,
+    // Whether a remembered answer may be kept beyond the visit (the combo is offered): only
+    // when the engine names the asking frame, so the answer is the page's own.
+    remember-lifetime: bool,
 }
 
 export component RequestButton inherits Rectangle {

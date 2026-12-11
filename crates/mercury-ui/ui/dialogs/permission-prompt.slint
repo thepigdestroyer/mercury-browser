@@ -97,8 +97,9 @@ export component PermissionPrompt inherits Rectangle {
                     checked <=> root.checked;
                 }
 
-                // site-settings: how long the remembered answer lasts.
-                if root.request.choice-label != "" && root.checked: ComboBox {
+                // site-settings: how long the remembered answer lasts, when a lasting answer
+                // can be attributed to this page's own origin.
+                if root.request.remember-lifetime && root.request.choice-label != "" && root.checked: ComboBox {
                     model: ["Until I leave this site", "For 1 hour", "For 24 hours", "Always"];
                     current-index <=> root.remember-index;
                     accessible-label: "Remember for";

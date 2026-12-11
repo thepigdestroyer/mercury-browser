@@ -214,7 +214,8 @@ pub(crate) fn connect_page_request_callbacks(
         };
         // site-settings: a permission answer can be kept for a chosen lifetime. The first
         // choice (the visit) goes through the controller's decision store; the longer ones are
-        // written here, as rules of the site.
+        // written here, as rules of the site - but only when the engine names the asking frame,
+        // else the answer stays for the visit.
         let remember = checked
             && matches!(pending.kind(), PageRequestKind::Permission(_))
             && pending.origin().key().is_some();
@@ -225,11 +226,8 @@ pub(crate) fn connect_page_request_callbacks(
         } else {
             0
         };
-        if remember && lifetime > 0 {
-            crate::site_settings::remember_permission(&pending, accepted, lifetime);
-        }
-        let reply = if remember && lifetime == 0 {
-            reply.remembering_for_site()
+        let reply = if remember {
+            remembered_reply(&pending, reply, accepted, lifetime)
         } else {
             reply
         };
@@ -323,6 +321,25 @@ fn show_unreadable(
     }
 }
 
+/// The reply for a permission answer with the remember box ticked and `lifetime` chosen
+/// (0: the visit, 1: an hour, 2: a day, 3: always). A lasting answer is stored as a rule only
+/// when the engine names the asking frame; otherwise the controller keeps it for the visit.
+pub(crate) fn remembered_reply(
+    pending: &PendingPageRequest,
+    reply: PageRequestReply,
+    accepted: bool,
+    lifetime: i32,
+) -> PageRequestReply {
+    let stored = lifetime > 0
+        && crate::site_settings::remember_permission(pending, accepted, lifetime);
+    if stored {
+        // The stored rule has the chosen lifetime: no visit rule may shadow it.
+        reply.without_remembering()
+    } else {
+        reply.remembering_for_site()
+    }
+}
+
 fn answer_and_show(
     controller: &RefCell<BrowserController>,
     window: &slint::Weak<MainWindow>,
@@ -388,6 +405,22 @@ pub(crate) fn reply_for(
 
 // site-settings
 const REMEMBER_FOR_SITE: &str = "Remember for this site";
+// The engine does not name the asking frame for this permission: the answer can only last
+// for the visit.
+const REMEMBER_FOR_VISIT: &str = "Remember for this visit";
+
+/// The remember checkbox's label for `permission`: none when the model has no axis for it
+/// (ticking it could not do anything), else what the answer would apply to.
+fn remember_label(permission: PagePermission) -> &'static str {
+    if crate::site_settings::axis_for(permission).is_none() {
+        return "";
+    }
+    if permission.names_its_asker() {
+        REMEMBER_FOR_SITE
+    } else {
+        REMEMBER_FOR_VISIT
+    }
+}
 
 const BLOCK_DIALOGS_CHOICE: &str = "Don't allow this page to show more dialogs";
 const BLOCK_LEAVE_PROMPTS_CHOICE: &str = "Don't allow this page to ask again";
@@ -501,13 +534,16 @@ pub(crate) fn page_request_view(
             heading: format!("{site} wants to {}", permission.description()).into(),
             accept_label: "Allow".into(),
             decline_label: "Block".into(),
-            // site-settings: a page with an origin can have its answer kept.
+            // site-settings: a page with an origin can have its answer kept. A longer lifetime
+            // is offered only for a permission the engine gates to the page's own origin; for
+            // any other, a frame could have asked and the answer lasts for the visit.
             choice_label: if pending.origin().key().is_some() {
-                REMEMBER_FOR_SITE
+                remember_label(*permission)
             } else {
                 ""
             }
             .into(),
+            remember_lifetime: permission.names_its_asker(),
             ..PageRequestView::default()
         },
         // openurl
@@ -662,7 +698,8 @@ mod tests {
             ),
             None,
         );
-        assert_eq!(keyed.choice_label, "Remember for this site");
+        assert_eq!(keyed.choice_label, "Remember for this visit");
+        assert!(!keyed.remember_lifetime);
 
         let opaque = page_request_view(
             &pending(
@@ -787,9 +824,43 @@ mod tests {
         );
         assert_eq!(view.accept_label, "Allow");
         assert_eq!(view.decline_label, "Block");
-        // Kept for the page's origin: Servo 0.8 does not say which frame asked, so a frame's
-        // request is remembered under the top-level page until the engine reports its origin.
-        assert_eq!(view.choice_label, "Remember for this site");
+        // A cross-origin frame can ask for this permission and Servo does not name the frame,
+        // so the answer can only be kept for the visit.
+        assert_eq!(view.choice_label, "Remember for this visit");
+        assert!(!view.remember_lifetime);
+    }
+
+    #[test]
+    fn a_permission_the_engine_gates_to_the_page_offers_a_lasting_choice() {
+        // Only the top-level document (or one same origin with it) can ask: the engine refuses
+        // capture to other frames. The view for camera/microphone is media-capture's, which
+        // offers the lifetime combo.
+        assert!(PagePermission::Camera.names_its_asker());
+        assert!(PagePermission::Microphone.names_its_asker());
+        assert!(!PagePermission::PersistentStorage.names_its_asker());
+        assert!(!PagePermission::Push.names_its_asker());
+    }
+
+    #[test]
+    fn a_permission_without_a_model_axis_offers_nothing_to_remember() {
+        assert_eq!(remember_label(PagePermission::Push), "");
+        assert_eq!(remember_label(PagePermission::Speaker), "");
+        assert_eq!(remember_label(PagePermission::DeviceInfo), "");
+        assert_eq!(remember_label(PagePermission::PersistentStorage), REMEMBER_FOR_VISIT);
+    }
+
+    #[test]
+    fn a_timed_answer_that_cannot_be_stored_is_kept_for_the_visit() {
+        let pending = pending(
+            "https://example.com/",
+            PageRequestKind::Permission(PagePermission::PersistentStorage),
+        );
+        let reply = PageRequestReply::new(PageRequestAnswer::Accept);
+
+        assert_eq!(
+            remembered_reply(&pending, reply.clone(), true, 3),
+            reply.remembering_for_site()
+        );
     }
 
     // openurl

@@ -523,44 +523,66 @@ mod tests;
 
 /// The answer the permission prompt asks to keep for a chosen lifetime: 1 an hour, 2 a day,
 /// 3 always. 0 (until the visit ends) goes through the controller's decision store instead
-/// (`PermissionDecisions::remember`).
+/// (`PermissionDecisions::remember`). Returns whether a lasting rule was stored: a permission
+/// whose asking frame the engine cannot name is never stored for the top-level site (the
+/// caller keeps it for the visit instead), and a paired camera/microphone request gets the
+/// same rule for both kinds.
 pub(crate) fn remember_permission(
     pending: &talaria_core::PendingPageRequest,
     accepted: bool,
     lifetime: i32,
-) {
+) -> bool {
     let Some(handle) = handle() else {
-        return;
+        return false;
     };
     let talaria_core::PageRequestKind::Permission(permission) = pending.kind() else {
-        return;
+        return false;
     };
     let Some(axis) = axis_for(*permission) else {
-        return;
+        return false;
     };
     let Some(origin) = pending
         .origin()
         .key()
         .and_then(|key| Origin::parse(key).ok())
     else {
-        return;
+        return false;
     };
     let now = now_ms();
     let lifetime = match lifetime {
         1 => Lifetime::for_duration(now, mercury_site_settings::HOUR_MS),
         2 => Lifetime::for_duration(now, mercury_site_settings::DAY_MS),
         3 => Lifetime::Permanent,
-        _ => return,
+        _ => return false,
     };
+    // Servo 0.8.0 does not say which frame asked. Unless the engine gates the permission to
+    // the top-level document (or documents same origin with it), a frame's answer must not
+    // become a rule for the whole top-level site (R14c B1).
+    if !permission.names_its_asker() {
+        log::debug!(
+            "site settings: {permission:?} can be asked by a frame the engine does not name; \
+             the answer lasts for the visit only"
+        );
+        return false;
+    }
+    let mut axes = vec![axis];
+    if let Some(paired) = pending.paired_permission().and_then(axis_for) {
+        axes.push(paired);
+    }
     let value = Value::Permission(if accepted {
         Setting::Allow
     } else {
         Setting::Block
     });
     let pattern = OriginPattern::for_origin(&origin);
+    let stored = std::cell::Cell::new(false);
     handle.edit(|model| {
-        if let Err(error) = model.set(&pattern, axis, value, lifetime, now) {
-            log::debug!("site settings refused a remembered answer: {error}");
+        for axis in axes {
+            match model.set(&pattern, axis, value, lifetime, now) {
+                Ok(()) => stored.set(true),
+                Err(error) => log::debug!("site settings refused a remembered answer: {error}"),
+            }
         }
     });
+    stored.get()
 }

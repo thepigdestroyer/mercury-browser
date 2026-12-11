@@ -36,8 +36,8 @@ use crate::ui_sync::sync_ui;
 
 /// The choice under a camera or microphone prompt. Offered only because Mercury's engine refuses
 /// these permissions to frames of another origin than the top-level page and to workers, so the
-/// site named is the one that asks.
-pub(crate) const REMEMBER_CHOICE: &str = "Remember for this site until you quit";
+/// site named is the one that asks; the lifetime combo beside it picks how long the answer lasts.
+pub(crate) const REMEMBER_CHOICE: &str = "Remember for this site";
 
 /// Where the answer to "may Mercury use the camera" comes from in this run.
 pub(crate) fn set_system_access_source(source: SystemAccessSource) {
@@ -120,6 +120,9 @@ pub(crate) fn permission_view(
                 ""
             }
             .into(),
+            // The engine gates capture to the page's own origin, so a lasting answer is the
+            // page's own: the lifetime combo is offered.
+            remember_lifetime: pending.origin().key().is_some(),
             ..PageRequestView::default()
         }
     };
