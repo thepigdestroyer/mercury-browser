@@ -54,7 +54,7 @@ The same rule applies to the colour picker and the file panel: a page cannot ope
 
 ## Permissions
 
-When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. With **Remember for this site** ticked, the answer also applies to later requests from the same site until you leave it.
+When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. With **Remember for this visit** ticked, the answer also applies to later requests from the same site until you leave it. A longer answer is not offered for this permission: Servo 0.8 does not say which frame asked, so an answer given to an embedded frame would otherwise be kept for the whole site; the prompt says what the answer applies to instead.
 
 On macOS, a page that asks to use your **camera** or **microphone** gets a prompt too, with **Block** and **Allow**; see [Camera and microphone](camera-and-microphone.md). On other systems those requests are refused.
 
