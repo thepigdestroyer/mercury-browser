@@ -56,6 +56,8 @@ mod javascript_evaluator;
 // private module of the same name would hide (rustc: hidden_glob_reexports).
 #[path = "mercury/mod.rs"]
 mod mercury_delivery;
+// Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
+mod mercury_devtools;
 mod network_manager;
 mod proxies;
 mod responders;
@@ -123,6 +125,8 @@ pub use crate::geolocation_delegate::{GeolocationDelegate, PositionRequest, Posi
 // Mercury: the Mercury message types of the constellation's lanes, next to those of
 // `embedder_traits` that `pub use embedder_traits::*` above already exports.
 pub use crate::mercury_delivery::*;
+// Mercury: the handle that stops the devtools server while the engine runs (devtools-source, M3).
+pub use crate::mercury_devtools::DevtoolsShutdown;
 pub use crate::network_manager::{CacheEntry, NetworkManager};
 #[cfg(feature = "multiprocess")]
 pub use crate::servo::run_content_process;

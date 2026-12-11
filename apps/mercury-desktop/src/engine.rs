@@ -438,7 +438,7 @@ impl EngineState {
         self.web_view_created |= adoption.web_views_added;
         let mut state_changed = adoption.ui_changed;
         // devtools: the server started or a client waits for the connection prompt.
-        state_changed |= crate::devtools::poll(self.controller.borrow().active_tab_id());
+        state_changed |= crate::devtools::poll(&self.controller.borrow());
         for receiver in self.event_receivers.values() {
             state_changed |= apply_pending_browser_events(&self.controller, receiver);
         }

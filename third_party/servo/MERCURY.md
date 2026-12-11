@@ -84,6 +84,24 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+Changes made by lane devtools-source (10 Dec 2026), for the Develop menu's remote debugging (M3).
+
+### A handle that stops the devtools server while the engine runs — `servo.rs`, `lib.rs`, new `mercury_devtools.rs`
+
+- **What:** `mercury_devtools.rs` (new) defines `DevtoolsShutdown`, a clonable handle around the
+  devtools server (see `third_party/servo-devtools/MERCURY.md`). `ServoInner` keeps one
+  (`devtools_shutdown`, set from `start_server` in `Servo::new`), and
+  `Servo::devtools_shutdown()` returns it so the embedder can stop the server after start-up.
+  `lib.rs` declares the module and re-exports the type.
+- **Why:** Mercury's developer setting can be turned off while the browser runs; turning it off
+  must stop the listener and disconnect allowed clients at once, not at the next start.
+- **Upstream:** `servo.rs` `Servo::new` (the devtools server start, line ~1057), `ServoInner`
+  (line ~258) and the `devtools_shutdown` method after `set_preference`; `lib.rs` module list.
+- **Tested by:** `crates/talaria-servo/tests/devtools_engine.rs`
+  (`a_client_connection_is_asked_about_and_denied_or_allowed`, ignored, real engine), and the
+  handle's own tests in `crates/talaria-servo/src/devtools.rs`.
+- **Drop when:** upstream gives the embedder a way to stop the devtools server.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

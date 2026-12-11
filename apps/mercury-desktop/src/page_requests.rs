@@ -135,11 +135,15 @@ pub(crate) const SAVED_PASSWORD_UNREADABLE: &str =
 /// Shows the active tab's oldest unanswered request, or nothing.
 pub(crate) fn sync_page_request(window: &MainWindow, controller: &BrowserController) {
     let pending = controller.pending_page_request(controller.active_tab_id());
+    // The devtools connection prompt is a sheet too, and a page can open a loopback
+    // connection to raise it: it gets the same input protection (m1).
+    let devtools = crate::devtools::pending_id();
     PROTECTOR.with(|protector| {
         protector.borrow_mut().show_request(
             pending
                 .as_ref()
-                .map(|pending| (pending.id(), pending.paired_permission())),
+                .map(|pending| (pending.id(), pending.paired_permission()))
+                .or_else(|| devtools.map(|id| (id, None))),
             page_request_clock(),
         );
     });
@@ -164,9 +168,24 @@ pub(crate) fn connect_page_request_callbacks(
             return;
         };
         let id = PageRequestId::new(id);
+        let tab_id = controller.borrow().active_tab_id();
+        let pending = controller.borrow().pending_page_request(tab_id);
+        let now = page_request_clock();
+        // A page can open a loopback connection and raise the devtools prompt, so it is
+        // protected like a page request: a click meant for the page must not land on Allow (m1).
+        let paired = pending
+            .as_ref()
+            .filter(|pending| pending.id() == id)
+            .and_then(|pending| pending.paired_permission());
+        if !PROTECTOR.with(|protector| protector.borrow().accepts_request(id, paired, now)) {
+            log::debug!(
+                "ignoring an answer to page request {} given too soon",
+                id.value()
+            );
+            return;
+        }
         // devtools: the connection prompt is the browser's, not a tab's; its answer goes to the
-        // engine's devtools handle. No input protection: the prompt follows a connection, not a
-        // page's action.
+        // engine's devtools handle.
         if crate::devtools::answer(id, accepted) {
             if let Some(window) = weak_window.upgrade() {
                 sync_ui(&window, &controller.borrow());
@@ -174,23 +193,9 @@ pub(crate) fn connect_page_request_callbacks(
             }
             return;
         }
-        let tab_id = controller.borrow().active_tab_id();
-        let pending = controller.borrow().pending_page_request(tab_id);
         let Some(pending) = pending.filter(|pending| pending.id() == id) else {
             return;
         };
-        let now = page_request_clock();
-        if !PROTECTOR.with(|protector| {
-            protector
-                .borrow()
-                .accepts_request(id, pending.paired_permission(), now)
-        }) {
-            log::debug!(
-                "ignoring an answer to page request {} given too soon",
-                id.value()
-            );
-            return;
-        }
         // openurl: a confirmation to open a link in another app is acted on here.
         crate::openurl::page_request_answered(&pending, accepted, checked);
         // passwords-ui: Sign in with the saved user name and an empty password uses the saved
@@ -976,6 +981,19 @@ mod tests {
         assert!(!protector.accepts_request(first, None, at(9_000)));
         protector.show_request(None, at(3_000));
         assert!(!protector.accepts_request(second, None, at(9_000)));
+    }
+
+    // m1: the devtools connection prompt is protected too, since a page can raise it.
+    #[test]
+    fn a_devtools_prompt_gets_the_same_input_protection() {
+        let mut protector = InputProtector::default();
+        let prompt = PageRequestId::new(7);
+        let at = |ms| Duration::from_millis(ms);
+
+        protector.show_request(Some((prompt, None)), at(1_000));
+        assert!(!protector.accepts_request(prompt, None, at(1_000)));
+        assert!(!protector.accepts_request(prompt, None, at(1_499)));
+        assert!(protector.accepts_request(prompt, None, at(1_500)));
     }
 
     // media-capture: a camera prompt that a microphone request joins has changed: the time

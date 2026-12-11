@@ -149,6 +149,7 @@ servo-constellation = { path = "third_party/servo-constellation" }
 servo-constellation-traits = { path = "third_party/servo-constellation-traits" }
 # site-security: Mercury registers its own resource reader (third_party/servo-default-resources/MERCURY.md).
 servo-default-resources = { path = "third_party/servo-default-resources" }
+servo-devtools = { path = "third_party/servo-devtools" }
 servo-embedder-traits = { path = "third_party/servo-embedder-traits" }
 servo-layout = { path = "third_party/servo-layout" }
 servo-layout-api = { path = "third_party/servo-layout-api" }

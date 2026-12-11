@@ -66,7 +66,7 @@ pub use console::{MAX_MESSAGE_BYTES, truncate_message};
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
-pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, server_line};
+pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, FAILED_LINE, server_line};
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};

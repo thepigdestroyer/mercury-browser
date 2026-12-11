@@ -81,6 +81,15 @@ path = "components/default-resources"
 license = "MPL-2.0"
 
 [[crate]]
+name = "servo-devtools"
+version = "0.8.0"
+checksum = "6ba7f336b4c90414dd61faa71e259a829b11e3135efcdd172f6bc72ab521d6cf"
+repository = "https://github.com/servo/servo"
+commit = "4e136d8ef31b7c4748fbfac606ca463f3efd7537"
+path = "components/devtools"
+license = "MPL-2.0"
+
+[[crate]]
 name = "servo-embedder-traits"
 version = "0.8.0"
 checksum = "76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af"

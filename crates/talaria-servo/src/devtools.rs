@@ -19,6 +19,10 @@ use talaria_core::PageRequestId;
 /// interface. Servo's devtools read it from `devtools_server_listen_address`.
 pub const DEVTOOLS_LOOPBACK_ADDRESS: &str = "127.0.0.1:7000";
 
+/// What the console says when the server could not start: its fixed port is taken (M2).
+pub const FAILED_LINE: &str = "Remote debugging could not start: another program is using \
+                               127.0.0.1:7000. Quit it and restart Mercury Browser.";
+
 /// The preferences that start the devtools server, if the developer setting asks for it.
 pub(crate) fn apply_preferences(preferences: &mut servo::Preferences, enabled: bool) {
     if !enabled {
@@ -48,18 +52,27 @@ pub struct DevtoolsHandle {
 struct DevtoolsShared {
     /// The port the server listens on, once it has started.
     server: Cell<Option<u16>>,
+    /// The server could not start (its port is taken, say); the browser tells the user once.
+    start_failure: Cell<bool>,
+    /// The developer setting is on. Turning it off refuses every client from then on (M3).
+    enabled: Cell<bool>,
     /// The connection requests waiting for the user, by id, oldest first.
     pending: RefCell<BTreeMap<PageRequestId, ConnectionAnswer>>,
     /// Something changed since the browser last looked.
     changed: Cell<bool>,
+    /// Stops the running devtools server; the runtime sets it when the engine starts.
+    shutdown: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl Default for DevtoolsShared {
     fn default() -> Self {
         Self {
             server: Cell::new(None),
+            start_failure: Cell::new(false),
+            enabled: Cell::new(true),
             pending: RefCell::new(BTreeMap::new()),
             changed: Cell::new(false),
+            shutdown: RefCell::new(None),
         }
     }
 }
@@ -108,8 +121,48 @@ impl DevtoolsHandle {
         self.shared.changed.set(true);
     }
 
-    /// A client asks to connect: keeps its answer for the user.
+    /// The devtools server could not start (its port is taken): the browser shows why (M2).
+    pub(crate) fn server_failed(&self) {
+        self.shared.server.set(None);
+        self.shared.start_failure.set(true);
+        self.shared.changed.set(true);
+    }
+
+    /// Whether the server failed to start since the browser last looked (M2).
+    pub fn take_start_failure(&self) -> bool {
+        self.shared.start_failure.replace(false)
+    }
+
+    /// Stops the server when the engine goes away, if it was started (M3).
+    pub(crate) fn set_shutdown(&self, shutdown: impl Fn() + 'static) {
+        *self.shared.shutdown.borrow_mut() = Some(Box::new(shutdown));
+    }
+
+    /// The developer setting was turned off: refuses the clients waiting now, every client
+    /// later, and stops the running server (which disconnects the ones it allowed) at once,
+    /// not at the next start (M3).
+    pub fn disable(&self) {
+        if !self.shared.enabled.replace(false) {
+            return;
+        }
+        let pending = std::mem::take(&mut *self.shared.pending.borrow_mut());
+        for (_, answer) in pending {
+            answer(false);
+        }
+        if let Some(shutdown) = self.shared.shutdown.borrow().as_ref() {
+            shutdown();
+        }
+        self.shared.server.set(None);
+        self.shared.changed.set(true);
+    }
+
+    /// A client asks to connect: keeps its answer for the user, or refuses it at once when
+    /// remote debugging is off.
     pub(crate) fn ask(&self, answer: impl FnOnce(bool) + 'static) {
+        if !self.shared.enabled.get() {
+            answer(false);
+            return;
+        }
         let id = crate::page_requests::new_page_request_id();
         self.shared
             .pending
@@ -186,6 +239,47 @@ mod tests {
         drop(handle);
 
         assert_eq!(*answered.borrow(), Some(false));
+    }
+
+    #[test]
+    fn disabling_refuses_the_waiting_and_later_requests_and_stops_the_server_once() {
+        let handle = DevtoolsHandle::default();
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&answers);
+        handle.ask(move |allow| log.borrow_mut().push(allow));
+        let stopped = Rc::new(RefCell::new(0_u32));
+        let count = Rc::clone(&stopped);
+        handle.set_shutdown(move || *count.borrow_mut() += 1);
+
+        handle.disable();
+
+        // The waiting client is refused, and nothing waits.
+        assert_eq!(*answers.borrow(), [false]);
+        assert_eq!(handle.pending_id(), None);
+        assert_eq!(*stopped.borrow(), 1);
+        // A later client is refused at once, without waiting for the user.
+        let later = Rc::clone(&answers);
+        handle.ask(move |allow| later.borrow_mut().push(allow));
+        assert_eq!(*answers.borrow(), [false, false]);
+        assert_eq!(handle.pending_id(), None);
+        // Disabling again stops nothing twice.
+        handle.disable();
+        assert_eq!(*stopped.borrow(), 1);
+    }
+
+    #[test]
+    fn a_server_that_fails_to_start_is_reported_once() {
+        let handle = DevtoolsHandle::default();
+        handle.server_started(Some(7000));
+        assert!(handle.take_changed());
+        assert!(!handle.take_start_failure());
+
+        handle.server_failed();
+
+        assert_eq!(handle.server_port(), None);
+        assert!(handle.take_changed());
+        assert!(handle.take_start_failure());
+        assert!(!handle.take_start_failure(), "the browser is told once");
     }
 
     #[test]

@@ -491,14 +491,18 @@ pub(crate) fn remote_debugging() -> bool {
     })
 }
 
-/// Turns remote debugging on or off (the Develop menu). It applies at the next start, like
-/// Global Privacy Control: the engine reads it when it starts.
+/// Turns remote debugging on or off (the Develop menu). Turning it on applies at the next
+/// start, like Global Privacy Control: the engine reads it when it starts. Turning it off
+/// takes effect at once: the running server stops and its clients are disconnected (M3).
 pub(crate) fn set_remote_debugging(enable: bool) {
     HANDLE.with(|current| {
         if let Some(handle) = current.borrow().upgrade() {
             handle.update(|settings| settings.developer.remote_debugging = enable);
         }
     });
+    if !enable {
+        crate::devtools::disable();
+    }
 }
 
 /// What the engine's network policy takes from the privacy settings at start. Global Privacy Control is

@@ -274,6 +274,14 @@ impl ServoRuntime {
         }
         let content_blocker = Rc::new(ContentBlocker::new(switches.clone()));
         let devtools = DevtoolsHandle::default(); // devtools
+        // devtools: turning the setting off stops the server this run started (M3); the handle
+        // keeps only the sender, not the engine, so there is no cycle.
+        let shutdown = inner.devtools_shutdown();
+        devtools.set_shutdown(move || {
+            if let Some(shutdown) = &shutdown {
+                shutdown.shutdown();
+            }
+        });
         inner.set_delegate(Rc::new(BrowserServoDelegate {
             content_blocker: Rc::clone(&content_blocker),
             devtools: devtools.clone(), // devtools
@@ -553,6 +561,23 @@ struct BrowserServoDelegate {
 }
 
 impl servo::ServoDelegate for BrowserServoDelegate {
+    // devtools: a server that cannot bind its port (a second Mercury instance, say) would
+    // otherwise fail without a word; the browser shows the reason (M2).
+    fn notify_error(&self, error: servo::ServoError) {
+        match error {
+            servo::ServoError::DevtoolsFailedToStart => {
+                log::error!("{}", crate::devtools::FAILED_LINE);
+                self.devtools.server_failed();
+            }
+            servo::ServoError::LostConnectionWithBackend => {
+                log::error!("lost the connection with the web engine backend");
+            }
+            servo::ServoError::ResponseFailedToSend(error) => {
+                log::warn!("could not send a response to the engine: {error:?}");
+            }
+        }
+    }
+
     fn load_web_resource(&self, load: servo::WebResourceLoad) {
         // sh-pages: a load without a web view never loads a `view-source:` address.
         let Some(load) = crate::view_source::refuse_view_source_without_web_view(load) else {

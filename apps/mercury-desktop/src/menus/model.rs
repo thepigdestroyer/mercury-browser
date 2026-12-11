@@ -45,6 +45,8 @@ pub(crate) enum MenuCommand {
     },
     /// Develop ▸ "Clear Console": empties the active tab's console lines.
     ClearConsole,
+    /// The browser menu's "Toggle Remote Debugging" (the macOS menu bar has the pair instead).
+    ToggleRemoteDebugging,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -651,7 +653,7 @@ pub(crate) const fn is_available(command: MenuCommand) -> bool {
         // sh-pages
         SiteImages { .. } => true,
         // devtools
-        RemoteDebugging { .. } | ClearConsole => true,
+        RemoteDebugging { .. } | ClearConsole | ToggleRemoteDebugging => true,
     }
 }
 
@@ -776,6 +778,10 @@ pub(crate) enum BrowserMenuItem {
     DuplicateTab,
     TogglePinTab,
     CloseOtherTabs,
+    // devtools: the Develop rows, reachable on every platform (the macOS menu bar has its own)
+    RemoteDebugging,
+    ShowConsole,
+    ClearConsole,
 }
 
 impl BrowserMenuItem {
@@ -799,6 +805,10 @@ impl BrowserMenuItem {
             Self::CloseOtherTabs => {
                 MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::CloseOtherTabs)
             }
+            // devtools
+            Self::RemoteDebugging => MenuCommand::ToggleRemoteDebugging,
+            Self::ShowConsole => MenuCommand::Shortcut(ShortcutAction::ShowConsole),
+            Self::ClearConsole => MenuCommand::ClearConsole,
         }
     }
 }
@@ -830,6 +840,14 @@ pub(crate) fn browser_menu(platform: Platform) -> (Vec<BrowserMenuRow>, Vec<Brow
             // Retitled "Unpin Tab" while the active tab is pinned (`tab_strip::sync`).
             row("Pin Tab", BrowserMenuItem::TogglePinTab, false),
             row("Close Other Tabs", BrowserMenuItem::CloseOtherTabs, false),
+            // devtools: the Develop rows on every platform, not only where the menu bar is.
+            row(
+                "Toggle Remote Debugging",
+                BrowserMenuItem::RemoteDebugging,
+                true,
+            ),
+            row("JavaScript Console", BrowserMenuItem::ShowConsole, false),
+            row("Clear Console", BrowserMenuItem::ClearConsole, false),
         ],
         vec![
             row("Find…", BrowserMenuItem::Find, false),
@@ -869,6 +887,11 @@ pub(crate) fn shortcut_label(command: MenuCommand, platform: Platform) -> String
             let MenuCommand::Shortcut(action) = command else {
                 return String::new();
             };
+            // The console's key is Chrome's on each platform, and it differs by more than
+            // Cmd→Ctrl: ⌥⌘J here, Ctrl+Shift+J elsewhere (`shortcuts.rs`).
+            if action == ShortcutAction::ShowConsole {
+                return "Ctrl+Shift+J".to_owned();
+            }
             let character = key.key.to_string();
             let modifiers = Modifiers {
                 command: false,
@@ -1220,6 +1243,11 @@ mod tests {
                     MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::PinTab),
                     MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::UnpinTab),
                 ],
+                // devtools: one browser-menu row toggles; the menu bar has "Enable" and "Disable".
+                MenuCommand::ToggleRemoteDebugging => vec![
+                    MenuCommand::RemoteDebugging { enable: true },
+                    MenuCommand::RemoteDebugging { enable: false },
+                ],
                 command => vec![command],
             };
             assert!(
@@ -1262,6 +1290,9 @@ mod tests {
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),
                 ("Close Other Tabs", "⌥⌘W".to_owned()),
+                ("Toggle Remote Debugging", String::new()),
+                ("JavaScript Console", "⌥⌘J".to_owned()),
+                ("Clear Console", String::new()),
                 ("Find…", "⌘F".to_owned()),
                 ("Settings…", "⌘,".to_owned()),
                 ("About Mercury Browser", String::new()),
@@ -1277,6 +1308,9 @@ mod tests {
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),
                 ("Close Other Tabs", String::new()),
+                ("Toggle Remote Debugging", String::new()),
+                ("JavaScript Console", "Ctrl+Shift+J".to_owned()),
+                ("Clear Console", String::new()),
                 ("Find…", "Ctrl+F".to_owned()),
                 ("Settings…", "Ctrl+,".to_owned()),
                 ("About Mercury Browser", String::new()),

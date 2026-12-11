@@ -4,7 +4,7 @@
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -51,6 +51,11 @@
+@@ -51,6 +51,13 @@
  ))]
  mod gstreamer_plugins;
  mod javascript_evaluator;
@@ -13,10 +13,12 @@ diff --git a/lib.rs b/lib.rs
 +// private module of the same name would hide (rustc: hidden_glob_reexports).
 +#[path = "mercury/mod.rs"]
 +mod mercury_delivery;
++// Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
++mod mercury_devtools;
  mod network_manager;
  mod proxies;
  mod responders;
-@@ -74,6 +79,9 @@
+@@ -74,6 +81,9 @@
      GlApi as MediaGlApi, GlContext as MediaGlContext, NativeDisplay as MediaNativeDisplay,
  };
  pub use net::image_cache::should_panic_hook_suppress_termination;
@@ -26,13 +28,15 @@ diff --git a/lib.rs b/lib.rs
  pub use net_traits::CookieSource;
  // This API should probably not be exposed in this way. Instead there should be a fully
  // fleshed out public domains API if we want to expose it.
-@@ -112,6 +120,9 @@
+@@ -112,6 +122,11 @@
      GamepadDelegate, GamepadHapticEffectRequest, GamepadHapticEffectRequestType,
  };
  pub use crate::geolocation_delegate::{GeolocationDelegate, PositionRequest, PositionWatch};
 +// Mercury: the Mercury message types of the constellation's lanes, next to those of
 +// `embedder_traits` that `pub use embedder_traits::*` above already exports.
 +pub use crate::mercury_delivery::*;
++// Mercury: the handle that stops the devtools server while the engine runs (devtools-source, M3).
++pub use crate::mercury_devtools::DevtoolsShutdown;
  pub use crate::network_manager::{CacheEntry, NetworkManager};
  #[cfg(feature = "multiprocess")]
  pub use crate::servo::run_content_process;
@@ -152,10 +156,49 @@ new file mode 100644
 +        assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
 +    }
 +}
+diff --git a/mercury_devtools.rs b/mercury_devtools.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_devtools.rs
+@@ -0,0 +1,34 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file is Mercury's own (devtools-source, M3). It gives the embedder a handle to
++// stop the remote-debugging devtools server while the engine runs, so that turning the
++// developer setting off disconnects the clients it allowed instead of waiting for a restart.
++// Nothing in upstream Servo refers to it except the field and method in `servo.rs`.
++
++//! A handle to stop the devtools server.
++
++#[cfg(feature = "devtools")]
++use devtools::DevtoolsServer;
++
++/// Stops the devtools server: its acceptor stops listening and its clients are disconnected.
++/// Cheap to clone.
++#[derive(Clone)]
++pub struct DevtoolsShutdown {
++    #[cfg(feature = "devtools")]
++    server: DevtoolsServer,
++}
++
++impl DevtoolsShutdown {
++    #[cfg(feature = "devtools")]
++    pub(crate) fn new(server: DevtoolsServer) -> Self {
++        Self { server }
++    }
++
++    /// Stops the server: the port is freed and every active client is disconnected.
++    pub fn shutdown(&self) {
++        #[cfg(feature = "devtools")]
++        self.server.stop();
++    }
++}
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
 +++ b/servo.rs
-@@ -104,6 +104,8 @@
+@@ -104,9 +104,13 @@
  use crate::gamepad_delegate::{GamepadHapticEffectRequest, GamepadHapticEffectRequestType};
  use crate::geolocation_delegate::{PositionRequest, PositionWatch};
  use crate::javascript_evaluator::JavaScriptEvaluator;
@@ -164,7 +207,22 @@ diff --git a/servo.rs b/servo.rs
  use crate::network_manager::NetworkManager;
  use crate::proxies::ConstellationProxy;
  use crate::responders::ServoErrorChannel;
-@@ -527,6 +529,13 @@
++// Mercury: the handle that stops the devtools server while the engine runs (devtools-source, M3).
++use crate::mercury_devtools::DevtoolsShutdown;
+ use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
+ use crate::site_data_manager::{CookieOperationResponse, SiteDataManager};
+ use crate::webview::{MINIMUM_WEBVIEW_SIZE, WebView, WebViewInner};
+@@ -286,6 +290,9 @@
+     /// Geolocation watches that have been handed to a GeolocationDelegate grouped by the pipeline
+     /// that asked for them.
+     geolocation_watches: RefCell<FxHashMap<PipelineId, Vec<GeolocationWatchId>>>,
++    // Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
++    #[cfg(feature = "devtools")]
++    devtools_shutdown: Option<DevtoolsShutdown>,
+ }
+
+ impl ServoInner {
+@@ -527,6 +534,13 @@
                  self.site_data_manager
                      .handle_cookie_response(operation_id, CookieOperationResponse::Done);
              },
@@ -178,7 +236,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -853,6 +862,12 @@
+@@ -853,6 +867,12 @@
                      webview.process_accessibility_tree_update(tree_update, epoch);
                  }
              },
@@ -191,7 +249,7 @@ diff --git a/servo.rs b/servo.rs
          }
      }
 
-@@ -951,6 +966,12 @@
+@@ -951,6 +971,12 @@
                          .notify_media_session_event(webview, media_session_event);
                  }
              },
@@ -204,6 +262,60 @@ diff --git a/servo.rs b/servo.rs
          }
      }
  }
+@@ -1034,13 +1060,21 @@
+         let mem_profiler_chan = profile_mem::Profiler::create();
+
+         let mut devtools_sender: Option<Sender<DevtoolsMessage>> = None;
++        // Mercury: the handle that stops the devtools server while the engine runs (M3).
++        #[cfg(feature = "devtools")]
++        let mut devtools_server = None;
+         #[cfg(feature = "devtools")]
+         if pref!(devtools_server_enabled) {
+-            devtools_sender = Some(devtools::start_server(
++            let (sender, server) = devtools::start_server(
+                 embedder_proxy.clone(),
+                 mem_profiler_chan.clone(),
+-            ))
++            );
++            devtools_sender = Some(sender);
++            devtools_server = Some(server);
+         }
++        // Mercury: keep a handle to stop the devtools server while the engine runs (M3).
++        #[cfg(feature = "devtools")]
++        let devtools_shutdown = devtools_server.map(DevtoolsShutdown::new);
+
+         // Important that this call is done in a single-threaded fashion, we
+         // can't defer it after `create_constellation` has started.
+@@ -1140,6 +1174,9 @@
+             pending_handled_input_events: Default::default(),
+             event_loop_waker,
+             geolocation_watches: Default::default(),
++            // Mercury: the handle that stops the devtools server while the engine runs (M3).
++            #[cfg(feature = "devtools")]
++            devtools_shutdown,
+         }))
+     }
+
+@@ -1197,6 +1234,19 @@
+         prefs::set(preferences);
+     }
+
++    // Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
++    /// Stops the remote-debugging devtools server and disconnects its clients, if it was started.
++    pub fn devtools_shutdown(&self) -> Option<DevtoolsShutdown> {
++        #[cfg(feature = "devtools")]
++        {
++            self.0.devtools_shutdown.clone()
++        }
++        #[cfg(not(feature = "devtools"))]
++        {
++            None
++        }
++    }
++
+     pub fn network_manager<'a>(&'a self) -> Ref<'a, NetworkManager> {
+         self.0.network_manager.borrow()
+     }
 diff --git a/servo_delegate.rs b/servo_delegate.rs
 --- a/servo_delegate.rs
 +++ b/servo_delegate.rs

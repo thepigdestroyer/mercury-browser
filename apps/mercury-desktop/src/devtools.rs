@@ -25,7 +25,7 @@ pub(crate) fn set_handle(handle: DevtoolsHandle) {
     HANDLE.with(|current| current.replace(Some(handle)));
 }
 
-fn pending_id() -> Option<PageRequestId> {
+pub(crate) fn pending_id() -> Option<PageRequestId> {
     HANDLE.with(|handle| {
         handle
             .borrow()
@@ -68,10 +68,19 @@ pub(crate) fn answer(id: PageRequestId, allow: bool) -> bool {
     })
 }
 
+/// The developer setting was turned off: stops the running devtools server and refuses the
+/// clients it allowed at once, not at the next start (M3).
+pub(crate) fn disable() {
+    HANDLE.with(|handle| {
+        if let Some(handle) = handle.borrow().as_ref() {
+            handle.disable();
+        }
+    });
+}
+
 /// Reads what the handle has to say after an engine spin: whether the server started (its
-/// address is written once to the console) or a client waits. Returns whether the UI should
-/// sync. `active_tab` is where the server's notice goes.
-pub(crate) fn poll(active_tab: talaria_core::TabId) -> bool {
+/// address is written once) or failed, or a client waits. Returns whether the UI should sync.
+pub(crate) fn poll(controller: &talaria_core::BrowserController) -> bool {
     let changed = HANDLE.with(|handle| {
         handle
             .borrow()
@@ -81,20 +90,20 @@ pub(crate) fn poll(active_tab: talaria_core::TabId) -> bool {
     if !changed {
         return false;
     }
-    let port = HANDLE.with(|handle| {
-        handle
-            .borrow()
-            .as_ref()
-            .and_then(DevtoolsHandle::server_port)
+    let (failed, port) = HANDLE.with(|handle| {
+        handle.borrow().as_ref().map_or((false, None), |handle| {
+            (handle.take_start_failure(), handle.server_port())
+        })
     });
-    if let Some(port) = port
+    // The notice is the browser's, not a tab's: a page cannot write it (m5), and a failure
+    // opens the console so the user actually sees it (M2).
+    if failed {
+        crate::console::notice(talaria_servo::FAILED_LINE);
+        crate::console::show(controller);
+    } else if let Some(port) = port
         && NOTICED_PORT.with(|noticed| noticed.replace(Some(port))) != Some(port)
     {
-        crate::console::record(
-            active_tab,
-            talaria_core::ConsoleLevel::Info,
-            talaria_servo::server_line(port),
-        );
+        crate::console::notice(talaria_servo::server_line(port));
     }
     true
 }
@@ -134,6 +143,8 @@ mod tests {
         // No handle is set in this test process's thread.
         assert_eq!(pending_id(), None);
         assert!(!answer(PageRequestId::new(1), true));
-        assert!(!poll(talaria_core::TabId::new(1)));
+        // Disabling without a running engine is harmless.
+        disable();
+        assert_eq!(pending_id(), None);
     }
 }
