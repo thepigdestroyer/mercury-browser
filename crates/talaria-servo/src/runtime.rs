@@ -376,6 +376,23 @@ impl ServoRuntime {
         crate::net_policy::NetPolicyControl::process()
     }
 
+    /// Writes the HTTP cache to disk now. It is also written at quit unless the cache is being
+    /// cleared (EF11).
+    pub fn store_http_cache_to_disk(&self) {
+        self.inner.network_manager().store_http_cache_to_disk();
+    }
+
+    /// The TLS facts of the page `tab` shows at `url` (EC26), for the padlock details; `None`
+    /// after a new main-frame load started or for another URL. Summarise with
+    /// `mercury_net_policy::summarize_tls`.
+    pub fn main_frame_security_info(
+        &self,
+        tab: TabId,
+        url: &Url,
+    ) -> Option<mercury_net_policy::TlsFacts> {
+        crate::net_messages::main_frame_security_info(tab, url)
+    }
+
     /// How many requests of the page `tab` shows were blocked as mixed content; 0 after the tab's
     /// next main-frame load starts (EC17). No interface shows it yet.
     pub fn mixed_content_blocked(&self, tab: TabId) -> u32 {

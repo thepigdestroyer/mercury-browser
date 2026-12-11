@@ -22,7 +22,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use servo::NetMsg;
+use mercury_net_policy::TlsFacts;
+use servo::{MainFrameTlsInfo, NetMsg, ServoUrl};
 use talaria_core::TabId;
 
 /// How many tabs' counts are kept.
@@ -77,6 +78,49 @@ thread_local! {
     static COUNTS: RefCell<MixedContentCounts> = RefCell::default();
 }
 
+/// The TLS facts of the last main-frame document of each web view, for the padlock details
+/// (EC26). The tab identifies the web view. An entry is only returned for the URL it was
+/// recorded for, so a later page (or a redirect hop) cannot show another page's facts.
+#[derive(Default)]
+struct SecurityInfoStore {
+    pages: HashMap<TabId, (ServoUrl, TlsFacts)>,
+    ticks: u64,
+}
+
+impl SecurityInfoStore {
+    fn touch(&mut self) -> u64 {
+        self.ticks = self.ticks.wrapping_add(1);
+        self.ticks
+    }
+
+    fn record(&mut self, tab: TabId, url: ServoUrl, info: &MainFrameTlsInfo) {
+        let facts = TlsFacts {
+            protocol_version: info.protocol_version.clone(),
+            cipher_suite: info.cipher_suite.clone(),
+            key_exchange_group: info.key_exchange_group.clone(),
+            alpn_protocol: info.alpn_protocol.clone(),
+            hsts: info.hsts,
+            certificate_chain_der: info.certificate_chain_der.clone(),
+        };
+        self.pages.insert(tab, (url, facts));
+    }
+
+    fn for_page(&self, tab: TabId, url: &url::Url) -> Option<TlsFacts> {
+        self.pages
+            .get(&tab)
+            .filter(|(page, _)| page.as_url() == url)
+            .map(|(_, facts)| facts.clone())
+    }
+
+    fn forget(&mut self, tab: TabId) {
+        self.pages.remove(&tab);
+    }
+}
+
+thread_local! {
+    static SECURITY_INFO: RefCell<SecurityInfoStore> = RefCell::default();
+}
+
 /// The net lane's engine messages. `tab` is the tab of the web view the message concerns, or `None` for a
 /// message with no web view (a worker's request, say), which is logged but belongs to no count.
 pub(crate) fn handle(tab: Option<TabId>, message: NetMsg) {
@@ -96,9 +140,12 @@ pub(crate) fn handle(tab: Option<TabId>, message: NetMsg) {
                 }
             }
         }
-        // Mercury: the TLS facts reach the shell in NET-2 task 13 (`SecurityInfoStore`); nothing reads
-        // them yet.
-        NetMsg::SecurityInfo { .. } => {}
+        // Mercury: the TLS facts of a main-frame document, kept for the padlock details (EC26).
+        NetMsg::SecurityInfo { url, info } => {
+            if let Some(tab) = tab {
+                SECURITY_INFO.with_borrow_mut(|store| store.record(tab, url, &info));
+            }
+        }
     }
 }
 
@@ -107,9 +154,16 @@ pub(crate) fn mixed_content_blocked(tab: TabId) -> u32 {
     COUNTS.with_borrow(|counts| counts.count(tab))
 }
 
-/// A main frame of `tab` starts loading: the old page's count ends.
+/// The TLS facts of the page `tab` shows at `url` (EC26), if its last main-frame document was
+/// `url`. The padlock details summarise them (`mercury_net_policy::summarize_tls`).
+pub(crate) fn main_frame_security_info(tab: TabId, url: &url::Url) -> Option<TlsFacts> {
+    SECURITY_INFO.with_borrow(|store| store.for_page(tab, url))
+}
+
+/// A main frame of `tab` starts loading: the old page's count and TLS facts end.
 pub(crate) fn main_frame_load_started(tab: TabId) {
     COUNTS.with_borrow_mut(|counts| counts.reset(tab));
+    SECURITY_INFO.with_borrow_mut(|store| store.forget(tab));
 }
 
 #[cfg(test)]
@@ -233,5 +287,67 @@ mod tests {
             ServoUrl::parse("http://user:secret@insecure.example:8080/path/token?session=abc#frag")
                 .expect("a URL");
         assert_eq!(url.host_str(), Some("insecure.example"));
+    }
+
+    fn security_info(url: &str) -> NetMsg {
+        NetMsg::SecurityInfo {
+            url: ServoUrl::parse(url).expect("a URL"),
+            info: Box::new(MainFrameTlsInfo {
+                protocol_version: Some("TLSv1.3".to_owned()),
+                cipher_suite: Some("TLS_AES_128_GCM_SHA256".to_owned()),
+                key_exchange_group: Some("X25519".to_owned()),
+                alpn_protocol: Some("h2".to_owned()),
+                hsts: true,
+                certificate_chain_der: vec![vec![1, 2, 3]],
+            }),
+        }
+    }
+
+    fn url(text: &str) -> url::Url {
+        url::Url::parse(text).expect("a URL")
+    }
+
+    #[test]
+    fn security_info_is_kept_per_tab_and_only_for_the_matching_url() {
+        let tab = TabId::new(21);
+        let other = TabId::new(22);
+        handle(Some(tab), security_info("https://a.test/"));
+
+        let facts = main_frame_security_info(tab, &url("https://a.test/")).expect("kept");
+        assert_eq!(facts.protocol_version.as_deref(), Some("TLSv1.3"));
+        assert_eq!(
+            facts.cipher_suite.as_deref(),
+            Some("TLS_AES_128_GCM_SHA256")
+        );
+        assert_eq!(facts.certificate_chain_der, vec![vec![1, 2, 3]]);
+        assert_eq!(
+            main_frame_security_info(other, &url("https://a.test/")),
+            None,
+            "another tab is not this page"
+        );
+        assert_eq!(
+            main_frame_security_info(tab, &url("https://b.test/")),
+            None,
+            "another URL is not this page"
+        );
+
+        // A later main-frame document replaces the entry.
+        handle(Some(tab), security_info("https://b.test/"));
+        assert_eq!(main_frame_security_info(tab, &url("https://a.test/")), None);
+        assert!(main_frame_security_info(tab, &url("https://b.test/")).is_some());
+
+        // A new main-frame load starts: the old page's facts are forgotten.
+        main_frame_load_started(tab);
+        assert_eq!(main_frame_security_info(tab, &url("https://b.test/")), None);
+    }
+
+    #[test]
+    fn security_info_without_a_tab_is_dropped() {
+        handle(None, security_info("https://a.test/"));
+
+        assert_eq!(
+            main_frame_security_info(TabId::new(1), &url("https://a.test/")),
+            None
+        );
     }
 }
