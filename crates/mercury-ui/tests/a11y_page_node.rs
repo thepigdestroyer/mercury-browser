@@ -244,3 +244,25 @@ fn the_page_node_keeps_its_place_when_the_window_changes_state() {
     show_page(&window);
     assert!(page_node(&window, "after").rect().same_as(&before));
 }
+
+#[test]
+fn the_page_node_leaves_the_tree_under_orbit_and_comes_back() {
+    // slice B: Orbit is opaque over the page, so the page's landmark is not in the reading order
+    // while it is open. The desktop restarts the graft when it closes (`accessibility.rs`):
+    // this pins the window side, `mercury-a11y`'s bridge and graft tests pin the restart.
+    let window = window();
+    show_page(&window);
+    page_node(&window, "page");
+
+    window.set_orbit_open(true);
+    let nodes = reading_order(&window);
+    assert!(
+        nodes.iter().all(|node| node.role != Role::Main),
+        "the page node is not in the reading order under Orbit:\n{}",
+        a11y::dump(&nodes)
+    );
+
+    window.set_orbit_open(false);
+    let page = page_node(&window, "page again");
+    assert_covers_page_area(&window, &page, "page again");
+}

@@ -677,6 +677,12 @@ export component MainWindow inherits Window {
     in property <bool> dial-shown: false;
     // slice B: Orbit is open (its opaque overlay covers the window).
     in property <bool> orbit-open: false;
+    // The page node leaves the tree while Orbit is open (below): the desktop restarts the
+    // page's accessibility graft when it comes back (`accessibility::page_covered`).
+    callback orbit-open-changed(bool);
+    changed orbit-open => {
+        root.orbit-open-changed(self.orbit-open);
+    }
     // The strip's slot model, for answering `drop-index-of` (its stride and pinned region).
     out property <length> tab-stride: tab-strip.stride;
     out property <length> tab-pinned-stride: tab-strip.pinned-stride;

@@ -362,7 +362,10 @@ fn orbit_covers_the_window() {
     let orbit = node_in(&nodes, Role::List, "Orbit");
     let rect = orbit.rect();
     assert!(
-        close(rect.x, 0.0) && close(rect.y, 0.0) && close(rect.width, WIDTH) && close(rect.height, HEIGHT),
+        close(rect.x, 0.0)
+            && close(rect.y, 0.0)
+            && close(rect.width, WIDTH)
+            && close(rect.height, HEIGHT),
         "Orbit is opaque over the whole window: {rect:?}"
     );
     assert!(
@@ -375,13 +378,38 @@ fn orbit_covers_the_window() {
 }
 
 #[test]
+fn the_orbit_open_change_is_announced_for_the_page_accessibility() {
+    // The page node leaves the tree under Orbit, so the desktop app must stop and restart the
+    // page's accessibility graft around it (`apps/mercury-desktop/src/accessibility.rs`).
+    let window = layout_window(WIDTH, HEIGHT);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = Rc::clone(&seen);
+    window.on_orbit_open_changed(move |open| record.borrow_mut().push(open));
+
+    window.set_orbit_open(true);
+    // Change handlers run after the event, from the event loop; a test has none.
+    slint::platform::update_timers_and_animations();
+    window.set_orbit_open(false);
+    slint::platform::update_timers_and_animations();
+    assert_eq!(*seen.borrow(), vec![true, false]);
+}
+
+#[test]
 fn the_key_card_covers_the_window_while_the_switcher_bridge_says_so() {
     let window = layout_window(WIDTH, HEIGHT);
     show_mercury(&window);
     let bridge = window.global::<mercury_ui::SwitcherBridge>();
-    assert!(!reading_order(&window).iter().any(|node| node.label == "Change keys"));
+    assert!(
+        !reading_order(&window)
+            .iter()
+            .any(|node| node.label == "Change keys")
+    );
     bridge.set_shown(true);
     node_in(&reading_order(&window), Role::Button, "Change keys");
     bridge.set_shown(false);
-    assert!(!reading_order(&window).iter().any(|node| node.label == "Change keys"));
+    assert!(
+        !reading_order(&window)
+            .iter()
+            .any(|node| node.label == "Change keys")
+    );
 }

@@ -781,6 +781,37 @@ fn removing_the_graft_from_the_page_node_forgets_the_tree_and_a_new_graft_revive
     assert!(rig.has_tree(U) && rig.has_tree(D));
 }
 
+#[test]
+fn a_page_node_that_left_and_came_back_needs_a_first_tree_again() {
+    // Orbit covers the page: the page node leaves the window's tree and the graft is forgotten
+    // (the test above). When it comes back, the engine does not resend a tree it already sent:
+    // an incremental update cannot revive it, so the shell must deactivate and activate the tab
+    // (`Bridge::suspend` / `Bridge::resume`) for a first tree with a new id to arrive.
+    let mut rig = Rig::new();
+    rig.root(root_update(Some(id(U)), PAGE));
+    rig.offer(u_first(U, D));
+    rig.offer(d_first(D, None));
+    assert!(rig.has_tree(U) && rig.has_tree(D));
+
+    rig.root(root_without_page());
+    assert!(!rig.has_tree(U) && !rig.has_tree(D));
+    rig.root(root_update(Some(id(U)), PAGE));
+
+    let malformed = rig.state.stats().dropped_malformed;
+    assert_eq!(rig.offer(u_focus_graft(U)), Offered::Queued);
+    assert_eq!(
+        rig.state.stats().dropped_malformed,
+        malformed + 1,
+        "the graft is back but its tree was never created again: the update is dropped"
+    );
+    assert!(!rig.has_tree(U));
+
+    // The shell's new activation sends the first tree again, and the page works from there.
+    rig.offer(u_first(U, D));
+    rig.offer(d_first(D, None));
+    assert!(rig.has_tree(U) && rig.has_tree(D));
+}
+
 // --- limits and reset ---------------------------------------------------------------------------
 
 #[test]
