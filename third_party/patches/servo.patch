@@ -623,7 +623,7 @@ diff --git a/tests/mercury_clipboard.rs b/tests/mercury_clipboard.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_clipboard.rs
-@@ -0,0 +1,465 @@
+@@ -0,0 +1,481 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -662,6 +662,24 @@ new file mode 100644
 +    /// What a read is answered with (empty: nothing on the clipboard).
 +    read_answer: Vec<ClipboardItem>,
 +    drop_replies: bool,
++}
++
++// After TXT-2 T2 the clipboard messages go to the web view's `ClipboardDelegate`, not to
++// `notify_mercury_message`; this is the same recorder, answering the requests.
++impl servo::ClipboardDelegate for ClipboardRecorder {
++    fn set_items(&self, _webview: WebView, request: servo::ClipboardWriteRequest) {
++        self.writes.borrow_mut().push(request.write().clone());
++        if !self.drop_replies {
++            request.accept();
++        }
++    }
++
++    fn get_items(&self, _webview: WebView, request: servo::ClipboardReadRequest) {
++        self.reads.borrow_mut().push(request.read().clone());
++        if !self.drop_replies {
++            request.items(self.read_answer.clone());
++        }
++    }
 +}
 +
 +impl WebViewDelegate for ClipboardRecorder {
@@ -718,6 +736,7 @@ new file mode 100644
 +        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
 +            .url(url)
 +            .delegate(recorder.clone())
++            .clipboard_delegate(recorder.clone())
 +            .build();
 +        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &recorder.inner);
 +        Self {
@@ -766,11 +785,8 @@ new file mode 100644
 +    assert_eq!(read.source, ClipboardSource::UserAction);
 +}
 +
-+// Ignored in this worktree: the page's rejection on a dropped reply comes from the `Drop` of
-+// T2's `ClipboardWriteRequest`, which lives on the `txt-2-t2` branch only; here the delegate gets
-+// the raw message, so a dropped reply leaves the promise pending. T12 re-enables this against the
-+// merged tree.
-+#[ignore = "needs T2's ClipboardWriteRequest Drop (merged in lane/txt-2)"]
++// The page's rejection on a dropped reply comes from the `Drop` of T2's
++// `ClipboardWriteRequest`; the lane has it merged.
 +#[test]
 +fn a_dropped_reply_rejects() {
 +    let test = ClipboardTest::with_recorder(
@@ -1158,7 +1174,7 @@ diff --git a/tests/mercury_context_menu.rs b/tests/mercury_context_menu.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_context_menu.rs
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,235 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1240,11 +1256,12 @@ new file mode 100644
 +fn link_around_an_image_has_both_urls_and_link_text() {
 +    let test = ContextMenuDetailsTest::new(
 +        "<!DOCTYPE html><body style='margin:0'>\
-+         <a href='/x'>go<img id='i' width='50' height='50' \
++         <a href='https://example.test/x'>go<img id='i' width='50' height='50' \
 +         src='data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='></a>\
 +         </body>",
 +    );
-+    let context_menu = test.open_context_menu(DevicePoint::new(10.0, 10.0));
++    // The anchor's text comes first in the inline flow: (30, 10) is on the image.
++    let context_menu = test.open_context_menu(DevicePoint::new(30.0, 10.0));
 +    let info = context_menu.element_info();
 +    assert!(
 +        info.flags
@@ -1329,7 +1346,8 @@ new file mode 100644
 +fn media_play_pause_action_toggles_paused() {
 +    let test = ContextMenuDetailsTest::new(
 +        "<!DOCTYPE html><body style='margin:0'>\
-+         <video id='v' width='160' height='120' src='data:video/mp4;base64,AAAA'></video></body>",
++         <video id='v' width='160' height='120' \
++         src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='></video></body>",
 +    );
 +    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
 +    context_menu.select(ContextMenuAction::Media(MediaContextAction::PlayPause));
@@ -1351,6 +1369,12 @@ new file mode 100644
 +        "<!DOCTYPE html><body style='margin:0'><iframe id='f' width='200' height='200' \
 +         srcdoc='<p>inner</p>'></iframe></body>",
 +    );
++    // The srcdoc document loads after the top-level page: wait for it, or the click hits the
++    // iframe element in the top-level document instead of the frame's page.
++    test.servo_test.spin(|| {
++        test.evaluate("f.contentDocument && f.contentDocument.readyState === 'complete'")
++            != Some(JSValue::Boolean(true))
++    });
 +    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
 +    let details = context_menu
 +        .element_info()

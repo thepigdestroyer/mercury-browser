@@ -9,7 +9,7 @@ use std::cell::Cell;
 use embedder_traits::{
     ClipboardAction, ContextMenuAction, ContextMenuElementInformation,
     ContextMenuElementInformationFlags, ContextMenuItem, ContextMenuRequest, EmbedderControlId,
-    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg,
+    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg, MediaContextAction,
 };
 use euclid::{Point2D, Rect, Size2D};
 use js::context::JSContext;
@@ -19,6 +19,7 @@ use rustc_hash::FxHashMap;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::HTMLAnchorElementBinding::HTMLAnchorElementMethods;
 use script_bindings::codegen::GenericBindings::HTMLImageElementBinding::HTMLImageElementMethods;
+use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
 use script_bindings::codegen::GenericBindings::HistoryBinding::HistoryMethods;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::inheritance::Castable;
@@ -35,8 +36,8 @@ use crate::dom::iterators::ShadowIncluding;
 use crate::dom::links::htmlhyperlinkelementutils::HyperlinkElementTraits;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::types::{
-    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement,
-    Window,
+    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLMediaElement,
+    HTMLSelectElement, Window,
 };
 use crate::messaging::MainThreadScriptMsg;
 
@@ -269,6 +270,7 @@ impl DocumentEmbedderControls {
 
         let mut anchor_element = None;
         let mut image_element = None;
+        let mut media_element = None;
         for node in hit_test_result
             .node
             .inclusive_ancestors(ShadowIncluding::Yes)
@@ -284,6 +286,12 @@ impl DocumentEmbedderControls {
                 let Some(candidate_image_element) = node.downcast::<HTMLImageElement>()
             {
                 image_element = Some(DomRoot::from_ref(candidate_image_element))
+            }
+
+            if media_element.is_none() &&
+                let Some(candidate_media_element) = node.downcast::<HTMLMediaElement>()
+            {
+                media_element = Some(DomRoot::from_ref(candidate_media_element))
             }
         }
 
@@ -337,8 +345,51 @@ impl DocumentEmbedderControls {
             ]);
         }
 
+        if let Some(media_element) = media_element.as_ref() {
+            items.extend(vec![
+                ContextMenuItem::Item {
+                    label: if media_element.Paused() {
+                        "Play".into()
+                    } else {
+                        "Pause".into()
+                    },
+                    action: ContextMenuAction::Media(MediaContextAction::PlayPause),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: if media_element.Muted() {
+                        "Unmute".into()
+                    } else {
+                        "Mute".into()
+                    },
+                    action: ContextMenuAction::Media(MediaContextAction::Mute),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: "Loop".into(),
+                    action: ContextMenuAction::Media(MediaContextAction::Loop),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: "Show Controls".into(),
+                    action: ContextMenuAction::Media(MediaContextAction::Controls),
+                    enabled: true,
+                },
+                ContextMenuItem::Separator,
+            ]);
+        }
+
         let document = self.window.Document();
         let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
+
+        // Mercury: the page's data for the browser's own menu entries (EB12).
+        info.details = Some(crate::dom::mercury_forms::context_menu_details(
+            cx,
+            &document,
+            hit_test_result,
+            &editing_context,
+            anchor_element.as_deref(),
+        ));
 
         let has_selection = editing_context.has_uncollapsed_selection();
         if has_selection {
@@ -401,6 +452,7 @@ impl DocumentEmbedderControls {
                 node: hit_test_result.node.as_traced(),
                 anchor_element: anchor_element.map(|element| element.as_traced()),
                 image_element: image_element.map(|element| element.as_traced()),
+                media_element: media_element.map(|element| element.as_traced()),
             }),
             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
                 element_info: info,
@@ -420,6 +472,8 @@ pub(crate) struct ContextMenuNodes {
     anchor_element: Option<Dom<HTMLAnchorElement>>,
     /// The first inclusive ancestor of this node that is an `<img>` if one exists.
     image_element: Option<Dom<HTMLImageElement>>,
+    /// The first inclusive ancestor of this node that is a media element if one exists.
+    media_element: Option<Dom<HTMLMediaElement>>,
 }
 
 impl ContextMenuNodes {
@@ -518,8 +572,25 @@ impl ContextMenuNodes {
                     true,
                 );
             },
-            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
-            ContextMenuAction::Media(..) => {},
+            // Mercury: the media rows act on the element the menu was opened on (EB12).
+            ContextMenuAction::Media(action) => {
+                let Some(media) = &self.media_element else {
+                    return;
+                };
+                match action {
+                    MediaContextAction::PlayPause => {
+                        if media.Paused() {
+                            let mut realm = js::realm::CurrentRealm::assert(cx);
+                            let _ = media.Play(&mut realm);
+                        } else {
+                            media.Pause(cx);
+                        }
+                    },
+                    MediaContextAction::Mute => media.SetMuted(cx, !media.Muted()),
+                    MediaContextAction::Loop => media.SetLoop(cx, !media.Loop()),
+                    MediaContextAction::Controls => media.SetControls(cx, !media.Controls()),
+                }
+            },
         }
     }
 }

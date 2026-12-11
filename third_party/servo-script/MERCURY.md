@@ -496,6 +496,18 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `third_party/servo/tests/mercury_clipboard.rs`.
 - **Drop when:** Servo implements the async clipboard API's item methods itself.
 
+### 27. The context menu's details and the media actions (EB12) — new `dom/mercury_forms.rs`; `dom/mod.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** `ContextMenuElementInformation.details` is filled with the selection text (2,000-char cap, none
+  for a password field), the link text (500), the page URL (the top level's only when local), the frame URL,
+  the top-level flag, the media state of the nearest `<video>`/`<audio>` (shadow-including, so the UA
+  controls are not a wall), the editable state and the password flag. The menu lists Play/Pause,
+  Mute/Unmute, Loop and Show Controls on media, and `MediaContextAction` acts on the element.
+- **Why:** EB12: Mercury's own menu entries need the page data, and the engine must run the actions that
+  need page state (the shell runs the rest from the details).
+- **Tested by:** `third_party/servo/tests/mercury_context_menu.rs`.
+- **Drop when:** Servo's `ContextMenuElementInformation` carries this and the media actions are upstream.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

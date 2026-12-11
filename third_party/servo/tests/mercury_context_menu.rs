@@ -79,11 +79,12 @@ impl ContextMenuDetailsTest {
 fn link_around_an_image_has_both_urls_and_link_text() {
     let test = ContextMenuDetailsTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <a href='/x'>go<img id='i' width='50' height='50' \
+         <a href='https://example.test/x'>go<img id='i' width='50' height='50' \
          src='data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='></a>\
          </body>",
     );
-    let context_menu = test.open_context_menu(DevicePoint::new(10.0, 10.0));
+    // The anchor's text comes first in the inline flow: (30, 10) is on the image.
+    let context_menu = test.open_context_menu(DevicePoint::new(30.0, 10.0));
     let info = context_menu.element_info();
     assert!(
         info.flags
@@ -168,7 +169,8 @@ fn a_video_has_media_details() {
 fn media_play_pause_action_toggles_paused() {
     let test = ContextMenuDetailsTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <video id='v' width='160' height='120' src='data:video/mp4;base64,AAAA'></video></body>",
+         <video id='v' width='160' height='120' \
+         src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='></video></body>",
     );
     let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
     context_menu.select(ContextMenuAction::Media(MediaContextAction::PlayPause));
@@ -190,6 +192,12 @@ fn an_iframe_page_reports_is_top_level_false() {
         "<!DOCTYPE html><body style='margin:0'><iframe id='f' width='200' height='200' \
          srcdoc='<p>inner</p>'></iframe></body>",
     );
+    // The srcdoc document loads after the top-level page: wait for it, or the click hits the
+    // iframe element in the top-level document instead of the frame's page.
+    test.servo_test.spin(|| {
+        test.evaluate("f.contentDocument && f.contentDocument.readyState === 'complete'")
+            != Some(JSValue::Boolean(true))
+    });
     let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
     let details = context_menu
         .element_info()
