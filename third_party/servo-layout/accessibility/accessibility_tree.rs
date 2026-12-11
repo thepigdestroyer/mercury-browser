@@ -386,7 +386,7 @@ impl AccessibilityTree {
                 .set_scroll_offset(offset, update, scrolled, |child| match scrolled {
                     Some(index) =>
                         super::geometry::scroll_applies_to_child(scroll_tree, child, index),
-                    None => true,
+                    None => Some(true),
                 });
         }
     }

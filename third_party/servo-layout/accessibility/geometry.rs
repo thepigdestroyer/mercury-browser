@@ -15,12 +15,13 @@
 use std::ffi::c_void;
 
 use accesskit::Rect;
-use layout_api::{BoxAreaType, LayoutElement, LayoutNode, TrustedNodeAddress};
+use layout_api::{BoxAreaType, TrustedNodeAddress};
 use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
 use script::layout_dom::ServoLayoutNode;
 use servo_base::id::ScrollTreeNodeId;
 use servo_geometry::FastLayoutTransform;
 use style::dom::OpaqueNode;
+use webrender_api::units::LayoutVector2D;
 
 use crate::accessibility::AccessibilityContext;
 use crate::dom::NodeExt;
@@ -28,7 +29,8 @@ use crate::query::{BoxAreaInclusion, process_box_area_request, transform_au_rect
 
 use super::accessibility_node::AccessibilityNode;
 /// The transform from `node`'s reference frame to the document root: every `ReferenceFrame` on
-/// the way up, none of the scroll offsets and no sticky offset.
+/// the way up, conjugated by its query origin as `ScrollTree::cumulative_node_transform_inner`
+/// does, plus every `Sticky` offset, and none of the scroll offsets.
 pub(super) fn reference_frame_transform(
     scroll_tree: &ScrollTree,
     node: ScrollTreeNodeId,
@@ -37,8 +39,27 @@ pub(super) fn reference_frame_transform(
     let mut current = Some(node);
     while let Some(id) = current {
         let scroll_node = scroll_tree.get_node(id);
-        if let SpatialTreeNodeInfo::ReferenceFrame(info) = &scroll_node.info {
-            transform = transform.then(&info.transform);
+        match &scroll_node.info {
+            SpatialTreeNodeInfo::ReferenceFrame(info) => {
+                // T(origin) · M · T(-origin): the box's coordinate space is the frame's, so a
+                // rotated box at (100, 100) is placed around its own origin, not the document's.
+                let offset = info.frame_origin_for_query.to_vector();
+                let frame = FastLayoutTransform::with_vector(-offset)
+                    .then(&info.transform)
+                    .then(&FastLayoutTransform::with_vector(offset));
+                transform = transform.then(&frame);
+            },
+            SpatialTreeNodeInfo::Sticky(_) => {
+                // The sticky node's own offset: cumulative offsets are a sum, so the parent's
+                // cumulative offset subtracted from this node's is this node's own.
+                let own = scroll_tree.cumulative_sticky_offsets(id) -
+                    scroll_node
+                        .parent
+                        .map(|parent| scroll_tree.cumulative_sticky_offsets(parent))
+                        .unwrap_or_else(LayoutVector2D::zero);
+                transform = transform.then(&FastLayoutTransform::with_vector(own));
+            },
+            SpatialTreeNodeInfo::Scroll(_) => {},
         }
         current = scroll_node.parent;
     }
@@ -129,20 +150,7 @@ pub(super) fn bounds_for(
 
 /// A `display: contents` node has no box: its bounds are the union of its children's. Called
 /// after the children of this update were updated, so nested contents nodes are final already.
-pub(super) fn contents_bounds(node: &mut AccessibilityNode, dom_node: &ServoLayoutNode<'_>) {
-    let Some(element) = dom_node.as_element() else {
-        return;
-    };
-    if element.style_data().is_none() {
-        return;
-    }
-    let data = element.element_data();
-    let Some(style) = data.styles.get_primary() else {
-        return;
-    };
-    if !style.get_box().display.is_contents() {
-        return;
-    }
+pub(super) fn contents_bounds(node: &mut AccessibilityNode) {
     let children: Vec<Rect> = node
         .children()
         .filter_map(|child| child.borrow().bounds())

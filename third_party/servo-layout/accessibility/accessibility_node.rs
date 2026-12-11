@@ -4,6 +4,7 @@
 
 // Mercury: a11y-1 item 4: `VecDeque` and `FxHashSet` were only used by the name-from-descendants code
 // that `semantics::update_semantics` replaces.
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::sync::LazyLock;
 
@@ -49,6 +50,48 @@ fn scroll_offset_to_affine(layout_vector: LayoutVector2D) -> Affine {
         -layout_vector.x.to_f64().unwrap_or(0.),
         -layout_vector.y.to_f64().unwrap_or(0.),
     ))
+}
+
+/// Mercury: A11Y-2 EE10: walk one subtree of a scrolled node and give each node the part of the
+/// scroller's translation it needs. `translated` is whether an ancestor already carries it:
+/// a node that scrolls is translated once, at the outermost scrolling node; a node that does not
+/// scroll (`position: fixed`) gets the inverse, so the composed transform (AccessKit multiplies
+/// through ancestors) stays identity, and its subtree needs nothing more.
+fn apply_scroll_translation(
+    node: &ArcRefCell<AccessibilityNode>,
+    scroller: u64,
+    transform: Affine,
+    translated: bool,
+    applies: &impl Fn(OpaqueNode) -> Option<bool>,
+    update: &mut AccessibilityUpdate,
+) {
+    let mut node_ref = node.borrow_mut();
+    if node_ref.is_hidden() {
+        return;
+    }
+    // A node with no box (text, a synthetic child) moves exactly like its parent.
+    let scrolls = match node_ref.opaque_node() {
+        Some(opaque) => applies(opaque).unwrap_or(translated),
+        None => translated,
+    };
+    let contribution = if scrolls {
+        if translated {
+            Affine::IDENTITY
+        } else {
+            transform
+        }
+    } else if translated {
+        transform.inverse()
+    } else {
+        Affine::IDENTITY
+    };
+    node_ref.set_scroll_contribution(scroller, contribution);
+    if node_ref.dirty_state().updated() {
+        update.add(&mut *node_ref);
+    }
+    for child in node_ref.children() {
+        apply_scroll_translation(child, scroller, transform, scrolls, applies, update);
+    }
 }
 
 bitflags! {
@@ -104,6 +147,13 @@ pub(super) struct AccessibilityNode {
     /// Mercury: A11Y-2 EE10: the scroll tree index last applied as a translation to the children,
     /// so that a later re-apply (new children) can still skip fixed-position ones.
     last_scrolled: Option<u64>,
+    /// Mercury: A11Y-2 EE10: the transform each scroll container contributes to this node, by
+    /// scroller index (the root scroller is `u64::MAX`). Kept per scroller so a re-apply is
+    /// idempotent and nested scrollers compose; the node's own transform is their product.
+    scroll_contributions: BTreeMap<u64, Affine>,
+    /// Mercury: A11Y-2 EE10-a: this node is a `display: contents` element, so its bounds are the
+    /// union of its children's, recomputed at the end of every update that reaches it.
+    is_contents: bool,
     /// Any dirty state for the current update.
     dirty_state: DirtyState,
     // Mercury: A11Y-2 EE6-B. The `TextRun` children built from layout (one per line-box fragment, or
@@ -145,6 +195,8 @@ impl AccessibilityNode {
             opaque_node: None,
             scroll_offset: None,
             last_scrolled: None, // Mercury: A11Y-2 EE10
+            scroll_contributions: BTreeMap::new(), // Mercury: A11Y-2 EE10
+            is_contents: false, // Mercury: A11Y-2 EE10-a
             dirty_state: DirtyState::empty(),
             text_run_children: vec![], // Mercury: A11Y-2 EE6-B
             text_run_specs: vec![],    // Mercury: A11Y-2 EE6-C
@@ -239,14 +291,16 @@ impl AccessibilityNode {
             let last_scrolled = self.last_scrolled;
             self.set_scroll_offset(scroll_offset, update, last_scrolled, |child| match last_scrolled {
                 Some(index) => super::geometry::scroll_applies_to_child(scroll_tree, child, index),
-                None => true,
+                None => Some(true),
             });
         }
 
         // Mercury: A11Y-2 EE10-a: a `display: contents` node has no box; its bounds are the union
-        // of its children's, which are final only now (the loop above updated them).
-        if let Some(dom_node) = dom_node {
-            super::geometry::contents_bounds(self, &dom_node);
+        // of its children's, which are final only now (the loop above updated them). This runs
+        // from the node's own flag and not from a DOM node: on a partial update the contents node
+        // may be reached only through `DescendantHasDamage` and have no DOM node of its own.
+        if self.is_contents {
+            super::geometry::contents_bounds(self);
         }
 
         local_damage.insert(self.update_node_local(local_damage, update));
@@ -490,6 +544,9 @@ impl AccessibilityNode {
             } else {
                 local_damage.insert(self.clear_hidden());
             }
+            // Mercury: A11Y-2 EE10-a: a `display: contents` node has no box; remember it so
+            // `update_subtree` recomputes its union at the end of every update that reaches it.
+            self.is_contents = style.get_box().display.is_contents();
         }
 
         if self.is_hidden() {
@@ -769,25 +826,30 @@ impl AccessibilityNode {
         offset: LayoutVector2D,
         update: &mut AccessibilityUpdate,
         scrolled: Option<u64>,
-        applies: impl Fn(OpaqueNode) -> bool,
+        applies: impl Fn(OpaqueNode) -> Option<bool> + Copy,
     ) {
         self.scroll_offset = Some(offset);
         self.last_scrolled = scrolled;
+        let scroller = scrolled.unwrap_or(u64::MAX);
         let transform = scroll_offset_to_affine(offset);
         for child in self.children() {
-            let mut child = child.borrow_mut();
-            if child.is_hidden() {
-                continue;
-            }
-            // Mercury: A11Y-2 EE10: a fixed-position child (or anything whose spatial chain does
-            // not contain this scroller) does not move with the scroll: clearing the transform
-            // (identity) is what makes it stay put.
-            let applies = child.opaque_node().is_some_and(&applies);
-            child.set_transform(if applies { transform } else { Affine::IDENTITY });
-            if child.dirty_state.updated() {
-                update.add(&mut child);
-            }
+            apply_scroll_translation(child, scroller, transform, false, &applies, update);
         }
+    }
+
+    /// Mercury: A11Y-2 EE10: set this node's contribution of one scroll container and recompute
+    /// its transform as the product of every scroller's contribution.
+    fn set_scroll_contribution(&mut self, scroller: u64, contribution: Affine) {
+        if contribution == Affine::IDENTITY {
+            self.scroll_contributions.remove(&scroller);
+        } else {
+            self.scroll_contributions.insert(scroller, contribution);
+        }
+        let mut total = Affine::IDENTITY;
+        for contribution in self.scroll_contributions.values() {
+            total = total * *contribution;
+        }
+        self.set_transform(total);
     }
 
     pub(super) fn role(&self) -> Role {

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Sticky header</title>
+<style>
+  body { margin: 0; }
+  #scroller { height: 200px; overflow: auto; }
+  #sticky { position: sticky; top: 0; height: 40px; background: #ddd; }
+  #spacer { height: 1000px; }
+</style>
+</head>
+<body>
+  <div id="scroller">
+    <div id="sticky" role="group" aria-label="sticky">sticky</div>
+    <div id="spacer"></div>
+  </div>
+  <script>
+    window.scrollScroller = (y) => {
+      document.getElementById("scroller").scrollTop = y;
+    };
+    window.relayout = () => {
+      // A style change on the sticky element itself, so its bounds are recomputed with the
+      // current sticky offset.
+      document.getElementById("sticky").style.height = "41px";
+    };
+  </script>
+</body>
+</html>

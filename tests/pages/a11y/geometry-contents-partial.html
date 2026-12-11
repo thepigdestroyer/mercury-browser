@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>display: contents, partial update</title>
+<style>
+  #c1, #c2 { display: contents; }
+  .child { position: absolute; width: 20px; height: 20px; background: #55d; }
+  #a { left: 10px; top: 10px; }
+  #b { left: 50px; top: 40px; }
+</style>
+</head>
+<body>
+  <div id="c1" role="group" aria-label="contents one">
+    <div id="a" class="child" role="img" aria-label="a"></div>
+  </div>
+  <div id="c2" role="group" aria-label="contents two">
+    <div id="b" class="child" role="img" aria-label="b"></div>
+  </div>
+  <script>
+    window.growBoth = () => {
+      document.getElementById("a").style.width = "30px";
+      document.getElementById("b").style.width = "60px";
+    };
+  </script>
+</body>
+</html>

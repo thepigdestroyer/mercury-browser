@@ -45,9 +45,12 @@ fn headless_servo_a_rotated_box_has_the_aabb() {
     let page = A11yPage::load_page("geometry-transform.html");
     let rotated = page.node(page.find(Role::Group, "rotated"));
     let bounds = rotated.raw_bounds().expect("the rotated node has bounds");
-    // 100 x 40 rotated by 90 degrees: the AABB is 40 x 100.
+    // 100 x 40 at (100, 100), rotated by 90 degrees about its origin: the AABB is 40 x 100,
+    // placed around the box's own origin (x 60..100, y 100..200), not the document origin.
     assert_close(bounds.width(), 40.0, "width");
     assert_close(bounds.height(), 100.0, "height");
+    assert_close(bounds.x0, 60.0, "left");
+    assert_close(bounds.y0, 100.0, "top");
 }
 
 #[test]
@@ -55,21 +58,83 @@ fn headless_servo_a_rotated_box_has_the_aabb() {
 fn headless_servo_a_fixed_header_has_no_scroll_translation() {
     let mut page = A11yPage::load_page("geometry-fixed.html");
     let before = page.node(page.find(Role::Heading, "Fixed header"));
-    let before_bounds = before.raw_bounds().expect("the header has bounds");
+    let before_bounds = before.bounding_box().expect("the header has bounds");
 
     page.eval("scrollPage(500)");
     page.settle();
 
     let after = page.node(page.find(Role::Heading, "Fixed header"));
-    let after_bounds = after.raw_bounds().expect("the header has bounds");
+    let after_bounds = after.bounding_box().expect("the header has bounds");
+    // The consumer composes the transforms of the node and its ancestors: a fixed header nested
+    // in the scrolled content must cancel the scroller's translation, not just lack one of its
+    // own (the old test read `raw_bounds`/`direct_transform`, which never contain it).
+    assert_eq!(
+        after.transform(),
+        accesskit::Affine::IDENTITY,
+        "a fixed header has no scroll translation, however deep it sits"
+    );
     assert_close(
         after_bounds.y0,
         before_bounds.y0,
         "the header's top does not move",
     );
-    assert_eq!(
-        after.direct_transform(),
-        accesskit::Affine::IDENTITY,
-        "a fixed header has no scroll translation"
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_a_sticky_node_follows_its_offset() {
+    let mut page = A11yPage::load_page("geometry-sticky.html");
+    let before = page
+        .node(page.find(Role::Group, "sticky"))
+        .bounding_box()
+        .expect("the sticky header has bounds");
+
+    page.eval("scrollScroller(300); relayout()");
+    page.settle();
+
+    let after = page
+        .node(page.find(Role::Group, "sticky"))
+        .bounding_box()
+        .expect("the sticky header has bounds");
+    // While pinned, the sticky offset cancels the scroller's translation: the header stays put.
+    assert_close(after.y0, before.y0, "the sticky header stays pinned");
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_display_contents_bounds_update_on_a_partial_update() {
+    let mut page = A11yPage::load_page("geometry-contents-partial.html");
+    let one_before = page
+        .node(page.find(Role::Group, "contents one"))
+        .raw_bounds()
+        .expect("the first contents node has bounds");
+    let two_before = page
+        .node(page.find(Role::Group, "contents two"))
+        .raw_bounds()
+        .expect("the second contents node has bounds");
+
+    // Two children of two different contents wrappers change: only the first damaged node's
+    // ancestors get a DOM node, so one wrapper is reached through descendant damage only (which
+    // one depends on damage order; both must be recomputed).
+    page.eval("growBoth()");
+    page.settle();
+
+    let one_after = page
+        .node(page.find(Role::Group, "contents one"))
+        .raw_bounds()
+        .expect("the first contents node has bounds");
+    let two_after = page
+        .node(page.find(Role::Group, "contents two"))
+        .raw_bounds()
+        .expect("the second contents node has bounds");
+    assert_close(
+        one_after.x1,
+        one_before.x1 + 10.0,
+        "the first contents wrapper grows with its child",
+    );
+    assert_close(
+        two_after.x1,
+        two_before.x1 + 40.0,
+        "the second contents wrapper grows with its child",
     );
 }
