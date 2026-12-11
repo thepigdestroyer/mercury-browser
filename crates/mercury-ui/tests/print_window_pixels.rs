@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 #![cfg(feature = "test-support")]
 //! The Print window drawn with Slint's software renderer, in both colour schemes, with no
-//! window: the result is not blank and nothing is clipped.
+//! window: the result is not blank and differs between the schemes.
 //!
 //! One `#[test]` because a process can set only one Slint platform; the reading-order checks
 //! are in `print_window_render.rs`.
