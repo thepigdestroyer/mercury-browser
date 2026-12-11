@@ -258,13 +258,16 @@ impl PrintController {
     /// Advances the session: starts a wanted print, pumps the capture, runs the flow's timers
     /// and carries out its effects. Call once per engine pump.
     pub(crate) fn pump(&mut self, host: &mut dyn PrintHost) {
-        if let Some((tab, source)) = self.wanted.pop_front() {
-            if tab == self.active_tab {
-                self.start_request(host, tab, source);
-            } else {
-                // Kept for when the user switches to that tab.
-                self.wanted.push_front((tab, source));
-            }
+        // The active tab's request goes first, wherever it sits in the queue: a background
+        // tab's request must never starve the tab the user is looking at.
+        if let Some(index) = self
+            .wanted
+            .iter()
+            .position(|(tab, _)| *tab == self.active_tab)
+            && let Some((tab, source)) = self.wanted.remove(index)
+            && !self.start_request(host, tab, source)
+        {
+            self.wanted.push_back((tab, source));
         }
         // The work a callback left behind first: a cancel must reach the capture before it
         // is pumped again.
@@ -291,19 +294,44 @@ impl PrintController {
         let _ = self.handle(host, FlowCommand::RecaptureDue(Instant::now()));
     }
 
-    fn start_request(&mut self, host: &mut dyn PrintHost, tab: TabId, source: Source) {
+    /// Starts a request, or decides that it must wait. Returns false when it stays queued.
+    fn start_request(&mut self, host: &mut dyn PrintHost, tab: TabId, source: Source) -> bool {
         let Some(info) = host.page_info(tab) else {
             log::debug!("print: tab {} has no web view yet", tab.value());
-            return;
+            return true;
         };
+        if self.flow.state() != &FlowState::Idle {
+            // The session belongs to an earlier request. Only a page request for its own tab
+            // is acted on (it brings the window forward); a screenshot, or another tab's
+            // request, waits until the session closes. The session's page is never replaced.
+            if self.flow.tab() == Some(tab.value()) && matches!(source, Source::Page { .. }) {
+                let _ = self.handle(
+                    host,
+                    FlowCommand::Request {
+                        tab: tab.value(),
+                        source,
+                        view: info.view,
+                        now: Instant::now(),
+                    },
+                );
+                return true;
+            }
+            return false;
+        }
+        if self.capture.is_some() {
+            // A capture is still changing the tab's view: wait for it to restore, so the new
+            // capture's restore state is the true original (never paper width, 2x and 100 %).
+            return false;
+        }
         self.page = Some(info.clone());
         self.tab = Some(tab);
+        self.notice = None;
         // A new session starts with every page selected, not the last print's ranges.
         self.selection_text.clear();
         let _ = self.handle(host, FlowCommand::SelectionChanged(String::new()));
         if matches!(source, Source::Screenshot) {
             self.start_screenshot(host, tab, info);
-            return;
+            return true;
         }
         self.printers = self.printing.printers();
         let _ = self.handle(
@@ -315,6 +343,7 @@ impl PrintController {
                 now: Instant::now(),
             },
         );
+        true
     }
 
     /// The full-page screenshot of `tab`: no window, a PNG at a path chosen when it is done.
