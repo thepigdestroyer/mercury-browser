@@ -68,7 +68,8 @@ All test files named below are run by the workspace member `crates/mercury-engin
   waves through `push_line`). The selection path (`selection`, `paints_caret`, `build_display_list_for_text_selection`) is unchanged.
   `lib.rs`: `pub mod highlights;` (public for `tests/highlights.rs`).
 - **Why:** composition underlines now, and a base for find in page, text fragments and spell check.
-- **Tested by:** `tests/highlights.rs` (16 pure tests: overlaps, clipping, astral characters, `text-transform` offset maps),
+- **Tested by:** `tests/highlights.rs` (19 pure tests: overlaps, clipping, astral characters, `text-transform` offset maps;
+  16 before lane txt-1b, which added three for right-to-left placement),
   run by `make test`. Painting was not seen in a window.
 - **Limits:** right-to-left text is placed from its right end since lane txt-1b (`place_segments_with_direction`; the
   fragment's `is_rtl` comes from its bidi level); vertical text is still walked as if its inline axis were horizontal;
