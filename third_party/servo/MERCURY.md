@@ -90,7 +90,10 @@ Changes made by lane net-1 (21 Nov 2026).
   `SiteDataManager::clear_site_data` clears the client-side storage kinds through
   `StorageThreads::clear_client_storage_for_sites` and the HTTP cache through
   `ResourceThreads::clear_cache_for_sites`. `NetworkManager` gains `clear_cache_for_sites` and
-  `store_http_cache_to_disk`. Listing the client-side storage kinds in `site_data` is not implemented: Servo 0.8
+  `store_http_cache_to_disk`, and (net-2 T13) `certificate_exceptions`,
+  `revoke_certificate_exception` and `restore_certificate_exception`, which go to the network
+  state's `HttpState` through the certificate-exception messages of `servo-net-traits`. Listing the
+  client-side storage kinds in `site_data` is not implemented: Servo 0.8
   has no listing API for them (the shell lists cookies and web storage).
 - **Why:** EC11 (clear every kind of site data) and EF11 (store the HTTP cache at quit).
 - **Tested by:** `servo-storage/tests` for the clearing itself, `servo-net/tests/http_cache.rs` for the cache, and

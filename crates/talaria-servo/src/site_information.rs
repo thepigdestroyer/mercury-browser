@@ -66,7 +66,7 @@ pub(crate) fn site_data_summary(servo: &Servo, url: &Url) -> SiteDataSummary {
 /// (0 if the engine did not answer).
 pub(crate) fn clear_data_for_site(servo: &Servo, url: &Url) -> usize {
     contained("clearing the data of one site", || {
-        let all = StorageType::Cookies | StorageType::Local | StorageType::Session;
+        let all = StorageType::Cookies | crate::site_data::site_data_storage();
         let sites = sites_for(servo, url, all)
             .into_iter()
             .map(|(name, _)| name)

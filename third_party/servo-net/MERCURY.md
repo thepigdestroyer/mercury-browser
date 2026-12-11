@@ -151,6 +151,13 @@ holds the key of a certificate the user once accepted for `nas.local` can presen
   (`create_http_client`: up to 6 idle connections per host), so Mercury shows no "Remove exception"
   button yet (`EC27b`).
 
+- **the shell reaches the exceptions (net-2 T13).** `CoreResourceMsg` gains `CertificateExceptions`,
+  `RevokeCertificateException` and `RestoreCertificateException` (answered by
+  `HttpState::{certificate_exceptions, revoke_certificate_exception, restore_certificate_exception}` in
+  `resource_thread.rs`), so the browser can list them, revoke one for real and restore a persisted decision.
+  The restore refusal reaches the shell as its stable code string. `servo-net-traits/MERCURY.md` lists the
+  messages and `servo/MERCURY.md` the `NetworkManager` methods.
+
 - **no HSTS from a host that has had an exception.** Servo updates the HSTS list from every response over
   `https` or `wss`, including one over a connection that verified only through the user's exception
   (`http_loader.rs` and `websocket_loader.rs` each call `HstsList::update_hsts_list_from_response`). RFC 6797

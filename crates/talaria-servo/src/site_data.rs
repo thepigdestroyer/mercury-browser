@@ -17,10 +17,22 @@ use crate::runtime::ServoRuntime;
 /// What to clear.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SiteDataKinds {
-    /// Every cookie, and every site's local and session storage.
+    /// Every cookie, and every site's local and session storage (and the client storage of
+    /// net-2: IndexedDB, Cache Storage, service-worker registrations).
     pub cookies_and_site_data: bool,
     /// The HTTP cache.
     pub cache: bool,
+}
+
+/// The storage kinds "cookies and site data" covers: web storage and net-2's client storage
+/// (IndexedDB, Cache Storage, service-worker registrations). The HTTP cache has its own flag,
+/// and cookies are cleared through `clear_cookies`.
+pub(crate) fn site_data_storage() -> StorageType {
+    StorageType::Local
+        | StorageType::Session
+        | StorageType::IndexedDb
+        | StorageType::CacheStorage
+        | StorageType::ServiceWorkers
 }
 
 impl ServoRuntime {
@@ -32,7 +44,7 @@ impl ServoRuntime {
             if kinds.cookies_and_site_data {
                 let manager = servo.site_data_manager();
                 manager.clear_cookies(None);
-                let storage = StorageType::Local | StorageType::Session;
+                let storage = site_data_storage();
                 let sites = manager
                     .site_data(storage)
                     .iter()
@@ -46,6 +58,28 @@ impl ServoRuntime {
             }
             true
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_data_clear_flags_include_the_new_storage_kinds() {
+        let storage = site_data_storage();
+        for kind in [
+            StorageType::Local,
+            StorageType::Session,
+            StorageType::IndexedDb,
+            StorageType::CacheStorage,
+            StorageType::ServiceWorkers,
+        ] {
+            assert!(storage.contains(kind), "{kind:?}");
+        }
+        // Cookies are cleared separately and the HTTP cache has its own flag.
+        assert!(!storage.contains(StorageType::Cookies));
+        assert!(!storage.contains(StorageType::HttpCache));
     }
 }
 

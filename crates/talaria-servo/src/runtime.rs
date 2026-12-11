@@ -357,6 +357,70 @@ impl ServoRuntime {
         crate::net_messages::mixed_content_blocked(tab)
     }
 
+    /// The TLS facts of the page `tab` shows at `url`, if the engine reported them for that URL
+    /// (EC26): protocol, cipher, key exchange, ALPN, HSTS and the certificate chain. Only the
+    /// fields, never a certificate byte in a log.
+    pub fn main_frame_security_info(
+        &self,
+        tab: TabId,
+        url: &Url,
+    ) -> Option<mercury_net_policy::TlsFacts> {
+        crate::net_messages::security_info_for_page(tab, url)
+    }
+
+    /// Writes the in-memory HTTP cache to the disk cache (EF11). The browser calls it at quit
+    /// unless the user asked for the cache to be cleared (then it clears it instead).
+    pub fn store_http_cache_to_disk(&self) {
+        crate::site_data::contained("writing the HTTP cache", || {
+            self.servo().network_manager().store_http_cache_to_disk();
+        });
+    }
+
+    /// The certificate exceptions the network state holds (session only): host and the SHA-256
+    /// of the accepted certificate.
+    pub fn certificate_exceptions(
+        &self,
+    ) -> Vec<crate::certificate_exceptions::CertificateException> {
+        crate::site_data::contained("reading the certificate exceptions", || {
+            self.servo()
+                .network_manager()
+                .certificate_exceptions()
+                .into_iter()
+                .map(crate::certificate_exceptions::CertificateException::from)
+                .collect()
+        })
+    }
+
+    /// Revokes every certificate exception of `host`, dropping the connections opened under them;
+    /// returns how many were revoked.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        crate::site_data::contained("revoking a certificate exception", || {
+            self.servo()
+                .network_manager()
+                .revoke_certificate_exception(host)
+        })
+    }
+
+    /// Restores a certificate exception from a persisted decision. The error is the engine's
+    /// stable code (`invalid-host`, `hsts-host`).
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.servo()
+                .network_manager()
+                .restore_certificate_exception(host, certificate)
+        }))
+        .unwrap_or_else(|_| {
+            log::error!(
+                "restoring a certificate exception failed (the engine's resource threads did not answer)"
+            );
+            Err("unavailable".to_owned())
+        })
+    }
+
     // blocklists
     /// Where compiled filter-list engines are handed to the content blocker.
     pub fn filter_engine_slot(&self) -> crate::FilterEngineSlot {

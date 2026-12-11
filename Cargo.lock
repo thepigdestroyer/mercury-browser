@@ -12020,6 +12020,7 @@ dependencies = [
  "libc",
  "log",
  "mercury-a11y",
+ "mercury-net-policy",
  "mercury-proxy",
  "mercury-site-security",
  "mercury-view-source",

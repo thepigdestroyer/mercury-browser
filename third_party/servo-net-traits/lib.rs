@@ -638,6 +638,47 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
+    // Mercury: the certificate exceptions of the network state (EC27, net-2), for the certificate
+    // exception UI and a persisted decision the engine restores.
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::CertificateExceptions(sender));
+        receiver.recv().unwrap_or_default()
+    }
+
+    /// Forgets every exception of `host`; returns how many were forgotten.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RevokeCertificateException(
+                host.to_owned(),
+                sender,
+            ));
+        receiver.recv().unwrap_or(0)
+    }
+
+    /// Restores an exception from a persisted decision; the error is the engine's stable code.
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RestoreCertificateException(
+                host.to_owned(),
+                certificate.to_vec(),
+                sender,
+            ));
+        receiver
+            .recv()
+            .unwrap_or_else(|_| Err("the network thread did not answer".to_owned()))
+    }
+
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
         let (sender, receiver) = generic_channel::channel().unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
@@ -901,6 +942,11 @@ pub enum CoreResourceMsg {
     ClearCacheForSites(Vec<String>, GenericSender<()>),
     // Mercury: write the HTTP cache to disk (EF11, net-2).
     StoreCacheToDisk(GenericSender<()>),
+    // Mercury: the certificate exceptions of the network state (EC27, net-2): list them (host and
+    // SHA-256 of the accepted certificate), revoke every one of a host, restore a persisted decision.
+    CertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
+    RevokeCertificateException(String, GenericSender<usize>),
+    RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>),
     /// Send the service worker network mediator for an origin to CoreResourceThread
     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
     /// Message forwarded to file manager's handler

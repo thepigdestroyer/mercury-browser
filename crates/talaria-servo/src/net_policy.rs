@@ -29,13 +29,20 @@ use servo::{NetPolicy, NetPolicyStats, Preferences, ServoUrl};
 use url::Url;
 
 /// What the browser decides about the network policy when it starts the engine. The default is the owner's
-/// "Standard + GPC on + third-party cookies blocked" (decision O-18).
+/// "Standard + GPC on + third-party cookies blocked" (decision O-18), with the net-2 features on: CHIPS, the
+/// sign-in exception list and the 180-day cookie lifetime cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NetPolicySetup {
     /// Withhold the cookies of third-party requests, and ignore the `Set-Cookie` of their answers.
     pub block_third_party_cookies: bool,
     /// Send `Sec-GPC: 1` and expose `navigator.globalPrivacyControl` as true.
     pub global_privacy_control: bool,
+    /// Keep and send `Partitioned` cookies in third-party contexts (CHIPS, EC7).
+    pub chips: bool,
+    /// Apply the built-in sign-in exception pairs (EC5).
+    pub signin_exceptions: bool,
+    /// Cap the lifetime of persistent cookies to this many days (EF12); `None` = no cap.
+    pub cookie_lifetime_cap_days: Option<u32>,
 }
 
 impl Default for NetPolicySetup {
@@ -43,6 +50,9 @@ impl Default for NetPolicySetup {
         Self {
             block_third_party_cookies: true,
             global_privacy_control: true,
+            chips: true,
+            signin_exceptions: true,
+            cookie_lifetime_cap_days: Some(180),
         }
     }
 }
@@ -69,6 +79,21 @@ pub(crate) fn install_into(
     // The header and `navigator.globalPrivacyControl` come from one value.
     policy.set_global_privacy_control(setup.global_privacy_control);
     preferences.privacy_gpc_enabled = setup.global_privacy_control;
+    // net-2: CHIPS, the sign-in exception pairs and the cookie lifetime cap. Setting every pair to
+    // `setup.signin_exceptions` also takes the pairs back when it is off, so installing twice is stable.
+    policy.set_chips_enabled(setup.chips);
+    for pair in mercury_net_policy::signin_exceptions() {
+        policy.allow_third_party_cookies_between(
+            pair.embedded.to_owned(),
+            pair.top_level.to_owned(),
+            setup.signin_exceptions,
+        );
+    }
+    policy.set_cookie_lifetime_cap(
+        setup
+            .cookie_lifetime_cap_days
+            .map(|days| std::time::Duration::from_secs(u64::from(days) * 24 * 60 * 60)),
+    );
 }
 
 /// The network policy as the browser controls it while the engine runs: a handle on the same state the
@@ -133,6 +158,9 @@ impl NetPolicyControl {
 mod tests {
     use std::sync::Mutex;
 
+    use net::net_policy::{CookieAccess, RequestSites};
+    use net_traits::pub_domains::Site;
+
     use super::*;
 
     /// What the engine preferences are when Mercury has applied its own (`engine_prefs::apply`).
@@ -151,6 +179,9 @@ mod tests {
         let setup = NetPolicySetup::default();
         assert!(setup.block_third_party_cookies);
         assert!(setup.global_privacy_control);
+        assert!(setup.chips);
+        assert!(setup.signin_exceptions);
+        assert_eq!(setup.cookie_lifetime_cap_days, Some(180));
         assert_eq!(crate::RuntimeOptions::default().net_policy, setup);
     }
 
@@ -191,6 +222,7 @@ mod tests {
         let setup = NetPolicySetup {
             block_third_party_cookies: false,
             global_privacy_control: false,
+            ..NetPolicySetup::default()
         };
         install_into(&policy, &setup, &mut preferences);
 
@@ -201,6 +233,83 @@ mod tests {
         assert!(policy.same_site_enforcement());
         assert!(policy.referrer_cap());
         assert!(!policy.same_site_lax_default());
+    }
+
+    /// The sites of a document on `embedded`, whose top level is `top_level`.
+    fn third_party_sites(policy: &NetPolicy, embedded: &str, top_level: &str) -> RequestSites {
+        let top = Site::from_origin(
+            &ServoUrl::parse(&format!("https://{top_level}/"))
+                .expect("a URL")
+                .origin(),
+        );
+        policy.sites_of_document(
+            &ServoUrl::parse(&format!("https://{embedded}/")).expect("a URL"),
+            &Some(top),
+        )
+    }
+
+    #[test]
+    fn install_sets_chips_pairs_and_the_lifetime_cap_on_the_policy() {
+        let policy = NetPolicy::new();
+        let mut preferences = mercury_preferences();
+        install_into(&policy, &NetPolicySetup::default(), &mut preferences);
+
+        assert!(policy.chips_enabled(), "CHIPS on");
+        assert_eq!(
+            policy.cookie_lifetime_cap(),
+            Some(std::time::Duration::from_secs(180 * 24 * 60 * 60)),
+            "180 days"
+        );
+
+        // A pair of the built-in list grants full cookie access to the embedded site under its top level.
+        let pair = mercury_net_policy::signin_exceptions()
+            .first()
+            .expect("the seed list is not empty");
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(&policy, pair.embedded, pair.top_level)),
+            CookieAccess::Full
+        );
+        // The same embed under another top-level site is not covered (CHIPS off, so the answer is
+        // unambiguous: nothing, not just partitioned).
+        policy.set_chips_enabled(false);
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(
+                &policy,
+                pair.embedded,
+                "another.example"
+            )),
+            CookieAccess::Nothing
+        );
+    }
+
+    #[test]
+    fn with_the_switches_off_the_policy_is_servo_0_8() {
+        let policy = NetPolicy::new();
+        let mut preferences = mercury_preferences();
+        install_into(&policy, &NetPolicySetup::default(), &mut preferences);
+        install_into(
+            &policy,
+            &NetPolicySetup {
+                block_third_party_cookies: false,
+                global_privacy_control: false,
+                chips: false,
+                signin_exceptions: false,
+                cookie_lifetime_cap_days: None,
+            },
+            &mut preferences,
+        );
+
+        assert!(!policy.chips_enabled());
+        assert_eq!(policy.cookie_lifetime_cap(), None);
+        // The pairs are gone again: with blocking on, the embed gets nothing.
+        policy.set_block_third_party_cookies(true);
+        let pair = mercury_net_policy::signin_exceptions()
+            .first()
+            .expect("the seed list is not empty");
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(&policy, pair.embedded, pair.top_level)),
+            CookieAccess::Nothing
+        );
     }
 
     #[test]
@@ -218,6 +327,7 @@ mod tests {
                         &NetPolicySetup {
                             block_third_party_cookies: block,
                             global_privacy_control,
+                            ..NetPolicySetup::default()
                         },
                         &mut preferences,
                     );
@@ -276,6 +386,7 @@ mod tests {
             &NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: false,
+                ..NetPolicySetup::default()
             },
             &mut preferences,
         );
