@@ -44,14 +44,12 @@ component SectionTitle inherits Text {
     font-size: 13px;
     font-weight: 650;
     color: ChromePalette.text;
-    accessible-role: none;
 }
 
 component Explanation inherits Text {
     font-size: 12px;
     color: ChromePalette.text-secondary;
     wrap: word-wrap;
-    accessible-role: none;
 }
 
 // A setting's name and its value list.
@@ -202,9 +200,9 @@ export component SiteSettingsSection inherits VerticalLayout {
             overflow: elide;
         }
 
-        Text {
+        if handler.is-default: Text {
             width: 70px;
-            text: handler.is-default ? "Default" : "";
+            text: "Default";
             color: ChromePalette.text-secondary;
             font-size: 12px;
             vertical-alignment: center;
