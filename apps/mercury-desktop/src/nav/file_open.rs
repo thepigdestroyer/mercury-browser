@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use mercury_ui::MainWindow;
 use slint::ComponentHandle;
@@ -137,14 +138,40 @@ fn controller_in_use() -> Option<Rc<RefCell<BrowserController>>> {
     })
 }
 
-/// Files dropped on the window (winit's `DroppedFile`; it carries no position).
+thread_local! {
+    /// Files dropped since the last flush. winit sends one `DroppedFile` event per file, so
+    /// the cap has to be applied to the whole drop, not to each event.
+    static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    /// Opens the drop once the burst of events is over.
+    static DROP_FLUSH: RefCell<Option<slint::Timer>> = const { RefCell::new(None) };
+}
+
+/// Files dropped on the window (winit's `DroppedFile`; it carries no position). They are
+/// collected until the events of the drop are through, then opened in one plan.
 pub(crate) fn file_dropped(path: &Path) {
+    DROPPED.with(|dropped| dropped.borrow_mut().push(path.to_path_buf()));
+    DROP_FLUSH.with(|flush| {
+        let mut flush = flush.borrow_mut();
+        let timer = flush.get_or_insert_with(slint::Timer::default);
+        // Each event restarts it, so it fires once the whole drop has been delivered.
+        timer.start(slint::TimerMode::SingleShot, Duration::ZERO, flush_dropped);
+    });
+}
+
+fn flush_dropped() {
+    let paths = DROPPED.with(|dropped| std::mem::take(&mut *dropped.borrow_mut()));
+    if paths.is_empty() {
+        return;
+    }
     with_installed(|window, controller| {
         let active_is_new_tab_page = controller.borrow().active_state().url().is_empty();
-        let targets = plan_drop(
-            std::slice::from_ref(&path.to_path_buf()),
-            active_is_new_tab_page,
-        );
+        let targets = plan_drop(&paths, active_is_new_tab_page);
+        if paths.len() > MAX_DROPPED_FILES && targets.len() == MAX_DROPPED_FILES {
+            log::info!(
+                "dropped {} files: only the first {MAX_DROPPED_FILES} are opened",
+                paths.len()
+            );
+        }
         open_targets(window, controller, targets);
     });
 }
@@ -283,5 +310,35 @@ mod tests {
         paths.extend((0..10).map(|index| file_in(&dir, &format!("{index}.html"))));
 
         assert_eq!(plan_drop(&paths, false).len(), MAX_DROPPED_FILES);
+    }
+
+    #[test]
+    fn one_drop_of_many_files_opens_at_most_ten() {
+        use talaria_core::BrowserController;
+
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the window builds");
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        INSTALLED.with(|installed| {
+            installed.borrow_mut().replace(Installed {
+                window: window.as_weak(),
+                controller: Rc::clone(&controller),
+            });
+        });
+        let dir = fixture_dir("burst");
+        let files = (0..25)
+            .map(|index| file_in(&dir, &format!("{index}.html")))
+            .collect::<Vec<_>>();
+
+        // winit sends one event per file; the burst is planned once, when it is over.
+        for path in &files {
+            file_dropped(path);
+        }
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1));
+        slint::platform::update_timers_and_animations();
+
+        // The new-tab page takes the first file; the other nine open tabs.
+        assert_eq!(controller.borrow().tabs().len(), MAX_DROPPED_FILES);
+        INSTALLED.with(|installed| installed.borrow_mut().take());
     }
 }
