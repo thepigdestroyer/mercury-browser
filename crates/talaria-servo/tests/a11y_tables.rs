@@ -72,6 +72,32 @@ fn headless_servo_an_aria_grid_uses_its_indices() {
     let cell = with_text(&page, Role::GridCell, "cell one");
     assert_eq!(cell.data().row_index(), Some(2));
     assert_eq!(cell.data().column_index(), Some(1));
+    // The human-readable index texts come from `aria-*indextext`, not from the numeric index.
+    assert_eq!(cell.data().column_index_text(), Some("second column"));
+    assert_eq!(cell.data().row_index_text(), None);
+    let row = page
+        .nodes()
+        .into_iter()
+        .find(|node| node.role() == Role::Row)
+        .expect("the grid has a row");
+    assert_eq!(row.data().row_index_text(), Some("third row"));
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_implicit_column_headers_are_labelled_by() {
+    let page = A11yPage::load_page("tables-data.html");
+    let header = page
+        .nodes()
+        .into_iter()
+        .find(|node| node.role() == Role::ColumnHeader && page.text_of(node) == "Item")
+        .expect("the table has a column header");
+    let header_id = header.locate().0;
+    let apple = with_text(&page, Role::Cell, "apple");
+    assert!(
+        apple.labelled_by().any(|node| node.locate().0 == header_id),
+        "a plain th column header is associated with the cells below it"
+    );
 }
 
 #[test]

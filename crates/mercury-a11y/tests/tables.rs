@@ -153,7 +153,7 @@ fn headers_attribute_associates_a_cell_with_its_headers() {
     );
     let a = analysis(&dom);
     let ids_of = |id: &str| -> Vec<String> {
-        a.column_header_of
+        a.header_for
             .iter()
             .find(|(node, _)| node.attr("id") == Some(id))
             .map(|(_, headers)| {
@@ -166,6 +166,46 @@ fn headers_attribute_associates_a_cell_with_its_headers() {
     };
     assert_eq!(ids_of("c"), vec!["h1".to_owned()]);
     assert_eq!(ids_of("d"), vec!["h2".to_owned(), "h1".to_owned()]);
+}
+
+#[test]
+fn implicit_column_and_row_headers_are_associated() {
+    let dom = TestDom::from_html(
+        "<table><tr><th id=ch1>C1</th><th id=ch2 colspan=2>C2</th></tr>\
+         <tr><th id=rh scope=row>R</th><td id=a>a</td><td id=b>b</td></tr>\
+         <tr><td id=c>c</td><td id=d>d</td></tr></table>",
+    );
+    let a = analysis(&dom);
+    let ids_of = |id: &str| -> Vec<String> {
+        a.header_for
+            .iter()
+            .find(|(node, _)| node.attr("id") == Some(id))
+            .map(|(_, headers)| {
+                headers
+                    .iter()
+                    .filter_map(|h| h.attr("id").map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // The column above and the row header to the left, nearest first.
+    assert_eq!(ids_of("a"), vec!["ch2".to_owned(), "rh".to_owned()]);
+    assert_eq!(ids_of("b"), vec!["ch2".to_owned(), "rh".to_owned()]);
+    assert_eq!(ids_of("c"), vec!["ch1".to_owned()]);
+    assert_eq!(ids_of("d"), vec!["ch2".to_owned()]);
+}
+
+#[test]
+fn aria_index_texts_come_from_the_text_attributes() {
+    let dom = TestDom::from_html(
+        "<table><tr aria-rowindextext=\"Header row\" id=r>\
+         <td id=a aria-colindextext=\"First column\">x</td></tr></table>",
+    );
+    let a = analysis(&dom);
+    assert_eq!(a.rows[0].row_index_text.as_deref(), Some("Header row"));
+    let first = cell(&a, "a");
+    assert_eq!(first.column_index_text.as_deref(), Some("First column"));
+    assert_eq!(first.row_index_text, None);
 }
 
 #[test]

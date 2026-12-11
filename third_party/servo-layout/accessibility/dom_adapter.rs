@@ -94,6 +94,7 @@ const KNOWN_ATTRIBUTES: &[&str] = &[
     "aria-checked",
     "aria-colcount",
     "aria-colindex",
+    "aria-colindextext",
     "aria-colspan",
     "aria-controls",
     "aria-current",
@@ -126,6 +127,7 @@ const KNOWN_ATTRIBUTES: &[&str] = &[
     "aria-roledescription",
     "aria-rowcount",
     "aria-rowindex",
+    "aria-rowindextext",
     "aria-rowspan",
     "aria-selected",
     "aria-setsize",
@@ -213,7 +215,7 @@ fn lend<'a>(string: &str) -> &'a str {
 
 /// The flat-tree parent of a node.
 #[expect(unsafe_code)]
-fn flat_tree_parent(node: ServoLayoutNode<'_>) -> Option<ServoLayoutNode<'_>> {
+pub(super) fn flat_tree_parent(node: ServoLayoutNode<'_>) -> Option<ServoLayoutNode<'_>> {
     // SAFETY: `dangerous_flat_tree_parent` must only be called from the script thread while no
     // layout worker threads run. The accessibility update runs on the script thread after layout has
     // finished (`AccessibilityTree::update_tree`), and already walks parents the same way
