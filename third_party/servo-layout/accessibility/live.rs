@@ -18,14 +18,14 @@
 use std::fmt;
 use std::time::Instant;
 
+use a11y_dom::{Node as _, NodeKind};
 use accesskit::{Live, NodeId, Role};
 use layout_api::{Announcement, LayoutNode};
 use mercury_a11y::features::FEATURES;
-use mercury_a11y::live::{Announcer, LiveState, Politeness};
-use rustc_hash::FxHashSet;
+use mercury_a11y::live::{Announcer, LiveState, Politeness, platform_role};
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::ServoLayoutNode;
 
-use super::accessibility_node::AccessibilityNode;
 use super::accessibility_tree::{
     AccessibilityTree, AccessibilityUpdate, TreeChange,
 };
@@ -40,6 +40,9 @@ pub(super) struct LiveRegions {
     regions: FxHashSet<NodeId>,
     /// What each region said last, and the rate budget.
     announcer: Announcer,
+    /// The text each region last announced in its `value`/`label`, so the next update can clear it
+    /// instead of letting it be read back as the region's text.
+    announced: FxHashMap<NodeId, String>,
     /// When the tree was created; the announcer's clock counts milliseconds from here.
     started: Instant,
     /// The transient announcement nodes of the last update, to remove next time.
@@ -51,6 +54,7 @@ impl LiveRegions {
         Self {
             regions: FxHashSet::default(),
             announcer: Announcer::new(MAX_SPEECH_PER_SECOND),
+            announced: FxHashMap::default(),
             started: Instant::now(),
             announcement_nodes: Vec::new(),
         }
@@ -88,19 +92,19 @@ fn live_state_of(tree: &AccessibilityTree, id: NodeId) -> Option<LiveState> {
     mercury_a11y::live::live_state(&doc, acc)
 }
 
-/// The text of a node's subtree as the accessibility tree holds it: the node's own value or label,
-/// else the children's text in order.
-fn text_of(node: &AccessibilityNode) -> String {
-    let accesskit_node = node.accesskit_node();
-    if let Some(value) = accesskit_node.value() {
-        return value.to_owned();
-    }
-    if let Some(label) = accesskit_node.label() {
-        return label.to_owned();
-    }
+/// The text of a DOM subtree in document order: the source text a live region's announcement is
+/// a change of. The region's own AccessKit `value`/`label` is deliberately not part of it (it
+/// holds the last announcement), so an in-place text-node update is always seen as a change.
+fn subtree_text(node: AccNode<'_>) -> String {
     let mut text = String::new();
-    for child in node.children() {
-        text.push_str(&text_of(&child.borrow()));
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        if node.kind() == NodeKind::Text {
+            text.push_str(node.text());
+            continue;
+        }
+        let children: Vec<AccNode<'_>> = node.children().collect();
+        stack.extend(children.into_iter().rev());
     }
     text
 }
@@ -118,7 +122,11 @@ fn speak(
     let Some(node_ref) = tree.node_for_id(id) else {
         return;
     };
-    let text = text_of(&node_ref.borrow());
+    // The region's current text comes from the DOM, never from the node's own value/label: those
+    // hold the previous announcement (cleared below when there is nothing new to say).
+    let text = dom_node_for(tree, id)
+        .map(|dom_node| subtree_text(AccNode::new(dom_node)))
+        .unwrap_or_default();
     let live = match state.politeness {
         Politeness::Off => Live::Off,
         Politeness::Polite => Live::Polite,
@@ -128,11 +136,31 @@ fn speak(
         .live
         .announcer
         .observe(now_ms, id.0, state, &text, initial);
-    let announcement = spoken.as_ref().map(|spoken| spoken.text.as_str());
-    let mut node = node_ref.borrow_mut();
-    node.set_live(live, state.atomic, announcement);
-    if node.dirty_state().updated() {
-        update.add(&mut *node);
+    let announcement = spoken.map(|spoken| spoken.text);
+    let previous = tree.live.announced.get(&id).cloned();
+    {
+        let mut node = node_ref.borrow_mut();
+        // Brief §6: a generic container with `aria-live` is given a platform role, or the
+        // consumer filter would drop it and it could never be announced.
+        let role = platform_role(node.role(), state.politeness);
+        node.set_role(role);
+        node.set_live(
+            live,
+            state.atomic,
+            announcement.as_deref(),
+            previous.as_deref(),
+        );
+        if node.dirty_state().updated() {
+            update.add(&mut *node);
+        }
+    }
+    match announcement {
+        Some(text) => {
+            tree.live.announced.insert(id, text);
+        },
+        None => {
+            tree.live.announced.remove(&id);
+        },
     }
 }
 
@@ -177,7 +205,7 @@ fn announce(
                 (Role::Status, Live::Polite)
             };
             node.set_role(role);
-            node.set_live(live, false, Some(&announcement.text));
+            node.set_live(live, false, Some(&announcement.text), None);
         }
         tree.live.announcement_nodes.push(id);
         root_ref.borrow_mut().push_child(&node_ref, weak_root.clone());

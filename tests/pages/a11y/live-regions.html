@@ -17,6 +17,12 @@
     window.setStatus = (text) => {
       document.getElementById("status").textContent = text;
     };
+    window.setStatusInPlace = (text) => {
+      document.getElementById("status").firstChild.nodeValue = text;
+    };
+    window.setPlain = (text) => {
+      document.getElementById("plain").textContent = text;
+    };
     window.setAlert = (text) => {
       document.getElementById("alert").textContent = text;
     };

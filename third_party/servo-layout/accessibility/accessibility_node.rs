@@ -922,12 +922,16 @@ impl AccessibilityNode {
 
     // Mercury: A11Y-2 (EE8): the live-region glue in `live.rs` needs to set `live`/`atomic` and the
     // announcement text, and to add and remove transient announcement children of the root.
-    /// Set the live properties, and the text a platform announces when there is one.
+    /// Set the live properties, and the text a platform announces when there is one. The spoken
+    /// text is put in `value` (macOS/Windows) and `label` (AT-SPI) only for the update that
+    /// announces it; `previous` is what this node announced last time, so the fields are cleared
+    /// again instead of being read back as the region's text.
     pub(super) fn set_live(
         &mut self,
         live: accesskit::Live,
         atomic: bool,
         announcement: Option<&str>,
+        previous: Option<&str>,
     ) {
         if self.accesskit_node.live() != Some(live) {
             self.accesskit_node.set_live(live);
@@ -941,16 +945,31 @@ impl AccessibilityNode {
             }
             self.dirty_state |= DirtyState::Updated;
         }
-        if let Some(announcement) = announcement {
-            if self.accesskit_node.value() != Some(announcement) {
-                self.accesskit_node.set_value(announcement);
-                self.dirty_state |= DirtyState::Updated;
-            }
-            // Linux AT-SPI reads a live node's name; the value is what macOS and Windows read.
-            if self.accesskit_node.label() != Some(announcement) {
-                self.accesskit_node.set_label(announcement);
-                self.dirty_state |= DirtyState::Updated;
-            }
+        match announcement {
+            Some(announcement) => {
+                if self.accesskit_node.value() != Some(announcement) {
+                    self.accesskit_node.set_value(announcement);
+                    self.dirty_state |= DirtyState::Updated;
+                }
+                // Linux AT-SPI reads a live node's name; the value is what macOS and Windows read.
+                if self.accesskit_node.label() != Some(announcement) {
+                    self.accesskit_node.set_label(announcement);
+                    self.dirty_state |= DirtyState::Updated;
+                }
+            },
+            None => {
+                let Some(previous) = previous else {
+                    return;
+                };
+                if self.accesskit_node.value() == Some(previous) {
+                    self.accesskit_node.clear_value();
+                    self.dirty_state |= DirtyState::Updated;
+                }
+                if self.accesskit_node.label() == Some(previous) {
+                    self.accesskit_node.clear_label();
+                    self.dirty_state |= DirtyState::Updated;
+                }
+            },
         }
     }
 
