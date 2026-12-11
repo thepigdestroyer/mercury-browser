@@ -1158,6 +1158,12 @@ pub(super) struct LineElision {
     pub marker: LineElisionMarker,
     /// Whether the block is right to left, which makes the end of the line its left side.
     pub block_is_rtl: bool,
+    /// Mercury: TXT-1b review fix. Whether the glyphs after the cut are dropped
+    /// (`overflow-x: hidden | clip`, see `elision_policy::drops_elided_glyphs`). In a scroll port
+    /// all of the text stays painted and hittable and the marker is only a marker: dropping the
+    /// glyphs there would leave blank space that the box still scrolls to (Gecko paints the
+    /// text too).
+    pub drops_elided_glyphs: bool,
 }
 
 /// What is drawn where the end of a line was elided.
@@ -1274,6 +1280,9 @@ struct LineElisionState {
     /// The marker, placed where the first cut run ends, to be added as the last fragment of the
     /// line.
     marker_fragment: Option<FragmentAndData>,
+    /// Mercury: TXT-1b review fix. Whether the glyphs after the cut are dropped (see
+    /// [`LineElision::drops_elided_glyphs`]): when not, the marker is placed but no glyph is.
+    drops_elided_glyphs: bool,
 }
 
 impl LineElisionState {
@@ -1289,6 +1298,7 @@ impl LineElisionState {
             marker,
             cut_done: false,
             marker_fragment: None,
+            drops_elided_glyphs: elision.drops_elided_glyphs,
         })
     }
 }
@@ -1387,6 +1397,15 @@ impl LineItemLayout<'_, '_> {
                 Fragment::Text(marker.fragment.clone()),
                 content_rect,
             ));
+        }
+
+        // Mercury: TXT-1b review fix. A scroll port paints (and hits) all of its text: its
+        // content is reachable by scrolling, so dropping the glyphs after the cut would leave
+        // blank space that the box still scrolls to. The marker above is only a marker there.
+        // `hidden | clip` keep the drop: nothing can reach the text, so it is equivalent to
+        // clipping.
+        if !elision.drops_elided_glyphs {
+            return Fragment::Text(text_fragment);
         }
 
         Fragment::ElidedText(Arc::new(ElidedTextFragment {

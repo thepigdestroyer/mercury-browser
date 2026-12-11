@@ -69,6 +69,7 @@
 //!
 
 pub mod construct;
+mod elision_policy;
 mod full_width;
 pub mod inline_box;
 pub mod line;
@@ -1451,7 +1452,6 @@ impl InlineFormattingContextLayout<'_> {
         hanging_white_space: Au,
         is_phantom_line: bool,
     ) -> Option<line::LineElision> {
-        use style::computed_values::overflow_x::T as OverflowX;
         use style::values::specified::text::TextOverflowSide;
 
         use crate::ellipsis::{Side, end_side};
@@ -1469,9 +1469,8 @@ impl InlineFormattingContextLayout<'_> {
         // `TextOverflow` and in CSS Overflow. Vertical writing modes stay out: the elision
         // arithmetic runs along the inline axis, which is vertical there, while the shaped marker
         // and the glyphs are painted along the horizontal axis (see `MERCURY.md`).
-        if style.writing_mode.is_vertical() ||
-            style.get_box().overflow_x == OverflowX::Visible
-        {
+        let overflow_x = style.get_box().overflow_x;
+        if style.writing_mode.is_vertical() || !elision_policy::clips_inline_content(overflow_x) {
             return None;
         }
 
@@ -1510,6 +1509,11 @@ impl InlineFormattingContextLayout<'_> {
             limit: line_start + available_space,
             marker,
             block_is_rtl,
+            // Mercury: TXT-1b review fix. A scroll port (`auto | scroll`) keeps all of its text
+            // painted and hittable: the user can scroll to it. `hidden` (script can scroll it, a
+            // user cannot) and `clip` are not scroll ports, so there the glyphs after the cut
+            // are dropped.
+            drops_elided_glyphs: elision_policy::drops_elided_glyphs(overflow_x),
         })
     }
 

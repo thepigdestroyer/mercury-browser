@@ -55,8 +55,10 @@
   text-overflow, and whether the content really is wider than the box (scrollWidth > clientWidth), which
   has to stay true when the text is elided, because pages use it to tell that a title is cut short.
   What only a person can see (the "..." glyph, where it sits, that nothing is painted past it) is in the
-  blue text. The rows that must NOT show an ellipsis say so: overflow: visible, overflow: auto and a
-  block inside a block that has text-overflow (the property is not inherited).
+  blue text. The rows that must NOT show an ellipsis say so: overflow: visible and a block inside a
+  block that has text-overflow (the property is not inherited). overflow: auto elides too (a scroll
+  port clips), but it keeps all of its text: the ellipsis is a marker, and the text after it stays
+  painted so the box scrolls to text and not to blank space.
   Not run in a window at the time of writing: the session that added this page had a locked screen.
 -->
 <h1>text-overflow compatibility</h1>
@@ -151,7 +153,8 @@
 
 <div class="row" id="r-auto" data-text-overflow="ellipsis" data-overflows="true">
   <div class="expect"><b>12 overflow: auto.</b> A scroll port clips too, so this elides since lane txt-1b: the
-    visible end of the line has an ellipsis, and the box can still be scrolled to the rest of the text.</div>
+    visible end of the line has an ellipsis, and the box can still be scrolled to the rest of the text
+    because it stays painted (the ellipsis is only a marker, not a replacement).</div>
   <div class="stage"><div class="clip auto" id="t-auto">How to build a browser from scratch in Rust: part 12, text rendering and layout</div></div>
   <div class="result"></div>
 </div>

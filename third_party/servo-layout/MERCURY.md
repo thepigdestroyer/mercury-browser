@@ -127,7 +127,7 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Drop when:** a Servo bump contains upstream counters (follow #30365): drop `counters.rs`, `counter_styles.rs`, the adapter in
   `lists.rs` and the hook; keep `compat-lists.html`.
 
-### `text-overflow: ellipsis | <string>` (servo/servo#42394, hand-ported) — new `ellipsis.rs`; `fragment_tree/fragment.rs`, `flow/inline/line.rs`, `flow/inline/mod.rs`, `flow/inline/text_run.rs`, `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `lib.rs`
+### `text-overflow: ellipsis | <string>` (servo/servo#42394, hand-ported) — new `ellipsis.rs` and `flow/inline/elision_policy.rs`; `fragment_tree/fragment.rs`, `flow/inline/line.rs`, `flow/inline/mod.rs`, `flow/inline/text_run.rs`, `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `lib.rs`
 
 - **What:** hand-port of the layout half of servo/servo#42394 "text-overflow: ellipsis" (RichardTjokroutomo, open since
   March 2026) onto 0.8's layout; the published diff failed on every layout file, and its Stylo half is not needed (see
@@ -140,16 +140,23 @@ All test files named below are run by the workspace member `crates/mercury-engin
   the kept glyphs, `hit_test.rs` hits only them (the pull request's TODO), `paint_traversal.rs` gets the arms and
   `PaintTraversalHandler::visit_elided_text` (default: the whole text). `ellipsis.rs` is the pure arithmetic (`cut_point`,
   `keep_within`, `group_clusters`, `end_side`; only `Au` in its signatures); `end_side` translates the end-side choice of Gecko's
-  `layout/generic/TextOverflow.cpp` (MPL-2.0). `layout.css.text-overflow.enabled=true` is in Mercury's `STYLO_PREFS`.
+  `layout/generic/TextOverflow.cpp` (MPL-2.0). `flow/inline/elision_policy.rs` is the `overflow` policy on its own (it depends on
+  `style` only): which `overflow-x` values elide, which are scroll ports, and whether the glyphs after the cut are dropped.
+  `layout.css.text-overflow.enabled=true` is in Mercury's `STYLO_PREFS`.
 - **Differences from the pull request (on purpose):** positions are measured in line coordinates with the padding, border and
   margin of every open inline box counted; the cut never splits a glyph cluster; the condition is any `overflow-x` other
   than `visible` (a scroll port clips too; `hidden | clip` only before lane txt-1b) in a horizontal writing mode (not
   "not visible" and `display: flow`); `<string>` values work and three full stops stand in when the
-  font has no U+2026; RTL elides the left end; hit tests skip elided text; `scrollWidth` of an elided fragment is the whole text.
+  font has no U+2026; RTL elides the left end; `scrollWidth` of an elided fragment is the whole text. A scroll port
+  (`overflow-x: auto | scroll`) keeps all of its text painted and hittable, with the marker placed at the cut as a
+  marker (Gecko does the same, w3c/csswg-drafts#10418): dropping the glyphs there would leave blank space that the box
+  still scrolls to. Only `hidden | clip` drop them, where the user cannot reach the text. Hit tests skip elided text.
 - **Why:** truncated titles on YouTube, Gmail, GitHub and Reddit run on instead (R14d ED7, P0).
 - **Known limits:** atomic inlines are never hidden; vertical writing modes are not elided (the elision arithmetic runs along
   the inline axis, which is vertical there, while the shaped marker and the glyphs are painted along the horizontal axis);
-  the second value of the two-value syntax is parsed and ignored; the marker is not clipped to the content box.
+  the second value of the two-value syntax is parsed and ignored; the marker is not clipped to the content box; in a
+  scroll port the marker is placed in the content (it moves with the text when scrolled) instead of staying at the
+  scrollport edge as Gecko's does, because the engine has no scroll-position-dependent painting.
 - **Grapheme clusters:** the cut never falls inside a user-perceived character. `ellipsis::group_clusters_in_text` takes the text
   of the fragment (read from the inline formatting context's text, `line.rs::text_of_fragment`) and keeps the glyphs of one
   extended grapheme cluster together (UAX 29 through the `unicode-segmentation` crate, a new dependency of `servo-layout`: MIT OR
@@ -157,8 +164,9 @@ All test files named below are run by the workspace member `crates/mercury-engin
   an Indic conjunct, a decomposed Hangul syllable, CR LF, and a ligature over several graphemes. The glyph rule (a glyph with no
   character or no advance joins the one before) stays as the fallback and as a second reason to join; if the characters of the
   text and of the glyphs disagree, the text is not used.
-- **Tested by:** `tests/ellipsis.rs` (24 pure tests, run by `make test` through `crates/mercury-engine-tests`),
-  `tests/pages/compat-ellipsis.html` (14 rows).
+- **Tested by:** `tests/ellipsis.rs` (24 pure tests) and `tests/elision_policy.rs` (3 pure tests: `visible` does not elide,
+  `hidden | clip` drop the glyphs, `auto | scroll` keep them), run by `make test` through `crates/mercury-engine-tests`;
+  `tests/pages/compat-ellipsis.html` (14 rows, manual).
 - **Drop when:** the Servo bump that contains #42394 (or its successor): restore `fragment.rs`, `line.rs`, `inline/mod.rs`,
   `display_list/{mod,hit_test,stacking_context,paint_traversal}.rs`, `query.rs`, `text_run.rs`; delete `ellipsis.rs` and its test.
 

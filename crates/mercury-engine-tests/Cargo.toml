@@ -46,6 +46,10 @@ name = "counters"
 path = "../../third_party/servo-layout/tests/counters.rs"
 
 [[test]]
+name = "elision_policy"
+path = "../../third_party/servo-layout/tests/elision_policy.rs"
+
+[[test]]
 name = "ellipsis"
 path = "../../third_party/servo-layout/tests/ellipsis.rs"
 
