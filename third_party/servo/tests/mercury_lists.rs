@@ -49,7 +49,9 @@ impl ListTest {
 
     /// The x of the text after the number of an item: the wider the number, the further right.
     fn text_x(&self, id: &str) -> f64 {
-        match self.eval(format!("document.getElementById('{id}').getBoundingClientRect().x")) {
+        match self.eval(format!(
+            "document.getElementById('{id}').getBoundingClientRect().x"
+        )) {
             JSValue::Number(x) => x,
             other => panic!("expected a number, got {other:?}"),
         }
