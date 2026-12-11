@@ -4,11 +4,19 @@
 //! Stop and hard reload, until the engine's own versions land (EB32 and EF7 replace these).
 //!
 //! Stop runs `window.stop()` in the top-level document, the page's own way to end its loads.
-//! A hard reload clears the HTTP cache and then reloads, so the page is fetched again.
+//!
+//! The hard reload is a plain reload for now. A reload re-fetches the page only if its
+//! navigation carries the fetch cache mode "reload": Servo records that the navigation is a
+//! reload (`Request::reload_navigation`) but `servo-net` 0.8.0 never maps it to a cache mode,
+//! and the embedder API has no way to set one. So the page may still be answered from the HTTP
+//! cache, memory or disk. Clearing the cache first was tried and removed: `NetworkManager::
+//! clear_cache` clears every tab's cache (public and private contexts) and each
+//! `ResourceThreads::clear_cache` blocks the calling thread until the net thread answers - it
+//! froze the UI thread - and it still raced the reload. Bypassing the disk cache needs the
+//! engine's own hard reload (or a `servo-net` change mapping `reload_navigation` to
+//! `CacheMode::Reload`), not an embedder workaround.
 
-use servo::{Servo, WebView};
-
-use crate::site_data::contained;
+use servo::WebView;
 
 /// Ends the top-level document's loads. The script's result is not needed.
 pub(crate) const STOP_SCRIPT: &str = "window.stop();";
@@ -22,12 +30,8 @@ pub(crate) fn stop_loading(web_view: &WebView) {
     });
 }
 
-/// Clears the HTTP cache, then reloads the page so that it is fetched again.
-pub(crate) fn reload_bypassing_cache(web_view: &WebView, servo: &Servo) {
-    contained("clearing the cache for a hard reload", || {
-        servo.network_manager().clear_cache();
-    });
-    // The reload after a failed clear anyway: only the cached copy was lost.
+/// Reloads the page. Not yet a cache-bypassing reload; see the module note.
+pub(crate) fn hard_reload(web_view: &WebView) {
     web_view.reload();
 }
 

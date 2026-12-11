@@ -279,7 +279,6 @@ impl ServoRuntime {
             content_blocker,
             screen_metrics: Rc::clone(&screen_metrics),
             user_content: Rc::clone(&user_content),
-            servo: inner.clone(),
             after_engine_cleanup: after_engine_cleanup.clone(),
             clipboard: Rc::default(), // clipboard
             geolocation: GeolocationService::for_setup(&runtime_options.geolocation),
@@ -779,7 +778,6 @@ fn new_tab_delegate(
         geolocation,
         // media session
         browser_event_sender: browser_event_sender.clone(),
-        servo: shared.servo.clone(),
     };
     let delegate = Rc::new(BrowserDelegate {
         tab_id,

@@ -63,8 +63,6 @@ pub struct ServoWebView {
     /// Where script results (the media probe, the find script's answers) are reported, as
     /// events of this web view's tab.
     browser_event_sender: Sender<TabEvent>,
-    // nav-basics: the hard reload clears the engine's HTTP cache through Servo's network manager
-    servo: servo::Servo,
 }
 
 /// What a tab's web view shares with its delegate.
@@ -79,8 +77,6 @@ pub(crate) struct TabParts {
     pub(crate) geolocation: Option<Rc<WebViewGeolocation>>,
     // media session
     pub(crate) browser_event_sender: Sender<TabEvent>,
-    /// nav-basics: a handle to Servo, for the hard reload's cache clear.
-    pub(crate) servo: servo::Servo,
 }
 
 impl ServoWebView {
@@ -99,7 +95,6 @@ impl ServoWebView {
             clipboard,
             geolocation,
             browser_event_sender,
-            servo,
         } = parts;
         Self {
             inner,
@@ -113,7 +108,6 @@ impl ServoWebView {
             clipboard,
             geolocation,
             browser_event_sender,
-            servo,
         }
     }
 
@@ -290,7 +284,7 @@ impl TalariaWebView for ServoWebView {
 
     fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
         self.arm_document_start(Navigation::Reload); // dialogs
-        nav_interim::reload_bypassing_cache(&self.inner, &self.servo);
+        nav_interim::hard_reload(&self.inner);
         Ok(())
     }
 
