@@ -67,6 +67,7 @@ impl Fixture {
     fn new(dark: bool) -> Self {
         PLATFORM_READY.with(|ready| {
             if !ready.replace(true) {
+                common::fonts::pin();
                 slint::platform::set_platform(Box::new(SoftwarePlatform))
                     .expect("no platform is set on this thread yet");
             }

@@ -12,6 +12,8 @@
 //! The system's colour scheme cannot be forced from a test (Slint's write path is for backends),
 //! so "the scheme stays in Slint" is checked by switching `ChromePalette.theme` after one push.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -32,6 +34,7 @@ impl Platform for SoftwarePlatform {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

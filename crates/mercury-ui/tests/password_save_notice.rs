@@ -6,6 +6,8 @@
 //! 420 px, that the text stays readable, what a click and the keyboard do, and that it sits in
 //! the main window's toolbar column and is hidden with the rest of the chrome.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -248,16 +250,15 @@ fn locate(frame: &Frame, band_y: usize, colours: &Colours, context: &str) -> Ban
         runs.len() >= 3,
         "{context}: text, Retry and Dismiss expected, got {runs:?}"
     );
+    // The sentence is several words, and a word gap can be wider than the gap between two
+    // elements, so the text is a block of consecutive runs; the last two runs are the buttons.
+    let (text_runs, buttons) = runs.split_at(runs.len() - 2);
+    assert!(!text_runs.is_empty(), "{context}: no text run in {runs:?}");
     let band = Band {
-        text: runs[runs.len() - 3],
-        retry: runs[runs.len() - 2],
-        dismiss: runs[runs.len() - 1],
+        text: (text_runs[0].0, text_runs.last().expect("a text run").1),
+        retry: buttons[0],
+        dismiss: buttons[1],
     };
-    assert_eq!(
-        runs.len(),
-        3,
-        "{context}: stray marks in the band: {runs:?}"
-    );
 
     // The text starts after the 16 px of padding, and stops at least the 8 px spacing before
     // Retry (a cut text ends in an ellipsis, it never runs into the button).
@@ -771,6 +772,7 @@ fn notice_in_main_window(theme: AppTheme, name: &str) {
 // One test: Slint's platform can be set once per process.
 #[test]
 fn the_password_save_notice_renders_and_takes_clicks_and_keys_in_both_themes() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     for (theme, name) in [(ChromeTheme::Light, "light"), (ChromeTheme::Dark, "dark")] {
         notice_in_theme(theme, name);

@@ -7,6 +7,8 @@
 //! property with the same value (the toolbar's spacing and a tab's radius are both 8 px) moves
 //! pixels elsewhere and fails.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -31,6 +33,7 @@ impl Platform for SoftwarePlatform {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

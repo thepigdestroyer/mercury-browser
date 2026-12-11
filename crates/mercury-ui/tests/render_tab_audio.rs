@@ -8,6 +8,8 @@
 //! 46 px stride; with room to spare the other tabs are 184 px wide on a 190 px stride. Tabs are
 //! 38 px high, from y = 7.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -268,6 +270,7 @@ fn render_and_click(theme: ChromeTheme, name: &str) {
 
 #[test]
 fn the_sound_indicator_renders_and_toggles_mute_without_selecting_the_tab() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     for (theme, name) in [(ChromeTheme::Light, "light"), (ChromeTheme::Dark, "dark")] {
         render_and_click(theme, name);

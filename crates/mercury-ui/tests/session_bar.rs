@@ -3,6 +3,8 @@
 //! Renders the session bar on its own, through Slint's software renderer, to PNG files in
 //! `MERCURY_UI_RENDER_DIR` (when set), so that its states that need a click can be looked at.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::rc::Rc;
 
 use slint::Rgb8Pixel;
@@ -96,6 +98,7 @@ fn labels(items: &[&str]) -> ModelRc<SharedString> {
 #[test]
 fn the_session_bar_renders_its_offer_its_chooser_and_its_notice() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    fonts::pin();
     slint::platform::set_platform(Box::new(HeadlessPlatform {
         window: window.clone(),
     }))

@@ -3,6 +3,8 @@
 //! Renders the browser menu and the About window with Slint's software renderer, so they can be
 //! seen without opening them by hand. Set `MERCURY_UI_RENDER_DIR` to keep the PNGs.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -336,6 +338,7 @@ fn rgb(color: slint::Color) -> [u8; 3] {
 
 #[test]
 fn the_browser_menu_and_the_about_window_render() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
 
     let brightness = |[r, g, b]: [u8; 3]| u32::from(r) + u32::from(g) + u32::from(b);

@@ -4,3 +4,4 @@
 //! `#![cfg(feature = "test-support")]` and `mod common;`.
 
 pub mod a11y;
+pub mod fonts;

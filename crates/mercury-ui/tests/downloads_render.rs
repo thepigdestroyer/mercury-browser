@@ -4,6 +4,8 @@
 //! headlessly with Slint's software renderer, in the dark and light palettes, and checks how
 //! they answer clicks. Set `MERCURY_UI_RENDER_DIR` to also save each rendering as a PNG.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -249,6 +251,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        fonts::pin();
         slint::platform::set_platform(Box::new(TestPlatform(window.clone())))
             .expect("the platform is set once");
         let harness = Harness::new().expect("the harness builds");

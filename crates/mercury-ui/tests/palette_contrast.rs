@@ -11,6 +11,8 @@
 //! not read on it, so everything on it must take `item-selected-text`. Set `MERCURY_UI_RENDER_DIR`
 //! to also save each rendering as a PNG.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -61,6 +63,7 @@ fn advance_clock() {
 /// own thread) sets it once; when the harness runs the tests one after another on a single
 /// thread, the second call finds the first one's platform, which is the same.
 fn install_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

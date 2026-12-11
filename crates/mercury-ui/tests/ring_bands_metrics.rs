@@ -7,6 +7,8 @@
 //! One test function owns the platform and every measurement: Slint components are not `Send` and
 //! the platform is installed once per thread.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -32,6 +34,7 @@ fn width_of(metrics: &dyn GlyphMetrics, text: &str, size: f32, weight: u16) -> f
 #[test]
 fn measured_advances_are_the_real_fonts() {
     // `Err` means a platform is already set on this thread, which is fine for this test.
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(HeadlessPlatform));
 
     let created = Instant::now();
@@ -86,8 +89,11 @@ fn measured_advances_are_the_real_fonts() {
             "weight 800 ({heavy_total}) is not wider than 400 ({regular_total})"
         );
         for pair in totals.windows(2) {
+            // Advances are whole pixels at 100 px, and a variable font's weights can round one
+            // pixel out of order (Inter: 600 is 1870, 700 is 1869), so adjacent weights may
+            // differ by up to two pixels; a dropped weight is caught by the checks above.
             assert!(
-                pair[1].1 >= pair[0].1 - 1e-3,
+                pair[1].1 >= pair[0].1 - 2.0,
                 "widths are not monotonic in the weight: {totals:?}"
             );
         }

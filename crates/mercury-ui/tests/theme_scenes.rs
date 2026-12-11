@@ -13,6 +13,8 @@
 //!
 //! Set `MERCURY_UI_RENDER_DIR` to also save the pictures (`scene-<scene>-<scheme>-<look>.png`).
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -53,6 +55,7 @@ fn advance_clock() {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

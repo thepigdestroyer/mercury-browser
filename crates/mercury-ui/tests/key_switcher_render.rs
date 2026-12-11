@@ -13,6 +13,8 @@
 //! The two parts of a card the renderer must get right are asserted by pixels: the halo (a circle
 //! ring) and the tab ring (one filled `Path` of arcs per tab), at the middle of every segment.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::{Cell, RefCell};
 use std::f32::consts::PI;
 use std::path::PathBuf;
@@ -65,6 +67,7 @@ impl Platform for SoftwarePlatform {
 fn init() {
     READY.with(|ready| {
         if !ready.replace(true) {
+            fonts::pin();
             slint::platform::set_platform(Box::new(SoftwarePlatform))
                 .expect("no platform is set on this thread yet");
         }

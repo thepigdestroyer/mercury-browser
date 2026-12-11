@@ -4,6 +4,8 @@
 //! list the same 27 lengths, the Slint defaults are the roomy preset, and `apply_look` sets every
 //! property from the field of the same name (no setter wired to another property).
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::rc::Rc;
 
 use mercury_appearance::Metrics;
@@ -21,6 +23,7 @@ impl Platform for SoftwarePlatform {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

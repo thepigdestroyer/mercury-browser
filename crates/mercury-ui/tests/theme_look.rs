@@ -4,6 +4,8 @@
 //! kind of window that takes the chrome theme (`settings::apply_chrome_theme` is generic over
 //! them, so each must have both globals).
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::rc::Rc;
 
 use mercury_appearance::resolve::AppearanceSettings;
@@ -25,6 +27,7 @@ impl Platform for SoftwarePlatform {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

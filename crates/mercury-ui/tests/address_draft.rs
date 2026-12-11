@@ -4,6 +4,8 @@
 //! the application can tell the user's own text from the page's address: typing makes a draft,
 //! Return accepts it and Escape restores the committed address.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -29,6 +31,7 @@ fn key(window: &slint::Window, text: impl Into<slint::SharedString> + Clone) {
 
 #[test]
 fn typing_makes_a_draft_that_return_accepts_and_escape_drops() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     let window = MainWindow::new().expect("the main window can be created");
     window.window().set_size(LogicalSize::new(900.0, 400.0));

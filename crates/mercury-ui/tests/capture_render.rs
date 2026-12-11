@@ -5,6 +5,8 @@
 //! permission prompt's camera and microphone form ("Remember for this site until you quit", and
 //! the notice when macOS refuses). Set `MERCURY_UI_RENDER_DIR` to save each rendering as a PNG.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -150,6 +152,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        fonts::pin();
         slint::platform::set_platform(Box::new(TestPlatform(window.clone())))
             .expect("the platform is set once");
         let harness = Harness::new().expect("the harness builds");

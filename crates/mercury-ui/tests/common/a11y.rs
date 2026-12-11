@@ -35,6 +35,7 @@ thread_local! {
 pub fn init() {
     PLATFORM_READY.with(|ready| {
         if !ready.replace(true) {
+            super::fonts::pin();
             i_slint_backend_testing::init_no_event_loop();
         }
     });

@@ -9,6 +9,8 @@
 //!
 //! No window is opened. Set `MERCURY_UI_RENDER_DIR` to a directory to get the PNGs.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -50,6 +52,7 @@ impl Platform for SoftwarePlatform {
 fn init() {
     READY.with(|ready| {
         if !ready.replace(true) {
+            fonts::pin();
             slint::platform::set_platform(Box::new(SoftwarePlatform))
                 .expect("no platform is set on this thread yet");
         }

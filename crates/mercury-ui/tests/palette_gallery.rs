@@ -7,6 +7,8 @@
 //! Set `MERCURY_PALETTE_DIR` to save them as `<dir>/<palette>/<n>-<scene>-<scheme>.png`, the file
 //! names of the theme-plumbing owner set.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -47,6 +49,7 @@ fn advance_clock() {
 }
 
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

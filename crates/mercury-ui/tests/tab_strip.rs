@@ -4,6 +4,8 @@
 //! renderer (no display, no OS input): pinned tabs, the overflow "all tabs" button, tab search,
 //! dragging, the tab menu and the hover preview. Set `MERCURY_UI_RENDER_DIR` to keep the PNGs.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -30,6 +32,7 @@ impl Platform for SoftwarePlatform {
 /// Slint's platform belongs to the thread, and a test thread may be reused for a second test
 /// when tests run one at a time.
 fn init_platform() {
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

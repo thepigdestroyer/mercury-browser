@@ -122,30 +122,46 @@ component KeyTileView inherits Rectangle {
         }
     }
 
-    Text {
+    // The name and the count are clipped to their own boxes: a colour-emoji glyph can overhang
+    // its advance, and text must never paint into the tile's padding.
+    Rectangle {
         x: 6px;
         y: root.metrics.name-y;
         width: root.metrics.tile-width - 12px;
-        text: root.tile.name;
-        font-size: root.metrics.name-font;
-        font-weight: 600;
-        color: ChromePalette.text;
-        horizontal-alignment: center;
-        overflow: elide;
-        accessible-role: none;
+        height: root.metrics.tile-height - root.metrics.name-y;
+        background: transparent;
+        clip: true;
+
+        Text {
+            width: 100%;
+            text: root.tile.name;
+            font-size: root.metrics.name-font;
+            font-weight: 600;
+            color: ChromePalette.text;
+            horizontal-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
     }
 
-    Text {
+    Rectangle {
         x: 6px;
         y: root.metrics.count-y;
         width: root.metrics.tile-width - 12px;
-        text: root.tile.count-text;
-        font-size: root.metrics.count-font;
-        font-weight: 400;
-        color: ChromePalette.text-secondary;
-        horizontal-alignment: center;
-        overflow: elide;
-        accessible-role: none;
+        height: root.metrics.tile-height - root.metrics.count-y;
+        background: transparent;
+        clip: true;
+
+        Text {
+            width: 100%;
+            text: root.tile.count-text;
+            font-size: root.metrics.count-font;
+            font-weight: 400;
+            color: ChromePalette.text-secondary;
+            horizontal-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
     }
 
     // Last, so it is on top: a click chooses the group.

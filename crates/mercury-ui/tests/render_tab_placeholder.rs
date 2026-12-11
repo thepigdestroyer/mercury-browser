@@ -12,6 +12,8 @@
 //! 46 px stride; with room to spare the other tabs are 184 px wide on a 190 px stride. Tabs are
 //! 38 px high, from y = 7.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -290,6 +292,7 @@ fn check(palette: Option<&'static Palette>, theme: ChromeTheme, scheme: Scheme, 
 
 #[test]
 fn a_tab_without_an_icon_shows_the_mercury_mark_in_the_themes_accent() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     let schemes = [
         (ChromeTheme::Light, Scheme::Light, "light"),
@@ -310,6 +313,7 @@ fn a_tab_without_an_icon_shows_the_mercury_mark_in_the_themes_accent() {
 
 #[test]
 fn the_mark_changes_with_the_palette_and_no_two_chosen_palettes_share_it() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).ok();
     for (theme, scheme) in [
         (ChromeTheme::Light, Scheme::Light),

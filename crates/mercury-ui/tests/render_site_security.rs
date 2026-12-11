@@ -5,6 +5,8 @@
 //! address, the site-information popover and the HTTPS-only interstitial, in each appearance.
 //! Set `MERCURY_UI_RENDER_DIR` to keep the PNGs.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -172,6 +174,7 @@ fn render_interstitial(theme: ChromeTheme, name: &str) {
 
 #[test]
 fn the_site_security_chrome_renders() {
+    fonts::pin();
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     for (theme, name) in THEMES {
         render_popover(theme, name);

@@ -5,6 +5,8 @@
 //! take focus from the address field, and losing focus closes the list (as the application's
 //! `address-blurred` handler does).
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -34,6 +36,7 @@ fn row(title: &str) -> SuggestionRow {
 fn clicking_a_suggestion_row_chooses_it() {
     let platform_window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     platform_window.set_size(PhysicalSize::new(1180, 760));
+    fonts::pin();
     slint::platform::set_platform(Box::new(Headless {
         window: platform_window.clone(),
     }))

@@ -7,6 +7,8 @@
 //! directory to get the PNGs. The placement of the pins is tested in `src/ring_bands/flags.rs`.
 #![cfg(feature = "test-support")]
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -313,6 +315,7 @@ fn check_mute_clicks(theme: ChromeTheme, name: &str) {
 
 fn use_software_platform() {
     // The platform is set once per thread; a second call on the same thread is an error to ignore.
+    fonts::pin();
     let _ = slint::platform::set_platform(Box::new(SoftwarePlatform));
 }
 

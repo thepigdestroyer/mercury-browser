@@ -6,6 +6,8 @@
 //!
 //! The page tiles here are synthetic: the real ones come from the PDF helper process.
 
+#[path = "common/fonts.rs"]
+mod fonts;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -196,6 +198,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        fonts::pin();
         slint::platform::set_platform(Box::new(TestPlatform(window.clone())))
             .expect("the platform is set once");
         let harness = Harness::new().expect("the harness builds");
