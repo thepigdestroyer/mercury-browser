@@ -543,11 +543,9 @@ fn copy_image_sends_raw_pixels() {
          src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
          </body>",
     );
-    // The image decodes asynchronously: wait until it is complete.
+    // The image decodes asynchronously: wait (while it is zero) for its width.
     test.servo_test.spin(|| {
-        test.evaluate(
-            "document.getElementById('i').complete && document.getElementById('i').naturalWidth",
-        ) != JSValue::Number(0.)
+        test.evaluate("document.getElementById('i').naturalWidth || 0") == JSValue::Number(0.)
     });
     let menu = open_context_menu(&test, servo::DevicePoint::new(10., 10.));
     menu.select(servo::ContextMenuAction::CopyImage);
