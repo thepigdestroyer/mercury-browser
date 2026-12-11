@@ -251,9 +251,9 @@ impl Pasteboard for MemoryPasteboard {
             .collect();
         drop(items);
         // A clipboard seeded with text only has no items: offer the text.
-        if kept.is_empty() &&
-            (mimes.is_empty() || mimes.iter().any(|mime| is_text_plain(mime))) &&
-            let Some(text) = self.text()
+        if kept.is_empty()
+            && (mimes.is_empty() || mimes.iter().any(|mime| is_text_plain(mime)))
+            && let Some(text) = self.text()
         {
             kept.push(PasteboardItem {
                 mime: TEXT_PLAIN_MIME.to_owned(),

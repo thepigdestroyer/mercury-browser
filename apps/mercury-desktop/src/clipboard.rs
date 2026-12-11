@@ -138,14 +138,12 @@ impl Pasteboard for SystemPasteboard {
             return;
         }
         // The engine sends copied images as PNG items; a decoded image wins over them.
-        let image = image
-            .cloned()
-            .or_else(|| {
-                items
-                    .iter()
-                    .find(|item| mime_essence(&item.mime).eq_ignore_ascii_case("image/png"))
-                    .and_then(|item| png_to_rgba(&item.bytes))
-            });
+        let image = image.cloned().or_else(|| {
+            items
+                .iter()
+                .find(|item| mime_essence(&item.mime).eq_ignore_ascii_case("image/png"))
+                .and_then(|item| png_to_rgba(&item.bytes))
+        });
         if let Some(image) = image {
             let _written = self.with(|clipboard| {
                 clipboard.set().image(arboard::ImageData {
@@ -154,7 +152,6 @@ impl Pasteboard for SystemPasteboard {
                     bytes: image.rgba.into(),
                 })
             });
-            return;
         }
         // Nothing here is writable (rich items without text, no image): keep the clipboard
         // instead of wiping it.
@@ -162,24 +159,24 @@ impl Pasteboard for SystemPasteboard {
 
     fn read_items(&self, mimes: &[String]) -> Vec<PasteboardItem> {
         let mut items = Vec::new();
-        if wanted(mimes, TEXT_PLAIN_MIME) {
-            if let Some(text) = self.read_text() {
-                items.push(PasteboardItem {
-                    mime: TEXT_PLAIN_MIME.to_owned(),
-                    bytes: text.into_bytes(),
-                });
-            }
+        if wanted(mimes, TEXT_PLAIN_MIME)
+            && let Some(text) = self.read_text()
+        {
+            items.push(PasteboardItem {
+                mime: TEXT_PLAIN_MIME.to_owned(),
+                bytes: text.into_bytes(),
+            });
         }
-        if wanted(mimes, "text/html") {
-            if let Some(html) = self.with(|clipboard| clipboard.get().html()) {
-                items.push(PasteboardItem {
-                    mime: "text/html".to_owned(),
-                    bytes: html.into_bytes(),
-                });
-            }
+        if wanted(mimes, "text/html")
+            && let Some(html) = self.with(|clipboard| clipboard.get().html())
+        {
+            items.push(PasteboardItem {
+                mime: "text/html".to_owned(),
+                bytes: html.into_bytes(),
+            });
         }
-        if wanted(mimes, "image/png") {
-            if let Some(png) = self
+        if wanted(mimes, "image/png")
+            && let Some(png) = self
                 .with(|clipboard| clipboard.get().image())
                 .and_then(|image| {
                     rgba_to_png(&PasteboardImage {
@@ -188,12 +185,11 @@ impl Pasteboard for SystemPasteboard {
                         rgba: image.bytes.into_owned(),
                     })
                 })
-            {
-                items.push(PasteboardItem {
-                    mime: "image/png".to_owned(),
-                    bytes: png,
-                });
-            }
+        {
+            items.push(PasteboardItem {
+                mime: "image/png".to_owned(),
+                bytes: png,
+            });
         }
         items
     }

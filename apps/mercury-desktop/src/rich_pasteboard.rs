@@ -32,7 +32,9 @@ pub(crate) fn png_to_rgba(png: &[u8]) -> Option<PasteboardImage> {
     if u64::from(width) * u64::from(height) > MAX_RAW_IMAGE_PIXELS {
         return None;
     }
-    let pixels = image::DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    let pixels = image::DynamicImage::from_decoder(decoder)
+        .ok()?
+        .into_rgba8();
     Some(PasteboardImage {
         width,
         height,
@@ -101,7 +103,10 @@ mod tests {
     fn wanted_empty_means_all() {
         assert!(wanted(&[], "text/html"));
         assert!(wanted(&[], "image/png"));
-        let mimes = vec!["text/plain;charset=utf-8".to_owned(), "image/png".to_owned()];
+        let mimes = vec![
+            "text/plain;charset=utf-8".to_owned(),
+            "image/png".to_owned(),
+        ];
         assert!(wanted(&mimes, "text/plain"));
         assert!(wanted(&mimes, "image/png"));
         assert!(!wanted(&mimes, "text/html"));

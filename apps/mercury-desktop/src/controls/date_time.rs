@@ -57,12 +57,7 @@ pub(crate) struct DateModel {
 }
 
 impl DateModel {
-    pub(crate) fn new(
-        kind: PickerKind,
-        value: &str,
-        min: Option<&str>,
-        max: Option<&str>,
-    ) -> Self {
+    pub(crate) fn new(kind: PickerKind, value: &str, min: Option<&str>, max: Option<&str>) -> Self {
         let value = parse_value(kind, value).unwrap_or_else(mercury_ui::date_picker::today);
         let min = min.and_then(|min| parse_value(kind, min));
         let max = max.and_then(|max| parse_value(kind, max));
@@ -251,12 +246,7 @@ mod tests {
 
     #[test]
     fn return_answers_and_escape_cancels() {
-        let mut model = DateModel::new(
-            PickerKind::DatetimeLocal,
-            "2026-11-22T13:45",
-            None,
-            None,
-        );
+        let mut model = DateModel::new(PickerKind::DatetimeLocal, "2026-11-22T13:45", None, None);
         assert_eq!(
             model.key(DateKey::Return),
             DateOutcome::Close(Some("2026-11-22T13:45".to_owned()))

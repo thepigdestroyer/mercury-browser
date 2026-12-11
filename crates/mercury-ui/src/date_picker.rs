@@ -281,15 +281,15 @@ pub fn month_grid(
 /// when both sides carry one (the date kinds keep midnight).
 pub fn is_outside(date: DateTime, min: Option<DateTime>, max: Option<DateTime>) -> bool {
     let day = |date: DateTime| (date.year, date.month, date.day);
-    if let Some(min) = min {
-        if day(date) < day(min) || (day(date) == day(min) && time_of(date) < time_of(min)) {
-            return true;
-        }
+    if let Some(min) = min
+        && (day(date) < day(min) || (day(date) == day(min) && time_of(date) < time_of(min)))
+    {
+        return true;
     }
-    if let Some(max) = max {
-        if day(date) > day(max) || (day(date) == day(max) && time_of(date) > time_of(max)) {
-            return true;
-        }
+    if let Some(max) = max
+        && (day(date) > day(max) || (day(date) == day(max) && time_of(date) > time_of(max)))
+    {
+        return true;
     }
     false
 }

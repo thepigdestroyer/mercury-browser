@@ -29,7 +29,9 @@ const POPUP: (u32, u32, u32, u32) = (100, 100, 280, 336);
 fn the_date_picker_renders_a_month_grid_with_the_selected_day() {
     slint::platform::set_platform(Box::new(SoftwarePlatform)).expect("no platform is set yet");
     let window = MainWindow::new().expect("the main window can be created");
-    window.global::<ChromePalette>().set_theme(ChromeTheme::Light);
+    window
+        .global::<ChromePalette>()
+        .set_theme(ChromeTheme::Light);
     window.window().set_size(LogicalSize::new(900.0, 560.0));
     window.set_controls_popup(4);
     window.set_controls_popup_x(POPUP.0 as f32);

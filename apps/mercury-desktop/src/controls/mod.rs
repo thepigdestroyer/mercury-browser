@@ -874,12 +874,7 @@ fn open_popup(
             max,
             step: _,
         } => {
-            let model = DateModel::new(
-                picker_kind(*kind),
-                value,
-                min.as_deref(),
-                max.as_deref(),
-            );
+            let model = DateModel::new(picker_kind(*kind), value, min.as_deref(), max.as_deref());
             refresh_date(window, &model);
             Popup::DateTime {
                 model,
@@ -1014,12 +1009,7 @@ fn show_popup(window: &MainWindow, popup: &Popup, page: Rect, zoom: u16, opened:
             };
             (
                 POPUP_DATE_TIME,
-                Some(place_beside(
-                    element,
-                    DATE_PICKER_WIDTH,
-                    height,
-                    page,
-                )),
+                Some(place_beside(element, DATE_PICKER_WIDTH, height, page)),
             )
         }
         Popup::Validation { anchor } => {
