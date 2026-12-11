@@ -211,12 +211,7 @@ impl SiteSettingsHandle {
     /// Ends the visit to `origin` if no tab shows it any more; the last tab leaving is what
     /// ends a `ThisVisit` lifetime.
     fn end_visit_if_last(&self, origin: &Origin) {
-        if self
-            .tabs
-            .borrow()
-            .values()
-            .any(|current| current == origin)
-        {
+        if self.tabs.borrow().values().any(|current| current == origin) {
             return;
         }
         let ended = self.model.borrow_mut().end_visit(origin);

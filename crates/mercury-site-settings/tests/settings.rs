@@ -669,10 +669,16 @@ fn merging_a_load_keeps_rules_set_while_it_ran() {
     current.merge_loaded(stored);
 
     assert_eq!(current.zoom_percent(Some(&a), NOW), 125);
-    assert_eq!(current.permission(Some(&a), Axis::Camera, NOW), Setting::Block);
+    assert_eq!(
+        current.permission(Some(&a), Axis::Camera, NOW),
+        Setting::Block
+    );
     // The visit ends: the stored allow is still there beneath it.
     assert_eq!(current.end_visit(&a), 1);
-    assert_eq!(current.permission(Some(&a), Axis::Camera, NOW), Setting::Allow);
+    assert_eq!(
+        current.permission(Some(&a), Axis::Camera, NOW),
+        Setting::Allow
+    );
     assert_eq!(
         current.permission(Some(&origin("https://b.com")), Axis::Microphone, NOW),
         Setting::Block

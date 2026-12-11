@@ -123,7 +123,9 @@ mod tests {
         ));
         let handlers = handle.model.borrow().handlers_for("mailto");
         assert_eq!(
-            handlers.first().map(|handler| handler.url_template.as_str()),
+            handlers
+                .first()
+                .map(|handler| handler.url_template.as_str()),
             Some("https://mail.a.test/compose?to=%s")
         );
         assert!(

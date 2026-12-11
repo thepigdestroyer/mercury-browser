@@ -330,8 +330,8 @@ pub(crate) fn remembered_reply(
     accepted: bool,
     lifetime: i32,
 ) -> PageRequestReply {
-    let stored = lifetime > 0
-        && crate::site_settings::remember_permission(pending, accepted, lifetime);
+    let stored =
+        lifetime > 0 && crate::site_settings::remember_permission(pending, accepted, lifetime);
     if stored {
         // The stored rule has the chosen lifetime: no visit rule may shadow it.
         reply.without_remembering()
@@ -846,7 +846,10 @@ mod tests {
         assert_eq!(remember_label(PagePermission::Push), "");
         assert_eq!(remember_label(PagePermission::Speaker), "");
         assert_eq!(remember_label(PagePermission::DeviceInfo), "");
-        assert_eq!(remember_label(PagePermission::PersistentStorage), REMEMBER_FOR_VISIT);
+        assert_eq!(
+            remember_label(PagePermission::PersistentStorage),
+            REMEMBER_FOR_VISIT
+        );
     }
 
     #[test]
