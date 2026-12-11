@@ -588,6 +588,8 @@ export component MainWindow inherits Window {
     // --- nav-basics ---
     // The back or forward history, shown by a long press or right click on Back or Forward.
     in property <[HistoryPopupRow]> history-popup-rows;
+    // There are more entries than the popup lists: it offers "Show full history".
+    in property <bool> history-popup-truncated;
     in-out property <bool> history-popup-forward;
     callback history-popup-requested(bool);
     callback history-popup-activated(bool, int);
@@ -793,10 +795,14 @@ export component MainWindow inherits Window {
                         x: back-button.width - self.width;
                         y: back-button.height + 4px;
                         rows: root.history-popup-rows;
-                        show-full-history-row: true;
+                        show-full-history-row: root.history-popup-truncated;
                         accessible-title: "Back history";
                         activated(index) => {
                             root.history-popup-activated(false, index);
+                        }
+                        // The keyboard highlight does not survive the popup closing.
+                        dismissed => {
+                            back-history-popup.highlighted = -1;
                         }
                     }
                 }
@@ -817,10 +823,13 @@ export component MainWindow inherits Window {
                         x: forward-button.width - self.width;
                         y: forward-button.height + 4px;
                         rows: root.history-popup-rows;
-                        show-full-history-row: true;
+                        show-full-history-row: root.history-popup-truncated;
                         accessible-title: "Forward history";
                         activated(index) => {
                             root.history-popup-activated(true, index);
+                        }
+                        dismissed => {
+                            forward-history-popup.highlighted = -1;
                         }
                     }
                 }

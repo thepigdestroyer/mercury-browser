@@ -53,6 +53,7 @@ pub(crate) fn show(window: &MainWindow, controller: &RefCell<BrowserController>,
         return;
     }
     window.set_history_popup_rows(slint::ModelRc::new(slint::VecModel::from(rows_for(&popup))));
+    window.set_history_popup_truncated(popup.truncated);
     window.set_history_popup_forward(forward);
     window.invoke_show_history_popup(forward);
 }

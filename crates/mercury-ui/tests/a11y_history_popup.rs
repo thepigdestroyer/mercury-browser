@@ -104,8 +104,25 @@ fn main_window_with_history_open(forward: bool) -> MainWindow {
     let window = MainWindow::new().unwrap();
     a11y::open_window(&window, WIDTH, HEIGHT);
     window.set_history_popup_rows(entries(&TITLES));
+    // More history than the popup lists: the case "Show full history" is for.
+    window.set_history_popup_truncated(true);
     window.invoke_show_history_popup(forward);
     window
+}
+
+#[test]
+fn full_history_is_offered_on_the_main_window_only_when_the_list_is_truncated() {
+    let window = main_window_with_history_open(false);
+    let shown = || {
+        a11y::subtree(&a11y::control(&window, Role::List, "Back history"))
+            .iter()
+            .any(|node| node.label == "Show full history")
+    };
+    assert!(shown(), "more history than listed: it is offered");
+
+    window.set_history_popup_truncated(false);
+
+    assert!(!shown(), "all history listed: it is not");
 }
 
 #[test]
