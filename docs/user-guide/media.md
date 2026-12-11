@@ -99,10 +99,9 @@ anything the page un-muted.
 The tab that most recently started playing sound appears in Control Centre's Now Playing. It shows
 the page's title, artist and album, cut to 256 characters and cleaned of control characters. It
 also always names the page's site: as the artist when the page gives none, otherwise after the
-album. The play/pause key (and AirPods controls) acts on that tab. Servo has one media session
-for all tabs, so while another tab also plays, play and pause are done inside the page and next and
-previous are not offered; when that tab plays alone, they go through Servo and reach pages that
-handle them through the Media Session API.
+album. The play/pause key (and AirPods controls) acts on that tab. Each tab has its own media
+session, so the keys keep acting on the Now Playing tab even while other tabs play, and next and
+previous reach pages that handle them through the Media Session API.
 
 The tab stays in Now Playing while paused, so play resumes it. It is removed when the tab stops,
 goes to another page, is muted or is closed. A tab that pauses and plays again within a second (as
