@@ -500,9 +500,28 @@ fn c13_every_error_is_reported_once() {
         ));
     }
     stop.store(true, Ordering::SeqCst);
+    // The events are delivered on the worker thread, so wait for them before counting; then the
+    // count says they were reported once, not that a second one is on its way.
+    let wait = Duration::from_secs(5);
+    assert!(
+        rig.rec.wait_for(wait, |log| log
+            .iter()
+            .filter(|r| matches!(r.event, MseEvent::AppendError { .. }))
+            .count()
+            == 1),
+        "the append error is reported"
+    );
     assert_eq!(
         rig.rec.count(|e| matches!(e, MseEvent::AppendError { .. })),
         1
+    );
+    assert!(
+        rig.rec.wait_for(wait, |log| log
+            .iter()
+            .filter(|r| matches!(r.event, MseEvent::SourceEnded { .. }))
+            .count()
+            == 1),
+        "the stream ended"
     );
     assert_eq!(
         rig.rec.count(|e| matches!(e, MseEvent::SourceEnded { .. })),
