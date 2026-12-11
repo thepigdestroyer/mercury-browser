@@ -17,12 +17,48 @@ fn handle() -> Rc<SiteSettingsHandle> {
         this: this.clone(),
         model: RefCell::new(SiteSettings::new()),
         tabs: RefCell::default(),
+        applied_tab: Cell::new(None),
         last_sweep: Cell::new(0),
     })
 }
 
 fn decisions(handle: &Rc<SiteSettingsHandle>) -> SitePermissionDecisions {
     handle.decisions()
+}
+
+/// Makes `handle` the run's site settings for the thread (the prompt and remember paths read
+/// it from there).
+fn install(handle: &Rc<SiteSettingsHandle>) {
+    super::HANDLE.with(|current| *current.borrow_mut() = Some(Rc::clone(handle)));
+}
+
+/// A pending permission request for `url`, through a real controller.
+fn pending_permission(
+    controller: &mut talaria_core::BrowserController,
+    url: &str,
+    id: u64,
+    permission: PagePermission,
+) {
+    use std::time::Duration;
+
+    use talaria_core::{BrowserEvent, PageRequest, PageRequestId, PageRequestKind};
+
+    let tab = controller.active_tab_id();
+    controller.handle_event(
+        tab,
+        BrowserEvent::AddressChanged {
+            url: url.to_owned(),
+        },
+    );
+    controller.handle_event(
+        tab,
+        BrowserEvent::PageRequested(PageRequest {
+            id: PageRequestId::new(id),
+            url: url.to_owned(),
+            kind: PageRequestKind::Permission(permission),
+            received_at: Duration::ZERO,
+        }),
+    );
 }
 
 fn set(handle: &SiteSettingsHandle, pattern: &str, axis: Axis, value: Value) {
@@ -250,6 +286,182 @@ fn stop_capture_forgets_the_inherited_camera_and_microphone_rules() {
 }
 
 #[test]
+fn a_timed_capture_answer_is_stored_for_both_devices_with_the_chosen_expiry() {
+    use talaria_core::BrowserController;
+
+    let handle = handle();
+    install(&handle);
+    let mut controller = BrowserController::default();
+    // The engine asks for the microphone first and the camera joins the same prompt.
+    for (id, permission) in [(1, PagePermission::Microphone), (2, PagePermission::Camera)] {
+        pending_permission(&mut controller, "https://example.com/meet", id, permission);
+    }
+    let pending = controller
+        .pending_page_request(controller.active_tab_id())
+        .expect("pending");
+    assert_eq!(pending.paired_permission(), Some(PagePermission::Camera));
+
+    assert!(super::remember_permission(&pending, true, 1));
+
+    let now = super::now_ms();
+    let model = handle.model.borrow();
+    let origin = mercury_site_settings::Origin::parse("https://example.com").expect("origin");
+    for axis in [Axis::Camera, Axis::Microphone] {
+        let resolved = model.resolve(Some(&origin), axis, now);
+        assert_eq!(
+            resolved.value,
+            Value::Permission(Setting::Allow),
+            "{axis:?}"
+        );
+        let mercury_site_settings::Source::Rule(rule) = resolved.source else {
+            panic!("{axis:?} has no rule");
+        };
+        assert!(
+            matches!(rule.lifetime, Lifetime::Until(_)),
+            "{axis:?} keeps the chosen expiry, not the visit"
+        );
+    }
+}
+
+#[test]
+fn a_cross_origin_iframes_timed_answer_is_not_persisted_for_the_top_level_site() {
+    use talaria_core::BrowserController;
+
+    // Servo reports only the top-level URL for a permission request, so a request from a
+    // cross-origin iframe is indistinguishable from the page's own. The answer may then not
+    // be stored as a rule of the top-level site: it stays for the visit.
+    let handle = handle();
+    install(&handle);
+    let mut controller = BrowserController::default();
+    pending_permission(
+        &mut controller,
+        "https://example.com/embedder",
+        1,
+        PagePermission::PersistentStorage,
+    );
+    let pending = controller
+        .pending_page_request(controller.active_tab_id())
+        .expect("pending");
+
+    assert!(!super::remember_permission(&pending, true, 3));
+
+    assert!(
+        handle.model.borrow().rules(super::now_ms()).is_empty(),
+        "no rule is stored under the top-level origin"
+    );
+}
+
+#[test]
+fn a_timed_capture_answer_asks_for_no_visit_rule() {
+    use talaria_core::{BrowserController, PageRequestAnswer, PageRequestReply};
+
+    let handle = handle();
+    install(&handle);
+    let mut controller = BrowserController::default();
+    pending_permission(
+        &mut controller,
+        "https://example.com/meet",
+        1,
+        PagePermission::Camera,
+    );
+    let pending = controller
+        .pending_page_request(controller.active_tab_id())
+        .expect("pending");
+    let reply = PageRequestReply::new(PageRequestAnswer::Accept);
+
+    let timed = crate::page_requests::remembered_reply(&pending, reply.clone(), true, 1);
+
+    assert_eq!(
+        timed, reply,
+        "the stored timed rule is not shadowed by a visit rule"
+    );
+
+    let visit = crate::page_requests::remembered_reply(&pending, reply.clone(), true, 0);
+    assert_eq!(visit, reply.remembering_for_site());
+}
+
+#[test]
+fn a_sound_block_mutes_the_tab_and_leaving_the_site_unmutes_it() {
+    use talaria_core::{BrowserCommand, BrowserController, BrowserEvent};
+
+    let handle = handle();
+    install(&handle);
+    set(
+        &handle,
+        "site:example.com",
+        Axis::Sound,
+        Value::Permission(Setting::Block),
+    );
+    let mut controller = BrowserController::default();
+    let tab = controller.active_tab_id();
+    controller.handle_event(
+        tab,
+        BrowserEvent::AddressChanged {
+            url: "https://example.com/".to_owned(),
+        },
+    );
+
+    super::upkeep(&mut controller);
+
+    assert!(controller.active_state().is_audio_muted());
+    assert!(controller.active_state().is_audio_muted_by_site_rule());
+    let commands = std::iter::from_fn(|| controller.next_command())
+        .map(|command| command.command().clone())
+        .collect::<Vec<_>>();
+    assert!(commands.contains(&BrowserCommand::SetAudioMuted { muted: true }));
+
+    controller.handle_event(
+        tab,
+        BrowserEvent::AddressChanged {
+            url: "https://other.test/".to_owned(),
+        },
+    );
+    super::upkeep(&mut controller);
+
+    assert!(!controller.active_state().is_audio_muted());
+    let commands = std::iter::from_fn(|| controller.next_command())
+        .map(|command| command.command().clone())
+        .collect::<Vec<_>>();
+    assert!(
+        commands.contains(&BrowserCommand::SetAudioMuted { muted: false }),
+        "the tab is unmuted when the blocked site is left: {commands:?}"
+    );
+}
+
+#[test]
+fn a_restored_tab_gets_its_sites_rules_when_it_becomes_active() {
+    use talaria_core::{BrowserController, RestoredTab};
+
+    let handle = handle();
+    install(&handle);
+    set(&handle, "site:restored.test", Axis::Zoom, Value::Zoom(150));
+    let mut controller = BrowserController::default();
+    let restored = controller
+        .open_restored_tab(
+            1,
+            &RestoredTab {
+                url: Some("https://restored.test/".to_owned()),
+                title: "Page".to_owned(),
+                zoom_percent: 90,
+                pinned: false,
+            },
+        )
+        .expect("the address resolves");
+    // Registered on this pump while another tab is active.
+    super::upkeep(&mut controller);
+    assert_eq!(controller.active_state().zoom_percent(), 100);
+
+    assert!(controller.select_tab(restored));
+    super::upkeep(&mut controller);
+
+    assert_eq!(
+        controller.active_state().zoom_percent(),
+        150,
+        "becoming active applies the site's zoom, not the snapshot's"
+    );
+}
+
+#[test]
 fn every_promptable_permission_maps_to_an_axis_or_is_listed_as_having_none() {
     let table = [
         (PagePermission::Geolocation, true),
@@ -400,12 +612,18 @@ fn the_legacy_lists_are_imported_once() {
     let model = handle.model.borrow();
     assert_eq!(
         model.rules(now).len(),
-        rules,
-        "the second import changes nothing"
+        rules + 1,
+        "a never-save origin added later is imported too"
     );
     let other = mercury_site_settings::Origin::parse("https://other.example").expect("an origin");
     assert_eq!(
         model.permission(Some(&other), Axis::SavePasswords, now),
-        Setting::Allow
+        Setting::Block
     );
+    // The defaults are not written again.
+    assert_eq!(
+        model.default_for(Axis::Popups, now),
+        Value::Permission(Setting::Allow)
+    );
+    assert_eq!(model.default_for(Axis::Zoom, now), Value::Zoom(125));
 }
