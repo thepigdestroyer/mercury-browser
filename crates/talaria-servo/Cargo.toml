@@ -28,6 +28,8 @@ mercury-a11y = { path = "../mercury-a11y" }
 getrandom.workspace = true
 mercury-proxy = { path = "../mercury-proxy" }
 mercury-site-security = { path = "../mercury-site-security" }
+# net: the sign-in exception list, and the TLS facts and their summary (net_policy.rs, net_messages.rs).
+mercury-net-policy = { path = "../mercury-net-policy" }
 # sh-pages: the view-source handler (`view_source.rs`) fetches, highlights and renders with this crate.
 futures-util.workspace = true
 mercury-view-source = { path = "../mercury-view-source" }

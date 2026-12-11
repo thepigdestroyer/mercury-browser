@@ -25,8 +25,13 @@
 //!
 //! [`EngineSwitches::set_block_third_party_cookies`]: crate::EngineSwitches::set_block_third_party_cookies
 
+use std::time::Duration;
+
 use servo::{NetPolicy, NetPolicyStats, Preferences, ServoUrl};
 use url::Url;
+
+/// The cookie lifetime cap Mercury ships (EF12, N2-D10): 180 days, the owner's "6 months".
+pub(crate) const COOKIE_LIFETIME_CAP_DAYS: u32 = 180;
 
 /// What the browser decides about the network policy when it starts the engine. The default is the owner's
 /// "Standard + GPC on + third-party cookies blocked" (decision O-18).
@@ -69,6 +74,32 @@ pub(crate) fn install_into(
     // The header and `navigator.globalPrivacyControl` come from one value.
     policy.set_global_privacy_control(setup.global_privacy_control);
     preferences.privacy_gpc_enabled = setup.global_privacy_control;
+    // The net-2 switches (EC7, EF12): partitioned cookies in third-party contexts, the sign-in
+    // exception pairs, and the cookie lifetime cap. There is no interface for them yet, so they
+    // are the engine's constants; a settings page changes them through this one function.
+    install_switches(policy, true, true, Some(COOKIE_LIFETIME_CAP_DAYS));
+}
+
+/// The net-2 switches, installed apart from [`NetPolicySetup`] so that each one can be tested
+/// on and off: CHIPS (partitioned third-party cookies), the built-in sign-in exception pairs,
+/// and the cookie lifetime cap in days (`None` = Servo 0.8's 400-day clamp only).
+pub(crate) fn install_switches(
+    policy: &NetPolicy,
+    chips: bool,
+    signin_exceptions: bool,
+    cookie_lifetime_cap_days: Option<u32>,
+) {
+    policy.set_chips_enabled(chips);
+    for pair in mercury_net_policy::signin_exceptions() {
+        policy.allow_third_party_cookies_between(
+            pair.embedded.to_owned(),
+            pair.top_level.to_owned(),
+            signin_exceptions,
+        );
+    }
+    policy.set_cookie_lifetime_cap(
+        cookie_lifetime_cap_days.map(|days| Duration::from_secs(u64::from(days) * 24 * 60 * 60)),
+    );
 }
 
 /// The network policy as the browser controls it while the engine runs: a handle on the same state the
@@ -255,6 +286,98 @@ mod tests {
         install_into(&policy, &NetPolicySetup::default(), &mut twice);
         assert!(twice.diff(&once).is_empty());
         assert!(policy.block_third_party_cookies() && policy.global_privacy_control());
+    }
+
+    /// A third-party request from `embedded` under `top_level`, as the network policy sees it.
+    fn third_party(embedded: &str, top_level: &str) -> net::net_policy::RequestSites {
+        net::net_policy::RequestSites {
+            top_level: Some(top_level.to_owned()),
+            request: embedded.to_owned(),
+            initiator: Some(top_level.to_owned()),
+            top_level_navigation: false,
+            party: net::net_policy::Party::Third,
+        }
+    }
+
+    #[test]
+    fn install_sets_chips_the_signin_pairs_and_the_lifetime_cap() {
+        let policy = NetPolicy::new();
+        let mut preferences = mercury_preferences();
+        install_into(&policy, &NetPolicySetup::default(), &mut preferences);
+
+        assert!(policy.chips_enabled(), "CHIPS on");
+        assert_eq!(
+            policy.cookie_lifetime_cap(),
+            Some(Duration::from_secs(
+                u64::from(COOKIE_LIFETIME_CAP_DAYS) * 24 * 60 * 60
+            )),
+            "the 180-day cap"
+        );
+        // A pair from the shipped list is a first-party exception; a different pair is not.
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "youtube.com")),
+            net::net_policy::CookieAccess::Full,
+            "the sign-in pair"
+        );
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "example.com")),
+            net::net_policy::CookieAccess::PartitionedOnly,
+            "CHIPS keeps the partition of any other third party"
+        );
+    }
+
+    #[test]
+    fn with_the_switches_off_nothing_of_net_2_is_left_on() {
+        let policy = NetPolicy::new();
+        policy.set_block_third_party_cookies(true);
+        install_switches(&policy, false, false, None);
+
+        assert!(!policy.chips_enabled(), "CHIPS off");
+        assert_eq!(policy.cookie_lifetime_cap(), None, "no cap");
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "youtube.com")),
+            net::net_policy::CookieAccess::Nothing,
+            "no sign-in pair"
+        );
+    }
+
+    #[test]
+    fn each_switch_is_installed_on_its_own() {
+        // CHIPS alone: a third party gets its partition, and no pair is allowed.
+        let policy = NetPolicy::new();
+        policy.set_block_third_party_cookies(true);
+        install_switches(&policy, true, false, None);
+        assert!(policy.chips_enabled());
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "youtube.com")),
+            net::net_policy::CookieAccess::PartitionedOnly
+        );
+
+        // The pairs alone: the pair is full, another third party is refused.
+        let policy = NetPolicy::new();
+        policy.set_block_third_party_cookies(true);
+        install_switches(&policy, false, true, None);
+        assert!(!policy.chips_enabled());
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "youtube.com")),
+            net::net_policy::CookieAccess::Full
+        );
+        assert_eq!(
+            policy.cookie_access(&third_party("google.com", "example.com")),
+            net::net_policy::CookieAccess::Nothing
+        );
+
+        // The cap alone.
+        let policy = NetPolicy::new();
+        install_switches(&policy, false, false, Some(7));
+        assert_eq!(
+            policy.cookie_lifetime_cap(),
+            Some(Duration::from_secs(7 * 24 * 60 * 60))
+        );
+
+        // Installing with a switch off takes its previous setting back.
+        install_switches(&policy, false, false, None);
+        assert_eq!(policy.cookie_lifetime_cap(), None);
     }
 
     /// Both policies named below are the process-wide one: the tests that touch it take turns.
