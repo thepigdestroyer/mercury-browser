@@ -9,10 +9,12 @@
 //! diagnostic quit without asking (`mark_diagnostic_exit`).
 
 use std::cell::{Cell, RefCell};
+use std::rc::Weak;
 
 use mercury_settings::{NavigationSettings, StartupBehavior};
 use mercury_ui::MainWindow;
 use slint::ComponentHandle;
+use talaria_core::BrowserController;
 
 use super::Context;
 
@@ -97,20 +99,36 @@ pub(crate) fn mark_diagnostic_exit() {
     DIAGNOSTIC_EXIT.with(|exit| exit.set(true));
 }
 
-/// Asks (`decide`) and either quits or shows the sheet; a second request while the sheet is
-/// up answers it yes.
+/// That diagnostic quit did not ask after all: a later user quit asks again.
+pub(crate) fn clear_diagnostic_exit() {
+    DIAGNOSTIC_EXIT.with(|exit| exit.set(false));
+}
+
+#[cfg(test)]
+pub(crate) fn diagnostic_exit_pending() -> bool {
+    DIAGNOSTIC_EXIT.with(Cell::get)
+}
+
+/// Asks (`decide`) and either quits or shows the sheet. A repeat while the sheet is up is
+/// ignored: the sheet's answer decides.
 pub(crate) fn confirm_or_quit(quit: impl FnOnce() + 'static) {
     if PENDING.with(|pending| pending.borrow().is_some()) {
-        // The user asked again (⌘Q while the sheet is up): that is a yes.
-        let pending = PENDING.with(|pending| pending.borrow_mut().take());
-        if let Some(pending) = pending {
-            pending();
-        }
+        // ⌘Q again, the Dock or the close button while the question is up: ignored. A repeat
+        // used to be taken as a yes, quitting without the user ever answering.
         return;
     }
-    let (tab_count, startup) = TAB_COUNT.with(|count| count.get());
+    // The counts are read now, not cached at install: tabs and downloads change without any
+    // settings change, and a cached copy went stale (no tab warning, downloads uncounted).
+    let tab_count = CONTROLLER.with(|controller| {
+        controller
+            .borrow()
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .map_or(0, |controller| controller.borrow().tabs().len())
+    });
+    let downloads_active = crate::downloads::active_count();
     let settings = SETTINGS.with(|settings| *settings.borrow());
-    let downloads_active = DOWNLOADS_ACTIVE.with(Cell::get);
+    let startup = STARTUP.with(Cell::get);
     let diagnostic_exit = DIAGNOSTIC_EXIT.with(|exit| exit.replace(false));
     match decide(
         tab_count,
@@ -151,9 +169,9 @@ pub(crate) fn answer(confirmed: bool) {
         window.set_quit_prompt_open(false);
         window.window().request_redraw();
     }
-    if !confirmed {
-        crate::downloads::give_keyboard_back_after_quit_sheet();
-    }
+    // The question is over either way, so the keyboard goes back before the quit runs: a quit
+    // that cannot end the loop (it only logs the error) must not leave the window without it.
+    crate::downloads::give_keyboard_back_after_quit_sheet();
     let pending = PENDING.with(|pending| pending.borrow_mut().take());
     if confirmed && let Some(pending) = pending {
         pending();
@@ -162,41 +180,47 @@ pub(crate) fn answer(confirmed: bool) {
 
 thread_local! {
     static WINDOW: RefCell<Option<slint::Weak<MainWindow>>> = const { RefCell::new(None) };
-    /// The tab count and startup behaviour, kept current by `install`'s subscription.
-    static TAB_COUNT: Cell<(usize, StartupBehavior)> =
-        const { Cell::new((0, StartupBehavior::NewTab)) };
+    /// The window's controller, for the live tab count at quit time.
+    static CONTROLLER: RefCell<Option<Weak<RefCell<BrowserController>>>> =
+        const { RefCell::new(None) };
+    /// Kept current by `install`'s settings subscription.
+    static STARTUP: Cell<StartupBehavior> = const { Cell::new(StartupBehavior::NewTab) };
     static SETTINGS: RefCell<NavigationSettings> = const { RefCell::new(NavigationSettings {
         command_click_opens_tab: true,
         new_tab_becomes_active: false,
         warn_before_quitting: true,
     }) };
-    static DOWNLOADS_ACTIVE: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(super) fn install(cx: &Context<'_>) {
-    WINDOW.with(|window| window.borrow_mut().replace(cx.window.as_weak()));
+    install_window(cx.window);
+    CONTROLLER.with(|controller| {
+        controller
+            .borrow_mut()
+            .replace(std::rc::Rc::downgrade(cx.controller))
+    });
     let update = {
-        let controller = std::rc::Rc::downgrade(cx.controller);
         let settings = std::rc::Rc::downgrade(cx.settings);
         move || {
-            let (Some(controller), Some(settings)) = (controller.upgrade(), settings.upgrade())
-            else {
+            let Some(settings) = settings.upgrade() else {
                 return;
             };
-            let tab_count = controller.borrow().tabs().len();
-            let startup = settings.startup_behavior();
-            TAB_COUNT.with(|count| count.set((tab_count, startup)));
             SETTINGS.with(|stored| stored.replace(settings.settings().navigation));
-            DOWNLOADS_ACTIVE.with(|active| active.set(crate::downloads::active_count()));
+            STARTUP.with(|startup| startup.set(settings.startup_behavior()));
         }
     };
     update();
-    cx.settings.subscribe(update.clone());
-    cx.window.on_quit_prompt_confirm(|| {
+    cx.settings.subscribe(update);
+}
+
+/// Connects the shared sheet's answer callbacks and keeps the window; `install` does the rest.
+pub(crate) fn install_window(window: &MainWindow) {
+    WINDOW.with(|stored| stored.borrow_mut().replace(window.as_weak()));
+    window.on_quit_prompt_confirm(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         answer(true);
     });
-    cx.window.on_quit_prompt_keep(|| {
+    window.on_quit_prompt_keep(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         answer(false);
     });
@@ -276,18 +300,66 @@ mod tests {
     }
 
     #[test]
-    fn quit_while_the_sheet_is_shown_confirms() {
-        let confirmed = std::rc::Rc::new(Cell::new(0));
-        let count = std::rc::Rc::clone(&confirmed);
+    fn a_second_quit_request_while_the_sheet_is_shown_is_ignored() {
+        let waiting = std::rc::Rc::new(Cell::new(0));
+        let count = std::rc::Rc::clone(&waiting);
         PENDING.with(|pending| {
             pending
                 .borrow_mut()
                 .replace(Box::new(move || count.set(count.get() + 1)))
         });
-        // The second request answers the sheet yes, once.
-        let count = std::rc::Rc::clone(&confirmed);
+        // A repeat (⌘Q again) does not answer the question for the user.
+        let repeated = std::rc::Rc::new(Cell::new(0));
+        let count = std::rc::Rc::clone(&repeated);
         confirm_or_quit(move || count.set(count.get() + 1));
-        assert_eq!(confirmed.get(), 1);
+        assert_eq!(repeated.get(), 0, "the repeat runs nothing");
+        assert_eq!(waiting.get(), 0, "the waiting quit still waits");
+        assert!(PENDING.with(|pending| pending.borrow().is_some()));
+
+        // The sheet's own answer runs the waiting quit, once.
+        answer(true);
+        assert_eq!(waiting.get(), 1);
         assert!(PENDING.with(|pending| pending.borrow().is_none()));
+    }
+
+    #[test]
+    fn the_tab_count_is_read_when_quitting_not_cached() {
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the window builds");
+        install_window(&window);
+        let controller = std::rc::Rc::new(RefCell::new(BrowserController::default()));
+        CONTROLLER.with(|stored| {
+            stored
+                .borrow_mut()
+                .replace(std::rc::Rc::downgrade(&controller))
+        });
+
+        // One tab: no warning, the quit runs.
+        let quit = std::rc::Rc::new(Cell::new(0));
+        let ran = std::rc::Rc::clone(&quit);
+        confirm_or_quit(move || ran.set(ran.get() + 1));
+        assert_eq!(quit.get(), 1);
+        assert!(!window.get_quit_prompt_open());
+
+        // Two more tabs open later, with no settings change: the warning appears now.
+        controller.borrow_mut().open_tab();
+        controller.borrow_mut().open_tab();
+        let quit = std::rc::Rc::new(Cell::new(0));
+        let ran = std::rc::Rc::clone(&quit);
+        confirm_or_quit(move || ran.set(ran.get() + 1));
+        assert!(window.get_quit_prompt_open(), "three tabs ask");
+        assert_eq!(quit.get(), 0, "nothing quits before the answer");
+        answer(false);
+        assert!(!window.get_quit_prompt_open());
+    }
+
+    #[test]
+    fn a_diagnostic_mark_does_not_outlive_its_quit() {
+        crate::settings::tests::init_slint();
+        mark_diagnostic_exit();
+        assert!(diagnostic_exit_pending());
+        // No tabs or downloads: the request quits at once and takes the mark with it.
+        confirm_or_quit(|| {});
+        assert!(!diagnostic_exit_pending(), "a later quit asks again");
     }
 }

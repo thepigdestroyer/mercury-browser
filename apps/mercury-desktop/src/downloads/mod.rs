@@ -1692,6 +1692,9 @@ mod tests {
             suggested_name: None,
             refetched: false,
         });
+        // The shared quit sheet is the nav-basics quit warning's; in the app `nav::install`
+        // connects it, here the window half is enough (no settings are involved).
+        crate::nav::quit_warning::install_window(&window);
         let quit = Rc::new(Cell::new(false));
         let quitting = Rc::clone(&quit);
         confirm_quit(move || quitting.set(true));
