@@ -39,9 +39,9 @@ pub struct NewTabTile {
 }
 
 impl NewTabTile {
-    /// A tile of `url`, titled `title`, from `source`. Both are trimmed and lose control and
-    /// bidi characters: the page draws them, and a bidi override could otherwise reverse or
-    /// hide what it draws.
+    /// A tile of `url`, titled `title`, from `source`. Both are trimmed and lose control, bidi
+    /// and zero-width format characters: the page draws them, and a bidi override could
+    /// otherwise reverse or hide what it draws.
     pub fn new(url: impl Into<String>, title: impl Into<String>, source: TileSource) -> Self {
         Self {
             url: url.into(),
@@ -51,8 +51,8 @@ impl NewTabTile {
         .cleaned()
     }
 
-    /// The same tile with its URL and title trimmed and stripped of control and bidi
-    /// characters.
+    /// The same tile with its URL and title trimmed and stripped of control, bidi and
+    /// zero-width format characters.
     fn cleaned(mut self) -> Self {
         self.url = display_text(&self.url);
         self.title = display_text(&self.title);
@@ -109,9 +109,16 @@ impl NewTabModel {
         Self::default()
     }
 
-    /// Replaces the pinned source (the Bookmarks Bar, in its order).
+    /// Replaces the pinned source (the Bookmarks Bar, in its order). One tile per site: the
+    /// first of a site wins, exactly as the shown row de-duplicates, so a shadowed duplicate
+    /// cannot make moving or unpinning a pinned tile a no-op.
     pub fn set_pinned(&mut self, tiles: impl IntoIterator<Item = NewTabTile>) {
-        self.pinned = tiles.into_iter().map(NewTabTile::cleaned).collect();
+        let mut seen = HashSet::new();
+        self.pinned = tiles
+            .into_iter()
+            .map(NewTabTile::cleaned)
+            .filter(|tile| seen.insert(tile.identity()))
+            .collect();
     }
 
     /// Replaces the most-visited source (best first).
@@ -214,12 +221,23 @@ impl NewTabModel {
     }
 }
 
-/// `text` trimmed and without control or bidi characters.
+/// `text` trimmed and without control, bidi or zero-width format characters.
 fn display_text(text: &str) -> String {
     text.trim()
         .chars()
-        .filter(|character| !character.is_control() && !is_bidi_control(*character))
+        .filter(|character| {
+            !character.is_control()
+                && !is_bidi_control(*character)
+                && !is_invisible_format(*character)
+        })
         .collect()
+}
+
+/// Whether `character` is a zero-width format character that draws nothing (category Cf, which
+/// [`char::is_control`] does not cover): the zero-width space, a byte-order mark and a soft
+/// hyphen. The zero-width joiner and non-joiner are not here: they shape emoji and scripts.
+fn is_invisible_format(character: char) -> bool {
+    matches!(character, '\u{00AD}' | '\u{200B}' | '\u{FEFF}')
 }
 
 /// Whether `character` is a bidi control: a mark, embedding, override or isolate that can
@@ -442,6 +460,73 @@ mod tests {
         assert_eq!(model.tiles()[0].url, "https://a.example/");
         assert_eq!(model.tiles()[0].source, TileSource::Frequent);
         assert!(!model.unpin("https://a.example/"));
+    }
+
+    #[test]
+    fn an_empty_pinned_source_leaves_the_most_visited_row() {
+        let mut model = NewTabModel::new();
+        assert!(model.tiles().is_empty());
+        model.set_pinned([]);
+        model.set_frequent([tile("https://a.example/", "A", TileSource::Frequent)]);
+        let tiles = model.tiles();
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].source, TileSource::Frequent);
+        // Nothing can be moved or unpinned in an empty pinned row.
+        assert!(!model.move_pinned(0, 0));
+        assert!(!model.unpin("https://a.example/"));
+    }
+
+    #[test]
+    fn a_whitespace_only_title_is_no_title() {
+        let tile = NewTabTile::new("https://a.example/x", "   ", TileSource::Frequent);
+        assert_eq!(tile.title, "");
+        // The initial falls back to the host when the title has nothing to take.
+        assert_eq!(tile.initial(), "A");
+    }
+
+    #[test]
+    fn zero_width_format_characters_are_stripped_and_joiners_are_kept() {
+        let tile = NewTabTile::new(
+            "https://a.example/\u{200B}",
+            "A\u{200B}B\u{FEFF}C\u{00AD}D\u{200D}E\u{200C}F",
+            TileSource::Frequent,
+        );
+        assert_eq!(tile.url, "https://a.example/");
+        // Zero-width space, BOM and soft hyphen draw nothing; ZWJ and ZWNJ shape text.
+        assert_eq!(tile.title, "ABCD\u{200D}E\u{200C}F");
+    }
+
+    #[test]
+    fn moving_a_pinned_tile_past_a_shadowed_duplicate_moves_the_shown_row() {
+        let mut model = NewTabModel::new();
+        model.set_pinned([
+            tile("https://a.example/one", "A one", TileSource::Pinned),
+            tile("https://a.example/two", "A two", TileSource::Pinned),
+            tile("https://b.example/", "B", TileSource::Pinned),
+        ]);
+        assert_eq!(model.tiles().len(), 2);
+        assert!(model.move_pinned(0, 1));
+        let tiles = model.tiles();
+        let urls: Vec<&str> = tiles.iter().map(|tile| tile.url.as_str()).collect();
+        assert_eq!(urls, ["https://b.example/", "https://a.example/one"]);
+    }
+
+    #[test]
+    fn unpinning_a_tile_with_a_shadowed_duplicate_unpins_the_shown_tile() {
+        let mut model = NewTabModel::new();
+        model.set_pinned([
+            tile("https://a.example/one", "A one", TileSource::Pinned),
+            tile("https://a.example/two", "A two", TileSource::Pinned),
+            tile("https://b.example/", "B", TileSource::Pinned),
+        ]);
+        assert!(model.unpin("https://a.example/one"));
+        let tiles = model.tiles();
+        // The shown tile for the site is no longer pinned: no duplicate takes its place.
+        assert!(tiles.iter().all(|tile| tile.host().as_deref() != Some("a.example")
+            || tile.source != TileSource::Pinned));
+        assert!(tiles
+            .iter()
+            .any(|tile| tile.url == "https://a.example/one" && tile.source == TileSource::Frequent));
     }
 
     #[test]
