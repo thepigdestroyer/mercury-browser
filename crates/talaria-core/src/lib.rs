@@ -39,7 +39,7 @@ pub use address::{
 };
 // nav-basics
 pub use back_list::{
-    BackList, Direction, HistoryEntry, HistoryPopup, LONG_PRESS_MS, POPUP_ROWS, PopupAction,
+    BackList, Direction, HistoryEntry, HistoryPopup, MAX_ENTRIES, POPUP_ROWS, PopupAction,
     PopupRow, row_label,
 };
 pub use browser::{

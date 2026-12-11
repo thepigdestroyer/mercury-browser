@@ -169,6 +169,58 @@ fn row_label_elides_long_titles_and_addresses_to_sixty_characters() {
 }
 
 #[test]
+fn a_long_history_keeps_fifty_entries_around_the_current_one() {
+    let many: Vec<String> = (0..200).map(|i| format!("https://site{i}.test/")).collect();
+    let mut list = BackList::default();
+    list.set_entries(many, 120);
+
+    assert_eq!(list.entries().len(), talaria_core::MAX_ENTRIES);
+    assert_eq!(list.current(), talaria_core::MAX_ENTRIES / 2);
+    // The popup's steps stay relative to the current entry.
+    assert_eq!(steps(&list.popup(Direction::Back))[0], -1);
+    assert_eq!(steps(&list.popup(Direction::Forward))[0], 1);
+
+    // Near an end the window is clamped to the list, not shifted past it.
+    let mut near_start = BackList::default();
+    near_start.set_entries(
+        (0..200).map(|i| format!("https://site{i}.test/")).collect(),
+        2,
+    );
+    assert_eq!(near_start.current(), 2);
+    let mut near_end = BackList::default();
+    near_end.set_entries(
+        (0..200).map(|i| format!("https://site{i}.test/")).collect(),
+        199,
+    );
+    assert_eq!(near_end.current(), talaria_core::MAX_ENTRIES - 1);
+    assert!(!near_end.can_go_forward());
+}
+
+#[test]
+fn titles_of_entries_that_are_gone_are_forgotten() {
+    let mut list = BackList::default();
+    list.set_entries(urls(&["https://a.test/", "https://b.test/"]), 1);
+    list.set_current_title(Some("B page".to_owned()));
+    list.set_entries(urls(&["https://a.test/", "https://b.test/"]), 0);
+    // While b is listed its title is known.
+    assert_eq!(list.popup(Direction::Forward).rows[0].label, "B page");
+    list.set_entries(urls(&["https://a.test/"]), 0);
+    list.set_entries(urls(&["https://a.test/", "https://b.test/"]), 0);
+
+    assert_eq!(list.popup(Direction::Forward).rows[0].label, "b.test/");
+}
+
+#[test]
+fn a_huge_title_is_cut_before_it_is_kept() {
+    let mut list = BackList::default();
+    list.set_entries(urls(&["https://a.test/", "https://b.test/"]), 1);
+    list.set_current_title(Some("t".repeat(100_000)));
+
+    let kept = list.entries()[1].title.as_deref().unwrap();
+    assert!(kept.chars().count() <= 512, "{}", kept.chars().count());
+}
+
+#[test]
 fn current_is_clamped_to_the_list() {
     let mut list = BackList::default();
     list.set_entries(urls(&["https://a.test/"]), 7);

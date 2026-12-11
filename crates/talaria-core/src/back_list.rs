@@ -4,8 +4,11 @@ use std::collections::HashMap;
 
 /// The most rows a history popup lists before it says there is more.
 pub const POPUP_ROWS: usize = 15;
-/// How long a press on Back or Forward takes to open the popup instead of going.
-pub const LONG_PRESS_MS: u64 = 500;
+/// The most entries kept around the current one (Chrome keeps about 50): the list mirrors the
+/// engine's session history, which a long session grows without bound.
+pub const MAX_ENTRIES: usize = 50;
+/// The most characters of a page title kept; a page can report any length.
+const TITLE_CHARS: usize = 512;
 
 const LABEL_CHARS: usize = 60;
 const URL_HEAD_CHARS: usize = 28;
@@ -32,23 +35,41 @@ pub struct BackList {
 }
 
 impl BackList {
-    /// Replaces the entries; titles are kept for addresses still in the list. `current` is
-    /// clamped to the list, so it is 0 for an empty list.
+    /// Replaces the entries; titles are kept for addresses still in the list, and the list is
+    /// capped to `MAX_ENTRIES` around `current` (the popup's step counts stay relative to it).
+    /// `current` is clamped to the list, so it is 0 for an empty list.
     pub fn set_entries(&mut self, urls: Vec<String>, current: usize) {
+        let len = urls.len();
+        let current = current.min(len.saturating_sub(1));
+        let start = if len <= MAX_ENTRIES {
+            0
+        } else {
+            current
+                .saturating_sub(MAX_ENTRIES / 2)
+                .min(len - MAX_ENTRIES)
+        };
         self.entries = urls
             .into_iter()
+            .skip(start)
+            .take(MAX_ENTRIES)
             .map(|url| HistoryEntry {
                 title: self.titles.get(&url).cloned(),
                 url,
             })
             .collect();
-        self.current = current.min(self.entries.len().saturating_sub(1));
+        self.current = current - start;
+        // Addresses gone from the list must not keep their titles for the rest of the run.
+        let entries = &self.entries;
+        self.titles
+            .retain(|url, _| entries.iter().any(|entry| &entry.url == url));
     }
 
     /// Remembers the title of the current entry by its address; `None` (or a blank title)
-    /// forgets it.
+    /// forgets it. Longer titles are cut at `TITLE_CHARS`.
     pub fn set_current_title(&mut self, title: Option<String>) {
-        let title = title.filter(|title| !title.trim().is_empty());
+        let title = title
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| elide_end(&title, TITLE_CHARS));
         let Some(entry) = self.entries.get_mut(self.current) else {
             return;
         };
