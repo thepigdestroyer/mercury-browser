@@ -96,6 +96,10 @@ fn headless_servo_layout_only_damage_is_coalesced() {
     let updates = page.updates_applied() - before;
     println!("perf: coalesced animation updates in 1 s: {updates}");
     assert!(
+        updates >= 2,
+        "the animation kept producing updates (and the trailing edge sends the last one), got {updates}"
+    );
+    assert!(
         updates <= 5,
         "60 frames of layout-only damage are coalesced to at most 5 updates in 1 s, got {updates}"
     );

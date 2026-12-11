@@ -5,12 +5,11 @@
 //! Mercury: A11Y-2 (EE11). New file: the engine side of `mercury_a11y::gate` (see MERCURY.md).
 //!
 //! An accessibility update that carries only layout damage (a relayout, a scroll, an animation:
-//! no DOM change, no focus change, no pending action) is coalesced to at most one per 250 ms. It is
-//! safe to drop one: it has no structural change, and the next reflow recomputes the same bounds
-//! from the same layout damage. DOM damage, a focus change, a first tree and assistive-technology
-//! actions flush at once. There is no timer in layout for the trailing edge: the next reflow
-//! after the interval is the one that sends, so the last frame of an animation may stay unsent
-//! until the next reflow of any kind.
+//! no DOM change, no focus change, no pending action) is coalesced to at most one per 250 ms. A
+//! dropped update is kept: the next update recomputes the whole tree from the root and is sent
+//! even if the interval has not passed, and the caller re-arms a rendering opportunity so the
+//! trailing edge arrives within a frame or two. DOM damage, a focus change, a first tree and
+//! assistive-technology actions flush at once.
 //!
 //! Damage scoping: a relayout that touched only known layout roots puts `Layout` damage on those
 //! roots, not on the document root ([`note_layout_roots`]), so the tree updates only them.
@@ -33,6 +32,9 @@ const MIN_INTERVAL_MS: u64 = 250;
 pub(super) struct DamageGate {
     gate: UpdateGate,
     started: Instant,
+    /// A layout-only update was dropped: the next update must carry its damage (the whole tree
+    /// is recomputed from the root) instead of losing it.
+    pending_layout_damage: bool,
 }
 
 impl DamageGate {
@@ -40,7 +42,13 @@ impl DamageGate {
         Self {
             gate: UpdateGate::new(MIN_INTERVAL_MS),
             started: Instant::now(),
+            pending_layout_damage: false,
         }
+    }
+
+    /// Whether an update is waiting for its trailing send.
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending_layout_damage
     }
 }
 
@@ -51,10 +59,42 @@ impl fmt::Debug for DamageGate {
 }
 
 /// Coalesce this update if it is layout-only and one was sent less than [`MIN_INTERVAL_MS`] ago.
-/// Returns `true` when the update is dropped: it is safe, because a layout-only update has no
-/// structural change and the next reflow recomputes the same bounds.
-pub(super) fn gate(tree: &mut AccessibilityTree, update: &AccessibilityUpdate<'_>) -> bool {
+/// Returns `true` when the update is dropped. The dropped damage is kept: the next call puts
+/// `Layout` on the root (so every node's bounds are recomputed) and sends, and the caller asks for
+/// another rendering opportunity in the meantime, so the trailing edge is not lost.
+pub(super) fn gate(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) -> bool {
     let now_ms = tree.damage.started.elapsed().as_millis() as u64;
+
+    if tree.damage.pending_layout_damage {
+        // The damage of the dropped update: Layout on the root reaches every node with a DOM
+        // node (damage propagates to children), so a scoped update cannot be lost either.
+        if let Some(root) = tree.root_node() {
+            let root = root.borrow();
+            let (id, opaque) = (root.id(), root.opaque_node());
+            drop(root);
+            if let Some(opaque) = opaque {
+                // Merge with any damage the root already carries in this update.
+                let damage = update.take_damage(&id) | AccessibilityDamage::Layout;
+                update.insert_damage(id, damage);
+                update.insert_dom_node(id, super::dom_adapter::layout_node_for_opaque(opaque));
+            }
+        }
+        if !update.is_layout_only() || tree.root_node().is_none() {
+            tree.damage.pending_layout_damage = false;
+            tree.damage.gate.sent(now_ms);
+            return false;
+        }
+        return match tree.damage.gate.offer(now_ms, Some(Damage::LayoutOnly)) {
+            Decision::Send => {
+                tree.damage.pending_layout_damage = false;
+                tree.damage.gate.sent(now_ms);
+                false
+            },
+            // Not due yet: keep it; the caller re-arms a rendering opportunity.
+            Decision::WaitMs(_) | Decision::Nothing => true,
+        };
+    }
+
     if !update.is_layout_only() || tree.root_node().is_none() {
         tree.damage.gate.sent(now_ms);
         return false;
@@ -64,7 +104,10 @@ pub(super) fn gate(tree: &mut AccessibilityTree, update: &AccessibilityUpdate<'_
             tree.damage.gate.sent(now_ms);
             false
         },
-        Decision::WaitMs(_) | Decision::Nothing => true,
+        Decision::WaitMs(_) | Decision::Nothing => {
+            tree.damage.pending_layout_damage = true;
+            true
+        },
     }
 }
 

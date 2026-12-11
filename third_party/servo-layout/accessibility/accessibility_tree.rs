@@ -225,7 +225,7 @@ impl AccessibilityTree {
         update.layout_only &= action_requests.is_empty() &&
             context.announcements.is_empty() &&
             !self.focus_is_changing(context.focused_element);
-        if super::damage::gate(self, &update) {
+        if super::damage::gate(self, &mut update) {
             return (None, UpdateCounters::default());
         }
 
@@ -254,6 +254,11 @@ impl AccessibilityTree {
             context.rooted_nodes_for_integrity_check,
             action_requests,
         )
+    }
+
+    /// Mercury: A11Y-2 EE11: a coalesced update is waiting for its trailing send.
+    pub(crate) fn has_pending_damage(&self) -> bool {
+        self.damage.is_pending()
     }
 
     /// Add all given scroll updates to [`Self::pending_scroll_updates`].
@@ -931,10 +936,9 @@ impl<'update> AccessibilityUpdate<'update> {
         self.damage_map.clear();
     }
 
-    fn insert_damage(&mut self, node_id: NodeId, damage: AccessibilityDamage) {
+    pub(super) fn insert_damage(&mut self, node_id: NodeId, damage: AccessibilityDamage) {
         self.damage_map.insert(node_id, damage);
     }
-
     pub(super) fn insert_dom_node(&self, node_id: NodeId, dom_node: ServoLayoutNode<'update>) {
         self.dom_node_map.borrow_mut().insert(node_id, dom_node);
     }

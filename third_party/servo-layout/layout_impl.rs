@@ -1089,6 +1089,11 @@ impl LayoutThread {
         reflow_statistics.nodes_in_tree_update = counters.nodes_in_tree_update;
 
         self.force_accessibility_update_if_active.set(false);
+        // Mercury: A11Y-2 EE11: a coalesced update is still waiting for its trailing edge; ask
+        // script for another rendering opportunity so it is not lost.
+        if accessibility_tree.has_pending_damage() {
+            self.set_force_accessibility_update_if_active();
+        }
 
         *pending_accessibility_actions = accessibility_tree.take_pending_actions();
 
