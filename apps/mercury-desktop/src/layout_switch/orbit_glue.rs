@@ -482,6 +482,8 @@ impl CardHost for CardSeam {
 thread_local! {
     /// The window's Orbit controller (kept alive for the run).
     static ORBIT: RefCell<Option<Rc<OrbitController>>> = const { RefCell::new(None) };
+    /// What the settings offer now, for the paths that have no seam (the shortcut's toggle).
+    static OFFERED: Cell<Option<Offered>> = const { Cell::new(None) };
 }
 
 /// The Orbit controller, once [`connect`] has run.
@@ -489,8 +491,17 @@ pub(crate) fn orbit() -> Option<Rc<OrbitController>> {
     ORBIT.with(|slot| slot.borrow().clone())
 }
 
+/// Whether Orbit may be toggled for what the settings offer: the interface is live and Orbit is
+/// on. View ▸ Orbit is disabled otherwise, and a greyed item's key does nothing.
+fn toggle_allowed(offered: Option<Offered>) -> bool {
+    offered.is_some_and(orbit_available)
+}
+
 /// Opens Orbit at level 1, or leaves it. View ▸ Orbit (⌥⌘E).
 pub(crate) fn toggle(window: &MainWindow) {
+    if !toggle_allowed(OFFERED.with(|slot| slot.get())) {
+        return;
+    }
     let Some(orbit) = orbit() else {
         return;
     };
@@ -524,6 +535,7 @@ pub(crate) fn connect(
     settings: &Rc<SettingsHandle>,
 ) {
     let offered = Rc::new(Cell::new(Offered::of(&settings.settings().appearance)));
+    OFFERED.with(|slot| slot.set(Some(offered.get())));
     let card = Rc::new(Cell::new(CardSettings::of(&settings.settings().appearance)));
     // The View menu's Orbit item follows the plan: `layout_switch::menu_plan_changed` writes it
     // on every plan push (the settings subscription there pushes again on every change).
@@ -537,6 +549,7 @@ pub(crate) fn connect(
             };
             let appearance = settings.settings().appearance;
             offered.set(Offered::of(&appearance));
+            OFFERED.with(|slot| slot.set(Some(offered.get())));
             card.set(CardSettings::of(&appearance));
         });
     }
@@ -700,6 +713,16 @@ mod tests {
         let on = Offered::of(&appearance);
         assert!(on.live, "the interface is live in this branch");
         assert!(orbit_available(on));
+    }
+
+    #[test]
+    fn the_orbit_toggle_is_gated_by_the_offered_setting() {
+        let mut appearance = AppearanceSettings::default();
+        appearance.tab_groups.orbit = false;
+        assert!(!toggle_allowed(Some(Offered::of(&appearance))));
+        appearance.tab_groups.orbit = true;
+        assert!(toggle_allowed(Some(Offered::of(&appearance))));
+        assert!(!toggle_allowed(None), "nothing is offered before connect");
     }
 
     #[test]
