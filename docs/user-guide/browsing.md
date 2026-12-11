@@ -71,7 +71,7 @@ Some items are greyed out:
 
 ## The browser menu
 
-The ⋮ button at the end of the toolbar opens the browser menu: New Tab, Search Tabs…, Duplicate Tab, Pin Tab (Unpin Tab while the tab is pinned), Close Other Tabs, a zoom row with the current zoom, Find…, Settings, About Mercury Browser, Help and Quit. The arrow keys move through it, ++return++ chooses and ++escape++ closes it.
+The ⋮ button at the end of the toolbar opens the browser menu: New Tab, Search Tabs…, Duplicate Tab, Pin Tab (Unpin Tab while the tab is pinned), Close Other Tabs, Toggle Remote Debugging, JavaScript Console, Clear Console, a zoom row with the current zoom, Find…, Settings, About Mercury Browser, Help and Quit. The arrow keys move through it, ++return++ chooses and ++escape++ closes it.
 
 ## The right-click menu
 
@@ -102,13 +102,15 @@ What to know:
 
 ## Developer tools
 
-**Develop → Enable Remote Debugging** lets Firefox's developer tools connect to Mercury. It listens on `127.0.0.1:7000` only: this Mac, never another machine on the network. The setting applies at the next start of Mercury (like **Send the Global Privacy Control signal**), so the row that is available changes at once but the server starts with the new run; the two rows, Enable and Disable, are shown one at a time.
+**Develop → Enable Remote Debugging** lets Firefox's developer tools connect to Mercury. It listens on `127.0.0.1:7000` only: this Mac, never another machine on the network. Turning it on applies at the next start of Mercury (like **Send the Global Privacy Control signal**), so the row that is available changes at once but the server starts with the new run; the two rows, Enable and Disable, are shown one at a time. Turning it off takes effect at once: the running server stops, every client you allowed is disconnected, and new connections are refused.
 
-Every client that connects is a stranger until you say otherwise: a sheet asks **Allow remote debugging connection?** with **Allow** and **Deny** (Escape denies). A connected client can inspect and change the pages you have open, so only allow one while you are debugging. Nothing is allowed by pressing Return; allowing takes a deliberate click on Allow.
+If another program already uses port 7000 (a second Mercury, say), the server cannot start: the JavaScript console opens with a message saying so, and remote debugging stays off for that run.
+
+Every client that connects is a stranger until you say otherwise: a sheet asks **Allow remote debugging connection?** with **Allow** and **Deny** (Escape denies). A connected client can inspect and change the pages you have open, so only allow one while you are debugging. Nothing is allowed by pressing Return; allowing takes a deliberate click on Allow, and the sheet ignores clicks for half a second after it appears, so a click meant for the page cannot land on Allow.
 
 To connect, open Firefox's developer tools' remote debugging screen (about:debugging, or Tools → Browser Tools → Connect) and point it at `127.0.0.1:7000`.
 
-**Develop → Show JavaScript Console** (++alt+cmd+j++, ++ctrl+shift+j++ on Linux) opens the JavaScript console of the active tab in a window of its own: every line the page writes with `console.log`, `console.warn`, `console.error` and the like, and every uncaught error, oldest first. The window follows the active tab, keeps at most 1,000 lines per tab, and shows how many of them are errors at the top. **Clear Console** empties the active tab's lines, and closing the window keeps them.
+**Develop → Show JavaScript Console** (++alt+cmd+j++, ++ctrl+shift+j++ on Linux) opens the JavaScript console of the active tab in a window of its own: every line the page writes with `console.log`, `console.warn`, `console.error` and the like, and every uncaught error, oldest first. The window follows the active tab, keeps at most 1,000 lines and 256 KiB of text per tab (the oldest lines go first, and one very long message is shortened), and shows how many of them are errors at the top. Control characters and right-to-left overrides in a page's message are shown as escapes, so one line cannot look like another. **Clear Console** empties the active tab's lines, and closing the window keeps them.
 
 What to know:
 
