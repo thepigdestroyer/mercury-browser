@@ -122,6 +122,10 @@ impl FilePicker for SystemFilePicker {
         log::warn!("print: no save panel on this platform yet");
         None
     }
+
+    fn available(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

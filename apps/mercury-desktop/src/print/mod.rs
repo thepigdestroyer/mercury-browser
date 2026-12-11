@@ -79,6 +79,10 @@ pub(crate) trait FilePicker {
     /// Asks for a path, suggesting `suggested` (a file name) in `dir`; `None` if the user
     /// cancelled.
     fn save(&self, suggested: &str, dir: &Path) -> Option<PathBuf>;
+    /// Whether this platform has a save panel at all (the non-macOS stub has none yet).
+    fn available(&self) -> bool {
+        true
+    }
 }
 
 /// What became of the system print panel.
@@ -453,6 +457,10 @@ impl PrintController {
             std::time::SystemTime::now(),
         );
         let dir = files::downloads_dir();
+        if !self.picker.available() {
+            self.notice = Some("Saving files is not available on this platform yet".to_owned());
+            return;
+        }
         let Some(path) = self.picker.save(&suggested, &dir) else {
             return;
         };
