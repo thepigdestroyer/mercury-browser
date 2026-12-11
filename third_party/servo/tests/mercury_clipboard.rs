@@ -82,6 +82,15 @@ impl WebViewDelegate for ClipboardRecorder {
     fn notify_mercury_message(&self, webview: WebView, message: MercuryEmbedderMsg) {
         self.inner.notify_mercury_message(webview, message);
     }
+
+    // The context-menu test reads the controls out of the inner delegate.
+    fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {
+        self.inner.show_embedder_control(webview, control);
+    }
+
+    fn hide_embedder_control(&self, webview: WebView, id: servo::EmbedderControlId) {
+        self.inner.hide_embedder_control(webview, id);
+    }
 }
 
 struct ClipboardTest {
@@ -543,10 +552,22 @@ fn copy_image_sends_raw_pixels() {
          src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC'>\
          </body>",
     );
-    // The image decodes asynchronously: wait (while it is zero) for its width.
-    test.servo_test.spin(|| {
-        test.evaluate("document.getElementById('i').naturalWidth || 0") == JSValue::Number(0.)
-    });
+    // The image decodes asynchronously: wait for its load event, then for two frames so it is
+    // painted (and has raster data) before the context menu asks for it.
+    test.evaluate(
+        "window.imageLoaded = false; \
+         let img = document.getElementById('i'); \
+         if (img.complete) { window.imageLoaded = true; } \
+         else { img.addEventListener('load', () => window.imageLoaded = true); }",
+    );
+    test.servo_test
+        .spin(|| test.evaluate("window.imageLoaded") != JSValue::Boolean(true));
+    test.evaluate(
+        "window.imagePainted = false; \
+         requestAnimationFrame(() => requestAnimationFrame(() => window.imagePainted = true));",
+    );
+    test.servo_test
+        .spin(|| test.evaluate("window.imagePainted") != JSValue::Boolean(true));
     let menu = open_context_menu(&test, servo::DevicePoint::new(10., 10.));
     menu.select(servo::ContextMenuAction::CopyImage);
     test.servo_test
