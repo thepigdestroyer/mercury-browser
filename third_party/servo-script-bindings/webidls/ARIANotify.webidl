@@ -9,6 +9,7 @@
  * liability, trademark and document use rules apply.
  */
 
+// Mercury: A11Y-2 EE8. New file (the W3C ARIA draft's ARIANotifyMixin; upstream Servo 0.8 has none).
 interface mixin ARIANotifyMixin {
   undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {});
 };
