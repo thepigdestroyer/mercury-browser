@@ -1480,7 +1480,7 @@ diff --git a/tests/mercury_lists.rs b/tests/mercury_lists.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_lists.rs
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,128 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1532,7 +1532,9 @@ new file mode 100644
 +
 +    /// The x of the text after the number of an item: the wider the number, the further right.
 +    fn text_x(&self, id: &str) -> f64 {
-+        match self.eval(format!("document.getElementById('{id}').getBoundingClientRect().x")) {
++        match self.eval(format!(
++            "document.getElementById('{id}').getBoundingClientRect().x"
++        )) {
 +            JSValue::Number(x) => x,
 +            other => panic!("expected a number, got {other:?}"),
 +        }

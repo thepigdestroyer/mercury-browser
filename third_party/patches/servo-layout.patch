@@ -3417,7 +3417,7 @@ diff --git a/counter_walk.rs b/counter_walk.rs
 new file mode 100644
 --- /dev/null
 +++ b/counter_walk.rs
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,466 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -3821,6 +3821,11 @@ new file mode 100644
 +                // Mercury: TXT-1b. `start`, `reversed` and `value` are read from the DOM by this
 +                // pass (`html_hint`), not through a style property: a script change of one of them
 +                // carries no counter style, so the element itself says that the region matters.
++                // This is deliberately conservative (an `ol`/`ul`/`li` in any damaged region
++                // re-runs the pass whenever the old table has any observer): a visible number
++                // usually has an observer already (a numbered marker or a `counter()` use), but
++                // `li::marker { content: counter(list-item) }` with `list-style-type: none` shows
++                // one without being walked, and the walk is cheap (2.1 ms for 10,000 items).
 +                scan.relevant |= html_hint(node) != HtmlHint::None;
 +            }
 +        }
@@ -5598,6 +5603,42 @@ diff --git a/flow/inline/construct.rs b/flow/inline/construct.rs
                  offset_map: self.offset_map.clone(),
              }
              .into(),
+diff --git a/flow/inline/elision_policy.rs b/flow/inline/elision_policy.rs
+new file mode 100644
+--- /dev/null
++++ b/flow/inline/elision_policy.rs
+@@ -0,0 +1,31 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file (lane txt-1b review fix, M1). The `overflow` policy of `text-overflow`:
++// which `overflow-x` values elide a line, and whether the glyphs after the cut are dropped or
++// only the marker is added. It depends on `style` only, so `tests/elision_policy.rs` includes
++// this file by path and checks it without an engine.
++
++use style::computed_values::overflow_x::T as OverflowX;
++
++/// Whether a box with this `overflow-x` clips its inline content at its inline end. Every value
++/// but `visible` clips, the scroll port of `auto` and `scroll` too, as in CSS Overflow and
++/// Gecko's `TextOverflow`.
++pub(crate) fn clips_inline_content(overflow_x: OverflowX) -> bool {
++    overflow_x != OverflowX::Visible
++}
++
++/// Whether a box with this `overflow-x` is a scroll port that the user can scroll: `auto` or
++/// `scroll`. (`hidden` can be scrolled by script, but it is not a scroll port.)
++pub(crate) fn is_scroll_port(overflow_x: OverflowX) -> bool {
++    matches!(overflow_x, OverflowX::Auto | OverflowX::Scroll)
++}
++
++/// Whether the glyphs after the cut are dropped. They are kept in a scroll port, which the user
++/// can scroll to them: Gecko paints the text and the ellipsis is only a marker
++/// (w3c/csswg-drafts#10418). For `hidden | clip` the user cannot reach them (script can scroll
++/// `hidden`, but that is not a scroll port), so dropping them is the same as clipping.
++pub(crate) fn drops_elided_glyphs(overflow_x: OverflowX) -> bool {
++    clips_inline_content(overflow_x) && !is_scroll_port(overflow_x)
++}
 diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 --- a/flow/inline/line.rs
 +++ b/flow/inline/line.rs
@@ -5727,7 +5768,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
      }
 
      fn layout_atomic(&mut self, atomic: AtomicLineItem) {
-@@ -1106,3 +1140,290 @@
+@@ -1106,3 +1140,309 @@
          }
      }
  }
@@ -5749,6 +5790,12 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +    pub marker: LineElisionMarker,
 +    /// Whether the block is right to left, which makes the end of the line its left side.
 +    pub block_is_rtl: bool,
++    /// Mercury: TXT-1b review fix. Whether the glyphs after the cut are dropped
++    /// (`overflow-x: hidden | clip`, see `elision_policy::drops_elided_glyphs`). In a scroll port
++    /// all of the text stays painted and hittable and the marker is only a marker: dropping the
++    /// glyphs there would leave blank space that the box still scrolls to (Gecko paints the
++    /// text too).
++    pub drops_elided_glyphs: bool,
 +}
 +
 +/// What is drawn where the end of a line was elided.
@@ -5865,6 +5912,9 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +    /// The marker, placed where the first cut run ends, to be added as the last fragment of the
 +    /// line.
 +    marker_fragment: Option<FragmentAndData>,
++    /// Mercury: TXT-1b review fix. Whether the glyphs after the cut are dropped (see
++    /// [`LineElision::drops_elided_glyphs`]): when not, the marker is placed but no glyph is.
++    drops_elided_glyphs: bool,
 +}
 +
 +impl LineElisionState {
@@ -5880,6 +5930,7 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            marker,
 +            cut_done: false,
 +            marker_fragment: None,
++            drops_elided_glyphs: elision.drops_elided_glyphs,
 +        })
 +    }
 +}
@@ -5980,6 +6031,15 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 +            ));
 +        }
 +
++        // Mercury: TXT-1b review fix. A scroll port paints (and hits) all of its text: its
++        // content is reachable by scrolling, so dropping the glyphs after the cut would leave
++        // blank space that the box still scrolls to. The marker above is only a marker there.
++        // `hidden | clip` keep the drop: nothing can reach the text, so it is equivalent to
++        // clipping.
++        if !elision.drops_elided_glyphs {
++            return Fragment::Text(text_fragment);
++        }
++
 +        Fragment::ElidedText(Arc::new(ElidedTextFragment {
 +            text_fragment,
 +            kept_glyphs,
@@ -6021,7 +6081,15 @@ diff --git a/flow/inline/line.rs b/flow/inline/line.rs
 diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 --- a/flow/inline/mod.rs
 +++ b/flow/inline/mod.rs
-@@ -1317,6 +1317,10 @@
+@@ -69,6 +69,7 @@
+ //!
+
+ pub mod construct;
++mod elision_policy;
+ mod full_width;
+ pub mod inline_box;
+ pub mod line;
+@@ -1317,6 +1318,10 @@
              block_end_position
          };
 
@@ -6032,7 +6100,7 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
          // Set up the new line now that we no longer need the old one.
          let line_to_layout = std::mem::replace(
              &mut self.current_line,
-@@ -1360,6 +1364,7 @@
+@@ -1360,6 +1365,7 @@
              justification_adjustment,
              is_phantom_line,
              line_to_layout.for_block_level,
@@ -6040,7 +6108,7 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
          );
 
          if !is_phantom_line {
-@@ -1421,6 +1426,93 @@
+@@ -1421,6 +1427,96 @@
          }
      }
 
@@ -6069,7 +6137,6 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        hanging_white_space: Au,
 +        is_phantom_line: bool,
 +    ) -> Option<line::LineElision> {
-+        use style::computed_values::overflow_x::T as OverflowX;
 +        use style::values::specified::text::TextOverflowSide;
 +
 +        use crate::ellipsis::{Side, end_side};
@@ -6087,9 +6154,8 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +        // `TextOverflow` and in CSS Overflow. Vertical writing modes stay out: the elision
 +        // arithmetic runs along the inline axis, which is vertical there, while the shaped marker
 +        // and the glyphs are painted along the horizontal axis (see `MERCURY.md`).
-+        if style.writing_mode.is_vertical() ||
-+            style.get_box().overflow_x == OverflowX::Visible
-+        {
++        let overflow_x = style.get_box().overflow_x;
++        if style.writing_mode.is_vertical() || !elision_policy::clips_inline_content(overflow_x) {
 +            return None;
 +        }
 +
@@ -6128,6 +6194,11 @@ diff --git a/flow/inline/mod.rs b/flow/inline/mod.rs
 +            limit: line_start + available_space,
 +            marker,
 +            block_is_rtl,
++            // Mercury: TXT-1b review fix. A scroll port (`auto | scroll`) keeps all of its text
++            // painted and hittable: the user can scroll to it. `hidden` (script can scroll it, a
++            // user cannot) and `clip` are not scroll ports, so there the glyphs after the cut
++            // are dropped.
++            drops_elided_glyphs: elision_policy::drops_elided_glyphs(overflow_x),
 +        })
 +    }
 +
@@ -9111,6 +9182,65 @@ new file mode 100644
 +            let _ = pass.finish();
 +        }
 +        eprintln!("counter pass, 100,000 elements without counters: best of 10 = {best:?}");
++    }
++}
+diff --git a/tests/elision_policy.rs b/tests/elision_policy.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/elision_policy.rs
+@@ -0,0 +1,54 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Mercury: tests of the `overflow` policy of `text-overflow` (lane txt-1b review fix, M1).
++//!
++//! `flow/inline/elision_policy.rs` depends on `style` only, so this test includes the file itself
++//! with `#[path]` and calls the same functions that the inline layout calls.
++
++#[path = "../flow/inline/elision_policy.rs"]
++#[allow(dead_code)]
++mod elision_policy;
++
++mod elision_policy_tests {
++    use style::computed_values::overflow_x::T as OverflowX;
++
++    use super::elision_policy::{clips_inline_content, drops_elided_glyphs, is_scroll_port};
++
++    /// `overflow: visible` has no ellipsis at all.
++    #[test]
++    fn visible_does_not_clip() {
++        assert!(!clips_inline_content(OverflowX::Visible));
++        assert!(!is_scroll_port(OverflowX::Visible));
++        assert!(!drops_elided_glyphs(OverflowX::Visible));
++    }
++
++    /// `hidden | clip`: the line is elided and the glyphs after the cut are dropped, since
++    /// nothing can reach them.
++    #[test]
++    fn hidden_and_clip_drop_the_elided_glyphs() {
++        for overflow in [OverflowX::Hidden, OverflowX::Clip] {
++            assert!(clips_inline_content(overflow), "{overflow:?} clips");
++            assert!(!is_scroll_port(overflow), "{overflow:?} is no scroll port");
++            assert!(
++                drops_elided_glyphs(overflow),
++                "{overflow:?} drops the glyphs after the cut"
++            );
++        }
++    }
++
++    /// `auto | scroll`: the line is elided, but it is a scroll port, so every glyph stays painted
++    /// and hittable (the ellipsis is a marker, as in Gecko) and scrolling never shows blank space.
++    #[test]
++    fn auto_and_scroll_keep_the_elided_glyphs() {
++        for overflow in [OverflowX::Auto, OverflowX::Scroll] {
++            assert!(clips_inline_content(overflow), "{overflow:?} clips");
++            assert!(is_scroll_port(overflow), "{overflow:?} is a scroll port");
++            assert!(
++                !drops_elided_glyphs(overflow),
++                "{overflow:?} keeps the glyphs after the cut"
++            );
++        }
 +    }
 +}
 diff --git a/tests/ellipsis.rs b/tests/ellipsis.rs
