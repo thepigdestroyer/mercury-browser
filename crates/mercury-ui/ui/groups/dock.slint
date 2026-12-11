@@ -823,6 +823,8 @@ export component GroupDock inherits Rectangle {
         }
     }
 
+    out property <bool> keys-focused: fs.has-focus;
+
     fs := FocusScope {
         width: root.width;
         height: root.height;
@@ -944,6 +946,7 @@ export component GroupDockBar inherits Rectangle {
 
     // layout-switch: the F6 entry point of this region (input-hooks FocusHost): the bar's key
     // scope, or the capsule's while shrunk.
+    out property <bool> keys-focused: root.shrunk ? capsule.keys-focused : dock.keys-focused;
     public function focus-keys() {
         if root.shrunk {
             capsule.focus-keys();

@@ -23,6 +23,7 @@ export component DockCapsule inherits Rectangle {
     callback expand-requested();
 
     // layout-switch: the F6 entry point of this region while the dock is shrunk.
+    out property <bool> keys-focused: focus.has-focus;
     public function focus-keys() {
         focus.focus();
     }

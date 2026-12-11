@@ -20,7 +20,11 @@ pub(crate) struct FocusSeam {
 impl FocusHost for FocusSeam {
     fn regions(&self) -> Vec<Region> {
         let offered = self.offered.get();
-        let mut regions = vec![Region::Address, Region::Toolbar];
+        let mut regions = vec![Region::Address];
+        // The toolbar's target is the hub button: no hub, no toolbar region.
+        if offered.ring {
+            regions.push(Region::Toolbar);
+        }
         if offered.tabs {
             regions.push(Region::Tabs);
         }
@@ -35,6 +39,15 @@ impl FocusHost for FocusSeam {
         let window = self.window.upgrade()?;
         if window.get_address_focused() {
             return Some(Region::Address);
+        }
+        if window.get_toolbar_focused() {
+            return Some(Region::Toolbar);
+        }
+        if window.get_tabs_focused() {
+            return Some(Region::Tabs);
+        }
+        if window.get_dock_focused() {
+            return Some(Region::Dock);
         }
         if window.get_page_focused() {
             return Some(Region::Page);
@@ -53,5 +66,93 @@ impl FocusHost for FocusSeam {
             Region::Dock => window.invoke_focus_dock(),
             Region::Page => window.invoke_focus_page(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mercury_settings::AppearanceSettings;
+    use slint::ComponentHandle;
+
+    use super::*;
+
+    fn window() -> MainWindow {
+        crate::settings::tests::init_slint();
+        MainWindow::new().expect("the main window can be created")
+    }
+
+    fn seam(window: &MainWindow, appearance: &AppearanceSettings) -> FocusSeam {
+        FocusSeam {
+            window: window.as_weak(),
+            offered: Rc::new(Cell::new(Offered::of(appearance))),
+        }
+    }
+
+    /// Mercury with the hub and the dock: no tab row.
+    fn appearance() -> AppearanceSettings {
+        let mut appearance = AppearanceSettings {
+            layout: "mercury".to_owned(),
+            ..AppearanceSettings::default()
+        };
+        appearance.tab_groups.ring = true;
+        appearance.tab_groups.dock = true;
+        appearance
+    }
+
+    #[test]
+    fn every_region_it_advertises_takes_the_focus() {
+        let window = window();
+        // What the plan shows for `appearance()`.
+        window.set_hub_shown(true);
+        window.set_dock_shown(true);
+        window.set_web_view_visible(true);
+        let seam = seam(&window, &appearance());
+        let regions = seam.regions();
+        assert_eq!(
+            regions,
+            vec![Region::Address, Region::Toolbar, Region::Dock, Region::Page]
+        );
+        for region in regions {
+            seam.focus(region);
+            assert_eq!(
+                seam.current(),
+                Some(region),
+                "{region:?} did not take the focus"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tab_row_takes_the_focus_when_it_is_shown() {
+        let window = window();
+        window.set_tab_row_shown(true);
+        window.set_web_view_visible(true);
+        let mut appearance = appearance();
+        appearance.tab_groups.ring = false;
+        appearance.tab_groups.dock = false;
+        let seam = seam(&window, &appearance);
+        assert!(seam.regions().contains(&Region::Tabs));
+        seam.focus(Region::Tabs);
+        assert_eq!(seam.current(), Some(Region::Tabs));
+    }
+
+    #[test]
+    fn the_toolbar_target_is_the_hub_button_not_the_address_field() {
+        let window = window();
+        window.set_hub_shown(true);
+        let seam = seam(&window, &appearance());
+        seam.focus(Region::Toolbar);
+        assert!(window.get_toolbar_focused(), "the hub button has the focus");
+        assert!(!window.get_address_focused(), "not the address field");
+        assert_eq!(seam.current(), Some(Region::Toolbar));
+    }
+
+    #[test]
+    fn no_toolbar_region_without_the_hub() {
+        let window = window();
+        let mut appearance = appearance();
+        appearance.tab_groups.ring = false;
+        let seam = seam(&window, &appearance);
+        assert!(!seam.regions().contains(&Region::Toolbar));
     }
 }

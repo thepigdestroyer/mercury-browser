@@ -691,8 +691,11 @@ export component MainWindow inherits Window {
     callback window-drag-requested();
     callback window-zoom-requested();
     // F6 region entry points (input-hooks FocusHost): each moves the keyboard to its region.
+    // The toolbar's target is its first focusable button, the hub button (when it is shown).
     public function focus-toolbar() {
-        address-input.focus();
+        if (root.hub-shown) {
+            hub-button.take-focus();
+        }
     }
     public function focus-tabs() {
         if (root.tab-row-shown) {
@@ -707,7 +710,10 @@ export component MainWindow inherits Window {
     public function focus-page() {
         web-view-focus.focus();
     }
-    // The page node's focus, read by F6's host.
+    // The F6 regions' focus, read by F6's host.
+    out property <bool> toolbar-focused: root.hub-shown && hub-button.has-focus;
+    out property <bool> tabs-focused: tab-strip.keys-focused;
+    out property <bool> dock-focused: dock-host.keys-focused;
     out property <bool> page-focused: web-view-focus.has-focus;
     public function show-tab-ring() {
         tab-ring.show();
@@ -871,8 +877,10 @@ export component MainWindow inherits Window {
                     horizontal-stretch: 1;
                 }
 
-                // layout-switch: the hub button opens the tab ring
-                if root.hub-shown: HubButton {
+                // layout-switch: the hub button opens the tab ring (declared always, so F6 can
+                // name it; an invisible element takes no room in the layout)
+                hub-button := HubButton {
+                    visible: root.hub-shown;
                     clicked => {
                         root.show-tab-ring();
                     }

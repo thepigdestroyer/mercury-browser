@@ -673,6 +673,7 @@ export component TabStrip inherits Rectangle {
 
     // layout-switch: the F6 entry point of this region (input-hooks FocusHost).
     focus-scope := FocusScope { }
+    out property <bool> keys-focused: focus-scope.has-focus;
 
     public function focus-keys() {
         focus-scope.focus();
