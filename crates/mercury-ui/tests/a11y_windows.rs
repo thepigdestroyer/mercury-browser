@@ -22,8 +22,9 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use mercury_ui::settings_sections::section;
 use mercury_ui::{
     AboutLink, AboutWindow, BookmarkBarItem, BookmarkMenuRow, BookmarkRowKind, BookmarksManager,
-    BookmarksPreview, ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow, LoginListRow,
-    PasswordManagerUi, SearchEngineRow, SettingsWindow,
+    BookmarksPreview, ConsoleLevel, ConsoleRow, ConsoleWindow, ImportPage, ImportProfileRow,
+    ImportSummaryLine, ImportWindow, LoginListRow, PasswordManagerUi, SearchEngineRow,
+    SettingsWindow,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -1971,6 +1972,58 @@ fn manager_search_log(window: &BookmarksManager) -> Log {
         move |text| log.borrow_mut().push(format!("search-edited {text}"))
     });
     log
+}
+
+// ---------------------------------------------------------------------------------------------
+// The JavaScript console window
+// ---------------------------------------------------------------------------------------------
+
+fn console_window() -> ConsoleWindow {
+    a11y::init();
+    let window = ConsoleWindow::new().expect("a window");
+    window.set_tab_title("Example".into());
+    window.set_error_count(1);
+    // The browser's own notice, not a page's line (m5).
+    window.set_notice("Remote debugging is listening on 127.0.0.1:7000.".into());
+    window.set_rows(ModelRc::new(VecModel::from(vec![
+        ConsoleRow {
+            level: ConsoleLevel::Log,
+            text: "one".into(),
+        },
+        ConsoleRow {
+            level: ConsoleLevel::Error,
+            text: "two".into(),
+        },
+    ])));
+    a11y::open_window(&window, 640.0, 420.0);
+    window
+}
+
+#[test]
+fn the_console_window_reads_its_notice_and_lines_and_clears_them() {
+    let window = console_window();
+    let cleared = Rc::new(RefCell::new(0_u32));
+    window.on_clear_requested({
+        let cleared = Rc::clone(&cleared);
+        move || *cleared.borrow_mut() += 1
+    });
+
+    let nodes = freeze(&window, "windows-console");
+
+    assert!(
+        nodes.iter().any(|node| node.role == Role::Text
+            && node.label == "Remote debugging is listening on 127.0.0.1:7000."),
+        "the browser notice is read"
+    );
+    let list = find(&nodes, Role::List, "Console messages");
+    assert!(list.enabled);
+    assert!(
+        names(&nodes, Role::Text).iter().any(|label| label == "two"),
+        "a page's line is read"
+    );
+
+    press(&window, Role::Button, "Clear console");
+    assert_eq!(*cleared.borrow(), 1);
 }
 
 #[test]

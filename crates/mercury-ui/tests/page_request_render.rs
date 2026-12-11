@@ -483,6 +483,31 @@ fn render_and_answer(fixture: &Fixture) {
         vec![(14, false, String::new(), String::new(), false)]
     );
 
+    // The remote debugging prompt (devtools): Return deliberately does nothing, since allowing
+    // a client takes a click on Allow; Escape denies.
+    fixture.show(PageRequestView {
+        heading: "Allow remote debugging connection?".into(),
+        message: "A developer tools client wants to connect to Mercury Browser. Once \
+                  connected, it can inspect and change the pages you have open."
+            .into(),
+        detail: "Only allow this while you are debugging with Firefox's developer tools.".into(),
+        accept_label: "Allow".into(),
+        decline_label: "Deny".into(),
+        ..view(17, PageRequestStyle::Devtools)
+    });
+    let pixels = fixture.save("13-devtools");
+    assert!(
+        is_dimmed(pixel_at(&pixels, 40.0, 480.0)),
+        "the devtools sheet dims the page"
+    );
+    fixture.key(Key::Return);
+    assert_eq!(fixture.take_answers(), vec![]);
+    fixture.key(Key::Escape);
+    assert_eq!(
+        fixture.take_answers(),
+        vec![(17, false, String::new(), String::new(), false)]
+    );
+
     // A permission prompt under the address bar never takes the keyboard: neither Return nor
     // Escape reaches it (the browser window handles Escape); it is answered with the mouse.
     fixture.show(PageRequestView {
