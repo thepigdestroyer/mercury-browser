@@ -199,14 +199,17 @@ impl TextWindow {
         };
         let extent_sum: f32 = rects.iter().map(inline_extent).sum();
         if total == 0 || extent_sum <= 0.0 {
-            // Nothing to measure: the start of the first box, as wide as a caret.
+            // Nothing to measure: the start of the first box, as wide as a caret. The start is
+            // the far edge of the box when the inline direction is reversed (the right edge for
+            // right-to-left, the bottom edge for bottom-to-top), mirrored like the main path.
+            let (length, extent) = match axis {
+                CaretAxis::Horizontal => (1.0_f32.min(first[2].max(1.0)), first[2]),
+                CaretAxis::Vertical => (1.0_f32.min(first[3].max(1.0)), first[3]),
+            };
+            let offset = if is_rtl { extent - length } else { 0.0 };
             return Some(match axis {
-                CaretAxis::Horizontal => {
-                    [first[0], first[1], 1.0_f32.min(first[2].max(1.0)), first[3]]
-                },
-                CaretAxis::Vertical => {
-                    [first[0], first[1], first[2], 1.0_f32.min(first[3].max(1.0))]
-                },
+                CaretAxis::Horizontal => [first[0] + offset, first[1], length, first[3]],
+                CaretAxis::Vertical => [first[0], first[1] + offset, first[2], length],
             });
         }
 
@@ -637,6 +640,45 @@ mod tests {
         assert_eq!(
             TextWindow::estimate_caret_rect(&[rect], 2, 2),
             Some([8.0, 4.0, 1.0, 14.0])
+        );
+    }
+
+    #[test]
+    fn an_empty_right_to_left_line_puts_the_caret_at_its_right_edge() {
+        // Nothing to measure puts the caret at the start of the line, and the start of a right
+        // to left line is its right edge (its bottom edge in a vertical column).
+        let rect = [20.0, 5.0, 100.0, 16.0];
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[rect],
+                0,
+                0,
+                CaretAxis::Horizontal,
+                true
+            ),
+            Some([119.0, 5.0, 1.0, 16.0])
+        );
+        let column = [30.0, 10.0, 20.0, 100.0];
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[column],
+                0,
+                0,
+                CaretAxis::Vertical,
+                true
+            ),
+            Some([30.0, 109.0, 20.0, 1.0])
+        );
+        // The same when the boxes have no extent at all but the text has a length.
+        assert_eq!(
+            TextWindow::estimate_caret_rect_in_direction(
+                &[[8.0, 4.0, 0.0, 0.0]],
+                2,
+                2,
+                CaretAxis::Horizontal,
+                true
+            ),
+            Some([7.0, 4.0, 1.0, 0.0])
         );
     }
 }
