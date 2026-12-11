@@ -514,10 +514,7 @@ fn write_of_an_oversized_blob_rejects_without_sending_it() {
 }
 
 /// The context menu shown after a secondary click at `point`, taken out of the delegate.
-fn open_context_menu(
-    test: &ClipboardTest,
-    point: Point2D<f32, euclid::UnknownUnit>,
-) -> servo::ContextMenu {
+fn open_context_menu(test: &ClipboardTest, point: servo::DevicePoint) -> servo::ContextMenu {
     click_at_point(&test.webview, point, MouseButton::Secondary);
     let delegate = Rc::clone(&test.recorder.inner);
     test.servo_test.spin(move || {
@@ -552,7 +549,7 @@ fn copy_image_sends_raw_pixels() {
             "document.getElementById('i').complete && document.getElementById('i').naturalWidth",
         ) != JSValue::Number(0.)
     });
-    let mut menu = open_context_menu(&test, Point2D::new(10., 10.));
+    let menu = open_context_menu(&test, servo::DevicePoint::new(10., 10.));
     menu.select(servo::ContextMenuAction::CopyImage);
     test.servo_test
         .spin(|| test.recorder.writes.borrow().is_empty());
