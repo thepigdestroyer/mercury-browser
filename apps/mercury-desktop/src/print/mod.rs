@@ -44,9 +44,9 @@ use mercury_print::flow::{
     CaptureSummary, Destination, FlowCommand, FlowEffect, FlowState, PrintFlow, Source,
 };
 use mercury_print::paginator::{PageImage, Paginator};
-use mercury_print::pdf::{EncodedPage, PdfMetadata, encode_page, write_pdf};
+use mercury_print::pdf::{EncodedPage, PdfMetadata, encode_page, thumbnail, write_pdf};
 use mercury_print::ranges::PageSelection;
-use mercury_print::setup::{MAX_PAGES, MAX_SCREENSHOT_DEVICE_PX, PageSetup};
+use mercury_print::setup::{MAX_PAGES, MAX_SCREENSHOT_DEVICE_PX, MAX_SCREENSHOT_PIXELS, PageSetup};
 use talaria_core::TabId;
 
 /// What the controller learns about one tab, to start a print of it.
@@ -99,12 +99,32 @@ pub(crate) trait Printing {
     fn print_pdf_original(&self, path: &Path) -> Result<PanelOutcome, PrintError>;
 }
 
-/// The pages of one capture, cut as the rows arrive.
+/// A page kept after the capture: encoded once when it was cut, with its thumbnail. The decoded
+/// page is dropped, so a long document costs compressed pages and small thumbnails, not RGBA.
+pub(crate) struct StoredPage {
+    pub encoded: EncodedPage,
+    pub thumbnail: RgbaImage,
+}
+
+/// The pages of one capture, cut as the rows arrive and encoded at once.
 ///
-/// The sink owns the [`Paginator`]; the controller reads the pages through the shared list.
+/// The sink owns the [`Paginator`]; the controller reads the stored pages through the shared
+/// list.
 pub(crate) struct PageSink {
     paginator: Option<Paginator>,
-    pages: Rc<RefCell<Vec<PageImage>>>,
+    pages: Rc<RefCell<Vec<StoredPage>>>,
+}
+
+/// Encodes freshly cut pages and keeps them compressed: memory never holds more than the page
+/// being cut plus the compressed pages and their thumbnails.
+fn store_pages(pages: &Rc<RefCell<Vec<StoredPage>>>, ready: Vec<PageImage>) {
+    let mut pages = pages.borrow_mut();
+    for page in ready {
+        pages.push(StoredPage {
+            encoded: encode_page(&page.rgba),
+            thumbnail: thumbnail(&page.rgba, 200),
+        });
+    }
 }
 
 impl RowSink for PageSink {
@@ -114,7 +134,7 @@ impl RowSink for PageSink {
         };
         paginator.push_rows(rows);
         let ready = paginator.ready_pages();
-        self.pages.borrow_mut().extend(ready);
+        store_pages(&self.pages, ready);
         Ok(())
     }
 
@@ -123,7 +143,7 @@ impl RowSink for PageSink {
             return Ok(());
         };
         let rest = paginator.finish();
-        self.pages.borrow_mut().extend(rest);
+        store_pages(&self.pages, rest);
         Ok(())
     }
 }
@@ -179,7 +199,7 @@ type ScreenshotRows = Rc<RefCell<Vec<(u32, RgbaImage)>>>;
 
 /// The running capture of the session.
 struct CaptureSession {
-    pages: Rc<RefCell<Vec<PageImage>>>,
+    pages: Rc<RefCell<Vec<StoredPage>>>,
     screenshot_rows: Option<ScreenshotRows>,
 }
 
@@ -188,7 +208,7 @@ pub(crate) struct PrintController {
     flow: PrintFlow,
     picker: Box<dyn FilePicker>,
     printing: Box<dyn Printing>,
-    pages: Vec<PageImage>,
+    pages: Vec<StoredPage>,
     capture: Option<CaptureSession>,
     /// Requests not yet started: for other tabs (printed when the user switches to them) or
     /// for this one (started by the next pump).
@@ -382,7 +402,9 @@ impl PrintController {
         }
         match outcome {
             CaptureOutcome::Done { truncated, .. } => {
-                self.pages = capture.pages.borrow().clone();
+                // Move the stored pages: they are already encoded, and a clone would double
+                // the memory of the document.
+                self.pages = std::mem::take(&mut *capture.pages.borrow_mut());
                 let summary = CaptureSummary {
                     pages: self.pages.len().max(1),
                     truncated,
@@ -572,9 +594,19 @@ impl PrintController {
         self.flow.tab()
     }
 
-    /// The pages captured so far.
-    pub(crate) fn pages(&self) -> &[PageImage] {
+    /// The pages captured so far, encoded with their thumbnails.
+    pub(crate) fn pages(&self) -> &[StoredPage] {
         &self.pages
+    }
+
+    /// The last message for the user that is not a flow state, if any.
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// Whether a request brought the Print window forward; reading it clears it.
+    pub(crate) fn take_focus(&self) -> bool {
+        self.focus.replace(false)
     }
 
     /// The pages text as the user last set it.
@@ -680,14 +712,14 @@ impl PrintController {
         &self,
         selection: &PageSelection,
     ) -> Result<Vec<u8>, mercury_print::pdf::PdfError> {
-        let encoded: Vec<EncodedPage> = selection
+        // The pages are already encoded: no page is decoded again for a print or a save.
+        let encoded: Vec<&EncodedPage> = selection
             .pages()
             .iter()
             .filter_map(|number| self.pages.get(number - 1))
-            .map(|page| encode_page(&page.rgba))
+            .map(|page| &page.encoded)
             .collect();
-        let references: Vec<&EncodedPage> = encoded.iter().collect();
-        write_pdf(&references, self.flow.setup(), 2.0, &self.metadata())
+        write_pdf(&encoded, self.flow.setup(), 2.0, &self.metadata())
     }
 
     fn metadata(&self) -> PdfMetadata {
