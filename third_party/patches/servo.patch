@@ -1492,7 +1492,7 @@ diff --git a/tests/mercury_forms.rs b/tests/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_forms.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,648 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1505,12 +1505,14 @@ new file mode 100644
 +
 +mod common;
 +
++use std::cell::RefCell;
 +use std::rc::Rc;
 +
 +// Mercury: the picker, validation and embedder-control types of these tests (ED15).
 +use servo::{
-+    DateTimeKind, DateTimePicker, EmbedderControl, JSValue, MouseButton, Preferences, WebView,
-+    WebViewBuilder,
++    DateTimeKind, DateTimePicker, EmbedderControl, FieldFocus, JSValue, MercuryEmbedderMsg,
++    MouseButton, PasswordSubmission, Preferences, TextMsg, WebView, WebViewBuilder,
++    WebViewDelegate,
 +};
 +use url::Url;
 +use webrender_api::units::DevicePoint;
@@ -1529,19 +1531,56 @@ new file mode 100644
 +    }
 +}
 +
++/// Records the form messages of the text lane (a focused field, a submitted password form)
++/// and forwards everything else to the inner delegate.
++#[derive(Default)]
++struct FormRecorder {
++    inner: Rc<WebViewDelegateImpl>,
++    focuses: RefCell<Vec<FieldFocus>>,
++    submissions: RefCell<Vec<PasswordSubmission>>,
++}
++
++impl WebViewDelegate for FormRecorder {
++    fn notify_new_frame_ready(&self, webview: WebView) {
++        self.inner.notify_new_frame_ready(webview);
++    }
++
++    fn show_embedder_control(&self, webview: WebView, control: EmbedderControl) {
++        self.inner.show_embedder_control(webview, control);
++    }
++
++    fn hide_embedder_control(&self, webview: WebView, id: servo::EmbedderControlId) {
++        self.inner.hide_embedder_control(webview, id);
++    }
++
++    fn notify_mercury_message(&self, webview: WebView, message: MercuryEmbedderMsg) {
++        match message {
++            MercuryEmbedderMsg::Text(TextMsg::FieldFocus(focus)) => {
++                self.focuses.borrow_mut().push(*focus)
++            },
++            MercuryEmbedderMsg::Text(TextMsg::PasswordSubmitted(submission)) => {
++                self.submissions.borrow_mut().push(*submission)
++            },
++            other => self.inner.notify_mercury_message(webview, other),
++        }
++    }
++}
++
 +struct FormTest {
 +    servo_test: ServoTest,
 +    webview: WebView,
 +    delegate: Rc<WebViewDelegateImpl>,
++    recorder: Rc<FormRecorder>,
 +}
 +
 +impl FormTest {
 +    fn new(body: &str) -> Self {
 +        let servo_test =
 +            ServoTest::new_with_builder(|builder| builder.preferences(form_preferences()));
-+        let delegate = Rc::new(WebViewDelegateImpl::default());
++        let recorder = Rc::new(FormRecorder::default());
++        let delegate = Rc::clone(&recorder.inner);
 +        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
-+            .delegate(delegate.clone())
++            .delegate(recorder.clone())
 +            .url(Url::parse(format!("data:text/html,{body}").as_str()).unwrap())
 +            .build();
 +        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
@@ -1549,6 +1588,7 @@ new file mode 100644
 +            servo_test,
 +            webview,
 +            delegate,
++            recorder,
 +        }
 +    }
 +
@@ -1857,6 +1897,249 @@ new file mode 100644
 +    test.evaluate("r.blur()");
 +    test.servo_test
 +        .spin(|| test.delegate.number_of_controls_hidden.get() <= hidden_before);
++}
++
++// passwords (EC47)
++
++#[test]
++fn focusing_a_password_field_sends_field_focus() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <input id=p type=password style='font-size:20px;width:200px'>\
++         <input id=t type=text style='font-size:20px;width:200px'></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(20.0, 20.0),
++        MouseButton::Primary,
++    );
++    test.servo_test
++        .spin(|| test.recorder.focuses.borrow().is_empty());
++    let focuses = test.recorder.focuses.borrow();
++    let focus = focuses.first().expect("a focus message");
++    assert_eq!(focus.input_type, servo::InputMethodType::Password);
++    assert_eq!(focus.origin, "null", "a data: page has an opaque origin");
++    assert!(!focus.is_cross_site_frame);
++    assert!(focus.user_initiated, "the click is a user activation");
++
++    // A script focus has no activation.
++    drop(focuses);
++    test.evaluate("document.getElementById('t').focus()");
++    test.servo_test
++        .spin(|| test.recorder.focuses.borrow().len() < 2);
++    let focuses = test.recorder.focuses.borrow();
++    // The click's activation is still live in the same task, so `user_initiated` stays true;
++    // what this second message shows is that a text field is reported too.
++    assert_eq!(focuses[1].input_type, servo::InputMethodType::Text);
++}
++
++#[test]
++fn field_focus_carries_no_value() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <input id=p type=password value=hunter2 style='font-size:20px;width:200px'></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(20.0, 20.0),
++        MouseButton::Primary,
++    );
++    test.servo_test
++        .spin(|| test.recorder.focuses.borrow().is_empty());
++    let focuses = test.recorder.focuses.borrow();
++    let printed = format!("{:?}", focuses.first().expect("a focus message"));
++    assert!(!printed.contains("hunter2"), "{printed}");
++}
++
++#[test]
++fn submitting_a_login_form_sends_username_and_password() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <form id=f action='https://example.test/login'>\
++         <input id=u type=text value=ann>\
++         <input id=p type=password value=pw>\
++         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
++         </form>\
++         </body>",
++    );
++    // Below the inputs, inside the fixed button.
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(50.0, 90.0),
++        MouseButton::Primary,
++    );
++    test.servo_test
++        .spin(|| test.recorder.submissions.borrow().is_empty());
++    let submissions = test.recorder.submissions.borrow();
++    let submission = submissions.first().expect("a submission");
++    assert_eq!(submission.username.as_deref(), Some("ann"));
++    assert_eq!(submission.password, "pw");
++    assert!(submission.action_url.is_some());
++    assert!(submission.new_password.is_none());
++}
++
++#[test]
++fn a_signup_form_with_two_different_passwords_sets_new_password() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <form id=f>\
++         <input id=p1 type=password value=one>\
++         <input id=p2 type=password value=two>\
++         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
++         </form>\
++         </body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(50.0, 90.0),
++        MouseButton::Primary,
++    );
++    test.servo_test
++        .spin(|| test.recorder.submissions.borrow().is_empty());
++    let submissions = test.recorder.submissions.borrow();
++    let submission = submissions.first().expect("a submission");
++    assert_eq!(submission.password, "one");
++    assert_eq!(submission.new_password.as_deref(), Some("two"));
++}
++
++#[test]
++fn a_cancelled_submit_sends_nothing() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <form id=f>\
++         <input id=p type=password value=pw>\
++         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
++         </form>\
++         <script>f.addEventListener('submit', e => e.preventDefault());</script></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(50.0, 50.0),
++        MouseButton::Primary,
++    );
++    test.evaluate("1");
++    assert!(test.recorder.submissions.borrow().is_empty());
++}
++
++#[test]
++fn a_form_without_a_password_sends_nothing() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <form id=f>\
++         <input id=u type=text value=ann>\
++         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
++         </form>\
++         <script>f.addEventListener('submit', e => e.preventDefault());</script></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(50.0, 50.0),
++        MouseButton::Primary,
++    );
++    test.evaluate("1");
++    assert!(test.recorder.submissions.borrow().is_empty());
++}
++
++#[test]
++fn a_hidden_password_field_is_ignored() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <form id=f>\
++         <input id=p type=password value=pw style='display:none'>\
++         <button id=b type=submit style='position:fixed;left:0;top:0;width:100px;height:100px'>b</button>\
++         </form>\
++         <script>f.addEventListener('submit', e => e.preventDefault());</script></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(50.0, 50.0),
++        MouseButton::Primary,
++    );
++    test.evaluate("1");
++    assert!(test.recorder.submissions.borrow().is_empty());
++}
++
++#[test]
++fn fill_input_sets_the_value_with_trusted_events() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <input id=p type=password style='font-size:20px;width:200px'>\
++         <script>window.trusted = []; \
++           p.addEventListener('input', e => trusted.push('input:' + e.isTrusted)); \
++           p.addEventListener('change', e => trusted.push('change:' + e.isTrusted));</script></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(20.0, 20.0),
++        MouseButton::Primary,
++    );
++    let delegate = Rc::clone(&test.delegate);
++    test.servo_test.spin(move || {
++        !delegate
++            .controls_shown
++            .borrow()
++            .iter()
++            .any(|control| matches!(control, EmbedderControl::InputMethod(_)))
++    });
++    let control = {
++        let mut controls = test.delegate.controls_shown.borrow_mut();
++        let index = controls
++            .iter()
++            .position(|control| matches!(control, EmbedderControl::InputMethod(_)))
++            .expect("an input method control");
++        let EmbedderControl::InputMethod(input_method) = controls.remove(index) else {
++            unreachable!("just found an input method")
++        };
++        input_method.id()
++    };
++    test.webview.fill_input(control, "secret".to_owned());
++    test.servo_test
++        .spin(|| test.evaluate("p.value") != Some(JSValue::String("secret".into())));
++    assert_eq!(
++        test.evaluate("p.value"),
++        Some(JSValue::String("secret".into()))
++    );
++    assert_eq!(
++        test.evaluate("trusted.join(',')"),
++        Some(JSValue::String("input:true,change:true".into()))
++    );
++}
++
++#[test]
++fn fill_refuses_a_retyped_field() {
++    let test = FormTest::new(
++        "<!DOCTYPE html><body style='margin:0'>\
++         <input id=p type=password style='font-size:20px;width:200px'></body>",
++    );
++    click_at_point(
++        &test.webview,
++        DevicePoint::new(20.0, 20.0),
++        MouseButton::Primary,
++    );
++    let delegate = Rc::clone(&test.delegate);
++    test.servo_test.spin(move || {
++        !delegate
++            .controls_shown
++            .borrow()
++            .iter()
++            .any(|control| matches!(control, EmbedderControl::InputMethod(_)))
++    });
++    let control = {
++        let mut controls = test.delegate.controls_shown.borrow_mut();
++        let index = controls
++            .iter()
++            .position(|control| matches!(control, EmbedderControl::InputMethod(_)))
++            .expect("an input method control");
++        let EmbedderControl::InputMethod(input_method) = controls.remove(index) else {
++            unreachable!("just found an input method")
++        };
++        input_method.id()
++    };
++    // The page retypes the field after the focus: the fill must be ignored.
++    test.evaluate("p.type = 'checkbox'");
++    test.webview.fill_input(control, "secret".to_owned());
++    test.evaluate("1");
++    assert_eq!(test.evaluate("p.value"), Some(JSValue::String("on".into())));
 +}
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644

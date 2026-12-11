@@ -2309,7 +2309,7 @@ impl HTMLInputElement {
                 let _ = selection.Collapse(cx, None, 0);
             }
 
-            document.embedder_controls().show_embedder_control(
+            let control = document.embedder_controls().show_embedder_control(
                 cx,
                 ControlElement::Ime(Dom::from_ref(self.upcast())),
                 EmbedderControlRequest::InputMethod(InputMethodRequest {
@@ -2322,6 +2322,8 @@ impl HTMLInputElement {
                 }),
                 None,
             );
+            // Mercury: tell the browser a credential-relevant field got focus (EC47).
+            crate::dom::mercury_forms::field_focused(cx, &document, control, self);
             // Mercury: tell the browser what text the focused control has (EB11).
             document
                 .event_handler()

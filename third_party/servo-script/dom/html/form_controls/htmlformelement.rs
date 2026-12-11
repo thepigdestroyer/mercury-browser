@@ -804,6 +804,13 @@ impl HTMLFormElement {
         // Step 7
         let encoding = self.pick_encoding();
 
+        // Mercury: the browser learns of a submitted password form (EC47).
+        crate::dom::mercury_forms::password_form_submitted(
+            cx,
+            self,
+            self.owner_window().has_transient_activation(),
+        );
+
         // Step 8
         let mut form_data = match self.get_form_dataset(cx, Some(submitter), Some(encoding)) {
             Some(form_data) => form_data,

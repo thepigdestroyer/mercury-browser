@@ -515,6 +515,13 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Tested by:** `third_party/servo/tests/mercury_forms.rs`.
 - **Drop when:** Servo has showPicker() (#50032) and sends the validation message to the embedder.
 
+### 29. The password hooks: a focused field, a submitted password form, a checked fill (EC47) — `dom/mercury_forms.rs`; `dom/html/form_controls/htmlinputelement.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** a focus on a fillable input (or any input of a form with a password) sends `TextMsg::FieldFocus` with the `InputMethod` control's id, the document's own origin, its top-level site, the cross-site flag, the activation and the password flag. A non-cancelled, valid submit of a form with a non-empty visible password sends `TextMsg::PasswordSubmitted` (first password, a second different one as `new_password`, the preceding visible text/email/tel input as `username`). `InputMethod(Fill{text})` reaches `fill_credential`, which checks the element is still connected, enabled, not read-only, rendered, of a fillable type and in the document whose origin was recorded at focus, then sets the value and fires trusted `input`/`change`; the control is re-registered under the same id afterwards.
+- **Why:** the password manager needs the real origin (not a script's claim), the form facts and a checked fill (EC47, R6 §6).
+- **Tested by:** `third_party/servo/tests/mercury_forms.rs` (the focus, submission and fill tests).
+- **Drop when:** Servo (or the password manager lane) provides these hooks.
+
 ## Warnings
 
 Cargo does not cap lints for path dependencies, so compiling this crate in

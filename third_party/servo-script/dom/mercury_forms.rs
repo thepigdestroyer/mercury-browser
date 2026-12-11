@@ -9,16 +9,19 @@
 
 use embedder_traits::{
     ContextMenuDetails, DateTimeKind, DateTimePickerRequest, EditableDetails,
-    EmbedderControlRequest, InputMethodType, MAX_CONTEXT_SELECTION_CHARS, MAX_LINK_TEXT_CHARS,
-    MediaDetails, MediaKind, clamp_chars,
+    EmbedderControlId, EmbedderControlRequest, FieldFocus, InputMethodType,
+    MAX_CONTEXT_SELECTION_CHARS, MAX_LINK_TEXT_CHARS, MediaDetails, MediaKind, PasswordSubmission,
+    clamp_chars,
 };
 use js::context::JSContext;
 use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
 use script_bindings::codegen::GenericBindings::HTMLElementBinding::HTMLElementMethods;
+use script_bindings::codegen::GenericBindings::HTMLFormElementBinding::HTMLFormElementMethods;
 use script_bindings::codegen::GenericBindings::HTMLInputElementBinding::HTMLInputElementMethods;
 use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::{Dom, DomRoot};
+use script_bindings::str::DOMString;
 use url::Url;
 
 use crate::dom::document::Document;
@@ -26,13 +29,15 @@ use crate::dom::element::Element;
 use crate::dom::document::document_embedder_controls::ControlElement;
 use crate::dom::document::editing::EditingContext;
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
+use crate::dom::html::form_controls::htmlformelement::{FormControl, HTMLFormElement};
 use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
 use crate::dom::html::form_controls::input_type::InputType;
 use crate::dom::html::form_controls::text_control::TextControlElement;
 use crate::dom::inputevent::HitTestResult;
 use crate::dom::iterators::ShadowIncluding;
 use crate::dom::node::{Node, NodeTraits};
-use crate::dom::types::{HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement};
+use crate::dom::types::{HTMLAnchorElement, HTMLElement, HTMLMediaElement, HTMLVideoElement};
+use crate::dom::window::Window;
 
 /// The picker request for a date/time input, or `None` for any other type. The value is the
 /// input's sanitised value (empty when invalid); min, max and step are the attributes verbatim.
@@ -98,6 +103,245 @@ pub(crate) fn sanitise_picker_value(
         return None;
     }
     Some(value)
+}
+
+// passwords (EC47)
+//
+// The three hooks of R6 section 6: a focused field, a submitted password form and a fill. Every
+// message takes the origin from the document itself, never from script, and carries no value
+// (the Debug of the types prints flags and lengths only).
+
+/// Serialises a site as the browser shows it ("scheme://host", "null" for an opaque one).
+fn site_string(site: &net_traits::pub_domains::Site) -> String {
+    match site {
+        net_traits::pub_domains::Site::Opaque(_) => "null".to_owned(),
+        net_traits::pub_domains::Site::Tuple { scheme, host } => format!("{scheme}://{host}"),
+    }
+}
+
+/// The top-level site of `document` and whether the document's own site differs from it (a
+/// cross-site frame; false for a top-level document).
+pub(crate) fn site_and_cross_site(document: &Document) -> (Option<String>, bool) {
+    let Some(top_level_site) = document.determine_the_network_partition_key() else {
+        return (None, false);
+    };
+    let top_level_site = site_string(&top_level_site);
+    let document_site = net_traits::pub_domains::Site::from_origin(
+        &document.origin().immutable().clone(),
+    );
+    let is_cross_site_frame =
+        !document.window().is_top_level() && site_string(&document_site) != top_level_site;
+    (Some(top_level_site), is_cross_site_frame)
+}
+
+/// The origin of `document`, serialised (the shell checks a credential against it).
+pub(crate) fn document_origin(document: &Document) -> String {
+    document.origin().immutable().ascii_serialization().into_owned()
+}
+
+/// Any non-empty, visible password control in `form`.
+pub(crate) fn form_has_password(form: &HTMLFormElement) -> bool {
+    form_controls_in_tree_order(form)
+        .into_iter()
+        .filter_map(|element| element.downcast::<HTMLInputElement>().map(DomRoot::from_ref))
+        .any(|input| is_password(&input) && !input.Value().is_empty() && is_rendered(&input))
+}
+
+fn form_controls_in_tree_order(form: &HTMLFormElement) -> Vec<DomRoot<Element>> {
+    form.upcast::<Node>()
+        .traverse_preorder(ShadowIncluding::No)
+        .filter_map(|node| node.downcast::<Element>().map(DomRoot::from_ref))
+        .filter(|element| {
+            element
+                .downcast::<HTMLInputElement>()
+                .is_some_and(|input| {
+                    FormControl::form_owner(input).is_some_and(|owner| &*owner == form)
+                })
+        })
+        .collect()
+}
+
+fn is_password(input: &HTMLInputElement) -> bool {
+    matches!(*input.input_type(), InputType::Password(_))
+}
+
+/// The input's type is one a credential may fill.
+fn is_fillable(input: &HTMLInputElement) -> bool {
+    matches!(
+        *input.input_type(),
+        InputType::Password(_) |
+            InputType::Text(_) |
+            InputType::Email(_) |
+            InputType::Tel(_) |
+            InputType::Search(_) |
+            InputType::Url(_) |
+            InputType::Number(_)
+    )
+}
+
+fn is_rendered(input: &HTMLInputElement) -> bool {
+    input
+        .upcast::<Node>()
+        .border_box_without_reflow()
+        .is_some()
+}
+
+fn send_text_message(window: &Window, message: embedder_traits::TextMsg) {
+    window.send_to_embedder(embedder_traits::EmbedderMsg::Mercury(
+        Some(window.webview_id()),
+        embedder_traits::MercuryEmbedderMsg::Text(message),
+    ));
+}
+
+/// Tells the browser that `input` got focus, pairing it with the `InputMethod` control
+/// `control` raised for the same focus. Sent for the types a credential may fill, and for any
+/// input of a form that has a password control.
+pub(crate) fn field_focused(
+    cx: &mut JSContext,
+    document: &Document,
+    control: EmbedderControlId,
+    input: &HTMLInputElement,
+) {
+    let form_has_password = input
+        .form_owner()
+        .is_some_and(|form| form_has_password(&form));
+    if !is_fillable(input) && !form_has_password {
+        return;
+    }
+    let input_type = match InputMethodType::try_from(&*input.input_type()) {
+        Ok(input_type) => input_type,
+        Err(_) => return,
+    };
+    let (top_level_site, is_cross_site_frame) = site_and_cross_site(document);
+    let origin = document_origin(document);
+    document
+        .embedder_controls()
+        .remember_focus_origin(control, &origin);
+    let focus = FieldFocus {
+        document: u64::from(document.window().pipeline_id()),
+        control,
+        input_type,
+        name: input
+            .upcast::<Element>()
+            .get_attribute_string_value(&html5ever::local_name!("name")),
+        id: input
+            .upcast::<Element>()
+            .get_attribute_string_value(&html5ever::local_name!("id")),
+        autocomplete: input
+            .upcast::<Element>()
+            .get_attribute_string_value(&html5ever::local_name!("autocomplete")),
+        origin,
+        top_level_site,
+        is_cross_site_frame,
+        user_initiated: document.window().has_transient_activation(),
+        form_has_password,
+    };
+    let _ = cx;
+    send_text_message(&document.window(), embedder_traits::TextMsg::FieldFocus(Box::new(focus)));
+}
+
+/// Tells the browser that the form was submitted with a non-empty password control (after the
+/// submit event was not cancelled and validation passed). Nothing is sent otherwise.
+pub(crate) fn password_form_submitted(
+    cx: &mut JSContext,
+    form: &HTMLFormElement,
+    had_user_activation: bool,
+) {
+    let controls: Vec<_> = form_controls_in_tree_order(form)
+        .into_iter()
+        .filter_map(|element| element.downcast::<HTMLInputElement>().map(DomRoot::from_ref))
+        .collect();
+
+    let mut password: Option<(String, usize)> = None;
+    let mut new_password = None;
+    for (index, input) in controls.iter().enumerate() {
+        if !is_password(input) || input.Value().is_empty() || !is_rendered(input) {
+            continue;
+        }
+        let value = input.Value().to_string();
+        match &password {
+            None => password = Some((value, index)),
+            Some((first, _)) if *first != value => {
+                new_password = Some(value);
+                break;
+            },
+            _ => {},
+        }
+    }
+    let Some((password, password_index)) = password else {
+        return;
+    };
+
+    // The nearest preceding text, email or tel input in tree order, visible.
+    let username = controls
+        .iter()
+        .take(password_index)
+        .rev()
+        .find(|input| {
+            matches!(
+                *input.input_type(),
+                InputType::Text(_) | InputType::Email(_) | InputType::Tel(_)
+            ) && is_rendered(input)
+        })
+        .map(|input| input.Value().to_string());
+
+    let document = form.owner_document();
+    let (top_level_site, is_cross_site_frame) = site_and_cross_site(&document);
+    let action_url = document
+        .url()
+        .into_url()
+        .join(&form.Action().str())
+        .ok();
+    let submission = PasswordSubmission {
+        document: u64::from(document.window().pipeline_id()),
+        origin: document_origin(&document),
+        top_level_site,
+        is_cross_site_frame,
+        action_url,
+        username,
+        password,
+        new_password,
+        had_user_activation,
+    };
+    let _ = cx;
+    send_text_message(
+        &document.window(),
+        embedder_traits::TextMsg::PasswordSubmitted(Box::new(submission)),
+    );
+}
+
+/// Fills `element` with `text` if it is still the field that was focused: connected, enabled,
+/// not read-only, rendered, a fillable type, and in the document whose origin was recorded at
+/// focus time. Sets the value through the user-agent path and fires trusted `input` then
+/// `change`. Returns whether anything was filled.
+pub(crate) fn fill_credential(
+    cx: &mut JSContext,
+    element: &HTMLElement,
+    origin_at_focus: &str,
+    text: String,
+) -> bool {
+    let Some(input) = element.downcast::<HTMLInputElement>() else {
+        return false;
+    };
+    let document = input.owner_document();
+    let checks = input.upcast::<Node>().is_connected()
+        && !input.upcast::<Element>().disabled_state()
+        && !input.ReadOnly()
+        && is_rendered(&input)
+        && is_fillable(&input)
+        && document_origin(&document) == origin_at_focus;
+    if !checks {
+        return false;
+    }
+    if input.SetValue(cx, DOMString::from(text)).is_err() {
+        return false;
+    }
+    input.fire_value_change_events(
+        cx,
+        crate::dom::html::form_controls::input_type::ValueChangeEvents::Input |
+            crate::dom::html::form_controls::input_type::ValueChangeEvents::Change,
+    );
+    true
 }
 
 /// The details of the page context menu: what Mercury's own entries need.

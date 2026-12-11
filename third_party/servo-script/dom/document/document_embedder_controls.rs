@@ -81,6 +81,9 @@ pub(crate) struct DocumentEmbedderControls {
     user_interface_element_index: Cell<Epoch>,
     /// A map of visible user interface elements.
     visible_elements: DomRefCell<FxHashMap<NoTrace<Epoch>, ControlElement>>,
+    /// The document origin recorded when each control got focus (Mercury, EC47): a fill must
+    /// not put a credential into a document that changed since.
+    focus_origins: DomRefCell<FxHashMap<NoTrace<Epoch>, String>>,
 }
 
 impl DocumentEmbedderControls {
@@ -89,6 +92,7 @@ impl DocumentEmbedderControls {
             window: Dom::from_ref(window),
             user_interface_element_index: Default::default(),
             visible_elements: Default::default(),
+            focus_origins: Default::default(),
         }
     }
 
@@ -185,6 +189,13 @@ impl DocumentEmbedderControls {
         }
     }
 
+    /// Records the document origin of a focused control, for its fill answer (Mercury, EC47).
+    pub(crate) fn remember_focus_origin(&self, id: EmbedderControlId, origin: &str) {
+        self.focus_origins
+            .borrow_mut()
+            .insert(id.index.into(), origin.to_owned());
+    }
+
     /// Shows the validation bubble of `element` with `message` (Mercury, ED15). The browser
     /// dismisses it (blur, input, a few seconds); the engine hides it here by the element.
     pub(crate) fn show_validation_message(
@@ -277,6 +288,32 @@ impl DocumentEmbedderControls {
                 EmbedderControlResponse::DateTimePicker(value),
             ) => {
                 input_element.handle_date_time_picker_response(cx, value);
+            },
+            // Mercury: a credential fill, checked against the origin at focus time (EC47).
+            (
+                ControlElement::Ime(element),
+                EmbedderControlResponse::InputMethod(embedder_traits::InputMethodResponse::Fill {
+                    text,
+                }),
+            ) => {
+                let origin = self
+                    .focus_origins
+                    .borrow()
+                    .get(&id.index.into())
+                    .cloned()
+                    .unwrap_or_default();
+                if crate::dom::mercury_forms::fill_credential(
+                    cx,
+                    &**element,
+                    &origin,
+                    text,
+                ) {
+                    // Still the focused field: the control stays pending for the next answer.
+                    self.visible_elements.borrow_mut().insert(
+                        id.index.into(),
+                        ControlElement::Ime(Dom::from_ref(&**element)),
+                    );
+                }
             },
             (_, _) => unreachable!(
                 "The response to a form control should always match it's originating type."
