@@ -811,15 +811,14 @@ pub(crate) fn apply_pending_browser_events(
         }
         let was_engine_ready = is_engine_ready(&controller, tab_id);
         crate::passwords::observe_event(&mut controller, tab_id, &event); // passwords-ui
-        // devtools: a page's console line is kept by the console window, not the tab.
-        let console_line = match &event {
+        // devtools: a page's console line is kept by the console window, not the tab. The
+        // message is moved, not cloned, and only an open window needs the UI to sync (M1, m6).
+        match event {
             BrowserEvent::ConsoleMessage { level, message } => {
-                crate::console::record(tab_id, *level, message.clone());
-                true
+                state_changed |= crate::console::record(tab_id, level, message);
             }
-            _ => false,
-        };
-        state_changed |= controller.handle_event(tab_id, event) || console_line;
+            event => state_changed |= controller.handle_event(tab_id, event),
+        }
         if !was_engine_ready && is_engine_ready(&controller, tab_id) {
             log::info!("tab {} is ready for commands", tab_id.value());
         }

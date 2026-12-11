@@ -83,6 +83,9 @@ export component ConsoleWindow inherits Window {
     // How many of `rows` are errors.
     in property <int> error-count;
     in property <[ConsoleRow]> rows;
+    // A browser-level message (the devtools server's address or its start failure), never a
+    // page's line: a page cannot write it (m5).
+    in property <string> notice;
     callback clear-requested();
     callback close-requested();
 
@@ -171,6 +174,13 @@ export component ConsoleWindow inherits Window {
             Rectangle {
                 height: 1px;
                 background: ChromePalette.separator;
+            }
+
+            if root.notice != "": Text {
+                text: root.notice;
+                color: ChromePalette.text-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
             }
 
             if root.rows.length == 0: Text {

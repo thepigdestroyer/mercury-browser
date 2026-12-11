@@ -239,7 +239,10 @@ fn run_command(
             sync_ui(window, &controller.borrow());
             window.window().request_redraw();
         }
-        MenuCommand::ClearConsole => crate::console::clear_shown(),
+        // The active tab's lines, whether or not the console window was ever opened (m9).
+        MenuCommand::ClearConsole => {
+            crate::console::clear_tab(controller.borrow().active_tab_id());
+        }
     }
 }
 

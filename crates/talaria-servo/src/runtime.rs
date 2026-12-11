@@ -972,7 +972,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
     ) {
         self.send_browser_event(BrowserEvent::ConsoleMessage {
             level: console_level(level),
-            message,
+            // A page can log megabytes in one call: shorten it before it crosses the channel.
+            message: crate::console::truncate_message(message),
         });
     }
 
