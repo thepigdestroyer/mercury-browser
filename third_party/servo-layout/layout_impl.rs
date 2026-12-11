@@ -1161,6 +1161,21 @@ impl LayoutThread {
                 });
         }
 
+        // Mercury: SCR-1 (ED21). The anchors of the old tree, taken before layout runs: layout
+        // reuses and mutates the old fragments in place, so a later capture would already see
+        // the new geometry. They are compared with the new tree after the stacking context tree
+        // (and its scroll tree) is rebuilt.
+        {
+            let fragment_tree = self.fragment_tree.borrow();
+            let stacking_context_tree = self.stacking_context_tree.borrow();
+            *self.scroll_anchor_snapshot.borrow_mut() = Some(ScrollAnchorSnapshot::capture(
+                fragment_tree.as_deref(),
+                stacking_context_tree
+                    .as_ref()
+                    .map(|tree| &tree.paint_info.scroll_tree),
+            ));
+        }
+
         let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
         let document = unsafe { document.dangerous_style_node() }
             .as_document()
@@ -1568,18 +1583,6 @@ impl LayoutThread {
             run_layout()
         });
 
-        // Mercury: SCR-1 (ED21). The anchors of the old tree, taken before it is replaced: the
-        // new tree is compared with them after the stacking context tree is rebuilt.
-        {
-            let old_fragment_tree = self.fragment_tree.borrow();
-            let stacking_context_tree = self.stacking_context_tree.borrow();
-            *self.scroll_anchor_snapshot.borrow_mut() = Some(ScrollAnchorSnapshot::capture(
-                old_fragment_tree.as_deref(),
-                stacking_context_tree
-                    .as_ref()
-                    .map(|tree| &tree.paint_info.scroll_tree),
-            ));
-        }
         *self.fragment_tree.borrow_mut() = Some(fragment_tree);
 
         if self.debug.is_enabled(DiagnosticsLoggingOption::StyleTree) {
