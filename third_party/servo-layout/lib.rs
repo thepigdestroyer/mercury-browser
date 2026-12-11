@@ -37,7 +37,8 @@ mod positioned;
 mod query;
 mod quotes;
 mod replaced;
-// Mercury: lane scr-1 (ED21): scroll anchoring.
+// Mercury: lane scr-1 (ED21): scroll anchoring, and its fragment-tree adapter.
+mod scroll_anchor_snapshot;
 mod scroll_anchoring;
 mod selection;
 mod sizing;

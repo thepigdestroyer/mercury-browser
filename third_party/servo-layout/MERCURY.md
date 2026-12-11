@@ -184,6 +184,33 @@ All test files named below are run by the workspace member `crates/mercury-engin
   offset delta in both axes and signs.
 - **Drop when:** upstream implements scroll anchoring.
 
+### The anchor snapshot across a reflow (ED21) — new `scroll_anchor_snapshot.rs`, `layout_impl.rs`, `servo-config` pref
+
+- **What:** `lib.rs` gets `mod scroll_anchor_snapshot;`.
+  `ScrollAnchorSnapshot::capture(fragment_tree, scroll_tree)` walks the old fragment tree in
+  tree order, one candidate per box fragment (key `Tag::to_display_list_fragment_id()`, border-box rect in
+  the scroller's content coordinates), switching to a new scroller at each fragment with a
+  `generated_scroll_tree_node_id`; a fragment is excluded with its subtree by `overflow-anchor: none`
+  (when T5 lands), `position: fixed`, `DO_NOT_PAINT` or `IS_OUTSIDE_LIST_ITEM_MARKER`. Per scroller it
+  keeps the anchor chosen by `select_anchor` against the scrollport (`clip_rect` size at the node's
+  offset, in content space). `adjust(fragment_tree, scroll_tree, suppressed)` finds each anchor in the
+  new tree, requires the same scroller, computes `anchored_offset` and writes it with
+  `ScrollTree::set_scroll_offset_for_node_with_external_scroll_id`; it returns the applied (clamped,
+  absolute) offsets. `LayoutThread` captures in `restyle_and_build_trees` just before the fragment tree
+  is replaced, adjusts right after `build_stacking_context_tree_for_reflow` succeeds and sends each
+  offset to paint with `PaintApi::scroll_node_by_delta`, and suppresses a scroller for that pass when
+  script scrolled it (`ReflowGoal::UpdateScrollNode`) or the renderer did
+  (`set_scroll_offsets_from_renderer`). `servo-config` gets `layout_css_scroll_anchoring_enabled`
+  (default true). The adapter is its own file because `scroll_anchoring.rs` is compiled into the pure
+  test target, where this crate's fragment tree types do not exist.
+- **Why:** content inserted above the viewport (an image loading, a banner, a font swap) must not push
+  the visible content away; a script or user scroll must not be undone by it.
+- **Upstream:** none (Servo has no scroll anchoring).
+- **Tested by:** the engine test `mercury_scrolling` (`content_inserted_above_the_viewport_is_anchored`,
+  `inner_scroller_is_anchored`, `script_scroll_is_not_re_anchored`, `removed_anchor_does_not_jump`,
+  `scroll_anchoring_pref_off_does_not_anchor`).
+- **Drop when:** upstream implements scroll anchoring.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

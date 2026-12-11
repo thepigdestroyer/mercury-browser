@@ -7,9 +7,6 @@
 // ScrollAnchorContainer::FindAnchor (layout/generic/ScrollAnchorContainer.cpp, MPL-2.0) as a
 // design; no Gecko code is copied. The fragment-tree adapter is SCR-1 T6.
 
-// Mercury: staged in SCR-1 T2; the layout hooks that use the rest land in T6.
-#![allow(dead_code)]
-
 use app_units::Au;
 use euclid::{Point2D, Rect, UnknownUnit};
 use webrender_api::units::LayoutVector2D;

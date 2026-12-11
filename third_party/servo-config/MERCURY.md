@@ -70,6 +70,16 @@ Changes made by lane K0 (engine base, 19 Nov 2026). Mercury's own additions, not
   `mercury_scrolling`.
 - **Drop when:** `prefers-reduced-motion` is available and the animation honours it (EB17).
 
+### 4. The scroll-anchoring switch (ED21, lane scr-1) — `prefs.rs`
+
+- **What:** `layout_css_scroll_anchoring_enabled: bool`, default `true`, read in `servo-layout`
+  (`scroll_anchor_snapshot.rs` `capture`): when it is off no anchor is taken and no offset adjusted.
+- **Why:** a page or test must be able to turn the whole pass off while comparing behaviour with the
+  engine's, and a bug can be bisected to it.
+- **Upstream:** none (`components/config/prefs.rs`).
+- **Tested by:** the engine test `mercury_scrolling` (`scroll_anchoring_pref_off_does_not_anchor`).
+- **Drop when:** upstream implements scroll anchoring.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
