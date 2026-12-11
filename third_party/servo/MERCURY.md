@@ -89,8 +89,10 @@ Changes made by lane net-1 (21 Nov 2026).
 - **What:** `StorageType` gains the bits `IndexedDb`, `CacheStorage`, `HttpCache` and `ServiceWorkers`;
   `SiteDataManager::clear_site_data` clears the client-side storage kinds through
   `StorageThreads::clear_client_storage_for_sites` and the HTTP cache through
-  `ResourceThreads::clear_cache_for_sites`. `NetworkManager` gains `clear_cache_for_sites` and
-  `store_http_cache_to_disk`. Listing the client-side storage kinds in `site_data` is not implemented: Servo 0.8
+  `ResourceThreads::clear_cache_for_sites`. `NetworkManager` gains `clear_cache_for_sites`,
+  `store_http_cache_to_disk`, and the certificate-exception `list`/`revoke`/`restore` that go to both network stacks
+  (each revoke rebuilds that stack's HTTP client). `site_data` lists a synthetic partition origin under the site of the
+  host it holds, not as `partition.invalid`. Listing the client-side storage kinds in `site_data` is not implemented: Servo 0.8
   has no listing API for them (the shell lists cookies and web storage).
 - **Why:** EC11 (clear every kind of site data) and EF11 (store the HTTP cache at quit).
 - **Tested by:** `servo-storage/tests` for the clearing itself, `servo-net/tests/http_cache.rs` for the cache, and

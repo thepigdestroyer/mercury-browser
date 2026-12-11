@@ -7,7 +7,6 @@ use std::cell::{Cell, RefCell};
 use bitflags::bitflags;
 use cookie::Cookie;
 use log::warn;
-use net_traits::pub_domains::registered_domain_name;
 use net_traits::{CookieOperationId, ResourceThreads, SiteDescriptor};
 use rustc_hash::FxHashMap;
 use servo_url::ServoUrl;
@@ -167,11 +166,15 @@ impl SiteDataManager {
                 let url =
                     ServoUrl::parse(&origin.name).expect("Should always be able to parse origins.");
 
-                let Some(domain) = registered_domain_name(&url) else {
+                // Mercury: a synthetic partition origin is listed under the site of the host it
+                // holds, not as `partition.invalid` (EC11, net-2).
+                let Some(domain) = storage_traits::mercury_partition::listed_site_of_origin(
+                    &url.origin(),
+                    &|host| net_traits::pub_domains::reg_suffix(host).to_owned(),
+                ) else {
                     warn!("Failed to get a registered domain name for: {url}.");
                     continue;
                 };
-                let domain = domain.to_string();
 
                 all_sites
                     .entry(domain)
