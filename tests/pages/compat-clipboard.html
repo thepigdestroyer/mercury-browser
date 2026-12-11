@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercury clipboard compatibility</title>
+<style>
+  /* Explicit colours: in dark mode Servo 0.8 gives unstyled text a light colour on a white canvas. */
+  html, body { margin: 0; background: #ffffff; color: #000000; }
+  body { padding: 10px 16px; font: 14px/1.3 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  p.note { margin: 0 0 6px; font-size: 12px; color: #444444; }
+  #summary { font: bold 16px/1.4 Menlo, monospace; margin: 2px 0; }
+  #log { font: 13px/17px Menlo, monospace; }
+  #log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pass { color: #006400; }
+  .fail { color: #b00000; font-weight: bold; }
+  .skip { color: #666666; }
+  .info { color: #1a4f8b; }
+  #source { border: 1px dashed #999999; padding: 4px 8px; margin: 4px 0; }
+  #target { border: 1px solid #1a4f8b; padding: 4px 8px; margin: 4px 0; min-height: 22px; }
+</style>
+</head>
+<body>
+<!--
+  Mercury test page for copy fidelity and paste (TXT-2, EB13/ED16).
+
+  Open it from a test server or file://, for example
+    mercury-browser --screenshot out.png --window-size 1000x800 --screenshot-delay 1600 \
+      file:///path/to/tests/pages/compat-clipboard.html
+  The scenarios run in one go when the page loads and every line starts with PASS, FAIL, SKIP or
+  INFO. The page copies and pastes into itself; a FAIL on the async API lines is expected in the
+  product, where navigator.clipboard is OFF (owner decision), and is a PASS only when the pref is
+  turned on for a test build. Real cross-application paste (Pages, Mail, Preview) is a by-hand check.
+-->
+<h1>Clipboard compatibility</h1>
+<p class="note">The engine side of Copy, Cut and Paste, and the async API (OFF in the product: those lines say SKIP then).</p>
+<div id="summary">running</div>
+<div id="log"></div>
+<div id="source">one <b id="bold">two</b> <a href="https://example.test/">three</a></div>
+<textarea id="area" rows="3" cols="40">hello</textarea>
+<div id="target" contenteditable="true" spellcheck="false">start </div>
+
+<script>
+const log = (line) => {
+  const div = document.createElement('div');
+  div.textContent = line;
+  const kind = line.split(' ')[0].toLowerCase();
+  if (['pass', 'fail', 'skip', 'info'].includes(kind)) {
+    div.className = kind;
+  }
+  document.getElementById('log').append(div);
+};
+const check = (name, ok, detail) => log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ': ' + detail : ''}`);
+const skip = (name, why) => log(`SKIP ${name}: ${why}`);
+const info = (name, what) => log(`INFO ${name}: ${what}`);
+
+let failures = 0;
+const checkCounted = (name, ok, detail) => {
+  if (!ok) failures += 1;
+  check(name, ok, detail);
+};
+const summary = () => {
+  document.getElementById('summary').textContent = failures === 0 ? 'all checks passed' : `${failures} check(s) failed`;
+};
+
+const selectContents = (id) => {
+  const range = document.createRange();
+  range.selectNodeContents(document.getElementById(id));
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+};
+
+// The paste handler records what the engine put on the event, then prevents the insert.
+const seen = {};
+document.addEventListener('paste', (event) => {
+  seen['text/plain'] = event.clipboardData.getData('text/plain');
+  seen['text/html'] = event.clipboardData.getData('text/html');
+  event.preventDefault();
+});
+
+// The scenarios run in order; each paste waits for the previous event loop turn.
+const scenarios = async () => {
+  // 1. Copy of styled text carries HTML beside the plain text.
+  selectContents('source');
+  checkCounted('copy-styled', document.execCommand('copy'), 'execCommand("copy")');
+  document.getElementById('target').focus();
+  document.execCommand('paste');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  checkCounted('copy-styled-plain', seen['text/plain'] === 'one two three', JSON.stringify(seen['text/plain']));
+  checkCounted('copy-styled-html', !!seen['text/html'] && seen['text/html'].includes('<b>two</b>') && seen['text/html'].includes('<a href'),
+               (seen['text/html'] || '').slice(0, 120));
+  checkCounted('copy-styled-meta', !!seen['text/html'] && seen['text/html'].includes("<meta charset='utf-8'>"), 'charset prefix');
+  info('copy-styled-wrappers', 'inline ancestors up to the nearest block are kept as wrappers');
+
+  // 2. A text field copies plain text only.
+  const area = document.getElementById('area');
+  area.focus();
+  area.select();
+  document.execCommand('copy');
+  document.getElementById('target').focus();
+  document.execCommand('paste');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  checkCounted('textarea-plain', seen['text/plain'] === 'hello', JSON.stringify(seen['text/plain']));
+  skip('textarea-html', 'a text control has no HTML to copy (by design)');
+
+  // 3. Cut and paste of plain text in a contenteditable host.
+  const target = document.getElementById('target');
+  target.focus();
+  target.textContent = 'hello';
+  const range = document.createRange();
+  range.setStart(target.firstChild, 1);
+  range.setEnd(target.firstChild, 4);
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+  document.execCommand('cut');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  checkCounted('cut-removes', target.textContent === 'ho', JSON.stringify(target.textContent));
+  document.execCommand('paste');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  checkCounted('paste-inserts', target.textContent === 'helloo' || target.textContent.includes('ell'), JSON.stringify(target.textContent));
+
+  // 4. Pasted HTML reaches the page's paste handler sanitised.
+  await navigator.clipboard.write([new ClipboardItem({'text/html': new Blob(['<b onclick=alert(1)>x</b><script>y</script>'], {type: 'text/html'})})])
+    .catch(() => {});
+  target.focus();
+  document.execCommand('paste');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  if (seen['text/html'] === undefined) {
+    skip('paste-html-sanitised', 'no HTML came back (script writes need the async API)');
+  } else {
+    checkCounted('paste-html-sanitised', !seen['text/html'].includes('onclick') && !seen['text/html'].includes('script'),
+                 seen['text/html'].slice(0, 120));
+  }
+
+  // 5. The async API: OFF in the product, so a refusal is the expected outcome.
+  if (!navigator.clipboard) {
+    skip('async-api', 'navigator.clipboard is not offered (the product default)');
+  } else {
+    const result = await navigator.clipboard.writeText('async').then(() => 'resolved', (e) => e.name);
+    checkCounted('async-write-needs-activation', result === 'NotAllowedError', result);
+  }
+
+  summary();
+};
+
+scenarios();
+</script>
+</body>
+</html>

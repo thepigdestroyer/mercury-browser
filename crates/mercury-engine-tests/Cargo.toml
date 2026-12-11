@@ -81,3 +81,9 @@ test = false
 name = "mercury_clipboard"
 path = "../../third_party/servo/tests/mercury_clipboard.rs"
 test = false
+
+# Mercury: the form engine tests of the text lane (TXT-2 T7).
+[[test]]
+name = "mercury_forms"
+path = "../../third_party/servo/tests/mercury_forms.rs"
+test = false

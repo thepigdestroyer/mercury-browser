@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercury forms compatibility</title>
+<style>
+  /* Explicit colours: in dark mode Servo 0.8 gives unstyled text a light colour on a white canvas. */
+  html, body { margin: 0; background: #ffffff; color: #000000; }
+  body { padding: 10px 16px; font: 14px/1.3 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  p.note { margin: 0 0 6px; font-size: 12px; color: #444444; }
+  #summary { font: bold 16px/1.4 Menlo, monospace; margin: 2px 0; }
+  #log { font: 13px/17px Menlo, monospace; }
+  #log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pass { color: #006400; }
+  .fail { color: #b00000; font-weight: bold; }
+  .skip { color: #666666; }
+  .info { color: #1a4f8b; }
+  label { display: inline-block; margin: 4px 8px 4px 0; }
+  input { font-size: 16px; }
+</style>
+</head>
+<body>
+<!--
+  Mercury test page for the date/time pickers, showPicker() and the validation bubble (TXT-2,
+  ED15).
+
+  Open it from a test server or file://, for example
+    mercury-browser --screenshot out.png --window-size 1000x800 --screenshot-delay 1600 \
+      file:///path/to/tests/pages/compat-forms.html
+  The scenarios run in one go when the page loads and every line starts with PASS, FAIL, SKIP or
+  INFO. What a screenshot can check: no crash, the summary, and that reportValidity/showPicker
+  did not throw. The picker popover and the validation bubble are by-hand checks (click a date
+  field; a popover must appear, Return/click must set the value, Esc must dismiss).
+-->
+<h1>Forms compatibility</h1>
+<p class="note">The date/time pickers, showPicker() and the validation message. Click the date fields to see the popover.</p>
+<div id="summary">running</div>
+<div id="log"></div>
+<form id="form">
+  <label>date <input id="date" type="date" value="2026-11-22" min="2026-01-01"></label>
+  <label>time <input id="time" type="time" value="13:45"></label>
+  <label>month <input id="month" type="month" value="2026-11"></label>
+  <label>week <input id="week" type="week" value="2026-W47"></label>
+  <label>datetime <input id="datetime" type="datetime-local" value="2026-11-22T13:45"></label>
+  <label>required <input id="required" required></label>
+  <button type="submit">submit</button>
+</form>
+<button id="report">reportValidity()</button>
+<button id="picker">showPicker() after a click</button>
+<button id="picker-now">showPicker() now (no click)</button>
+
+<script>
+const log = (line) => {
+  const div = document.createElement('div');
+  div.textContent = line;
+  const kind = line.split(' ')[0].toLowerCase();
+  if (['pass', 'fail', 'skip', 'info'].includes(kind)) {
+    div.className = kind;
+  }
+  document.getElementById('log').append(div);
+};
+const check = (name, ok, detail) => log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ': ' + detail : ''}`);
+const skip = (name, why) => log(`SKIP ${name}: ${why}`);
+const info = (name, what) => log(`INFO ${name}: ${what}`);
+
+let failures = 0;
+const checkCounted = (name, ok, detail) => {
+  if (!ok) failures += 1;
+  check(name, ok, detail);
+};
+const summary = () => {
+  document.getElementById('summary').textContent = failures === 0 ? 'all checks passed' : `${failures} check(s) failed`;
+};
+
+const thrown = (call) => {
+  try { call(); return ''; } catch (e) { return e.name; }
+};
+
+// 1. Every date-type input opens its picker on click: the popover is a by-hand check.
+info('pickers', 'click each date/time field: a popover must appear, Return/click sets the value, Esc dismisses');
+
+// 2. showPicker(): NotAllowedError without activation, works inside a click handler.
+checkCounted('showPicker-without-activation', thrown(() => date.showPicker()) === 'NotAllowedError',
+             thrown(() => date.showPicker()));
+document.getElementById('picker-now').addEventListener('click', () => {
+  const error = thrown(() => date.showPicker());
+  checkCounted('showPicker-after-click', error === '', error);
+  summary();
+});
+document.getElementById('picker').addEventListener('click', () => {
+  const error = thrown(() => date.showPicker());
+  checkCounted('showPicker-after-click', error === '', error);
+  summary();
+});
+document.getElementById('picker-now').click();
+
+// 3. showPicker() on a readonly input: InvalidStateError.
+const readonly = document.createElement('input');
+readonly.type = 'date';
+readonly.readOnly = true;
+document.body.append(readonly);
+document.getElementById('picker-now').addEventListener('click', () => {
+  checkCounted('showPicker-readonly', thrown(() => readonly.showPicker()) === 'InvalidStateError',
+               thrown(() => readonly.showPicker()));
+  summary();
+});
+
+// 4. reportValidity(): false for an invalid control, and the bubble must show (by hand).
+document.getElementById('report').addEventListener('click', () => {
+  const valid = document.getElementById('required').reportValidity();
+  checkCounted('reportValidity-false', valid === false, String(valid));
+  info('validation-bubble', 'a message must appear at the required field and go on typing/blur');
+  summary();
+});
+
+// 5. A submit with an invalid field is stopped by the first invalid control.
+document.getElementById('form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  info('submit-reached-script', 'should not happen while the required field is empty');
+});
+
+// 6. The value events of an answered picker (by hand: set a date, the log must show input then change).
+const events = [];
+for (const [id, kind] of [['date', 'date'], ['time', 'time'], ['month', 'month'], ['week', 'week'], ['datetime', 'datetime-local']]) {
+  const input = document.getElementById(id);
+  input.addEventListener('input', () => events.push(`${kind}:input`));
+  input.addEventListener('change', () => events.push(`${kind}:change`));
+}
+window.valueEvents = events;
+
+summary();
+</script>
+</body>
+</html>
