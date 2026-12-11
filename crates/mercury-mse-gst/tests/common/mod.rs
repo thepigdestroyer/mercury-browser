@@ -23,3 +23,16 @@ macro_rules! require {
         }
     };
 }
+
+/// A wait budget for the real-time playback tests, in seconds.
+///
+/// A debug build (the Linux quality job runs the workspace tests without `--release`) decodes
+/// several times slower and runs the tests in parallel on a small runner, so the same wait needs
+/// a longer wall clock there. Only the time allowed changes; every assertion stays the same.
+pub const fn budget(seconds: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(if cfg!(debug_assertions) {
+        seconds * 4
+    } else {
+        seconds
+    })
+}

@@ -15,7 +15,7 @@ use mercury_mse::{
 use mercury_mse_gst::GstTypeSupport;
 use mercury_mse_testkit::{ChunkPlan, SegmentedStream, chunks};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = crate::common::budget(10);
 
 #[derive(Default)]
 struct Log {
@@ -58,6 +58,10 @@ impl RealSource {
             .unwrap_or_else(|e| panic!("add_source_buffer({mime:?}): {e}"))
     }
 
+    /// The number of append completions (`AppendDone` or `AppendError`) of `id` so far.
+    ///
+    /// Removes are left out on purpose: the DASH loop test drops data without waiting for the
+    /// remove, and its `RemoveDone` must not be mistaken for the completion of the next append.
     fn finished(&self, id: SourceBufferId) -> usize {
         self.log
             .0
@@ -66,12 +70,12 @@ impl RealSource {
             .events
             .iter()
             .filter(|(_, e)| {
-                matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } | MseEvent::RemoveDone { id: i } if *i == id)
+                matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
             })
             .count()
     }
 
-    /// The time of the `n`th completion (0-based) of `id`, waiting for it.
+    /// The time of the `n`th append completion (0-based) of `id`, waiting for it.
     fn wait_completion(&self, id: SourceBufferId, n: usize) -> (Instant, MseEvent) {
         let deadline = Instant::now() + WAIT;
         let mut guard = self.log.0.lock().unwrap();
@@ -80,7 +84,7 @@ impl RealSource {
                 .events
                 .iter()
                 .filter(|(_, e)| {
-                    matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } | MseEvent::RemoveDone { id: i } if *i == id)
+                    matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
                 })
                 .nth(n)
                 .cloned();
@@ -97,11 +101,22 @@ impl RealSource {
     }
 
     /// Appends `bytes` and waits for its `AppendDone`; returns when that event arrived.
+    ///
+    /// A page can get `InvalidStateError` when the buffer is still updating (for example after a
+    /// remove it did not wait for, as in the DASH loop test), and retries; so does this, within
+    /// the same wait. Any other error fails at once.
     pub fn append(&self, id: SourceBufferId, bytes: &[u8]) -> Instant {
         let before = self.finished(id);
-        self.backend
-            .append(id, bytes.to_vec())
-            .unwrap_or_else(|e| panic!("append of {} bytes: {e}", bytes.len()));
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match self.backend.append(id, bytes.to_vec()) {
+                Ok(()) => break,
+                Err(mercury_mse::MseError::InvalidState(_)) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("append of {} bytes: {e}", bytes.len()),
+            }
+        }
         let (at, event) = self.wait_completion(id, before);
         assert!(
             matches!(event, MseEvent::AppendDone { .. }),

@@ -130,6 +130,13 @@ jobs:
       # preference bridge, message types). The vendored crates are not workspace members, so the
       # light-crates step above never runs them; the heavier ones are not run here (servo-net has
       # its own job, "Vendored servo-net tests"; servo-script is run by hand).
+      # servo-layout-api reaches fontique, whose yeslogic-fontconfig-sys builds against
+      # fontconfig on Linux, so this leg needs its pkg-config file (the macOS leg uses CoreText).
+      - name: Install fontconfig for the vendored tests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libfontconfig1-dev pkg-config
       - name: Test the vendored crates that need no engine
         run: make vendored-tests
 
@@ -235,7 +242,12 @@ jobs:
             --all-features \
             -- \
             -D warnings
-          cargo test --locked --workspace
+          # The playback scenarios in mercury-mse-gst are real-time tests with
+          # software decoders; they flake under load when the whole workspace
+          # runs in a debug build, so they run on their own with two threads
+          # (as the developer guide says for a shared machine).
+          cargo test --locked --workspace --exclude mercury-mse-gst
+          RUST_TEST_THREADS=2 cargo test --locked -p mercury-mse-gst
 
   # The whole browser on Apple Silicon: format, release build, bundle, bundle
   # checks, a rendering smoke test, then clippy and the tests. Everything uses

@@ -1008,8 +1008,12 @@ fn a_short_title_gives_a_narrow_box_against_the_side_nearest_the_dial() {
             rig.advance(1);
             let handle = rig.element("CornerDial::caption-box").expect("drawn");
             let (position, size) = (handle.absolute_position(), handle.size());
+            // The box hugs the text up to the cap (`width: Math.min(text.preferred-width +
+            // padding, max-width)` in corner-dial.slint), so the cap is the bound that holds on
+            // every platform: a title that is long for the platform's default font reaches it.
+            // The placement check below still checks the hugging side.
             assert!(
-                size.width < CAPTION_MAX_WIDTH,
+                size.width <= CAPTION_MAX_WIDTH,
                 "{corner:?} tab {id}: {size:?}"
             );
             let widest_left = origin.x + x;

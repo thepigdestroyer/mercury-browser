@@ -211,6 +211,15 @@ All test files named below are run by the workspace member `crates/mercury-engin
   `scroll_anchoring_pref_off_does_not_anchor`).
 - **Drop when:** upstream implements scroll anchoring.
 
+### The Roman numeral read-back test counts in a signed total (train 23 integration, 10 Dec 2026)
+
+- **What:** `tests/counter_styles.rs::every_roman_numeral_from_1_to_3999_reads_back_to_its_value` accumulates in `i64`
+  instead of `u32`; the expected values are unchanged.
+- **Why:** a subtractive pair (XL for 40) subtracts before it adds, so the unsigned total underflowed and panicked in a
+  debug build (`cargo test --workspace` on Linux CI runs without `--release`).
+- **Tested by:** the test itself, run by `cargo test -p mercury-engine-tests --test counter_styles`.
+- **Drop when:** with the counter styles work.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
