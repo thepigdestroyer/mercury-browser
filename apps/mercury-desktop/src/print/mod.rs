@@ -377,11 +377,18 @@ impl PrintController {
         } else {
             1.0
         };
+        // The height cap is the smaller of the screenshot height and the pixel budget, so a
+        // very wide tab cannot allocate more than MAX_SCREENSHOT_PIXELS.
+        let width_device = info.view.width_px.max(1);
+        let pixel_cap = (MAX_SCREENSHOT_PIXELS / u64::from(width_device))
+            .min(u64::from(MAX_SCREENSHOT_DEVICE_PX));
         let config = CaptureConfig {
             width_css: ((info.view.width_px as f32 / scale).round() as u32).max(1),
             device_scale: scale,
             restore: info.view,
-            max_height_device_px: MAX_SCREENSHOT_DEVICE_PX,
+            max_height_device_px: u32::try_from(pixel_cap)
+                .unwrap_or(MAX_SCREENSHOT_DEVICE_PX)
+                .max(1),
             fire_print_events: false,
         };
         let rows = Rc::new(RefCell::new(Vec::new()));
