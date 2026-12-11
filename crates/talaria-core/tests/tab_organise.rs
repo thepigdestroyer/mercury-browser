@@ -201,11 +201,16 @@ fn switch_setting_selects_a_background_tab() {
 
 #[test]
 fn closing_returns_to_the_opener_when_asked() {
-    let (mut controller, _ids) = controller_with_tabs(1);
+    let (mut controller, ids) = controller_with_tabs(2);
     let opener = controller.active_tab_id();
+    assert_eq!(opener, ids[0]);
+    // The child lands at the end (the default "Open new tabs" position), so its left
+    // neighbour is ids[1], not the opener: the opener branch and the neighbour fallback pick
+    // different tabs and the assertion below tells them apart.
     let child = controller
         .open_tab_with(None, TabActivation::Foreground)
         .expect("opens");
+    assert_eq!(order(&controller), [opener, ids[1], child]);
     assert_eq!(controller.active_tab_id(), child);
     controller.set_return_to_opener(true);
     assert_eq!(controller.close_tab(child), CloseTabOutcome::Closed);
