@@ -58,6 +58,10 @@ impl RealSource {
             .unwrap_or_else(|e| panic!("add_source_buffer({mime:?}): {e}"))
     }
 
+    /// The number of append completions (`AppendDone` or `AppendError`) of `id` so far.
+    ///
+    /// Removes are left out on purpose: the DASH loop test drops data without waiting for the
+    /// remove, and its `RemoveDone` must not be mistaken for the completion of the next append.
     fn finished(&self, id: SourceBufferId) -> usize {
         self.log
             .0
@@ -66,12 +70,12 @@ impl RealSource {
             .events
             .iter()
             .filter(|(_, e)| {
-                matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } | MseEvent::RemoveDone { id: i } if *i == id)
+                matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
             })
             .count()
     }
 
-    /// The time of the `n`th completion (0-based) of `id`, waiting for it.
+    /// The time of the `n`th append completion (0-based) of `id`, waiting for it.
     fn wait_completion(&self, id: SourceBufferId, n: usize) -> (Instant, MseEvent) {
         let deadline = Instant::now() + WAIT;
         let mut guard = self.log.0.lock().unwrap();
@@ -80,7 +84,7 @@ impl RealSource {
                 .events
                 .iter()
                 .filter(|(_, e)| {
-                    matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } | MseEvent::RemoveDone { id: i } if *i == id)
+                    matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
                 })
                 .nth(n)
                 .cloned();
