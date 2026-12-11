@@ -1853,7 +1853,35 @@ diff --git a/dom/document/document.rs b/dom/document/document.rs
 diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_embedder_controls.rs
 --- a/dom/document/document_embedder_controls.rs
 +++ b/dom/document/document_embedder_controls.rs
-@@ -147,6 +147,9 @@
+@@ -9,7 +9,7 @@
+ use embedder_traits::{
+     ClipboardAction, ContextMenuAction, ContextMenuElementInformation,
+     ContextMenuElementInformationFlags, ContextMenuItem, ContextMenuRequest, EmbedderControlId,
+-    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg,
++    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg, MediaContextAction,
+ };
+ use euclid::{Point2D, Rect, Size2D};
+ use js::context::JSContext;
+@@ -19,6 +19,7 @@
+ use script_bindings::cell::DomRefCell;
+ use script_bindings::codegen::GenericBindings::HTMLAnchorElementBinding::HTMLAnchorElementMethods;
+ use script_bindings::codegen::GenericBindings::HTMLImageElementBinding::HTMLImageElementMethods;
++use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
+ use script_bindings::codegen::GenericBindings::HistoryBinding::HistoryMethods;
+ use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
+ use script_bindings::inheritance::Castable;
+@@ -35,8 +36,8 @@
+ use crate::dom::links::htmlhyperlinkelementutils::HyperlinkElementTraits;
+ use crate::dom::node::{Node, NodeTraits};
+ use crate::dom::types::{
+-    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement,
+-    Window,
++    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLMediaElement,
++    HTMLSelectElement, Window,
+ };
+ use crate::messaging::MainThreadScriptMsg;
+
+@@ -147,6 +148,9 @@
              EmbedderControlRequest::ContextMenu(..) => self
                  .window
                  .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
@@ -1863,7 +1891,28 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
              EmbedderControlRequest::FilePicker(file_picker_request) => {
                  let main_thread_sender = self.window.main_thread_script_chan().clone();
                  let callback =
-@@ -324,6 +327,12 @@
+@@ -266,6 +270,7 @@
+
+         let mut anchor_element = None;
+         let mut image_element = None;
++        let mut media_element = None;
+         for node in hit_test_result
+             .node
+             .inclusive_ancestors(ShadowIncluding::Yes)
+@@ -282,6 +287,12 @@
+             {
+                 image_element = Some(DomRoot::from_ref(candidate_image_element))
+             }
++
++            if media_element.is_none() &&
++                let Some(candidate_media_element) = node.downcast::<HTMLMediaElement>()
++            {
++                media_element = Some(DomRoot::from_ref(candidate_media_element))
++            }
+         }
+
+         let mut info = ContextMenuElementInformation::default();
+@@ -324,6 +335,46 @@
                      action: ContextMenuAction::CopyImageLink,
                      enabled: true,
                  },
@@ -1873,10 +1922,60 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::CopyImage,
 +                    enabled: true,
 +                },
++                ContextMenuItem::Separator,
++            ]);
++        }
++
++        if let Some(media_element) = media_element.as_ref() {
++            items.extend(vec![
++                ContextMenuItem::Item {
++                    label: if media_element.Paused() {
++                        "Play".into()
++                    } else {
++                        "Pause".into()
++                    },
++                    action: ContextMenuAction::Media(MediaContextAction::PlayPause),
++                    enabled: true,
++                },
++                ContextMenuItem::Item {
++                    label: if media_element.Muted() {
++                        "Unmute".into()
++                    } else {
++                        "Mute".into()
++                    },
++                    action: ContextMenuAction::Media(MediaContextAction::Mute),
++                    enabled: true,
++                },
++                ContextMenuItem::Item {
++                    label: "Loop".into(),
++                    action: ContextMenuAction::Media(MediaContextAction::Loop),
++                    enabled: true,
++                },
++                ContextMenuItem::Item {
++                    label: "Show Controls".into(),
++                    action: ContextMenuAction::Media(MediaContextAction::Controls),
++                    enabled: true,
++                },
                  ContextMenuItem::Separator,
              ]);
          }
-@@ -337,9 +346,9 @@
+@@ -331,6 +382,15 @@
+         let document = self.window.Document();
+         let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
+
++        // Mercury: the page's data for the browser's own menu entries (EB12).
++        info.details = Some(crate::dom::mercury_forms::context_menu_details(
++            cx,
++            &document,
++            hit_test_result,
++            &editing_context,
++            anchor_element.as_deref(),
++        ));
++
+         let has_selection = editing_context.has_uncollapsed_selection();
+         if has_selection {
+             info.flags
+@@ -337,9 +397,9 @@
                  .insert(ContextMenuElementInformationFlags::Selection);
          }
 
@@ -1888,7 +1987,24 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          if can_paste {
              info.flags
                  .insert(ContextMenuElementInformationFlags::EditableText);
-@@ -493,6 +502,24 @@
+@@ -392,6 +452,7 @@
+                 node: hit_test_result.node.as_traced(),
+                 anchor_element: anchor_element.map(|element| element.as_traced()),
+                 image_element: image_element.map(|element| element.as_traced()),
++                media_element: media_element.map(|element| element.as_traced()),
+             }),
+             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
+                 element_info: info,
+@@ -411,6 +472,8 @@
+     anchor_element: Option<Dom<HTMLAnchorElement>>,
+     /// The first inclusive ancestor of this node that is an `<img>` if one exists.
+     image_element: Option<Dom<HTMLImageElement>>,
++    /// The first inclusive ancestor of this node that is a media element if one exists.
++    media_element: Option<Dom<HTMLMediaElement>>,
+ }
+
+ impl ContextMenuNodes {
+@@ -493,6 +556,41 @@
                  let editing_context = document.editing_context(cx.no_gc(), &self.node);
                  editing_context.select_all(cx);
              },
@@ -1908,8 +2024,25 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    true,
 +                );
 +            },
-+            // Mercury: ignored, as before the text lane. txt-2 T6 fills this.
-+            ContextMenuAction::Media(..) => {},
++            // Mercury: the media rows act on the element the menu was opened on (EB12).
++            ContextMenuAction::Media(action) => {
++                let Some(media) = &self.media_element else {
++                    return;
++                };
++                match action {
++                    MediaContextAction::PlayPause => {
++                        if media.Paused() {
++                            let mut realm = js::realm::CurrentRealm::assert(cx);
++                            let _ = media.Play(&mut realm);
++                        } else {
++                            media.Pause(cx);
++                        }
++                    },
++                    MediaContextAction::Mute => media.SetMuted(cx, !media.Muted()),
++                    MediaContextAction::Loop => media.SetLoop(cx, !media.Loop()),
++                    MediaContextAction::Controls => media.SetControls(cx, !media.Controls()),
++                }
++            },
          }
      }
  }
@@ -10258,6 +10391,168 @@ new file mode 100644
 +        assert!(raw_image(snapshot).is_none());
 +    }
 +}
+diff --git a/dom/mercury_forms.rs b/dom/mercury_forms.rs
+new file mode 100644
+--- /dev/null
++++ b/dom/mercury_forms.rs
+@@ -0,0 +1,157 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file (lane txt-2, EB12). The context menu's details: the selection and link
++// text (clamped), the page and frame URLs, the media state and the editable state.
++
++//! The data of the page context menu (TXT-2 T6) and the helpers of the password hooks.
++
++use embedder_traits::{
++    ContextMenuDetails, EditableDetails, InputMethodType, MAX_CONTEXT_SELECTION_CHARS,
++    MAX_LINK_TEXT_CHARS, MediaDetails, MediaKind, clamp_chars,
++};
++use js::context::JSContext;
++use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
++use script_bindings::codegen::GenericBindings::HTMLElementBinding::HTMLElementMethods;
++use script_bindings::codegen::GenericBindings::NodeBinding::NodeMethods;
++use script_bindings::inheritance::Castable;
++use script_bindings::root::DomRoot;
++use url::Url;
++
++use crate::dom::document::Document;
++use crate::dom::element::Element;
++use crate::dom::document::editing::EditingContext;
++use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
++use crate::dom::html::form_controls::htmltextareaelement::HTMLTextAreaElement;
++use crate::dom::html::form_controls::text_control::TextControlElement;
++use crate::dom::inputevent::HitTestResult;
++use crate::dom::iterators::ShadowIncluding;
++use crate::dom::node::Node;
++use crate::dom::types::{HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement};
++
++/// The details of the page context menu: what Mercury's own entries need.
++pub(crate) fn context_menu_details(
++    cx: &mut JSContext,
++    document: &Document,
++    hit: &HitTestResult,
++    editing: &EditingContext,
++    anchor: Option<&HTMLAnchorElement>,
++) -> Box<ContextMenuDetails> {
++    let window = document.window();
++    let is_password = editing
++        .event_target()
++        .downcast::<HTMLInputElement>()
++        .is_some_and(|input| input.is_password_field());
++
++    // A password field carries no text, neither as a selection nor as a link.
++    let selection_text = if is_password {
++        None
++    } else {
++        editing
++            .selection_content(cx)
++            .map(|text| clamp_chars(&text, MAX_CONTEXT_SELECTION_CHARS))
++    };
++    let link_text = if is_password {
++        None
++    } else {
++        anchor.map(|anchor| {
++            let text = anchor
++                .upcast::<Node>()
++                .GetTextContent()
++                .unwrap_or_default();
++            clamp_chars(&text.str(), MAX_LINK_TEXT_CHARS)
++        })
++    };
++
++    // The page's URL is the top level's when it is local: a frame cannot claim another page.
++    let page_url = if window.is_top_level() {
++        Some(document.url().into_url())
++    } else {
++        window
++            .top_level_document_if_local()
++            .map(|top| top.url().into_url())
++    };
++
++    Box::new(ContextMenuDetails {
++        selection_text,
++        link_text,
++        page_url,
++        frame_url: Some(document.url().into_url()),
++        is_top_level_frame: window.is_top_level(),
++        media: media_details(&hit.node),
++        editable: editable_details(&hit.node),
++        is_password,
++    })
++}
++
++/// The media element under the pointer and its state: the nearest `<video>` or `<audio>`
++/// ancestor, its current source and its flags.
++fn media_details(node: &Node) -> Option<MediaDetails> {
++    // Shadow-including: the hit may be inside the UA shadow tree of the media controls.
++    let media_node = node
++        .inclusive_ancestors(ShadowIncluding::Yes)
++        .find(|node| node.is::<HTMLMediaElement>())?;
++    let media = media_node.downcast::<HTMLMediaElement>()?;
++    let kind = if media_node.is::<HTMLVideoElement>() {
++        MediaKind::Video
++    } else {
++        MediaKind::Audio
++    };
++    Some(MediaDetails {
++        kind,
++        // `currentSrc` is absolute and empty before a source is chosen.
++        src: Url::parse(&media.CurrentSrc().to_string()).ok(),
++        paused: media.Paused(),
++        muted: media.Muted(),
++        looping: media.Loop(),
++        controls: media.Controls(),
++    })
++}
++
++/// The editable state of the hit node, when it is editable or inside an editing host.
++fn editable_details(node: &Node) -> Option<EditableDetails> {
++    let host = node.editing_host_of()?;
++    let element = host.downcast::<Element>()?;
++
++    let input = node
++        .inclusive_ancestors(ShadowIncluding::No)
++        .find_map(|node| node.downcast::<HTMLInputElement>().map(DomRoot::from_ref));
++    let textarea = node
++        .inclusive_ancestors(ShadowIncluding::No)
++        .find_map(|node| node.downcast::<HTMLTextAreaElement>().map(DomRoot::from_ref));
++
++    let input_type = input
++        .as_ref()
++        .and_then(|input| InputMethodType::try_from(&*input.input_type()).ok());
++    let read_only = input
++        .as_ref()
++        .is_some_and(|input| input.read_only_or_disabled())
++        || textarea
++            .as_ref()
++            .is_some_and(|textarea| textarea.read_only_or_disabled())
++        || element
++            .downcast::<crate::dom::types::HTMLElement>()
++            .is_some_and(|element| element.ContentEditable().str() == "false");
++    let multiline = textarea.is_some() || (input.is_none() && host.is::<crate::dom::types::HTMLElement>());
++
++    Some(EditableDetails {
++        input_type,
++        // `spellcheck` is not exposed by this Servo's HTMLElement binding yet.
++        spellcheck: None,
++        multiline,
++        read_only,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_mod_is_not_empty() {
++        // Real tests need a document; the context menu's are engine tests
++        // (`third_party/servo/tests/mercury_context_menu.rs`).
++        let _ = clamp_chars("a", 1);
++    }
++}
 diff --git a/dom/mod.rs b/dom/mod.rs
 --- a/dom/mod.rs
 +++ b/dom/mod.rs
@@ -10271,7 +10566,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod types {
      include!(concat!(env!("OUT_DIR"), "/InterfaceTypes.rs"));
  }
-@@ -275,6 +276,12 @@
+@@ -275,6 +276,14 @@
  pub(crate) use self::geometry::*;
  pub(crate) mod globalscope;
  pub(crate) use self::globalscope::*;
@@ -10281,10 +10576,12 @@ diff --git a/dom/mod.rs b/dom/mod.rs
 +pub(crate) mod mercury_clipboard;
 +// Mercury: new module (lane txt-2, EB13), the HTML beside a copied selection.
 +pub(crate) mod mercury_copy;
++// Mercury: new module (lane txt-2, EB12 and EC47), context-menu details and form hooks.
++pub(crate) mod mercury_forms;
  pub(crate) mod html;
  pub(crate) use self::html::*;
  pub(crate) mod indexeddb;
-@@ -287,6 +294,9 @@
+@@ -287,6 +296,9 @@
  pub(crate) use self::media::*;
  pub(crate) mod mimetype;
  pub(crate) use self::mimetype::*;
@@ -10294,7 +10591,7 @@ diff --git a/dom/mod.rs b/dom/mod.rs
  pub(crate) mod mutationobserver;
  pub(crate) use self::mutationobserver::*;
  pub(crate) mod navigator;
-@@ -357,6 +367,9 @@
+@@ -357,6 +369,9 @@
  pub(crate) mod gpucanvascontext;
  pub(crate) mod webcrypto;
  pub(crate) use self::webcrypto::*;
