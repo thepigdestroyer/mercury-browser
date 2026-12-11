@@ -250,6 +250,8 @@ fn the_start_page_draws_its_parts_and_answers_the_field_and_the_tiles() {
     let centre = 160 + 290; // half of the 580 px column
     let pixels = fixture.render();
     assert!(fixture.drawn(&pixels, centre - 34, TILES_TOP, centre + 34, TILES_TOP + 60) > 500);
+    // What one tile contributes to the row, to compare a full row against below.
+    let one_tile = fixture.drawn(&pixels, 160, TILES_TOP, 740, TILES_TOP + 60);
     fixture.click(centre as f32, TILE_MIDDLE as f32);
     assert_eq!(fixture.take_calls(), ["tile 0"]);
 
@@ -309,9 +311,11 @@ fn the_start_page_draws_its_parts_and_answers_the_field_and_the_tiles() {
     ));
     fixture.settle();
     let pixels = fixture.render();
+    let full_row = fixture.drawn(&pixels, 160, TILES_TOP, 740, TILES_TOP + 60);
+    // One tile would leave `full_row` at about `one_tile`: a full row must draw many more.
     assert!(
-        fixture.drawn(&pixels, 160, TILES_TOP, 740, TILES_TOP + 60) > max * 300,
-        "all {max} tiles are drawn"
+        full_row > one_tile * 4,
+        "all {max} tiles are drawn ({full_row} px against one tile's {one_tile})"
     );
     fixture.save("new-tab-max-tiles");
     fixture.click(192.0, TILE_MIDDLE as f32);

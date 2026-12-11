@@ -3,7 +3,7 @@
 #![cfg(feature = "test-support")]
 //! What the new tab start page tells an assistive technology: the search field's name, and one
 //! button per tile named by its title (or its URL when it has none), including a full row of
-//! eight tiles. The harness is inline, so the build script gives test builds Slint's debug info
+//! MAX_TILES tiles. The harness is inline, so the build script gives test builds Slint's debug info
 //! (`SLINT_EMIT_DEBUG_INFO`) for `ElementHandle` to see its elements.
 
 mod common;
@@ -72,8 +72,8 @@ fn the_start_page_names_its_search_field_and_every_tile() {
         "https://untitled.example/"
     );
 
-    // A full row: every one of the MAX_TILES (8) tiles is in the tree with its own name.
-    let max = 8;
+    // A full row: every one of the MAX_TILES tiles is in the tree with its own name.
+    let max = talaria_core::MAX_TILES;
     harness.set_tiles(tiles(
         (0..max)
             .map(|i| tile(&format!("Site {i}"), &format!("https://s{i}.example/"), "S"))
