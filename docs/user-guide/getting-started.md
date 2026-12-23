@@ -157,3 +157,17 @@ Some settings are already in the window but do nothing yet, because the feature 
 ## Where your data is kept
 
 Your profile is `~/Library/Application Support/Mercury Browser/Default`: settings, your history, bookmarks and downloads list (`places.sqlite`), your open tabs for restoring (`session.json`), updated filter lists, cookies and site data. Saved logins are not in the profile; they are in your login keychain. The HTTP cache is in `~/Library/Caches/io.github.thepigdestroyer.mercury-browser/Default/http-cache`. Only one copy of Mercury can use a profile at a time.
+
+## Profiles and web apps
+
+A profile is a named, coloured identity with its own data directory: history, bookmarks, settings, sessions, downloads and cookies are separate, so work and personal browsing never mix. **File → Profiles** lists them; choosing another starts a second Mercury process for it, and the current window stays open. A guest window is a temporary profile that keeps nothing. Each profile can have its own Dock app, and a site can be installed as a web app: Mercury reads the site's manifest, generates a small app bundle with the site's icon and name, and starts it in its own window.
+
+Saved passwords are not separated per profile: they stay in the one login keychain.
+
+In this preview the profile registry and the web-app bundle model are in the code; the profile picker and manager, guest windows, Dock apps and web-app installation are not in the interface yet.
+
+## Backing up and restoring
+
+Mercury can write your profile to one file and restore it later. A backup holds a consistent copy of `places.sqlite` (history, bookmarks, downloads), `settings.json` and the session files. Saved logins are included only when you set a backup password; with one, the whole file is encrypted (Argon2id for the key, AES-256-GCM for the data), and a wrong password or a damaged, truncated or reordered file is refused instead of half-restored. Cookies, site data and caches are not part of a backup. A restore writes into a new or empty profile only, after checking the file.
+
+In this preview the backup and restore crate is in the code; the Settings section that schedules a backup and the restore flow at first run are not in the interface yet.

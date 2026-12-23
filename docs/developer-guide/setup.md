@@ -54,6 +54,8 @@ Build, lint and test in release mode, so that one set of compiled Servo artefact
 cargo test --release -p talaria-core -p mercury-ui
 ```
 
+The direct wave's crates (`mercury-toolbar`, `mercury-containers`, `mercury-autofill`, `mercury-backup`, `mercury-page-extras`, `mercury-profiles`, `mercury-app-launcher`, `mercury-spotlight-model`, `mercury-capture`, `mercury-boosts`, `mercury-panes` and `mercury-workspaces`) are light too, but they are in preview on their own lanes and unmerged, so they are not in this workspace yet.
+
 `make qa-fast` checks formatting, then lints and tests only the crates that need neither Servo nor Slint; `scripts/ci/light-crates.sh --explain` says which those are and why.
 
 `make test` runs the whole workspace, and on a busy Mac a few of the desktop app's largest tests (the 10,000-entry import tests) can time out waiting for their service thread although nothing is wrong. They pass when run alone. When several builds share the machine, limit the test threads:
