@@ -2511,7 +2511,10 @@ impl Document {
             .unwrap()
             .ReturnValue()
             .is_empty();
-        if default_prevented || return_value_not_empty {
+        // Mercury: the page lane's unload question (H5).
+        if (default_prevented || return_value_not_empty) &&
+            crate::mercury_page::unload::may_prompt(&self.window)
+        {
             let (chan, port) = generic_channel::channel().expect("Failed to create IPC channel!");
             let msg = EmbedderMsg::AllowUnload(self.webview_id(), chan);
             self.send_to_embedder(msg);
@@ -2544,6 +2547,9 @@ impl Document {
         if self.window_detached() {
             return;
         }
+
+        // Mercury: the page lane releases the page's wake locks when it unloads (EB33).
+        crate::mercury_page::wakelock::release_all(cx, &self.window);
 
         // TODO: Step 1, increase the event loop's termination nesting level by 1.
         // Step 2
@@ -5502,6 +5508,10 @@ impl Document {
         }
         // Step 2 Set document's visibility state to visibilityState.
         self.visibility_state.set(visibility_state);
+        if visibility_state == DocumentVisibilityState::Hidden {
+            // Mercury: the page lane releases the page's wake locks when it hides (EB33).
+            crate::mercury_page::wakelock::release_all(cx, &self.window);
+        }
         // Step 3 Queue a new VisibilityStateEntry whose visibility state is visibilityState and whose timestamp is
         // the current high resolution time given document's relevant global object.
         let entry = VisibilityStateEntry::new(

@@ -152,6 +152,20 @@ Changes made by lane scr-1 (scrolling, 10 Dec 2026).
 - **Tested by:** itself: `make engine-tests`, 14 rows, 0 failed.
 - **Gap:** the `overflow-anchor: none` exclusion row waits for Stylo to be vendored (OD-10, T5).
 - **Drop when:** the rows are ported to Servo's own `tests/` upstream, or Mercury stops patching these crates.
+## Changes made by lane page-1 (page lifecycle, scaffold)
+
+### The page lane's embedder API — `mercury/page.rs`, `servo.rs`, `webview_delegate.rs`
+
+- **What:** `mercury/page.rs` adds the `WebView` page methods (`stop_loading`, `permit_unload` -> request id,
+  `reload_bypassing_cache`, `load_with_policy`), `NavigationRequest::pipeline_id` and
+  `allow_with_policy`, `PermissionRequest::pipeline_id` and `SimpleDialog::pipeline_id`. `servo.rs`:
+  `ServoBuilder::wake_lock_delegate` (default `DefaultWakeLockDelegate`) and the permission arms bind the requesting
+  pipeline. `webview_delegate.rs`: `PermissionRequest` gets `requested_pipeline`. `lib.rs` re-exports `PipelineId` (the
+  page lane registry's key), and `webview.rs` makes `WebView::servo` crate-visible for the lane file.
+- **Why:** Mercury's embedder needs the page lane's calls and the requesting pipeline of a request. The 30-second
+  timeout of an unload question is the constellation's (`UnloadTracker` in `servo-constellation-traits`).
+- **Tested by:** `cargo check`; the `mercury_page` engine tests.
+- **Drop when:** the scaffold is dropped and Servo has equivalents.
 
 ## Removing this directory
 

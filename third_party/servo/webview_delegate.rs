@@ -77,6 +77,8 @@ impl Drop for NavigationRequest {
 pub struct PermissionRequest {
     pub(crate) requested_feature: PermissionFeature,
     pub(crate) allow_deny_request: AllowOrDenyRequest,
+    // Mercury: the pipeline that asked for the permission (H10).
+    pub(crate) requested_pipeline: servo_base::id::PipelineId,
 }
 
 impl PermissionRequest {
@@ -817,7 +819,8 @@ impl SimpleDialog {
 }
 
 impl SimpleDialog {
-    fn id(&self) -> EmbedderControlId {
+    // Mercury: crate-visible so that the page lane can report the asking pipeline (T5).
+    pub(crate) fn id(&self) -> EmbedderControlId {
         match self {
             SimpleDialog::Alert(alert_dialog) => alert_dialog.id,
             SimpleDialog::Confirm(confirm_dialog) => confirm_dialog.id,

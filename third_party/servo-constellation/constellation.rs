@@ -500,10 +500,6 @@ pub struct Constellation<STF, SWF> {
     /// The active media session of each web view (Mercury: MED-7; mercury/media.rs).
     media_sessions: MediaSessions<WebViewId, PipelineId>,
 
-    /// Aggregate screen wake lock count across all webviews. The provider is notified
-    /// only when this transitions 0→1 (acquire) or N→0 (release).
-    screen_wake_lock_count: u32,
-
     /// Provider for OS-level screen wake lock acquisition and release.
     wake_lock_provider: Box<dyn WakeLockDelegate>,
 
@@ -760,7 +756,6 @@ where
                     active_keyboard_modifiers: Modifiers::empty(),
                     hard_fail,
                     media_sessions: MediaSessions::default(),
-                    screen_wake_lock_count: 0,
                     wake_lock_provider: state.wake_lock_provider,
                     #[cfg(feature = "multiprocess")]
                     broken_image_icon_data: broken_image_icon_data.clone(),
@@ -2060,25 +2055,11 @@ where
                     let _ = event_loop.send(ScriptThreadMessage::TriggerGarbageCollection);
                 }
             },
-            ScriptToConstellationMessage::AcquireWakeLock(type_) => match type_ {
-                WakeLockType::Screen => {
-                    self.screen_wake_lock_count += 1;
-                    if self.screen_wake_lock_count == 1 &&
-                        let Err(e) = self.wake_lock_provider.acquire(type_)
-                    {
-                        warn!("Failed to acquire screen wake lock: {e}");
-                    }
-                },
+            ScriptToConstellationMessage::AcquireWakeLock(WakeLockType::Screen) => {
+                self.mercury_wake_lock_acquire(source_pipeline_id);
             },
-            ScriptToConstellationMessage::ReleaseWakeLock(type_) => match type_ {
-                WakeLockType::Screen => {
-                    self.screen_wake_lock_count = self.screen_wake_lock_count.saturating_sub(1);
-                    if self.screen_wake_lock_count == 0 &&
-                        let Err(e) = self.wake_lock_provider.release(type_)
-                    {
-                        warn!("Failed to release screen wake lock: {e}");
-                    }
-                },
+            ScriptToConstellationMessage::ReleaseWakeLock(WakeLockType::Screen) => {
+                self.mercury_wake_lock_release(source_pipeline_id);
             },
             // Mercury: every lane message goes through one arm (mercury/mod.rs).
             ScriptToConstellationMessage::Mercury(message) => {
@@ -2986,6 +2967,8 @@ where
 
     fn handle_pipeline_exited(&mut self, pipeline_id: PipelineId, exit_source: PipelineExitSource) {
         debug!("{}: Exited", pipeline_id);
+        self.mercury_wake_lock_pipeline_gone(pipeline_id);
+        self.mercury_page_pipeline_gone(pipeline_id);
         self.remove_worker_animation_frame_providers_for_pipeline(pipeline_id);
 
         let Some(pipeline) = self.pipelines.remove(&pipeline_id) else {
@@ -3717,6 +3700,7 @@ where
             opener_webview_id,
             opener_pipeline_id,
             response_sender,
+            page_hints,
         } = load_info;
 
         let Some(browsing_context_group) =
@@ -3732,6 +3716,7 @@ where
             let _ = response_sender.send(None);
             return;
         };
+        self.mercury_send_open_hints(opener_webview_id, page_hints);
         self.constellation_to_embedder_proxy
             .send(ConstellationToEmbedderMsg::AllowOpeningWebView(
                 opener_webview_id,
@@ -4183,6 +4168,7 @@ where
                         pending.target_snapshot_params,
                     );
                 } else {
+                    self.mercury_navigation_refused(pipeline_id, webview_id);
                     if let Some((sender, id)) = &self.webdriver_load_status_sender &&
                         pipeline_id == *id
                     {

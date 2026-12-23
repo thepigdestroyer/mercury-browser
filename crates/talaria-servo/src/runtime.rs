@@ -133,6 +133,10 @@ pub struct RuntimeOptions {
     /// The network policy at start: Global Privacy Control is read now (a change applies at the next
     /// start), third-party cookie blocking also live through `ServoRuntime::switches`.
     pub net_policy: crate::net_policy::NetPolicySetup,
+    // page-1: the screen wake lock's OS side (`wake_lock.rs`).
+    /// What keeps the display awake while a page holds a screen wake lock. `None` keeps Servo's
+    /// default delegate, which does nothing on this side.
+    pub display_awake: Option<crate::wake_lock::DisplayAwakeHandle>,
 }
 
 impl Default for RuntimeOptions {
@@ -149,6 +153,7 @@ impl Default for RuntimeOptions {
             single_process: false, // sh-pages
             // net: the owner's defaults, third-party cookies blocked and GPC on.
             net_policy: crate::net_policy::NetPolicySetup::default(),
+            display_awake: None,
         }
     }
 }
@@ -229,12 +234,17 @@ impl ServoRuntime {
                 https_policy: Arc::clone(&view_source_https),
             },
         );
-        let inner = ServoBuilder::default()
+        let mut builder = ServoBuilder::default()
             .opts(options)
             .preferences(preferences)
             .event_loop_waker(Box::new(event_loop_waker))
-            .protocol_registry(registry)
-            .build();
+            .protocol_registry(registry);
+        // page-1: the screen wake lock's OS side, when the app has one.
+        if let Some(display_awake) = runtime_options.display_awake.clone() {
+            builder = builder
+                .wake_lock_delegate(Box::new(crate::wake_lock::MercuryWakeLock(display_awake.0)));
+        }
+        let inner = builder.build();
         inner.setup_logging();
         log_proxy_settings(runtime_options.system_proxy.as_ref());
         if let Some(CacheCheck::Removed(reason)) = cache_check {
@@ -413,6 +423,27 @@ impl ServoRuntime {
     pub fn spin_event_loop(&self) {
         self.redraw_waker.acknowledge();
         self.inner.spin_event_loop();
+    }
+
+    // page-1: the page lane's state, for the shell.
+    /// Who the document of `pipeline` is, if it announced itself.
+    pub fn requester(&self, pipeline: servo::PipelineId) -> Option<servo::RequesterInfo> {
+        crate::page_messages::requester(pipeline)
+    }
+
+    /// The last main-document response of `tab`.
+    pub fn main_document_response(&self, tab: TabId) -> Option<servo::MainDocumentResponse> {
+        crate::page_messages::main_document_response(tab)
+    }
+
+    /// The answer to unload question `request_id`, taken once.
+    pub fn take_unload_result(&self, request_id: u64) -> Option<bool> {
+        crate::page_messages::take_unload_result(request_id)
+    }
+
+    /// Whether the last stop of `tab` had a pending navigation.
+    pub fn last_load_stopped(&self, tab: TabId) -> Option<bool> {
+        crate::page_messages::last_load_stopped(tab)
     }
 
     // tabs opened by pages
@@ -1016,6 +1047,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
             LoadStatus::Started => {
                 // net: the mixed content counted for the page being left ends with it.
                 crate::net_messages::main_frame_load_started(self.tab_id);
+                // page-1: the old page's main-document response and stop flag end with it.
+                crate::page_messages::main_frame_load_started(self.tab_id);
                 // controls: requests of the page being left are dropped.
                 self.drop_controls();
                 self.load_metrics.borrow_mut().start(Instant::now());
@@ -1094,6 +1127,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
     // tabs opened and closed by pages
     /// Must be answered here: the constellation and the opener's script thread wait for it.
     fn request_create_new(&self, parent: servo::WebView, request: servo::CreateNewWebViewRequest) {
+        // page-1: how the opening was asked for (activation, tab or pop-up), recorded by script.
+        let hints = crate::page_messages::take_open_hints(self.tab_id);
         let Some(page_tabs) = self.page_tabs.upgrade() else {
             return;
         };
@@ -1137,9 +1172,14 @@ impl servo::WebViewDelegate for BrowserDelegate {
             let _send_result = browser_event_sender.send(TabEvent::new(tab_id, event));
         }
         info!(
-            "tab {}: page opened tab {}",
+            "tab {}: page opened tab {} ({:?}, activation: {})",
             self.tab_id.value(),
-            tab_id.value()
+            tab_id.value(),
+            hints
+                .as_ref()
+                .map(|hints| hints.disposition)
+                .unwrap_or(servo::OpenDisposition::ForegroundTab),
+            hints.as_ref().is_some_and(|hints| hints.user_activation)
         );
         let web_view = ServoWebView::new(
             HandleThenCleanup::new(inner, page_tabs.after_engine_cleanup.clone()),

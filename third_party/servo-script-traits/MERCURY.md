@@ -12,8 +12,15 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-None yet. For each change, say what it does, why Mercury needs it, the upstream
-file and line it changes, how it is tested and when it can be dropped.
+### `ScriptThreadMessage::Mercury` and the lanes' payload types — `lib.rs`, new `mercury/`
+
+- **What:** a `Mercury(MercuryScriptThreadMsg)` variant after `Reload` in `ScriptThreadMessage`, and the new `mercury`
+  module (`mercury/mod.rs`, `mercury/page.rs`) with `MercuryScriptThreadMsg` and `PageThreadMsg`. `Debug` on the payloads
+  prints only variant names.
+- **Why:** the constellation sends the page lane's messages (`PermitUnload`, `StopLoading`, `ReloadBypassingCache`,
+  `NavigationRefused`) to the script thread. One wrapper variant keeps the upstream enum change to a single line for all lanes.
+- **Tested by:** `cargo check` of `servo-script` and the page lane's tests.
+- **Drop when:** Mercury no longer needs script-thread messages, or the lane's messages move elsewhere.
 
 ## Removing this directory
 

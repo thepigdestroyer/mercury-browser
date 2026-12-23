@@ -9,7 +9,7 @@
 use js::context::JSContext;
 use js::jsval::UndefinedValue;
 use script_bindings::root::DomRoot;
-use script_traits::{ExtToScriptMsg, MercuryConstellationToScript};
+use script_traits::ExtToScriptMsg;
 use servo_base::id::PipelineId;
 use servo_constellation_traits::ScriptToConstellationMessage;
 
@@ -25,46 +25,44 @@ use embedder_traits::{ContextWorld, JavaScriptEvaluationError};
 /// Handle one `ScriptThreadMessage::Mercury` message.
 pub(crate) fn handle_constellation_message(
     cx: &mut JSContext,
-    message: MercuryConstellationToScript,
+    message: ExtToScriptMsg,
 ) {
     match message {
-        MercuryConstellationToScript::Ext(message) => match message {
-            ExtToScriptMsg::ApiResponse {
-                pipeline_id,
-                world,
-                extension_id,
-                call_id,
-                result,
-            } => {
-                if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
-                    bridge.answer(cx, call_id, result);
-                } else {
-                    log::debug!("ext: an answer for a document that is gone was dropped");
-                }
+        ExtToScriptMsg::ApiResponse {
+            pipeline_id,
+            world,
+            extension_id,
+            call_id,
+            result,
+        } => {
+            if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
+                bridge.answer(cx, call_id, result);
+            } else {
+                log::debug!("ext: an answer for a document that is gone was dropped");
             }
-            ExtToScriptMsg::DispatchEvent {
-                pipeline_id,
-                world,
-                extension_id,
-                name,
-                payload_json,
-            } => {
-                if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
-                    bridge.dispatch_event(cx, &name, &payload_json);
-                } else {
-                    log::debug!("ext: an event for a document that is gone was dropped");
-                }
+        }
+        ExtToScriptMsg::DispatchEvent {
+            pipeline_id,
+            world,
+            extension_id,
+            name,
+            payload_json,
+        } => {
+            if let Some(bridge) = find_bridge(pipeline_id, world, extension_id.as_deref()) {
+                bridge.dispatch_event(cx, &name, &payload_json);
+            } else {
+                log::debug!("ext: an event for a document that is gone was dropped");
             }
-            ExtToScriptMsg::EvaluateInWorld {
-                pipeline_id,
-                extension_id,
-                evaluation_id,
-                script,
-                ..
-            } => {
-                evaluate_in_world(cx, pipeline_id, &extension_id, evaluation_id, script);
-            }
-        },
+        }
+        ExtToScriptMsg::EvaluateInWorld {
+            pipeline_id,
+            extension_id,
+            evaluation_id,
+            script,
+            ..
+        } => {
+            evaluate_in_world(cx, pipeline_id, &extension_id, evaluation_id, script);
+        }
     }
 }
 

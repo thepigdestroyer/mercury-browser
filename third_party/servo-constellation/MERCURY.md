@@ -75,6 +75,22 @@ Changes made by lane MED-7 (direct wave, 10 Dec 2026).
   `servo-embedder-traits`); `crates/talaria-servo/tests/ext_engine.rs` (ignored, needs a GL context) for
   the frame tree and targeted evaluation.
 - **Drop once:** never upstream; keep with the scaffold.
+## Changes made by lane page-1 (page lifecycle, scaffold)
+
+### Hooks to the page lane — `constellation.rs`, `mercury/page.rs`
+
+- **What:** the wake-lock acquire, release and pipeline-exit hooks (`handle_pipeline_exited`), the unload-question hook
+  there too, the refused-navigation hook in `handle_allow_navigation_response`, and the open-hints hook in
+  `handle_script_new_auxiliary`. `mercury/page.rs` implements them: the wake-lock ledger holds the screen locks per
+  pipeline and calls the provider only on the first acquire and the last release (the legacy global counter is gone);
+  an acquire from an exited pipeline is ignored; the unload tracker holds at most 64 questions, answers them from the
+  page, and otherwise answers them itself after 30 s, on pipeline exit, or when the question cannot be delivered; stop,
+  cache-bypassing reload, policy load and policy navigation are handled here too. The ledger and the unload questions
+  are thread-local and cleared when the `Constellation` is dropped.
+- **Why:** the constellation keeps the page lane's state (wake-lock ledger, pending unload questions).
+- **Tested by:** `cargo check`; unit tests of the wake-lock helpers and the policy flags in `mercury/page.rs`, and of
+  the ledger and the unload tracker in `servo-constellation-traits`.
+- **Drop when:** the scaffold is dropped and Servo has equivalents.
 
 ## Removing this directory
 

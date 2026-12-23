@@ -17,6 +17,9 @@
 //! `Ext::ApiResponse`, and never a payload: what a page sent must not reach a log.
 
 mod ext;
+mod page;
+pub use self::page::PageThreadMsg;
+pub use MercuryConstellationToScript as MercuryScriptThreadMsg;
 
 use std::fmt;
 
@@ -32,6 +35,8 @@ pub use self::ext::*;
 pub enum MercuryConstellationToScript {
     /// User scripts, content scripts and the extension bridge (the `ext` lane).
     Ext(ExtToScriptMsg),
+    /// Page lifecycle messages.
+    Page(PageThreadMsg),
 }
 
 impl MercuryConstellationToScript {
@@ -39,6 +44,7 @@ impl MercuryConstellationToScript {
     pub fn pipeline_id(&self) -> Option<servo_base::id::PipelineId> {
         match self {
             Self::Ext(message) => message.pipeline_id(),
+            Self::Page(message) => Some(message.pipeline_id()),
         }
     }
 }
@@ -48,6 +54,7 @@ impl fmt::Debug for MercuryConstellationToScript {
         let lane: &'static str = self.into();
         let variant: &'static str = match self {
             Self::Ext(message) => message.into(),
+            Self::Page(message) => message.into(),
         };
         write!(formatter, "{lane}::{variant}")
     }

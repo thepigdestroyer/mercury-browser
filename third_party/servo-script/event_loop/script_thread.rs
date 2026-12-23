@@ -1788,7 +1788,7 @@ impl ScriptThread {
                 self.handle_stop_delaying_load_events_mode(pipeline_id)
             },
             // Mercury: ext lane: the bridge's answers, events and world evaluation (EE24).
-            ScriptThreadMessage::Mercury(message) => {
+            ScriptThreadMessage::Mercury(script_traits::MercuryScriptThreadMsg::Ext(message)) => {
                 crate::mercury::ext::bridge::handle_constellation_message(cx, message);
             },
             ScriptThreadMessage::NavigateIframe(
@@ -1917,6 +1917,10 @@ impl ScriptThread {
                 self.handle_css_error_reporting(pipeline_id, filename, line, column, msg)
             },
             ScriptThreadMessage::Reload(pipeline_id) => self.handle_reload(cx, pipeline_id),
+            // Mercury: the page lane (H3).
+            ScriptThreadMessage::Mercury(script_traits::MercuryScriptThreadMsg::Page(message)) => {
+                crate::mercury_page::handle_thread_message(cx, message)
+            },
             ScriptThreadMessage::Resize(id, size, size_type) => {
                 self.handle_resize_message(id, size, size_type);
             },
@@ -3813,6 +3817,9 @@ impl ScriptThread {
             window_proxy.stop_delaying_load_events_mode();
         }
         window.init_window_proxy(&window_proxy);
+        // Mercury: the page lane's identity and main-document response (H4). Here the browsing
+        // context id and the parent chain exist, so the identity can name them.
+        crate::mercury_page::document_committed(&window, Some(metadata));
 
         if let Some(parent_pipeline) = parent_info {
             if iframe_in_this_script_thread {

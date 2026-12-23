@@ -751,6 +751,37 @@ The other three vendored crates compile without warnings.
   behaviour; T6 and T7 replace them.
 - **Tested by:** `cargo check -p servo-script`; the behaviour is unchanged, so no new test.
 - **Drop when:** T6 and T7 replace the arms (then this entry goes too).
+## Changes made by lane page-1 (page lifecycle, scaffold)
+
+### Hooks to the page lane — `mercury_page/`, `event_loop/script_thread.rs`, `dom/`, `navigation.rs`
+
+- **What:** `mod mercury_page` (crate-private, one file per concern), the `ScriptThreadMessage::Mercury` arm and the document
+  commit hook in `script_thread.rs` (H4, right after `window.init_window_proxy`: the browsing-context id and the parent chain
+  exist there, so the identity carries the real id and the top-level origin), the unload guard in `document.rs`, the
+  open-hints capture in `windowproxy.rs`,
+  `relations.rs` and `document_event_handler.rs`, the refused-scheme guard and cache bypass in `navigation.rs`. Every hook is a
+  call into `mercury_page`: `document_committed` announces each committed document's identity
+  (`PageMsg::DocumentIdentity`: pipeline and browsing-context id, origin, top-level origin, top-level flag) and, for a
+  top-level document with headers, its main-document response (status, final URL, content type and the allow-listed
+  headers only). The top-level origin is the top-level document's when this script thread has it, else the last entry of
+  the internal ancestor origin objects list (a cross-thread ancestor), the way `document.rs` determines the network
+  partition key. The unload check runs the existing `beforeunload` path and answers `PageScriptMsg::UnloadChecked`.
+- **Why:** the page lane's script half: identity, main-document response, unload question, stop, reload, open hints.
+- **Tested by:** `cargo check`; the lane's tests.
+- **Drop when:** the scaffold is dropped and Servo has equivalents.
+
+### Open hints, wake lock release — `mercury_page/{open,wakelock}.rs`, `dom/wakelock/{wakelock,wakelocksentinel}.rs`, `dom/document/document.rs`
+
+- **What:** `mercury_page/open.rs` records the hints of the next opening (link modifier, middle click, `window.open`
+  features) and takes them once. `dom/wakelock/wakelocksentinel.rs` adds `release()` and `onrelease`: the first release
+  sends `ReleaseWakeLock` to the constellation and fires `release`; later calls only resolve. `dom/wakelock/wakelock.rs`
+  remembers the unreleased sentinels of the document, and `mercury_page/wakelock.rs` releases them all from two
+  `document.rs` hooks: when the document becomes hidden and when it unloads (lead decision 2026-11-26). The webidl change
+  is in `third_party/servo-script-bindings/MERCURY.md`.
+- **Why:** the page lane's open hints (EB35, EB37), and the wake-lock release on hide and unload (EB33): a page keeps the
+  display awake only while it is visible and holds the lock.
+- **Tested by:** `cargo test --release -p servo-script --lib mercury_page`, and the `wake_lock_release` engine test.
+- **Drop when:** the scaffold is dropped and Servo has equivalents.
 
 ## Removing this directory
 

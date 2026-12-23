@@ -35,6 +35,7 @@ mod opengl_context;
 mod openurl;
 mod page_defaults;
 mod page_feedback;
+mod page_messages;
 mod page_requests;
 mod page_tabs;
 mod panics;
@@ -46,6 +47,7 @@ mod site_data;
 mod text_messages;
 // txt-2: the engine's form messages (focus, password submit, date picker, validation) as core types.
 mod forms_messages;
+mod wake_lock;
 mod web_view;
 // site security
 mod certificate_exceptions;
@@ -92,8 +94,10 @@ pub use page_tabs::{
 };
 pub use panics::{hard_fail_in_single_process, should_panic_hook_suppress_termination};
 pub use runtime::{EventLoopWaker, NEW_TAB_URL, RuntimeOptions, ServoRuntime};
+// page-1: the screen wake lock's OS side, implemented by the app.
 pub use screen::ScreenMetrics;
 pub use site_data::SiteDataKinds;
+pub use wake_lock::{DisplayAwake, DisplayAwakeHandle, MercuryWakeLock};
 // sh-pages: the sites whose images are refused (the desktop app fills it); the `view-source:`
 // handler's registration, public for the engine test (`tests/view_source_engine.rs`).
 pub use site_images::SiteImagesHandle;

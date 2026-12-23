@@ -69,6 +69,26 @@ Changes made by lane MED-7 (direct wave, 10 Dec 2026).
 - **Tested by:** the unit tests in `mercury/ext.rs` (the variant path only in `Debug`, serde on the
   script message); the routing is tested in `talaria-servo`.
 - **Drop when:** never needed upstream; keep with the scaffold.
+## Changes made by lane page-1 (page lifecycle, scaffold)
+
+### The page lane's constellation types — new `mercury/page.rs`
+
+- **What:** `mercury/page.rs` (Mercury's file) holds `PageScriptMsg::UnloadChecked` and
+  `UnloadTimeout` (the constellation's own timer), `PageEmbedderMsg` (`StopLoading`, `PermitUnload`,
+  `ReloadBypassingCache`, `LoadWithPolicy`, `AllowNavigationWithPolicy`), `apply_scripts_policy`,
+  `WakeLockLedger`, `UnloadTracker` (keyed by the pipeline asked and the request id, with each
+  question's deadline) and `UNLOAD_TIMEOUT`. `Debug` on both messages prints only the variant name.
+- **Why:** the constellation's state for the page lane (wake locks per pipeline, unload questions
+  with their askers and deadlines).
+- **Tested by:** the unit tests in `mercury/page.rs`.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
+### `AuxiliaryWebViewCreationRequest` carries the open hints — `from_script_message.rs`
+
+- **What:** the struct gets `page_hints: embedder_traits::OpenHints`.
+- **Why:** the embedder must see how a window was opened (a link, a middle click, a `window.open` with features).
+- **Tested by:** the page lane's open tests.
+- **Drop when:** never needed upstream; keep until Mercury stops patching this message.
 
 ## Removing this directory
 

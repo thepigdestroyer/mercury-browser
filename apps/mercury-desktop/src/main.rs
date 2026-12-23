@@ -407,6 +407,8 @@ fn runtime_options(options: &LaunchOptions, profile: &ActiveProfile) -> RuntimeO
         // geolocation: the system's in normal runs; off or MERCURY_FAKE_GEOLOCATION when automated
         geolocation: geolocation::setup_for_this_run(options.is_automated()),
         http_disk_cache_dir: profile.http_cache_dir(),
+        // page-1: the screen wake lock's OS side (only an interactive macOS launch has one).
+        display_awake: media_session::display_awake(media_session::uses_system_services(options)),
         // settings-ui: filled in by `settings::with_privacy`.
         ..RuntimeOptions::default()
     }
@@ -593,8 +595,18 @@ mod tests {
         drop(profile);
         let _ = std::fs::remove_dir_all(&root);
 
+        // page-1: the display wake lock exists for a launch that uses the system services
+        // (interactive, macOS), and the handle is compared by presence (two handles are two
+        // different trait objects).
         assert_eq!(
-            runtime_options,
+            runtime_options.display_awake.is_some(),
+            media_session::uses_system_services(&options) && cfg!(target_os = "macos")
+        );
+        assert_eq!(
+            RuntimeOptions {
+                display_awake: None,
+                ..runtime_options
+            },
             RuntimeOptions {
                 gpu_canvas: false,
                 config_dir: Some(root.join("servo")),

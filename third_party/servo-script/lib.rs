@@ -38,6 +38,8 @@ mod event_loop;
 // Mercury: the ext lane's engine code (EXT-1/EXT-3); see mercury/ext/.
 pub(crate) mod mercury;
 pub mod layout_dom;
+// Mercury: the page lane's script half (H2).
+mod mercury_page;
 pub(crate) mod messaging;
 pub(crate) mod mime;
 mod navigation;

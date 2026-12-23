@@ -108,3 +108,10 @@ or Servo gives capture its own preference.
    `cx` list. It is the hand-ported backport of servo/servo#50032 (see `THIRD-PARTY-NOTICES.md`); the Rust side
    is `third_party/servo-script/dom/html/form_controls/htmlinputelement.rs`, described in
    `third_party/servo-script/MERCURY.md`, change 28. Drop when a Servo release has showPicker().
+
+### Page lane: wake lock release (H22)
+
+7. **`webidls/WakeLock.webidl`:** `WakeLockSentinel` enables `Promise<undefined> release()` and `attribute EventHandler
+   onrelease`, which the scaffold kept commented out. `codegen/Bindings.conf` gives `WakeLockSentinel` a `realm` entry
+   for `Release`, so the method gets a `CurrentRealm` as `WakeLock.Request` does. The Rust side is `third_party/servo-script/dom/wakelock/wakelocksentinel.rs`;
+   see `third_party/servo-script/MERCURY.md`. Drop when the upstream WebIDL enables them.
