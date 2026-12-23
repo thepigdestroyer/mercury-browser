@@ -23,7 +23,6 @@ use script_bindings::dom::UnrootedDom;
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use script_bindings::str::DOMString;
-use servo_base::generic_channel::GenericCallback;
 
 use crate::dom::clipboardevent::ClipboardEventType;
 use crate::dom::event::{EventBubbles, EventCancelable};
@@ -52,6 +51,16 @@ pub(crate) const CMD_OR_CONTROL: Modifiers = Modifiers::CONTROL;
 pub(crate) const ALT_OR_CONTROL: Modifiers = Modifiers::ALT;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const ALT_OR_CONTROL: Modifiers = Modifiers::CONTROL;
+
+// Mercury: the HTML of a document selection for a copy or cut (EB13); text controls are text
+// only, and a collapsed selection has no HTML either.
+fn selection_html_of(cx: &mut JSContext, editing_context: &EditingContext) -> Option<String> {
+    let EditingContext::Document(document) = editing_context else {
+        return None;
+    };
+    let selection = document.selection()?;
+    crate::dom::mercury_copy::selection_html(cx, &selection)
+}
 
 /// A selection action to use when handling mouse button events.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,6 +122,24 @@ impl Document {
         editing_context: &EditingContext,
         action: ClipboardAction,
     ) -> InputEventResult {
+        // Mercury: the action comes from the browser's own menu or shortcut.
+        self.handle_clipboard_action_from(
+            cx,
+            editing_context,
+            action,
+            embedder_traits::ClipboardSource::UserAction,
+        )
+    }
+
+    /// <https://www.w3.org/TR/clipboard-apis/#clipboard-actions>
+    // Mercury: `source` tells the browser what started the action (EB13).
+    pub(crate) fn handle_clipboard_action_from(
+        &self,
+        cx: &mut JSContext,
+        editing_context: &EditingContext,
+        action: ClipboardAction,
+        source: embedder_traits::ClipboardSource,
+    ) -> InputEventResult {
         let clipboard_event_type = match action {
             ClipboardAction::Copy => ClipboardEventType::Copy,
             ClipboardAction::Cut => ClipboardEventType::Cut,
@@ -145,10 +172,25 @@ impl Document {
                     // Implementations should create alternate text/html and text/plain
                     // clipboard formats when content in a web page is selected.
                     if let Some(selection) = editing_context.selection_content(cx) {
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            selection,
-                        ));
+                        // Mercury: a copy carries its source and origin, and the HTML beside
+                        // the plain text (EB13).
+                        let mut items = vec![embedder_traits::ClipboardItem {
+                            mime: "text/plain".to_owned(),
+                            bytes: selection.into_bytes(),
+                        }];
+                        if let Some(html) = selection_html_of(cx, editing_context) {
+                            items.push(embedder_traits::ClipboardItem {
+                                mime: "text/html".to_owned(),
+                                bytes: html.into_bytes(),
+                            });
+                        }
+                        crate::dom::mercury_clipboard::write_user_content(
+                            self.window(),
+                            source,
+                            items,
+                            None,
+                            true,
+                        );
                     }
                     // Step 3.2. Fire a clipboard event named clipboardchange
                     self.fire_clipboard_event(cx, &event_target, ClipboardEventType::Change);
@@ -158,7 +200,7 @@ impl Document {
                 },
                 ClipboardEventType::Cut => {
                     if let Some(selection) = editing_context.selection_content(cx) &&
-                        editing_context.cutting_enabled()
+                        editing_context.cutting_enabled(cx)
                     {
                         let canceled = editing_context.fire_cut_beforeinput_event(cx);
                         if canceled {
@@ -170,10 +212,25 @@ impl Document {
                         // Step 3.1.1. Copy the selected contents, if any, to the clipboard.
                         // Implementations should create alternate text/html and text/plain
                         // clipboard formats when content in a web page is selected.
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            selection,
-                        ));
+                        // Mercury: a cut carries its source and origin, and the HTML beside
+                        // the plain text (EB13).
+                        let mut items = vec![embedder_traits::ClipboardItem {
+                            mime: "text/plain".to_owned(),
+                            bytes: selection.into_bytes(),
+                        }];
+                        if let Some(html) = selection_html_of(cx, editing_context) {
+                            items.push(embedder_traits::ClipboardItem {
+                                mime: "text/html".to_owned(),
+                                bytes: html.into_bytes(),
+                            });
+                        }
+                        crate::dom::mercury_clipboard::write_user_content(
+                            self.window(),
+                            source,
+                            items,
+                            None,
+                            true,
+                        );
 
                         // Step 3.1.2. Remove the contents of the selection from the document
                         // and collapse the selection.
@@ -193,7 +250,7 @@ impl Document {
                 },
                 ClipboardEventType::Paste => {
                     if editing_context.has_selection_or_cursor() &&
-                        editing_context.pasting_enabled() &&
+                        editing_context.pasting_enabled(cx) &&
                         let Some(text_content) = clipboard_event.text_content()
                     {
                         let canceled =
@@ -289,13 +346,21 @@ impl Document {
                 drag_data_store.set_mode(Mode::ReadWrite);
             },
             ClipboardEventType::Paste => {
-                let (callback, receiver) =
-                    GenericCallback::new_blocking().expect("Could not create callback");
-                self.send_to_embedder(EmbedderMsg::GetClipboardText(self.webview_id(), callback));
-                let text_contents = receiver
-                    .recv()
-                    .map(Result::unwrap_or_default)
+                // Mercury: the paste reads through the clipboard request with its source, and
+                // offers the page both text and sanitised HTML (EB13).
+                let items = crate::dom::mercury_clipboard::read_for_paste(self.window());
+                let text_contents = items
+                    .iter()
+                    .find(|item| item.mime == "text/plain")
+                    .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
                     .unwrap_or_default();
+                let html_contents = items
+                    .iter()
+                    .find(|item| item.mime == "text/html")
+                    .and_then(|item| String::from_utf8(item.bytes.clone()).ok())
+                    .and_then(|html| {
+                        crate::dom::mercury_copy::sanitised_html(cx, self.window(), &html)
+                    });
 
                 // Step 7.1.1
                 drag_data_store.set_mode(Mode::ReadOnly);
@@ -309,7 +374,13 @@ impl Document {
                     let _ = drag_data_store.add(Kind::Text { data, type_ });
 
                     // Step 7.1.2.1.2 TODO If clipboard-part represents file references, then for each file reference
-                    // Step 7.1.2.1.3 TODO If clipboard-part contains HTML- or XHTML-formatted text then
+                    // Step 7.1.2.1.3 If clipboard-part contains HTML- or XHTML-formatted text, offer
+                    // it to the page after the Sanitizer's default configuration (spec D6).
+                    if let Some(html) = html_contents {
+                        let data = DOMString::from(html);
+                        let type_ = DOMString::from_static("text/html");
+                        let _ = drag_data_store.add(Kind::Text { data, type_ });
+                    }
 
                     // Step 7.1.3 Update clipboard-event-data’s files to match clipboard-event-data’s items
                     // Step 7.1.4 Update clipboard-event-data’s types to match clipboard-event-data’s items
@@ -345,19 +416,19 @@ impl Document {
     fn write_content_to_the_clipboard(&self, drag_data_store: &DragDataStore) {
         // Step 1
         if drag_data_store.list_len() > 0 {
-            // Step 1.1 Clear the clipboard.
-            self.send_to_embedder(EmbedderMsg::ClearClipboard(self.webview_id()));
-            // Step 1.2
+            // Step 1.1 Clear the clipboard, and Step 1.2 write the text items, in one request
+            // with the source and origin of the copy (EB13).
+            let mut items = Vec::new();
             for item in drag_data_store.iter_item_list() {
                 match item {
-                    Kind::Text { data, .. } => {
+                    Kind::Text { data, type_ } => {
                         // Step 1.2.1.1 Ensure encoding is correct per OS and locale conventions
                         // Step 1.2.1.2 Normalize line endings according to platform conventions
                         // Step 1.2.1.3
-                        self.send_to_embedder(EmbedderMsg::SetClipboardText(
-                            self.webview_id(),
-                            data.to_string(),
-                        ));
+                        items.push(embedder_traits::ClipboardItem {
+                            mime: type_.to_string(),
+                            bytes: data.to_string().into_bytes(),
+                        });
                     },
                     Kind::File { .. } => {
                         // Step 1.2.2 If data is of a type listed in the mandatory data types list, then
@@ -366,6 +437,13 @@ impl Document {
                     },
                 }
             }
+            crate::dom::mercury_clipboard::write_user_content(
+                self.window(),
+                embedder_traits::ClipboardSource::UserAction,
+                items,
+                None,
+                true,
+            );
         } else {
             // Step 2.1
             if drag_data_store.clear_was_called {
@@ -652,21 +730,23 @@ impl EditingContext {
         }
     }
 
-    pub(crate) fn cutting_enabled(&self) -> bool {
+    pub(crate) fn cutting_enabled(&self, cx: &mut JSContext) -> bool {
         // `pasting_enabled` ensures that the editable content can be modified, which is necessary
         // for cutting text.
-        self.copying_enabled() && self.pasting_enabled()
+        self.copying_enabled() && self.pasting_enabled(cx)
     }
 
-    pub(crate) fn pasting_enabled(&self) -> bool {
+    pub(crate) fn pasting_enabled(&self, cx: &mut JSContext) -> bool {
         match self {
             EditingContext::TextControl(element) => {
                 !element.text_control_element().read_only_or_disabled()
             },
-            EditingContext::Document(..) => {
-                // TODO(mrobinson): Add support for integration with contenteditable.
-                false
-            },
+            // Mercury: a document paste needs a selection inside a writable editing host (EB13).
+            EditingContext::Document(document) => document
+                .selection()
+                .and_then(|selection| selection.GetFocusNode(cx))
+                .and_then(|node| node.editing_host_of())
+                .is_some_and(|host| !host.is_inert()),
         }
     }
 
@@ -677,8 +757,14 @@ impl EditingContext {
                     .text_control_element()
                     .remove_the_contents_of_the_selection(cx);
             },
-            EditingContext::Document(..) => {
-                // TODO(mrobinson): Add support for integration with contenteditable.
+            // Mercury: a cut in an editing host deletes through the same `execCommand` path
+            // as the keyboard's delete (EB13).
+            EditingContext::Document(document) => {
+                let _ = document.exec_command_for_command_id(
+                    cx,
+                    DOMString::from_static("delete"),
+                    DOMString::new(),
+                );
             },
         }
     }
@@ -689,6 +775,8 @@ impl EditingContext {
             EditingContext::TextControl(element) => element
                 .text_control_element()
                 .fire_beforeinput_event(cx, None, InputEventType::DeleteByCut),
+            // Mercury: `execCommand("delete")` fires the beforeinput and input events of a
+            // contenteditable cut itself (EB13).
             EditingContext::Document(..) => false,
         }
     }
@@ -699,6 +787,8 @@ impl EditingContext {
             EditingContext::TextControl(element) => element
                 .text_control_element()
                 .fire_beforeinput_event(cx, Some(text), InputEventType::InsertFromPaste),
+            // Mercury: `execCommand("inserttext")` fires the beforeinput and input events of
+            // a contenteditable paste itself (EB13).
             EditingContext::Document(..) => false,
         }
     }
@@ -721,8 +811,14 @@ impl EditingContext {
                     .text_control_element()
                     .insert_content(cx, text_content);
             },
-            EditingContext::Document(..) => {
-                // TODO(mrobinson): Add support for integration with contenteditable.
+            // Mercury: plain-text paste into an editing host goes through the same
+            // `inserttext` command as the IME (EB13, spec D6).
+            EditingContext::Document(document) => {
+                let _ = document.exec_command_for_command_id(
+                    cx,
+                    DOMString::from_static("inserttext"),
+                    DOMString::from(text_content),
+                );
             },
         }
     }

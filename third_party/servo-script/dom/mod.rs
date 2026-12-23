@@ -280,6 +280,12 @@ pub(crate) mod globalscope;
 pub(crate) use self::globalscope::*;
 // Mercury: new module (lane txt-1, EB7), the typed highlights of a document.
 pub(crate) mod highlights;
+// Mercury: new module (lane txt-2, EB13), clipboard requests with source, origin and replies.
+pub(crate) mod mercury_clipboard;
+// Mercury: new module (lane txt-2, EB13), the HTML beside a copied selection.
+pub(crate) mod mercury_copy;
+// Mercury: new module (lane txt-2, EB12 and EC47), context-menu details and form hooks.
+pub(crate) mod mercury_forms;
 pub(crate) mod html;
 pub(crate) use self::html::*;
 pub(crate) mod indexeddb;

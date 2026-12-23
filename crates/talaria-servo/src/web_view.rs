@@ -376,6 +376,13 @@ impl TalariaWebView for ServoWebView {
         Ok(())
     }
 
+    fn fill_input(&mut self, id: ControlId, text: String) -> Result<(), Self::Error> {
+        if let Some(control) = self.controls.take_input_method(id) {
+            self.inner.fill_input(control.id(), text);
+        }
+        Ok(())
+    }
+
     // dialogs
     fn answer_page_request(
         &mut self,

@@ -574,6 +574,76 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   pure filtering is tested in `servo-embedder-traits`' `mercury/ext/` unit tests. Nothing here has been run
   in a window.
 - **Drop when:** never needed upstream; keep with the scaffold.
+## Changes: clipboard, lane txt-2 (T3)
+
+### 23. Clipboard writes and reads carry their source, origin and reply (EB13, ED16) — new `dom/mercury_clipboard.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/clipboard/clipboard.rs`
+
+- **What:** the copy, cut, paste and drag-data writes send `TextMsg::ClipboardWrite` with a `ClipboardSource` (`UserAction` here) and the page's
+  `ClipboardOrigin` (origin, top-level origin, top-level flag, same-origin with top, transient activation), instead of the bare
+  `SetClipboardText`/`GetClipboardText`. `Clipboard.writeText` and `Clipboard.readText` send with `AsyncApi`, after a gate: a transient
+  activation and a same-origin document with the top level (spec D7). A failed gate rejects `NotAllowedError` with no message to the
+  embedder. A refusal from the embedder, or a dropped reply, rejects `NotAllowedError` on the clipboard task source; the old
+  `callback_promise` unwrapped the reply and would have panicked.
+- **Removed:** `write_blobs_and_option_to_the_clipboard`, `handle_response` and the two `RepresentationData*` handlers in `dom/clipboard/clipboard.rs`
+  (no caller after the change; the same handlers in `clipboarditem.rs` stay).
+- **Not changed:** the context-menu Copy Link and Copy Image Link in `dom/document/document_embedder_controls.rs` still send `SetClipboardText`;
+  they move to the request in a later change.
+- **Why:** the browser must see who copies or reads, and from which origin, to show an access prompt and to refuse writes it has not
+  allowed (EB13). A page must not wait forever for a reply that never comes.
+- **Tested by:** `dom/mercury_clipboard.rs` (`a_refusal_maps_to_not_allowed_error`); `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo sends the clipboard source and origin itself, or Mercury's clipboard request is the only path.
+
+### 25. Copy puts HTML and images on the clipboard; paste offers text and sanitised HTML (EB13) — new `dom/mercury_copy.rs`; `dom/mod.rs`, `dom/document/editing.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** a copy or cut of a document selection sends a `text/html` item beside `text/plain`: the range's contents
+  serialised by Servo's own serializer, wrapped in the inline-formatting ancestors of the common ancestor (the Gecko
+  `nsDocumentEncoder` context rule, `wrapper_tags`) under a `<meta charset='utf-8'>`, refused over 1 MiB (`cap_html`).
+  The context menu gains "Copy Image", which sends the image's straight RGBA8 pixels as `RawImage` (16 Mpixel cap)
+  through the clipboard write with `ClipboardSource::ContextMenu`. A page's paste event is offered `text/html` beside
+  `text/plain`, after the Sanitizer's default configuration. A paste or cut in an editing host goes through the same
+  `inserttext`/`delete` execCommand path as the keyboard (its events come from execCommand, not fired twice here).
+- **Why:** a copied word should keep its bold or its link in another app, and a page's paste handler must never see
+  unsanitised HTML from the system clipboard (spec D4-D6).
+- **Tested by:** `dom/mercury_copy.rs` unit tests (`wrapper_tags_*`, `cap_html_refuses_over_a_mebibyte`,
+  `an_oversized_image_is_not_copied`); `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo copies rich content itself, or the desktop encodes images.
+
+### 26. `Clipboard.read()` and `write()` with `ClipboardItem` (ED16) — `dom/clipboard/clipboard.rs`, `dom/clipboard/clipboarditem.rs`
+
+- **What:** `read()` asks the embedder through the same gate, origin and reply as `readText`, and builds one
+  `ClipboardItem` with a representation per supported type the delegate returned (`text/plain`, `text/html`,
+  `image/png`; others are skipped). `write(items)` awaits each representation's data promise (a `Blob` or a
+  `DOMString`), turns it into bytes, refuses a type the engine cannot write with `NotAllowedError` (as Chromium
+  does), and sends one `AsyncApi` write. `ClipboardItem` gains a constructor from representations for `read()`.
+- **Why:** ED16: the page needs the item-based methods beside the text ones, with the same origin gate.
+- **Tested by:** `third_party/servo/tests/mercury_clipboard.rs`.
+- **Drop when:** Servo implements the async clipboard API's item methods itself.
+
+### 27. The context menu's details and the media actions (EB12) — new `dom/mercury_forms.rs`; `dom/mod.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** `ContextMenuElementInformation.details` is filled with the selection text (2,000-char cap, none
+  for a password field), the link text (500), the page URL (the top level's only when local), the frame URL,
+  the top-level flag, the media state of the nearest `<video>`/`<audio>` (shadow-including, so the UA
+  controls are not a wall), the editable state and the password flag. The menu lists Play/Pause,
+  Mute/Unmute, Loop and Show Controls on media, and `MediaContextAction` acts on the element.
+- **Why:** EB12: Mercury's own menu entries need the page data, and the engine must run the actions that
+  need page state (the shell runs the rest from the details).
+- **Tested by:** `third_party/servo/tests/mercury_context_menu.rs`.
+- **Drop when:** Servo's `ContextMenuElementInformation` carries this and the media actions are upstream.
+
+### 28. Date and time pickers, `showPicker()` and the validation message (ED15) — `dom/html/form_controls/htmlinputelement.rs` (backport of servo/servo#50032), `dom/html/form_controls/input_type/{date,time,month,week,datetime_local}_input_type.rs`, `dom/html/form_controls/input_type/mod.rs`, `dom/document/document_embedder_controls.rs`, `dom/document/editing.rs`, `dom/form/validation.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/mercury_forms.rs`
+
+- **What:** a click (or `showPicker()`) on a date/time input sends `EmbedderControlRequest::DateTimePicker` with the kind, the sanitised value and the raw min/max/step; the answer is sanitised by the input and fires `input` then `change` only when the value changed (`Drop` cancels). `showPicker()` throws `InvalidStateError` (not mutable), `SecurityError` (cross-origin frame, except file and color) and `NotAllowedError` (no transient activation), the steps of servo/servo#50032. `reportValidity()` and a form's interactive validation send `EmbedderControlRequest::ValidationMessage` (300-char cap) instead of printing to the console, and the input's blur hides it.
+- **Why:** the browser can only show a picker or a validation bubble if the engine asks it to; printing a validation error to stdout is not user-visible (ED15, spec D9/D10).
+- **Tested by:** `third_party/servo/tests/mercury_forms.rs`.
+- **Drop when:** Servo has showPicker() (#50032) and sends the validation message to the embedder.
+
+### 29. The password hooks: a focused field, a submitted password form, a checked fill (EC47) — `dom/mercury_forms.rs`; `dom/html/form_controls/htmlinputelement.rs`, `dom/html/form_controls/htmlformelement.rs`, `dom/document/document_embedder_controls.rs`
+
+- **What:** a focus on a fillable input (or any input of a form with a password) sends `TextMsg::FieldFocus` with the `InputMethod` control's id, the document's own origin, its top-level site, the cross-site flag, the activation and the password flag. A non-cancelled, valid submit of a form with a non-empty visible password sends `TextMsg::PasswordSubmitted` (first password, a second different one as `new_password`, the preceding visible text/email/tel input as `username`). `InputMethod(Fill{text})` reaches `fill_credential`, which checks the element is still connected, enabled, not read-only, rendered, of a fillable type and in the document whose origin was recorded at focus, then sets the value and fires trusted `input`/`change`; the control is re-registered under the same id afterwards.
+- **Why:** the password manager needs the real origin (not a script's claim), the form facts and a checked fill (EC47, R6 §6).
+- **Tested by:** `third_party/servo/tests/mercury_forms.rs` (the focus, submission and fill tests).
+- **Drop when:** Servo (or the password manager lane) provides these hooks.
 
 ## Warnings
 
@@ -615,6 +685,15 @@ The other three vendored crates compile without warnings.
 - **Upstream:** none in 0.8 (`SetTextSelection` was unimplemented).
 - **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
 - **Drop when:** upstream implements `SetTextSelection` and reports selection to layout.
+### 24. Interim no-op arms for the text lane's new control and menu variants (TXT-2 T1) — `dom/document/document_embedder_controls.rs`
+
+- **What:** the two matches over `EmbedderControlRequest` and `ContextMenuAction` gain arms for the variants T1 added:
+  `DateTimePicker`/`ValidationMessage` (not shown, as before) and `CopyImage`/`Media` (ignored, as before). Each arm is empty,
+  with a `// Mercury:` comment and `txt-2 T6/T7 fills this`. No `todo!()` and no `unimplemented!()`.
+- **Why:** without them the crate does not compile against the new `servo-embedder-traits` variants. The arms keep today's
+  behaviour; T6 and T7 replace them.
+- **Tested by:** `cargo check -p servo-script`; the behaviour is unchanged, so no new test.
+- **Drop when:** T6 and T7 replace the arms (then this entry goes too).
 
 ## Removing this directory
 

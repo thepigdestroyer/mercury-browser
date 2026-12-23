@@ -253,6 +253,9 @@ fn browser_item(
         ContextMenuAction::GoBack => "Back",
         ContextMenuAction::GoForward => "Forward",
         ContextMenuAction::Reload => "Reload",
+        ContextMenuAction::CopyImage => "Copy image",
+        // txt-2 T6/T7 owns the media controls; until they are shown, no row.
+        ContextMenuAction::Media(_) => return None,
     };
     Some(MenuRow::Item {
         label: label.to_owned(),

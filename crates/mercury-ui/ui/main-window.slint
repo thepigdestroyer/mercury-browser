@@ -35,7 +35,7 @@ import { PageRequestSheet, PageRequestStyle, PageRequestView, PermissionPrompt }
 // media-capture
 import { CaptureBubble, CaptureButton, CaptureTabMark, CaptureView } from "capture/capture-indicator.slint";
 // controls
-import { ColorPicker, ContextMenuPopup, ContextMenuRow, PopupBackdrop, SelectPopup, SelectPopupRow } from "controls/controls.slint";
+import { ColorPicker, ContextMenuPopup, ContextMenuRow, DateCell, DatePicker, PopupBackdrop, SelectPopup, SelectPopupRow, ValidationBubble } from "controls/controls.slint";
 import { PopUpBlockedIndicator } from "tabs/pop-up-blocked.slint";
 // menus
 import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } from "menus/browser-menu.slint";
@@ -264,7 +264,8 @@ export component MainWindow inherits Window {
     // Where the page area is in the window, for placing popups over page elements.
     out property <length> controls-page-x: web-view-area.absolute-position.x;
     out property <length> controls-page-y: web-view-area.absolute-position.y;
-    // 0: none, 1: select list, 2: colour picker, 3: context menu.
+    // 0: none, 1: select list, 2: colour picker, 3: context menu, 4: date/time picker,
+    // 5: validation message.
     in property <int> controls-popup: 0;
     in property <length> controls-popup-x;
     in property <length> controls-popup-y;
@@ -282,6 +283,14 @@ export component MainWindow inherits Window {
     in property <bool> controls-color-hex-valid: true;
     in property <float> controls-color-hue;
     in property <float> controls-color-lightness;
+    in property <string> controls-date-title;
+    in property <[DateCell]> controls-date-days;
+    in property <int> controls-date-selected: -1;
+    in property <bool> controls-date-show-calendar: true;
+    in property <bool> controls-date-show-time: false;
+    in property <int> controls-date-hour;
+    in property <int> controls-date-minute;
+    in property <string> controls-validation-message;
     callback controls-dismissed();
     callback controls-row-clicked(int);
     callback controls-row-hovered(int);
@@ -289,6 +298,14 @@ export component MainWindow inherits Window {
     callback controls-color-swatch-picked(int);
     callback controls-color-area-picked(float, float);
     callback controls-color-done();
+    callback controls-date-day-picked(int);
+    callback controls-date-previous-month();
+    callback controls-date-next-month();
+    callback controls-date-hour-changed(int);
+    callback controls-date-minute-changed(int);
+    callback controls-date-done();
+    callback controls-date-cancelled();
+    callback controls-validation-dismissed();
     // The page area moved or was resized.
     callback controls-page-changed();
     changed controls-page-x => {
@@ -1481,6 +1498,56 @@ export component MainWindow inherits Window {
         }
         row-hovered(index) => {
             root.controls-row-hovered(index);
+        }
+    }
+
+    // controls: the date and time picker (txt-2)
+    if root.controls-popup == 4: DatePicker {
+        x: root.controls-popup-x;
+        y: root.controls-popup-y;
+        width: root.controls-popup-width;
+        height: root.controls-popup-height;
+        origin: root.controls-origin;
+        title: root.controls-date-title;
+        days: root.controls-date-days;
+        selected: root.controls-date-selected;
+        show-calendar: root.controls-date-show-calendar;
+        show-time: root.controls-date-show-time;
+        hour: root.controls-date-hour;
+        minute: root.controls-date-minute;
+        day-picked(index) => {
+            root.controls-date-day-picked(index);
+        }
+        previous-month => {
+            root.controls-date-previous-month();
+        }
+        next-month => {
+            root.controls-date-next-month();
+        }
+        hour-changed(hour) => {
+            root.controls-date-hour-changed(hour);
+        }
+        minute-changed(minute) => {
+            root.controls-date-minute-changed(minute);
+        }
+        done => {
+            root.controls-date-done();
+        }
+        cancelled => {
+            root.controls-date-cancelled();
+        }
+    }
+
+    // controls: a validation message under the invalid control (txt-2)
+    if root.controls-popup == 5: ValidationBubble {
+        x: root.controls-popup-x;
+        y: root.controls-popup-y;
+        width: root.controls-popup-width;
+        height: root.controls-popup-height;
+        origin: root.controls-origin;
+        message: root.controls-validation-message;
+        dismissed => {
+            root.controls-validation-dismissed();
         }
     }
 

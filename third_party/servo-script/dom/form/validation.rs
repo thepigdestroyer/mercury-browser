@@ -12,7 +12,7 @@ use crate::dom::element::Element;
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::htmldatalistelement::HTMLDataListElement;
 use crate::dom::html::htmlelement::HTMLElement;
-use crate::dom::node::Node;
+use crate::dom::node::{Node, NodeTraits};
 use crate::dom::validitystate::{ValidationFlags, ValidityState};
 
 /// Trait for elements with constraint validation support
@@ -73,11 +73,14 @@ pub(crate) trait Validatable {
         // report the problem, run focusing steps, scroll into view.
         if report {
             let flags = self.validity_state(cx).invalid_flags();
-            println!(
-                "Validation error: {}",
-                validation_message_for_flags(&self.validity_state(cx), flags)
-            );
+            let message = validation_message_for_flags(&self.validity_state(cx), flags);
             if let Some(html_elem) = self.as_element().downcast::<HTMLElement>() {
+                // Mercury: the browser shows the message at the control instead of the
+                // console (ED15).
+                html_elem
+                    .owner_document()
+                    .embedder_controls()
+                    .show_validation_message(cx, &html_elem, &message.str());
                 // Run focusing steps and scroll into view.
                 html_elem.Focus(cx, &FocusOptions::default());
             }

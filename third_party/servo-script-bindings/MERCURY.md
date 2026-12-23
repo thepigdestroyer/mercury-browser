@@ -95,3 +95,16 @@ or Servo gives capture its own preference.
    generated `AriaNotify` trait methods are implemented in `servo-script`'s `element.rs` and
    `document.rs` (see `third_party/servo-script/MERCURY.md`). Drop when a Servo release carries the
    same IDL.
+
+### txt-2 (9 Dec 2026)
+
+7. **`Clipboard.read()` and `Clipboard.write()`** (ED16): `webidls/Clipboard.webidl` uncomments `read()` and `write()`
+   (the `dom_async_clipboard_enabled` pref stays). The Rust side is `third_party/servo-script/dom/clipboard/`
+   (`clipboard.rs`, `clipboarditem.rs`); see `third_party/servo-script/MERCURY.md`, change 26. Drop when a Servo
+   release implements the item-based async clipboard methods.
+
+8. **`HTMLInputElement.showPicker()`** (ED15): `webidls/HTMLInputElement.webidl` adds
+   `[Throws] undefined showPicker();` and `codegen/Bindings.conf` puts `'ShowPicker'` in the `HTMLInputElement`
+   `cx` list. It is the hand-ported backport of servo/servo#50032 (see `THIRD-PARTY-NOTICES.md`); the Rust side
+   is `third_party/servo-script/dom/html/form_controls/htmlinputelement.rs`, described in
+   `third_party/servo-script/MERCURY.md`, change 28. Drop when a Servo release has showPicker().

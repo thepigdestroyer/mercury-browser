@@ -123,6 +123,18 @@ Changes made by lane MED-7 (direct wave, 10 Dec 2026).
   frame and world, deliver events and answer bridge calls.
 - **Tested by:** `crates/talaria-servo/tests/ext_engine.rs` (ignored, needs a GL context); the
   frame-tree and evaluation paths have not been run in a window.
+### Rich clipboard, picker controls and `fill_input` — `clipboard_delegate.rs`, `webview_delegate.rs`, `webview.rs`, `lib.rs`, `mercury/mod.rs`
+
+- **What:** `ClipboardDelegate` gains `set_items`/`get_items`, which take the new `ClipboardWriteRequest`/`ClipboardReadRequest`
+  wrappers. Both refuse on `Drop`, so a dropped request never leaves the caller waiting. The defaults refuse with
+  `Unavailable`, so an embedder that does not implement them keeps the string-only behaviour. `deliver` routes
+  `TextMsg::ClipboardWrite`/`ClipboardRead` to the web view's clipboard delegate, and refuses them with `NotAllowed` when no
+  web view exists. `EmbedderControl` gains `DateTimePicker` (replied with `DateTimePicker::submit`, `Drop` cancels) and
+  `ValidationBubble` (no reply), both exported from `lib.rs`. `WebView::fill_input` sends the `InputMethod` fill.
+- **Why:** the browser needs the rich clipboard path, the date pickers and the field fill, which the string clipboard and the
+  existing controls cannot carry.
+- **Tested by:** `deliver_refuses_a_clipboard_request_without_a_web_view` in `mercury/mod.rs`. This test is written but not yet
+  run: the `servo` crate is not a workspace member and cannot be tested with `cargo test -p servo`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
 ## Removing this directory

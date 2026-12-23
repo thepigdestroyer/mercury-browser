@@ -22,8 +22,10 @@
 //! `Core::Probe`, and never a payload: what a page sent must not reach a log.
 
 mod a11y;
+mod clipboard;
 mod core;
 mod ext;
+mod forms;
 mod media;
 mod net;
 mod page;
@@ -35,8 +37,10 @@ use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 
 pub use self::a11y::*;
+pub use self::clipboard::*;
 pub use self::core::*;
 pub use self::ext::*;
+pub use self::forms::*;
 pub use self::media::*;
 pub use self::net::*;
 pub use self::page::*;

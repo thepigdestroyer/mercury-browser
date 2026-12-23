@@ -32,6 +32,17 @@ pub(crate) fn handle(message: TextMsg, emit: &dyn Fn(BrowserEvent)) {
             ))));
         }
         TextMsg::InputCleared(document) => emit(BrowserEvent::TextInputCleared { document }),
+        // txt-2: a focus is resolved to a browser control by the web view, which owns the
+        // store (see `runtime.rs` `notify_mercury_message`), so one that reaches this router has
+        // no live web view and is dropped.
+        TextMsg::FieldFocus(_) => {}
+        TextMsg::PasswordSubmitted(submission) => emit(BrowserEvent::PasswordSubmitted(
+            crate::forms_messages::password_submitted_info(*submission),
+        )),
+        // txt-2: the engine's `deliver` answers these through the web view's clipboard
+        // delegate (servo/mercury/mod.rs, TXT-2 T2) before they reach this router, so this arm
+        // is unreachable. It stays only because the match must name every variant.
+        TextMsg::ClipboardWrite(_) | TextMsg::ClipboardRead(_) => {}
     }
 }
 
