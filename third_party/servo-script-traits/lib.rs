@@ -61,12 +61,11 @@ use style_traits::{CSSPixel, SpeculativePainter};
 use stylo_atoms::Atom;
 #[cfg(feature = "webgpu")]
 use webgpu_traits::WebGPUMsg;
-
-// Mercury: the Mercury message scaffold (ext-engine-a); see mercury/mod.rs.
-mod mercury;
-
-pub use mercury::*;
 use webrender_api::ImageKey;
+
+// Mercury: shared page lifecycle and extension messages.
+mod mercury;
+pub use mercury::*;
 use webrender_api::units::DevicePixel;
 
 /// A representation of the `WebView` state that is kept in each `EventLoop`
@@ -194,8 +193,7 @@ pub enum ScriptThreadMessage {
     ExitPipeline(WebViewId, PipelineId, DiscardBrowsingContext),
     /// Notifies the script that the whole thread should be closed.
     ExitScriptThread,
-    /// A Mercury lane's message (see `mercury/`): user scripts, the extension bridge and
-    /// frame evaluation.
+    /// Mercury page lifecycle and extension messages.
     Mercury(MercuryConstellationToScript),
     /// Sends a DOM event.
     SendInputEvent(WebViewId, PipelineId, ConstellationInputEvent),
@@ -295,6 +293,8 @@ pub enum ScriptThreadMessage {
         child: PipelineId,
         /// Whether or not the load was finished by aborting.
         aborted: bool,
+        /// Whether the document that loaded was the initial about:blank.
+        initial_about_blank: bool,
     },
     /// Cause a `storage` event to be dispatched at the appropriate window.
     /// The strings are key, old value and new value.

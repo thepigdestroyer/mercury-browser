@@ -378,6 +378,8 @@ pub enum EmbedderControl {
     DateTimePicker(DateTimePicker),
     // Mercury: a validation message for an invalid form control.
     ValidationBubble(ValidationBubble),
+    /// HTML elements' attributes that are represented as tooltips.
+    Tooltip(TooltipControl),
 }
 
 impl EmbedderControl {
@@ -392,8 +394,14 @@ impl EmbedderControl {
             EmbedderControl::ContextMenu(context_menu) => context_menu.id,
             EmbedderControl::DateTimePicker(date_time_picker) => date_time_picker.id,
             EmbedderControl::ValidationBubble(validation_bubble) => validation_bubble.id,
+            EmbedderControl::Tooltip(tooltip) => tooltip.id,
         }
     }
+}
+
+pub struct TooltipControl {
+    pub id: EmbedderControlId,
+    pub text: String,
 }
 
 /// Represents a context menu opened on web content.
@@ -688,6 +696,11 @@ impl FilePicker {
     /// Whether or not this file picker allows selecting multiple files at once.
     pub fn allow_select_multiple(&self) -> bool {
         self.file_picker_request.allow_select_multiple
+    }
+
+    /// Whether or not this file picker selects directories instead of files.
+    pub fn select_directory(&self) -> bool {
+        self.file_picker_request.select_directory
     }
 
     /// Get the currently selected files in this [`FilePicker`]. This is initially the files that
@@ -1039,7 +1052,7 @@ pub trait WebViewDelegate {
     /// status can accessed via [`WebView::load_status`].
     fn notify_load_status_changed(&self, _webview: WebView, _status: LoadStatus) {}
     /// The [`Cursor`] of the currently loaded page in this [`WebView`] has changed. The new
-    /// cursor can accessed via [`WebView::cursor`].
+    /// cursor can be accessed via [`WebView::cursor`].
     fn notify_cursor_changed(&self, _webview: WebView, _cursor: Cursor) {}
     /// The favicon of the currently loaded page in this [`WebView`] has changed. The new
     /// favicon [`Image`](embedder_traits::Image) can accessed via [`WebView::favicon`].

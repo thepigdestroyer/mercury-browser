@@ -15,4 +15,4 @@ license.workspace = true
 
 [dependencies]
 # The trait file (Mercury's `peer.rs` patch). Re-exported as `mercury_webrtc::peer`.
-servo-media-webrtc = "=0.8.0"
+servo-media-webrtc = "=0.9.0"

@@ -1,9 +1,9 @@
-# Patched servo-net-traits 0.8.0
+# Patched servo-net-traits 0.9.0
 
-This directory vendors `servo-net-traits` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-net-traits` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/net`,
+`834bd68f32a2e2e0f1469062b6e9470056309fa0d8ab7b0ee9e92e40d514ebb7`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/net`,
 plus Mercury's changes in `third_party/patches/servo-net-traits.patch`.
 `third_party/vendor.toml` records where it came from.
 

@@ -21,6 +21,7 @@ use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
 use servo_base::print_tree::PrintTree;
+use servo_base::text::RangeAny;
 use servo_config::pref;
 use style::dom::{NodeInfo, OpaqueNode};
 use style_traits::CSSPixel;
@@ -91,37 +92,6 @@ fn apply_scroll_translation(
     }
     for child in node_ref.children() {
         apply_scroll_translation(child, scroller, transform, scrolls, applies, update);
-    }
-}
-
-bitflags! {
-    /// Flags tracking an [`AccessibilityNode`]'s dirty state during an update. All flags which are
-    /// set during the update should be unset by the end of the update.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub(super) struct DirtyState : u16 {
-        /// At least one descendant of this node has unresolved damage from the DOM tree.
-        const DescendantHasDamage = 0b0001;
-        /// This node has unresolved damage from the DOM tree.
-        const HasDamage = 0b0010;
-        /// This node's data changed, but it hasn't yet been added to the [`AccessibilityUpdate`].
-        const Updated = 0b0100;
-    }
-}
-
-bitflags! {
-    /// Damage which was caused by changes to the accessibility tree. These changes can cause other
-    /// properties to need to be re-computed based on the updated values, either on the same node or
-    /// on other nodes.
-    #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
-    pub(super) struct LocalAccessibilityDamage: u16 {
-        /// This node's children changed, and/or any node in its subtree changed.
-        const SubtreeChanged = 0b0001;
-        /// This node's computed role changed.
-        const RoleChanged = 0b0010;
-        /// This node's computed label or text value (for a text node) changed.
-        const TextChanged = 0b0100;
-        /// This node's visibility changed.
-        const VisibilityChanged = 0b1000;
     }
 }
 
@@ -356,15 +326,13 @@ impl AccessibilityNode {
     ) -> LocalAccessibilityDamage {
         let mut local_damage = LocalAccessibilityDamage::empty();
 
-        if !dom_damage.intersects(
-            AccessibilityDamage::Node | AccessibilityDamage::Children | AccessibilityDamage::Layout,
-        ) {
+        if dom_damage.is_empty() {
             return local_damage;
         }
 
         // We check for layout damage here because we need to walk the DOM children of nodes with
-        // layout damage in order to be able to recompute their bounds. Text nodes have neither
-        // bounds nor child nodes, so if the only damage is layout, we can early return here.
+        // layout damage in order to be able to recompute their bounds. Text nodes don't have
+        // child nodes, so if the only damage is layout, we can early return here.
         if dom_damage == AccessibilityDamage::Layout && dom_node.is_text_node() {
             return local_damage;
         }
@@ -494,20 +462,63 @@ impl AccessibilityNode {
         tree: &mut AccessibilityTree,
         update: &mut AccessibilityUpdate<'update>,
     ) -> LocalAccessibilityDamage {
-        let mut local_damage = LocalAccessibilityDamage::empty();
-        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions come
-        // from `mercury_a11y` (was: `self.set_role(role_from_dom_node(dom_node))`).
+        let mut local_damage = if let Some(dom_element) = dom_node.as_element() {
+            self.set_properties_from_dom_element(&dom_element)
+        } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
+            self.set_role(Role::TextRun)
+        } else {
+            self.set_role(Role::GenericContainer)
+        };
+        // Mercury: a11y-1 item 4: role, name, description, states, value, relations and actions
+        // come from `mercury_a11y` (the text value is set from the rendered text in
+        // `update_node_from_layout`).
         local_damage.insert(semantics::update_semantics(self, dom_node, tree, update));
-        // Mercury: A11Y-2 EE6-B. A text node's value is layout's rendered text (whitespace
-        // collapsed, `text-transform` applied), the same text its runs carry; not the raw DOM text
-        // (upstream did that, and #49870 replaces it with `rendered_text()`). A text node with
-        // nothing rendered keeps no value and no runs.
-        if dom_node.type_id() == Some(LayoutNodeType::Text) {
-            if let Some(text) = super::text_runs::text_value(dom_node)
-                && !text.is_empty()
-            {
-                local_damage.insert(self.set_value(&text));
+        local_damage
+    }
+
+    fn set_properties_from_dom_element(
+        &mut self,
+        element: &ServoLayoutElement<'_>,
+    ) -> LocalAccessibilityDamage {
+        let local_name = element.local_name().to_ascii_lowercase();
+
+        let mut local_damage = LocalAccessibilityDamage::empty();
+
+        let role = if let Some(aria_role) = role_from_role_attribute(element) {
+            // Role from `role` attribute takes precedence.
+            Some(aria_role)
+        } else if let Some(&html_element_role) = HTML_ELEMENT_ROLE_MAPPINGS.get(&local_name) {
+            // HTML_ELEMENT_ROLE_MAPPINGS are for roles which can be straightforwardly mapped from
+            // the element's tag name with no other computation.
+            Some(html_element_role)
+        } else {
+            None
+        };
+
+        match local_name {
+            local_name!("a") => {
+                local_damage.insert(self.set_properties_from_anchor_element(element, role));
+            },
+            _ => local_damage.insert(self.set_role(role.unwrap_or(Role::GenericContainer))),
+        }
+
+        local_damage
+    }
+
+    fn set_properties_from_anchor_element(
+        &mut self,
+        element: &ServoLayoutElement<'_>,
+        role: Option<Role>,
+    ) -> LocalAccessibilityDamage {
+        let local_damage = LocalAccessibilityDamage::empty();
+        // Upstream's anchor URL, kept beside Mercury's semantics (which owns the role and the
+        // actions): <a> with href has an implicit role of `link` unless it is overridden.
+        if let Some(href) = element.attribute(&ns!(), &local_name!("href")) {
+            if role.unwrap_or(Role::Link) == Role::Link {
+                self.set_url(href);
             }
+        } else {
+            self.clear_url();
         }
 
         local_damage
@@ -547,6 +558,20 @@ impl AccessibilityNode {
             // Mercury: A11Y-2 EE10-a: a `display: contents` node has no box; remember it so
             // `update_subtree` recomputes its union at the end of every update that reaches it.
             self.is_contents = style.get_box().display.is_contents();
+        } else if dom_node.is_text_node() {
+            if let Some(layout_data) = dom_node.layout_data() &&
+                let Some(rendered_text) = layout_data.rendered_text(RangeAny::new(None, None)) &&
+                !rendered_text.is_empty()
+            {
+                trace!("node text content = {rendered_text:?}");
+                // FIXME: this should take into account editing selection units (grapheme clusters?)
+                local_damage.insert(self.set_value(rendered_text.as_str()));
+                local_damage.insert(self.clear_hidden());
+            } else {
+                local_damage.insert(self.set_hidden());
+            };
+
+            return local_damage;
         }
 
         if self.is_hidden() {
@@ -605,6 +630,7 @@ impl AccessibilityNode {
         if local_damage.is_empty() {
             return new_damage;
         }
+
         update.counters.nodes_updated_from_tree += 1;
 
         // Mercury: a11y-1 item 4: upstream recomputed the name of a heading or link here from its
@@ -915,6 +941,10 @@ impl AccessibilityNode {
         self.dirty_state |= DirtyState::Updated;
     }
 
+    fn value(&self) -> Option<&str> {
+        self.accesskit_node.value()
+    }
+
     fn set_value(&mut self, value: &str) -> LocalAccessibilityDamage {
         if Some(value) == self.accesskit_node.value() {
             return LocalAccessibilityDamage::empty();
@@ -1093,6 +1123,29 @@ impl AccessibilityNode {
         self.dirty_state |= DirtyState::Updated;
     }
 
+    #[expect(unused)]
+    fn url(&self) -> Option<&str> {
+        self.accesskit_node.url()
+    }
+
+    fn set_url(&mut self, url: &str) {
+        if let Some(existing_url) = self.accesskit_node.url() &&
+            existing_url == url
+        {
+            return;
+        }
+        self.accesskit_node.set_url(url);
+        self.dirty_state |= DirtyState::Updated;
+    }
+
+    fn clear_url(&mut self) {
+        if self.accesskit_node.url().is_none() {
+            return;
+        }
+        self.accesskit_node.clear_url();
+        self.dirty_state |= DirtyState::Updated;
+    }
+
     pub(super) fn assert_integrity(&self, expected_parent: Option<WeakRefCell<AccessibilityNode>>) {
         debug_assert!(pref!(expensive_accessibility_test_assertions_enabled));
 
@@ -1129,11 +1182,29 @@ impl Debug for AccessibilityNode {
             write!(f, "[hidden] ")?;
         }
         write!(f, "{:?}: {:?}", self.id, self.role())?;
+
+        let write_truncated = |f: &mut std::fmt::Formatter<'_>, value: &str| {
+            let mut truncated = value.to_string();
+            truncated.truncate(30);
+            let ellipsis = if truncated.len() < value.len() {
+                "…"
+            } else {
+                ""
+            };
+            let truncated = truncated.replace("\n", "↵");
+            write!(f, "\"{truncated}{ellipsis}\"")
+        };
+
+        if let Some(value) = self.value() {
+            write!(f, " ")?;
+            write_truncated(f, value)?;
+        }
         if let Some(html_tag) = self.html_tag() {
             write!(f, " (html_tag: {html_tag:?})")?;
         }
         if let Some(label) = self.label() {
-            write!(f, "\nlabel: {label:?}")?;
+            write!(f, "\nlabel: ")?;
+            write_truncated(f, label)?;
         }
         if let Some(bounds) = self.bounds() {
             write!(f, "\nbounds: {bounds:?}")?;
@@ -1158,22 +1229,6 @@ fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role
         .next()
         .and_then(|aria_role| ARIA_ROLE_TO_ACCESSKIT_ROLE.get(aria_role))
         .cloned()
-}
-
-#[allow(dead_code)] // Mercury: a11y-1 item 4: see `role_from_role_attribute`.
-fn role_from_dom_node(dom_node: &ServoLayoutNode<'_>) -> Role {
-    if let Some(dom_element) = dom_node.as_element() {
-        role_from_role_attribute(&dom_element).unwrap_or_else(|| {
-            let local_name = dom_element.local_name().to_ascii_lowercase();
-            *HTML_ELEMENT_ROLE_MAPPINGS
-                .get(&local_name)
-                .unwrap_or(&Role::GenericContainer)
-        })
-    } else if dom_node.type_id() == Some(LayoutNodeType::Text) {
-        Role::TextRun
-    } else {
-        Role::GenericContainer
-    }
 }
 
 struct AccessibilityNodeIterator<I>
@@ -1211,6 +1266,36 @@ where
     }
 }
 
+bitflags! {
+    /// Damage which was caused by changes to the accessibility tree. These changes can cause other
+    /// properties to need to be re-computed based on the updated values, either on the same node or
+    /// on other nodes.
+    #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+    pub(super) struct LocalAccessibilityDamage: u16 {
+        /// This node's children changed, and/or any node in its subtree changed.
+        const SubtreeChanged = 1 << 0;
+        /// This node's computed role changed.
+        const RoleChanged = 1 << 1;
+        /// This node's computed label or text value (for a text node) changed.
+        const TextChanged = 1 << 2;
+        /// This node's visibility changed.
+        const VisibilityChanged = 1 << 3;
+    }
+}
+
+bitflags! {
+    /// Flags tracking an [`AccessibilityNode`]'s dirty state during an update. All flags which are
+    /// set during the update should be unset by the end of the update.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(super) struct DirtyState : u16 {
+        /// At least one descendant of this node has unresolved damage from the DOM tree.
+        const DescendantHasDamage = 1 << 0;
+        /// This node has unresolved damage from the DOM tree.
+        const HasDamage = 1 << 1;
+        /// This node's data changed, but it hasn't yet been added to the [`AccessibilityUpdate`].
+        const Updated = 1 << 2;
+    }
+}
 impl DirtyState {
     pub(super) fn updated(&self) -> bool {
         self.contains(DirtyState::Updated)
@@ -1234,8 +1319,6 @@ impl DirtyState {
 #[allow(dead_code)] // Mercury: a11y-1 item 4: see `role_from_role_attribute`.
 static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
     [
-        // FIXME: only a with href!
-        (local_name!("a"), Role::Link),
         (local_name!("article"), Role::Article),
         (local_name!("aside"), Role::Complementary),
         (local_name!("body"), Role::RootWebArea),

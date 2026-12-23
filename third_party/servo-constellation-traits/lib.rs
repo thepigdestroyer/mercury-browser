@@ -39,6 +39,7 @@ use servo_base::generic_channel::GenericCallback;
 use servo_base::id::{
     ContainerTimingID, LCPCandidateID, MessagePortId, PipelineId, ScriptEventLoopId, WebViewId,
 };
+use servo_canvas_traits::webgl::GenericSender;
 use servo_config::prefs::PrefValue;
 use servo_url::{ImmutableOrigin, ServoUrl};
 pub use structured_data::*;
@@ -135,6 +136,8 @@ pub enum EmbedderToConstellationMessage {
     /// A message from Mercury to the constellation, grouped by lane. See
     /// [`MercuryEmbedderToConstellation`].
     Mercury(MercuryEmbedderToConstellation),
+    /// Stores the http cache to disk and sends a message back when it is done.
+    StoreCacheToDisk(GenericSender<()>),
 }
 
 pub enum UserContentManagerAction {

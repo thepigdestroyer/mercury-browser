@@ -16,6 +16,8 @@ use gstreamer;
 use gstreamer_app;
 use gstreamer_play;
 use gstreamer_play::prelude::*;
+use malloc_size_of::MallocSizeOf;
+use malloc_size_of_derive::MallocSizeOf;
 use servo_base::generic_channel::{self, GenericCallback, GenericReceiver};
 use servo_media::MediaInstanceError;
 use servo_media_player::audio::AudioRenderer;
@@ -124,13 +126,25 @@ enum PlayerSource {
     Stream(ServoMediaStreamSrc),
 }
 
+impl MallocSizeOf for PlayerSource {
+    fn size_of(&self, _ops: &mut malloc_size_of::MallocSizeOfOps) -> usize {
+        // Currently both are external types
+        0
+    }
+}
+
+#[derive(MallocSizeOf)]
 struct PlayerInner {
+    #[ignore_malloc_size_of = "External Type"]
     player: gstreamer_play::Play,
+    #[ignore_malloc_size_of = "External Type"]
     signal_adapter: gstreamer_play::PlaySignalAdapter,
     source: Option<PlayerSource>,
+    #[ignore_malloc_size_of = "External Type"]
     video_sink: gstreamer_app::AppSink,
     input_size: u64,
     seekable: bool,
+    #[ignore_malloc_size_of = "External Type"]
     play_state: gstreamer_play::PlayState,
     paused: Cell<bool>,
     can_resume: Cell<bool>,
@@ -139,16 +153,19 @@ struct PlayerInner {
     volume: Cell<f64>,
     stream_type: StreamType,
     last_metadata: Option<Metadata>,
+    #[ignore_malloc_size_of = "External Type"]
     cat: gstreamer::DebugCategory,
+    #[conditional_malloc_size_of]
     enough_data: Arc<AtomicBool>,
     /// To allow teardown to free seek_data that is waiting for the script thread.
-    /// Mercury: servo/servo#49784 (EA0 backport), with the weak references and the teardown in `Drop`.
     seek_lock: Option<SeekLock>,
     /// Mercury: (MED-1) what to do with a seek of a MediaSource player: `GstPlay` drops a seek until it
     /// has media info and `playbin3` refuses one until its first buffer has arrived, so a seek asked
     /// for before that is held and sent later (`mercury_mse::SeekHold`, with its tests).
+    #[ignore_malloc_size_of = "Mercury: a seek decision, no heap of its own"]
     seek_hold: SeekHold,
     /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
+    #[ignore_malloc_size_of = "Mercury: a callback shared with the player"]
     observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
 }
 
@@ -507,29 +524,38 @@ impl SeekChannel {
     }
 }
 
+#[derive(MallocSizeOf)]
 pub struct GStreamerPlayer {
     /// The player unique ID.
     id: usize,
     /// The ID of the client context this player belongs to.
     context_id: ClientContextId,
     /// Channel to communicate with the owner GStreamerBackend instance.
+    #[conditional_malloc_size_of]
     backend_chan: Arc<Mutex<Sender<BackendMsg>>>,
+    #[conditional_malloc_size_of]
     inner: RefCell<Option<Arc<Mutex<PlayerInner>>>>,
+    #[conditional_malloc_size_of]
     observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
+    #[ignore_malloc_size_of = "External Type"]
     audio_renderer: Option<Arc<Mutex<dyn AudioRenderer>>>,
+    #[ignore_malloc_size_of = "External Type"]
     video_renderer: Option<Arc<Mutex<dyn VideoFrameRenderer>>>,
     /// Indicates whether the setup was succesfully performed and
     /// we are ready to consume a/v data.
+    #[conditional_malloc_size_of]
     is_ready: Arc<Once>,
     /// Indicates whether the type of media stream to be played is a live stream.
     stream_type: StreamType,
     /// Decorator used to setup the video sink and process the produced frames.
+    #[conditional_malloc_size_of]
     render: Arc<Mutex<GStreamerRender>>,
     /// Whether to enable download buffering. This is only enabled heuristically for some media,
     /// because it causes issues in certain situations. See <https://github.com/servo/servo/issues/23241>.
     download_buffering_enabled: AtomicBool,
     /// Mercury: (MED-1) the MediaSource backend whose frame feed a `StreamType::MediaSource` player
     /// plays (set by `connect_media_source`, which comes before `setup`; read by `source-setup`).
+    #[ignore_malloc_size_of = "Mercury: the MediaSource backend is owned by the script side"]
     media_source: Mutex<Option<Arc<dyn MediaSourceBackend>>>,
 }
 
@@ -591,10 +617,12 @@ impl GStreamerPlayer {
             return Ok(());
         }
 
-        // Check that we actually have the elements that we
-        // need to make this work.
+        // Check that we actually have and can load the elements that we need to
+        // make this work.
         for element in ["playbin3", "decodebin3", "queue"] {
-            if gstreamer::ElementFactory::find(element).is_none() {
+            let is_loadable = gstreamer::ElementFactory::find(element)
+                .is_some_and(|factory| factory.load().is_ok());
+            if !is_loadable {
                 return Err(PlayerError::Backend(format!(
                     "Missing dependency: {}",
                     element
@@ -870,7 +898,6 @@ impl GStreamerPlayer {
                 }
             }
 
-            // Mercury: servo/servo#49889 (EA0 backport), report a duration that arrives with the metadata.
             let new_duration = metadata.duration;
             let duration_changed = new_duration.is_some() &&
                 inner
@@ -891,7 +918,6 @@ impl GStreamerPlayer {
                 metadata
             );
             let _ = notify!(observer, PlayerEvent::MetadataUpdated(metadata));
-
 
             // We need to check this here because there is no guarantee that
             // duration-changed and media-info-updated come in the same order.

@@ -1,14 +1,14 @@
-# Patched servo-script-bindings 0.8.0
+# Patched servo-script-bindings 0.9.0
 
-This directory vendors `servo-script-bindings` 0.8.0, Servo's WebIDL files and
+This directory vendors `servo-script-bindings` 0.9.0, Servo's WebIDL files and
 binding generator, under its original licences: `license = "MPL-2.0 AND
 BSD-3-Clause"` — the crate's own code and the WebIDL parser are MPL-2.0 (file
 headers); the bundled PLY (`third_party/ply`) is BSD-3-Clause (licence text in
 `third_party/ply/ply/lex.py` and `yacc.py`). It is the crate exactly as
 published on crates.io (checksum
-`75f9bbcb6eb03e96610c1cbd9e71a26869874178e4f109a9a1c3f810bce88f81`), built from
+`09ad82fec7474c9eb617084276fa3e85ea10bbe33cd50e76b7c57f11b37eb423`), built from
 https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/script_bindings`. `third_party/patches/servo-script-bindings.patch` is the difference from the
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/script_bindings`. `third_party/patches/servo-script-bindings.patch` is the difference from the
 published crate, and `make servo-patches-check` fails if the two disagree.
 
 It is part of the media-capture patch described in

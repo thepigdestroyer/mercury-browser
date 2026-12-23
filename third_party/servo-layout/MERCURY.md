@@ -1,9 +1,9 @@
-# Patched servo-layout 0.8.0
+# Patched servo-layout 0.9.0
 
-This directory vendors `servo-layout` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-layout` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`02047fd51cca1b92cfd38bc4663c9f11f6ebf99cd2d5550bac507a0a2b77addc`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/layout`,
+`14cae69b05fe40c703915e9ae7634e44979af661dcfe33df8ae0f82a0c1b04d1`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/layout`,
 plus Mercury's changes in `third_party/patches/servo-layout.patch`.
 `third_party/vendor.toml` records where it came from.
 

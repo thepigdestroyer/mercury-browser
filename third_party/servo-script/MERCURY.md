@@ -1,11 +1,11 @@
-# Patched servo-script 0.8.0 (and the media-capture patch)
+# Patched servo-script 0.9.0 (and the media-capture patch)
 
-This directory vendors `servo-script` 0.8.0, Servo's DOM and script engine glue,
+This directory vendors `servo-script` 0.9.0, Servo's DOM and script engine glue,
 under its original MPL-2.0 license. It is the crate exactly as published on
 crates.io (checksum
-`b6c3e52be4165b3f98b992f384156b049d30b769004a96cf52903ea27cd32f9b`), built from
+`3fc8f877264cb7ff9371003223bbca36fee826d06a0c5937c930af57f3c95208`), built from
 https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/script`.
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/script`.
 
 The crate was published without a licence file. Its `Cargo.toml` declares
 `license = "MPL-2.0"` and every source file carries the MPL-2.0 header; the

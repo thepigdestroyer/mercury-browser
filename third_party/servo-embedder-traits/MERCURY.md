@@ -1,9 +1,9 @@
-# Patched servo-embedder-traits 0.8.0
+# Patched servo-embedder-traits 0.9.0
 
-This directory vendors `servo-embedder-traits` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-embedder-traits` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/embedder`,
+`4b54dbe0a750b1ec1306e9350521d71f3223f28c22294840de4184835707a9e7`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/embedder`,
 plus Mercury's changes in `third_party/patches/servo-embedder-traits.patch`.
 `third_party/vendor.toml` records where it came from.
 

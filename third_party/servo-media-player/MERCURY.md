@@ -1,9 +1,9 @@
-# Patched servo-media-player 0.8.0
+# Patched servo-media-player 0.9.0
 
-This directory vendors `servo-media-player` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-media-player` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`fd072c0c9456f27cd17e9b3a752bf3a6e570468e806bc7d085d1a521e76f9083`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/media/player`,
+`7a645a44f425f52dd413b03bb051f373fe31da5b66f51af215a4bfa071ddfa2f`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/media/player`,
 plus Mercury's changes in `third_party/patches/servo-media-player.patch`.
 `third_party/vendor.toml` records where it came from.
 

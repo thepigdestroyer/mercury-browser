@@ -1,9 +1,9 @@
-# Patched servo-script-traits 0.8.0
+# Patched servo-script-traits 0.9.0
 
-This directory vendors `servo-script-traits` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-script-traits` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`6b56acb2276ef730d1a71c1e076b3a8003e7442ce92778847422f773c566d00f`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/script`,
+`161a7013b2f3da2a37bf41bcac35a3ccef1ac208e746436969f4c56fe19fbc2a`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/script`,
 plus Mercury's changes in `third_party/patches/servo-script-traits.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -14,7 +14,7 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ### `ScriptThreadMessage::Mercury` and the lanes' payload types — `lib.rs`, new `mercury/`
 
-- **What:** a `Mercury(MercuryScriptThreadMsg)` variant after `Reload` in `ScriptThreadMessage`, and the new `mercury`
+- **What:** a `Mercury(MercuryScriptThreadMsg)` variant after `ExitScriptThread` in `ScriptThreadMessage`, and the new `mercury`
   module (`mercury/mod.rs`, `mercury/page.rs`) with `MercuryScriptThreadMsg` and `PageThreadMsg`. `Debug` on the payloads
   prints only variant names.
 - **Why:** the constellation sends the page lane's messages (`PermitUnload`, `StopLoading`, `ReloadBypassingCache`,

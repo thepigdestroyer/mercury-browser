@@ -44,6 +44,8 @@
 mod clipboard_delegate;
 #[cfg(feature = "gamepad")]
 mod gamepad_delegate;
+#[cfg(all(feature = "geolocation", target_os = "linux", not(target_env = "ohos")))]
+mod geoclue;
 mod geolocation_delegate;
 #[cfg(all(
     feature = "media-gstreamer",
@@ -139,7 +141,7 @@ pub use crate::webview_delegate::{
     AlertDialog, AllowOrDenyRequest, AuthenticationRequest, BluetoothDeviceSelectionRequest,
     ColorPicker, ConfirmDialog, ContextMenu, CreateNewWebViewRequest, DateTimePicker,
     EmbedderControl, FilePicker, InputMethodControl, NavigationRequest, PermissionRequest,
-    PromptDialog, SelectElement, SimpleDialog, ValidationBubble, WebResourceLoad, WebViewDelegate,
+    PromptDialog, SelectElement, SimpleDialog, TooltipControl, ValidationBubble, WebResourceLoad, WebViewDelegate,
 };
 
 #[cfg(feature = "webxr")]

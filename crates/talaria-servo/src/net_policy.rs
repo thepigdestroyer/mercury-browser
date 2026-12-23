@@ -455,9 +455,19 @@ mod tests {
     }
     #[test]
     fn each_switch_is_installed_on_its_own() {
-        let install_switches = |policy: &NetPolicy, chips, signin_exceptions, cookie_lifetime_cap_days| {
-            install_into(policy, &NetPolicySetup {chips, signin_exceptions, cookie_lifetime_cap_days, ..Default::default()}, &mut mercury_preferences());
-        };
+        let install_switches =
+            |policy: &NetPolicy, chips, signin_exceptions, cookie_lifetime_cap_days| {
+                install_into(
+                    policy,
+                    &NetPolicySetup {
+                        chips,
+                        signin_exceptions,
+                        cookie_lifetime_cap_days,
+                        ..Default::default()
+                    },
+                    &mut mercury_preferences(),
+                );
+            };
         // CHIPS alone: a third party gets its partition, and no pair is allowed.
         let policy = NetPolicy::new();
         policy.set_block_third_party_cookies(true);

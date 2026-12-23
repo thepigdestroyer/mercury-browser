@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-constellation-traits"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -54,12 +54,12 @@ version = "0.9"
 features = ["serde"]
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools-traits"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.encoding_rs]
@@ -70,40 +70,40 @@ features = ["serde"]
 version = "0.22"
 
 [dependencies.fonts_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts-traits"
 
 [dependencies.http]
 version = "1.4"
 
 [dependencies.hyper_serde]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-hyper-serde"
 
 [dependencies.log]
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
 version = "0.1"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rustc-hash]
@@ -113,19 +113,19 @@ version = "2.1.2"
 version = "1.0.228"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-canvas-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.storage_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-storage-traits"
 
 [dependencies.strum]
@@ -140,7 +140,7 @@ features = [
 ]
 
 [dependencies.webgpu_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webgpu-traits"
 

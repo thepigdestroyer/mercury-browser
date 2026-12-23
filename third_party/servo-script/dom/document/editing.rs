@@ -739,7 +739,7 @@ impl EditingContext {
     pub(crate) fn pasting_enabled(&self, cx: &mut JSContext) -> bool {
         match self {
             EditingContext::TextControl(element) => {
-                !element.text_control_element().read_only_or_disabled()
+                !element.text_control_element().is_read_only_or_disabled()
             },
             // Mercury: a document paste needs a selection inside a writable editing host (EB13).
             EditingContext::Document(document) => document

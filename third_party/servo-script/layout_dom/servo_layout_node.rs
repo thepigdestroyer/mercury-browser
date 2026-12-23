@@ -10,7 +10,7 @@ use std::fmt;
 use atomic_refcell::AtomicRef;
 use layout_api::{
     GenericLayoutData, HTMLCanvasData, HTMLMediaData, LayoutDataTrait, LayoutElement, LayoutNode,
-    LayoutNodeType, PseudoElementChain, SVGElementData, TrustedNodeAddress,
+    LayoutNodeType, PseudoElementChain, SVGElementData, TextAreaSize, TrustedNodeAddress,
 };
 // Mercury: lane txt-1 (EB7).
 use layout_api::TextHighlights;
@@ -339,6 +339,16 @@ impl<'dom> LayoutNode<'dom> for ServoLayoutNode<'dom> {
         self.node
             .downcast::<Element>()
             .and_then(|element| element.get_rowspan())
+    }
+
+    fn textarea_size(&self) -> Option<TextAreaSize> {
+        if self.pseudo_element_chain().is_empty() {
+            self.node
+                .downcast::<Element>()
+                .and_then(|element| element.get_textarea_size())
+        } else {
+            None
+        }
     }
 
     fn set_uses_content_attribute_with_attr(&self, uses_content_attribute_with_attr: bool) {

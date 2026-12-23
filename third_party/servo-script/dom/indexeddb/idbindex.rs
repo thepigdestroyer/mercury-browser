@@ -17,6 +17,7 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::conversions::ToJSValConvertible;
 use js::gc::MutableHandleValue;
+use js::jsapi::Heap;
 use js::jsval::{DoubleValue, JSVal, UndefinedValue};
 use js::rust::HandleValue;
 use script_bindings::cell::DomRefCell;
@@ -82,6 +83,8 @@ pub(crate) struct IDBIndex {
     #[no_trace]
     #[ignore_malloc_size_of = "queued index operations"]
     deferred_operations: DomRefCell<DeferredIndexOperations<AsyncOperation>>,
+    #[ignore_malloc_size_of = "mozjs"]
+    cached_key_path: Heap<JSVal>,
 }
 
 impl IDBIndex {
@@ -101,6 +104,7 @@ impl IDBIndex {
             key_path,
             backfill_pending: Cell::new(false),
             deferred_operations: DomRefCell::new(DeferredIndexOperations::default()),
+            cached_key_path: Heap::default(),
         }
     }
 
@@ -685,14 +689,15 @@ impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
     }
 
     /// <https://www.w3.org/TR/IndexedDB/#dom-idbindex-keypath>
-    fn KeyPath(&self, cx: &mut JSContext, retval: MutableHandleValue) {
-        match &self.key_path {
-            KeyPath::String(string) => {
-                string.to_jsval(cx, retval);
-            },
-            KeyPath::StringSequence(sequence) => {
-                sequence.to_jsval(cx, retval);
-            },
+    fn KeyPath(&self, cx: &mut JSContext, mut retval: MutableHandleValue) {
+        if self.cached_key_path.get().is_undefined() {
+            match &self.key_path {
+                KeyPath::String(string) => string.to_jsval(cx, retval.reborrow()),
+                KeyPath::StringSequence(sequence) => sequence.to_jsval(cx, retval.reborrow()),
+            }
+            self.cached_key_path.set(retval.get());
+        } else {
+            retval.set(self.cached_key_path.get());
         }
     }
 

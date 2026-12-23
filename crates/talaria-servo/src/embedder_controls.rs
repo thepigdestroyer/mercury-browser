@@ -325,7 +325,9 @@ fn control_request(control: &EmbedderControl) -> Option<ControlRequest> {
         EmbedderControl::ValidationBubble(message) => {
             forms_messages::validation_request(control_rect(message.position()), message.message())
         }
-        EmbedderControl::InputMethod(_) | EmbedderControl::SimpleDialog(_) => return None,
+        EmbedderControl::InputMethod(_)
+        | EmbedderControl::SimpleDialog(_)
+        | EmbedderControl::Tooltip(_) => return None,
     })
 }
 

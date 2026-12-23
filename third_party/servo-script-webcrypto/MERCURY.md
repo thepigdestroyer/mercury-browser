@@ -1,9 +1,9 @@
-# Patched servo-script-webcrypto 0.8.0
+# Patched servo-script-webcrypto 0.9.0
 
-This directory vendors `servo-script-webcrypto` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-script-webcrypto` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`c57ab02cc56817713f0a8a18a125c90604f66d20479a2cd6e572874b2b5c4d7b`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/script_webcrypto`,
+`329443d1b5d9bfadb9c8f7d7f98a7c578f223d44814450ef93705704678dc232`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/script_webcrypto`,
 plus Mercury's changes in `third_party/patches/servo-script-webcrypto.patch`.
 `third_party/vendor.toml` records where it came from.
 

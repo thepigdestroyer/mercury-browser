@@ -1,9 +1,9 @@
-# Patched servo-media-webrtc 0.8.0
+# Patched servo-media-webrtc 0.9.0
 
-This directory vendors `servo-media-webrtc` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-media-webrtc` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`8ea6364262fade2feba53d33baced386299ad3aca0745af4cbb3a47e3613981f`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/media/webrtc`,
+`9eebff1fc2c8b1682b78cd47f992ebceaa1bae876805e84f3f2b93f0d98d9a12`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/media/webrtc`,
 plus Mercury's changes in `third_party/patches/servo-media-webrtc.patch`.
 `third_party/vendor.toml` records where it came from.
 

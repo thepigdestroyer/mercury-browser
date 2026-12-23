@@ -66,7 +66,6 @@ impl TextInputWidget {
 
         let mut updated = false;
         if let Some(character_data) = shadow_tree.value_character_data() {
-            // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
             updated |= character_data.set_text_run_selection(new_range, true);
         }
         if let Some(character_data) = shadow_tree.placeholder_character_data_if_exists() {

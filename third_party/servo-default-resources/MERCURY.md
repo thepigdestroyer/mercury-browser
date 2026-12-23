@@ -1,10 +1,10 @@
-# Patched servo-default-resources 0.8.0
+# Patched servo-default-resources 0.9.0
 
-This directory vendors `servo-default-resources` 0.8.0, the files Servo reads through its
+This directory vendors `servo-default-resources` 0.9.0, the files Servo reads through its
 resource reader (the public-suffix list, the HSTS preload list, the built-in pages), under its
 original MPL-2.0 license. It is the crate exactly as published on crates.io (checksum
-`8bd5df0724a6b49aba27fbfaeb124abd646cc8c362a013c6bf87d9cc8d2315b4`), built from
-https://github.com/servo/servo at commit `4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path
+`0ae3a11a2e883c39bfa10827d536bde656e4f75ff12b8df653156647166cb6db`), built from
+https://github.com/servo/servo at commit `d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path
 `components/default-resources`. The MPL-2.0 text in the repository's `LICENSES/MPL-2.0.txt`
 applies to this directory.
 

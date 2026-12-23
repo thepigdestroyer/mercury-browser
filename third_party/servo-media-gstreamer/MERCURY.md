@@ -1,12 +1,12 @@
-# Patched servo-media-gstreamer 0.8.0
+# Patched servo-media-gstreamer 0.9.0
 
-This directory vendors `servo-media-gstreamer` 0.8.0, Servo's GStreamer media
+This directory vendors `servo-media-gstreamer` 0.9.0, Servo's GStreamer media
 backend, under its original MPL-2.0 license (declared in `Cargo.toml`; MPL-2.0
 headers; no licence file in the crate). It is the crate exactly as published on
 crates.io (checksum
-`7bb5bc60a53436a224a57f23059a494bf84296119f1c6e8f5bbba8a2af3fa96f`), built from
+`582b954d15a032e9d06595c6d4d18de3a32e94cddb5abe52c316eae3c5fcf55f`), built from
 https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path
 `components/media/backends/gstreamer`. `third_party/patches/servo-media-gstreamer.patch` is the difference from the
 published crate, and `make servo-patches-check` fails if the two disagree.
 

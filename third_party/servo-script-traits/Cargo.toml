@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-script-traits"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -49,19 +49,19 @@ version = "2.11"
 version = "0.5"
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools-traits"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.euclid]
 version = "0.22"
 
 [dependencies.fonts_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts-traits"
 
 [dependencies.keyboard-types]
@@ -72,30 +72,30 @@ features = [
 ]
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
 version = "0.1"
 
 [dependencies.media]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-media-thread"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rustc-hash]
@@ -105,26 +105,26 @@ version = "2.1.2"
 version = "1.0.228"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-bluetooth-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [dependencies.servo-canvas-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-constellation-traits]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.storage_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-storage-traits"
 
 [dependencies.strum]
@@ -132,13 +132,13 @@ version = "0.28"
 features = ["derive"]
 
 [dependencies.stylo_atoms]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.stylo_traits]
-version = "0.23.0"
+version = "0.25.0"
 
 [dependencies.webgpu_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-webgpu-traits"
 
@@ -146,7 +146,7 @@ package = "servo-webgpu-traits"
 version = "0.70"
 
 [dependencies.webxr-api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-webxr-api"
 
 [lints.clippy]

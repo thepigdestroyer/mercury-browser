@@ -1,9 +1,9 @@
-# Patched servo-storage 0.8.0
+# Patched servo-storage 0.9.0
 
-This directory vendors `servo-storage` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-storage` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`346be02eac3b3be12d17a806b56076f2cb706adbe2aa1b3331964a77ec3a5856`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/storage`,
+`2fc6c232d334f194f9f0bfbea355182a8c0b38348feee0ffdf6f526aeb8982df`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/storage`,
 plus Mercury's changes in `third_party/patches/servo-storage.patch`.
 `third_party/vendor.toml` records where it came from.
 

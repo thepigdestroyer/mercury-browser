@@ -1,9 +1,9 @@
-# Patched servo-constellation-traits 0.8.0
+# Patched servo-constellation-traits 0.9.0
 
-This directory vendors `servo-constellation-traits` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-constellation-traits` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`a877d7852a4d254dc250fc6e9883b5c01db639012660aab65050be2f53835ec8`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/constellation`,
+`cba3350c51ef6ad4a11556194dd0f51b9386c2d5699d02c6dde061344d512bd4`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/constellation`,
 plus Mercury's changes in `third_party/patches/servo-constellation-traits.patch`.
 `third_party/vendor.toml` records where it came from.
 

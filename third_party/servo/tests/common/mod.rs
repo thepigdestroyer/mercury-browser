@@ -12,10 +12,10 @@ use dpi::PhysicalSize;
 use embedder_traits::EventLoopWaker;
 use paint_api::rendering_context::{RenderingContext, SoftwareRenderingContext};
 use servo::{
-    AllowOrDenyRequest, ConsoleLogLevel, CreateNewWebViewRequest, EmbedderControl, InputEvent,
-    InputEventId, InputEventResult, JSValue, JavaScriptEvaluationError, LoadStatus, MouseButton,
-    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest, PermissionRequest,
-    Preferences, Servo, ServoBuilder, SimpleDialog, WebView, WebViewDelegate,
+    AllowOrDenyRequest, ConsoleLogLevel, CreateNewWebViewRequest, DeviceIntRect, EmbedderControl,
+    InputEvent, InputEventId, InputEventResult, JSValue, JavaScriptEvaluationError, LoadStatus,
+    MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, NavigationRequest,
+    PermissionRequest, Preferences, Servo, ServoBuilder, SimpleDialog, WebView, WebViewDelegate,
 };
 use webrender_api::units::DevicePoint;
 
@@ -151,6 +151,24 @@ impl WebViewDelegateImpl {
         self.load_stopped.borrow_mut().clear();
         self.open_hints.borrow_mut().clear();
         self.unload_permissions.borrow_mut().clear();
+    }
+
+    pub fn last_embedder_control_rect(&self) -> DeviceIntRect {
+        self.controls_shown
+            .borrow()
+            .last()
+            .map(|control| match control {
+                EmbedderControl::SelectElement(select_element) => select_element.position(),
+                EmbedderControl::ColorPicker(color_picker) => color_picker.position(),
+                EmbedderControl::FilePicker(..) => Default::default(),
+                EmbedderControl::InputMethod(input_method_control) => {
+                    input_method_control.position()
+                },
+                EmbedderControl::SimpleDialog(..) => Default::default(),
+                EmbedderControl::ContextMenu(context_menu) => context_menu.position(),
+                EmbedderControl::Tooltip(..) => Default::default(),
+            })
+            .unwrap_or_default()
     }
 }
 

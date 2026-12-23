@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use mercury_site_security::{ErrorPageEnvironment, automatic_continue_requested};
-use servo::resources::{Resource, ResourceReaderMethods};
+use servo::resources::{Resource, ResourceBytes, ResourceReaderMethods};
 use servo_default_resources::DefaultResourceReader;
 
 /// The environment variable that carries the error-page secret to the content processes.
@@ -40,12 +40,12 @@ static MERCURY_RESOURCES: MercuryResources = MercuryResources;
 servo::submit_resource_reader!(&MERCURY_RESOURCES);
 
 impl ResourceReaderMethods for MercuryResources {
-    fn read(&self, resource: Resource) -> Vec<u8> {
+    fn read(&self, resource: Resource) -> ResourceBytes {
         if matches!(resource, Resource::HstsPreloadList) {
-            return HSTS_PRELOAD_LIST.to_vec();
+            return ResourceBytes::from_static(HSTS_PRELOAD_LIST);
         }
         mercury_resource(&resource)
-            .map(String::into_bytes)
+            .map(|text| ResourceBytes::from_vec(text.into_bytes()))
             .unwrap_or_else(|| DefaultResourceReader.read(resource))
     }
 

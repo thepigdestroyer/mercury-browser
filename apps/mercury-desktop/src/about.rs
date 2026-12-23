@@ -21,7 +21,7 @@ pub(crate) const LICENCE_LINE: &str = "Source-available: free for non-commercial
 /// Mercury's origin, as `NOTICE` records it.
 pub(crate) const CREDIT_LINE: &str = "Began as a fork of Hermes Browser by Kayk Caputo.";
 /// Servo is pinned to exactly this version in the workspace `Cargo.toml` (checked by a test).
-pub(crate) const ENGINE_LINE: &str = "Servo 0.8.0 web engine";
+pub(crate) const ENGINE_LINE: &str = "Servo 0.9.0 web engine";
 /// Where the packaging puts the page of third-party notices (`mercury-credits`), below the
 /// directory that holds the application's resources (see `credits_candidates`).
 pub(crate) const CREDITS_RELATIVE_PATH: &str = "credits/credits.html";
@@ -248,8 +248,8 @@ mod tests {
     #[test]
     fn the_engine_line_names_the_pinned_servo() {
         let workspace = include_str!("../../../Cargo.toml");
-        assert!(workspace.contains("servo = { version = \"=0.8.0\""));
-        assert!(ENGINE_LINE.contains("Servo 0.8.0"));
+        assert!(workspace.contains("servo = { version = \"=0.9.0\""));
+        assert!(ENGINE_LINE.contains("Servo 0.9.0"));
     }
 
     #[test]

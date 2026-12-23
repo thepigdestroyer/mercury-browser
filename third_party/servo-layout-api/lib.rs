@@ -18,6 +18,7 @@ mod layout_dom;
 mod layout_element;
 mod layout_node;
 mod pseudo_element_chain;
+mod writing_mode_ext;
 
 use std::any::Any;
 use std::rc::Rc;
@@ -75,16 +76,16 @@ use servo_base::text::{RangeAny, Utf32CodeUnits, Utf32CodeUnitsOrNodeOffset};
 use servo_url::{ImmutableOrigin, ServoUrl};
 use style::Atom;
 use style::animation::DocumentAnimationSet;
-use style::attr::{AttrValue, parse_double};
+use style::attr::AttrValue;
 use style::context::QuirksMode;
 use style::data::ElementDataWrapper;
 use style::device::Device;
 use style::dom::OpaqueNode;
 use style::invalidation::element::restyle_hints::RestyleHint;
+use style::logical_geometry::WritingMode;
 use style::properties::style_structs::Font;
 use style::properties::{ComputedValues, PropertyId};
 use style::selector_parser::{PseudoElement, RestyleDamage, Snapshot};
-use style::str::char_is_whitespace;
 use style::stylesheets::{DocumentStyleSheet, Stylesheet};
 use style::stylist::Stylist;
 #[cfg(debug_assertions)]
@@ -95,6 +96,8 @@ use uuid::Uuid;
 use webrender_api::units::{DeviceIntSize, LayoutPoint, LayoutVector2D};
 use webrender_api::{ExternalScrollId, ImageKey};
 
+pub use crate::writing_mode_ext::WritingModeExt;
+
 pub trait GenericLayoutDataTrait: Any + MallocSizeOfTrait + Send + Sync + 'static {
     fn as_any(&self) -> &dyn Any;
 
@@ -102,7 +105,6 @@ pub trait GenericLayoutDataTrait: Any + MallocSizeOfTrait + Send + Sync + 'stati
     fn set_text_run_selection(
         &self,
         new_range: Option<RangeAny<Utf32CodeUnits>>,
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         new_paints_caret: bool,
     ) -> bool;
 
@@ -188,35 +190,10 @@ pub struct HTMLCanvasData {
 pub struct SVGElementData<'dom> {
     /// The SVG's XML source represented as a base64 encoded `data:` url.
     pub source: Option<Result<ServoUrl, ()>>,
+    pub view_box_ratio: Option<f32>,
     pub width: Option<&'dom AttrValue>,
     pub height: Option<&'dom AttrValue>,
     pub svg_id: Uuid,
-    /// <https://www.w3.org/TR/SVG11/coords.html#ViewBoxAttribute>
-    pub view_box: Option<&'dom AttrValue>,
-}
-
-impl SVGElementData<'_> {
-    /// <https://www.w3.org/TR/SVG11/coords.html#ViewBoxAttribute>
-    pub fn ratio_from_view_box(&self) -> Option<f32> {
-        let mut iter = self
-            .view_box?
-            .split(|c| char_is_whitespace(c) || c == ',')
-            .filter(|part| !part.is_empty());
-        let _min_x = parse_double(iter.next()?).ok()?;
-        let _min_y = parse_double(iter.next()?).ok()?;
-
-        let width = parse_double(iter.next()?).ok()?;
-        if width == 0f64 {
-            return None;
-        }
-
-        let height = parse_double(iter.next()?).ok()?;
-        if height == 0f64 {
-            return None;
-        }
-
-        iter.next().is_none().then(|| width as f32 / height as f32)
-    }
 }
 
 /// The address of a node known to be valid. These are sent from script to layout.
@@ -302,6 +279,10 @@ pub struct LayoutConfig {
     pub user_stylesheets: Rc<Vec<DocumentStyleSheet>>,
     pub theme: Theme,
     pub embedder_chan: ScriptToEmbedderChan,
+    /// Document-scoped key for hashing the inputs of CSS `random()` functions.
+    /// This random value is 128 bits, as required for the key of the SipHash-1-3
+    /// keyed hash function (see [`style::device::Device::document_random_hasher()`]).
+    pub document_random_hasher_key: (u64, u64),
 }
 
 bitflags! {
@@ -605,8 +586,8 @@ impl AxesOverflow {
 
 #[derive(Clone)]
 pub enum ScrollContainerResponse {
-    Viewport(AxesOverflow),
-    Element(UntrustedNodeAddress, AxesOverflow),
+    Viewport(AxesOverflow, WritingMode),
+    Element(UntrustedNodeAddress, AxesOverflow, WritingMode),
 }
 
 /// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of an element, or of the root element
@@ -686,6 +667,7 @@ bitflags! {
         const ThemeChanged = 1 << 4;
         const ViewportChanged = 1 << 5;
         const PaintWorkletLoaded = 1 << 6;
+        const TopLayerChanged = 1 << 7;
     }
 }
 
@@ -848,6 +830,8 @@ pub struct ReflowRequest {
     pub document_context: WebFontDocumentContext,
     /// If an accessibility tree update is necessary, all the information needed to do the update.
     pub accessibility: Option<ReflowRequestAccessibility>,
+    /// The nodes in the top layer in painting order.
+    pub new_top_layer: Vec<OpaqueNode>,
 }
 
 impl ReflowRequest {
@@ -1127,6 +1111,23 @@ impl Drop for ThreadStateRestorer {
 pub fn with_layout_state<R>(f: impl FnOnce() -> R) -> R {
     let _guard = ThreadStateRestorer::new();
     f()
+}
+
+/// Helps format textareas according to their effective size as dictated by the
+/// spec. This is used to determine the intrinsic sizes of the textarea, but only
+/// when it has `field-sizing: fixed`.
+/// <https://html.spec.whatwg.org/multipage/#the-textarea-element-2>
+/// <https://drafts.csswg.org/css-forms-1/#field-sizing>
+#[derive(Debug, MallocSizeOf)]
+pub struct TextAreaSize {
+    /// The number of rows in this `<textarea>`, which is used to determine
+    /// its intrinsic block size.
+    /// <https://html.spec.whatwg.org/multipage/#textarea-effective-height>
+    pub rows: u32,
+    /// The number of columns in this `<textarea>`, which is used to determine
+    /// its intrinsic inline size.
+    /// <https://html.spec.whatwg.org/multipage/#textarea-effective-width>
+    pub columns: u32,
 }
 
 #[cfg(test)]

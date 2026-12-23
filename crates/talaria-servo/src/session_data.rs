@@ -3,11 +3,11 @@
 //! Data that must end with the browsing session even though Servo saves it in the profile:
 //! session cookies (no expiry) and the HTTP-authentication cache.
 //!
-//! The jar clean-up below reads `cookie_jar.json` as Servo 0.8.0 writes it: `CookieStorage`
-//! (`servo-net-0.8.0/cookie_storage.rs`) serialised with `serde_json`, an object whose
+//! The jar clean-up below reads `cookie_jar.json` as Servo 0.9.0 writes it: `CookieStorage`
+//! (`servo-net-0.9.0/cookie_storage.rs`) serialised with `serde_json`, an object whose
 //! `cookies_map` maps each host to a list of `ServoCookie`s (`cookie.rs`), each with a boolean
 //! `persistent`. **This depends on Servo's serialised format and must be re-checked at every
-//! Servo upgrade** (the fixture test `the_fixture_jar_was_written_by_the_servo_in_use` fails
+//! Servo upgrade** (the fixture test `the_current_engine_reads_the_previous_jar_and_writes_a_recognised_format` fails
 //! when the Servo version changes, to force that check). A jar in any other shape is left
 //! exactly as it is.
 
@@ -71,7 +71,7 @@ pub(crate) enum JarCleanup {
     Unchanged,
     /// The jar without its session cookies.
     Cleaned(Value),
-    /// Not the shape Servo 0.8.0 writes; leave the file alone.
+    /// Not the shape Servo 0.9.0 writes; leave the file alone.
     Unrecognised(&'static str),
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn strip_session_cookies_from_saved_jar(config_dir: &Path) {
         JarCleanup::Cleaned(cleaned) => cleaned,
         JarCleanup::Unrecognised(reason) => {
             log::warn!(
-                "left {} as it is: not the cookie jar format of Servo 0.8.0 ({reason})",
+                "left {} as it is: not the cookie jar format of Servo 0.9.0 ({reason})",
                 path.display()
             );
             return;
@@ -446,13 +446,20 @@ mod tests {
     /// test fails: write a new jar with the new engine, replace the fixture, and check that
     /// `without_session_cookies` still understands it.
     #[test]
-    fn the_fixture_jar_was_written_by_the_servo_in_use() {
+    fn the_current_engine_reads_the_previous_jar_and_writes_a_recognised_format() {
         let lockfile = include_str!("../../../Cargo.lock");
         assert!(
-            lockfile.contains("name = \"servo\"\nversion = \"0.8.0\"\n"),
-            "Servo is no longer 0.8.0: re-check the cookie jar format and replace the fixture"
+            lockfile.contains("name = \"servo\"\nversion = \"0.9.0\"\n"),
+            "Servo is no longer 0.9.0: re-check the cookie jar format and replace the fixture"
         );
-        let jar = fixture();
+        // Keep a real 0.8 profile as upgrade coverage. Exercise the current engine's own
+        // serializer too: a newly written jar includes partitions, but no live listeners.
+        let previous: net::cookie_storage::CookieStorage =
+            serde_json::from_str(FIXTURE_JAR).expect("Servo can open the previous profile");
+        let jar = serde_json::to_value(previous).expect("serialize Servo's current jar");
+        assert!(jar["partitions"].is_object());
+        assert!(jar.get("listeners").is_none());
+        assert_eq!(jar["cookies_map"].as_object().unwrap().len(), 2);
         let cookies = jar["cookies_map"]
             .as_object()
             .expect("Servo's jar has a cookies_map object");

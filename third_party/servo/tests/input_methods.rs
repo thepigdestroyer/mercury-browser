@@ -276,7 +276,6 @@ fn test_ime_multiline_for_textarea() {
     assert!(ime.multiline());
 }
 
-// Mercury: backport of servo/servo#49400 (13fbe153e). Drop at the bump that has it.
 #[test]
 fn test_commit_without_composition() {
     let test = InputMethodTest::new(

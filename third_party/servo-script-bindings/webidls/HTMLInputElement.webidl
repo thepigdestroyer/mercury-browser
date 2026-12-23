@@ -79,8 +79,6 @@ interface HTMLInputElement : HTMLElement {
   [CEReactions]
            attribute unsigned long width;
 
-  // Mercury: showPicker() is the backport of servo/servo#50032 (ED15).
-  [Throws] undefined showPicker();
   [Throws] undefined stepUp(optional long n = 1);
   [Throws] undefined stepDown(optional long n = 1);
 
@@ -108,12 +106,15 @@ interface HTMLInputElement : HTMLElement {
   [Throws]
            undefined setSelectionRange(unsigned long start, unsigned long end, optional DOMString direction);
 
+  [Throws] undefined showPicker();
+
   // also has obsolete members
 
   // Select with file-system paths for testing purpose
   [Pref="dom_testing_html_input_element_select_files_enabled"]
   undefined selectFiles(sequence<DOMString> path);
 };
+HTMLInputElement includes PopoverTargetAttributes;
 
 // https://html.spec.whatwg.org/multipage/#HTMLInputElement-partial
 partial interface HTMLInputElement {
@@ -121,4 +122,10 @@ partial interface HTMLInputElement {
   [CEReactions] attribute DOMString useMap;
   [CEReactions] attribute unsigned long hspace;
   [CEReactions] attribute unsigned long vspace;
+};
+
+// https://wicg.github.io/entries-api/#html-forms
+partial interface HTMLInputElement {
+  [Pref="dom_entries_api_enabled"] attribute boolean webkitdirectory;
+  [Pref="dom_entries_api_enabled"] readonly attribute /* FrozenArray<FileSystemEntry> */ any webkitEntries;
 };

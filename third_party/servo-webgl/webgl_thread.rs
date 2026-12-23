@@ -17,7 +17,7 @@ use euclid::default::Size2D;
 use glow::{
     self as gl, ActiveTransformFeedback, Context as Gl, HasContext, NativeTransformFeedback,
     NativeUniformLocation, NativeVertexArray, PixelUnpackData, ShaderPrecisionFormat,
-    bytes_per_type, components_per_format,
+    bytes_per_type,
 };
 use half::f16;
 use itertools::Itertools;
@@ -436,7 +436,7 @@ impl WebGLThread {
         false
     }
 
-    fn get_or_create_device_for_painter(
+    pub(crate) fn get_or_create_device_for_painter(
         &mut self,
         painter_id: PainterId,
     ) -> Result<Rc<Device>, String> {
@@ -1284,9 +1284,8 @@ impl WebGLImpl {
                 gl.polygon_offset(factor, units)
             },
             WebGLCommand::ReadPixels(rect, format, pixel_type, ref sender) => {
-                let len = bytes_per_type(pixel_type) *
-                    components_per_format(format) *
-                    rect.size.area() as usize;
+                let len =
+                    read_pixels_bytes_per_pixel(format, pixel_type) * rect.size.area() as usize;
                 let mut pixels = vec![0; len];
                 unsafe {
                     // We don't want any alignment padding on pixel rows.
@@ -1882,8 +1881,7 @@ impl WebGLImpl {
                     width as i32,
                     height as i32,
                 );
-                // Mercury: backport of servo/servo#49436 (merge commit c2c5117bf). Zero-initialize the texture for
-                // security: texStorage2D allocates uninitialised GPU memory that a page could read back.
+                // Zero-initialize the texture for security
                 Self::zero_initialize_texture(
                     gl,
                     target,
@@ -1903,7 +1901,7 @@ impl WebGLImpl {
                     height as i32,
                     depth as i32,
                 );
-                // Mercury: backport of servo/servo#49436 (merge commit c2c5117bf), as above.
+                // Zero-initialize the texture for security
                 Self::zero_initialize_texture(
                     gl,
                     target,
@@ -2644,7 +2642,6 @@ impl WebGLImpl {
         }
     }
 
-    // Mercury: backport of servo/servo#49436 (merge commit c2c5117bf); this function and the next one are new.
     fn tex_bytes_per_pixel(format: TexFormat, data_type: TexDataType) -> usize {
         match data_type {
             TexDataType::Float32UnsignedInt248Rev => 8,
@@ -3611,8 +3608,25 @@ impl FramebufferRebindingInfo {
     }
 }
 
-// Mercury: backport of servo/servo#49436 (merge commit c2c5117bf). Servo 0.8 has no unit tests in this crate; run them
-// with `cargo test -p servo-webgl --lib` (they need no GL context).
+/// Returns the bytes per pixel of a `readPixels` format and type, including the integer
+/// formats and the packed types that glow's size helpers reject.
+fn read_pixels_bytes_per_pixel(format: u32, pixel_type: u32) -> usize {
+    let components = match format {
+        gl::RED | gl::RED_INTEGER | gl::ALPHA | gl::LUMINANCE => 1,
+        gl::RG | gl::RG_INTEGER | gl::LUMINANCE_ALPHA => 2,
+        gl::RGB | gl::RGB_INTEGER => 3,
+        gl::RGBA | gl::RGBA_INTEGER => 4,
+        _ => unreachable!("readPixels formats are validated on the script side"),
+    };
+    match pixel_type {
+        gl::UNSIGNED_SHORT_4_4_4_4 | gl::UNSIGNED_SHORT_5_5_5_1 | gl::UNSIGNED_SHORT_5_6_5 => 2,
+        gl::UNSIGNED_INT_2_10_10_10_REV |
+        gl::UNSIGNED_INT_10F_11F_11F_REV |
+        gl::UNSIGNED_INT_5_9_9_9_REV => 4,
+        _ => components * bytes_per_type(pixel_type),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use servo_canvas_traits::webgl::{TexDataType, TexFormat};
