@@ -21,8 +21,10 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use core_foundation::base::{CFTypeRef, TCFType};
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::data::CFData;
+use core_foundation::date::CFDate;
+use core_foundation::string::CFString;
 use security_framework::base::Error as SecError;
 use security_framework::item::{
     ItemAddOptions, ItemAddValue, ItemClass, ItemSearchOptions, ItemUpdateOptions, ItemUpdateValue,
@@ -222,8 +224,10 @@ impl SecretBackend for KeychainBackend {
             };
             summaries.push(LoginSummary {
                 key,
-                created_at_ms: attributes.get("cdat").and_then(|text| parse_date(text)),
-                modified_at_ms: attributes.get("mdat").and_then(|text| parse_date(text)),
+                created_at_ms: keychain_date_ms(result, "cdat")
+                    .or_else(|| attributes.get("cdat").and_then(|text| parse_date(text))),
+                modified_at_ms: keychain_date_ms(result, "mdat")
+                    .or_else(|| attributes.get("mdat").and_then(|text| parse_date(text))),
             });
         }
         Ok(summaries)
@@ -427,6 +431,21 @@ fn map_error(error: SecError) -> PasswordError {
                 .unwrap_or_else(|| "no description".to_owned()),
         },
     }
+}
+
+/// Read a Keychain date without depending on the OS-specific text of `CFCopyDescription`.
+pub fn keychain_date_ms(result: &SearchResult, name: &str) -> Option<i64> {
+    let SearchResult::Dict(dict) = result else {
+        return None;
+    };
+    let key = CFString::new(name);
+    let value = dict.find(key.as_CFTypeRef())?;
+    // SAFETY: Security returns a dictionary of CF objects. It retains this value
+    // for the lifetime of `result`; downcast checks its type before reading it.
+    let date = unsafe { CFType::wrap_under_get_rule(*value) }.downcast::<CFDate>()?;
+    // CFAbsoluteTime counts seconds from 2001-01-01 UTC.
+    let ms = (date.abs_time() + 978_307_200.0) * 1000.0;
+    ms.is_finite().then(|| ms.round() as i64)
 }
 
 /// Milliseconds since the Unix epoch of a Keychain date as `SearchResult::simplify_dict` shows

@@ -42,7 +42,7 @@ pub use generator::{
     LOWERCASE, OsRandom, RandomSource, SYMBOLS, UPPERCASE, entropy_bits, generate_password,
 };
 #[cfg(target_os = "macos")]
-pub use keychain::{KEYCHAIN_SERVICE, KeychainBackend};
+pub use keychain::{KEYCHAIN_SERVICE, KeychainBackend, keychain_date_ms};
 pub use login::{LoginKey, LoginKind, LoginSummary, SaveOutcome};
 pub use memory::MemoryBackend;
 pub use origin::Origin;

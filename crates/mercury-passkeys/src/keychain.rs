@@ -33,7 +33,6 @@
 //! Core Foundation memory that this API cannot wipe; the copy handed to the caller is a
 //! [`PrivateKey`], which is wiped on drop.
 
-use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -362,11 +361,7 @@ impl PasskeyBackend for KeychainPasskeyBackend {
         };
         let mut summaries = Vec::with_capacity(results.len());
         for result in &results {
-            let Some(attributes) = result.simplify_dict() else {
-                log::debug!("skipping a Keychain search result that has no attributes");
-                continue;
-            };
-            match summarize(&attributes) {
+            match summarize(result) {
                 Some(summary) => summaries.push(summary),
                 None => log::debug!("skipping a Keychain item that is not a version-1 passkey"),
             }
@@ -680,7 +675,7 @@ fn read_secret(keychain: &SecKeychain, account: &str) -> Result<Option<PrivateKe
 fn read_attributes(
     keychain: &SecKeychain,
     account: &str,
-) -> Result<Option<HashMap<String, String>>, PasskeyError> {
+) -> Result<Option<SearchResult>, PasskeyError> {
     let results = match search(keychain)
         .account(account)
         .load_attributes(true)
@@ -691,10 +686,7 @@ fn read_attributes(
         Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => return Ok(None),
         Err(error) => return Err(map_error(error)),
     };
-    Ok(results
-        .into_iter()
-        .next()
-        .and_then(|result| result.simplify_dict()))
+    Ok(results.into_iter().next())
 }
 
 /// `v1|<rp id>|<base64url credential id>`; `None` when `key` could not be read back from it (the
@@ -785,7 +777,8 @@ fn decode_metadata(text: &str) -> Option<Metadata> {
 
 /// A summary from the attributes of one item (`acct`, `icmt`, `cdat`, `mdat`); `None` if the
 /// account or the comment does not decode.
-fn summarize(attributes: &HashMap<String, String>) -> Option<PasskeySummary> {
+fn summarize(result: &SearchResult) -> Option<PasskeySummary> {
+    let attributes = result.simplify_dict()?;
     let key = decode_account(attributes.get("acct")?)?;
     let metadata = decode_metadata(attributes.get("icmt")?)?;
     Some(PasskeySummary {
@@ -795,8 +788,10 @@ fn summarize(attributes: &HashMap<String, String>) -> Option<PasskeySummary> {
         display_name: metadata.display_name,
         algorithm: metadata.algorithm,
         counter: metadata.counter,
-        created_at_ms: attributes.get("cdat").and_then(|text| parse_date(text)),
-        modified_at_ms: attributes.get("mdat").and_then(|text| parse_date(text)),
+        created_at_ms: mercury_passwords::keychain_date_ms(result, "cdat")
+            .or_else(|| attributes.get("cdat").and_then(|text| parse_date(text))),
+        modified_at_ms: mercury_passwords::keychain_date_ms(result, "mdat")
+            .or_else(|| attributes.get("mdat").and_then(|text| parse_date(text))),
     })
 }
 
