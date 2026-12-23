@@ -1,5 +1,5 @@
-# Mercury's changes to servo-config 0.8.0, against the crate as published on crates.io
-# (SHA-256 cdc1c3fa6136a6d3337ba6297118e3ce5194a9e5a17d41ef91a4973fde68d74e). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-config 0.9.0, against the crate as published on crates.io
+# (SHA-256 abb47a952cc57d9fec613b313826289f7a098be87482c7885950f14e445f1599). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-config.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
@@ -238,7 +238,7 @@ diff --git a/prefs.rs b/prefs.rs
 
  static PREFERENCES: RwLock<Preferences> = RwLock::new(Preferences::const_default());
 
-@@ -72,6 +74,9 @@
+@@ -76,6 +78,9 @@
          "layout.css.writing-mode.enabled",
          preferences.layout_css_writing_mode_enabled
      );
@@ -248,8 +248,8 @@ diff --git a/prefs.rs b/prefs.rs
 
      *PREFERENCES.write().unwrap() = preferences;
 
-@@ -206,6 +211,10 @@
-     pub dom_serviceworker_timeout_seconds: i64,
+@@ -216,6 +221,10 @@
+     pub dom_serviceworker_timeout_seconds: u64,
      // feature: SharedWorker | #7458 | Web/API/SharedWorker
      pub dom_sharedworker_enabled: bool,
 +    /// Mercury: SCR-1 (ED20). Whether `behavior: 'smooth'` and CSS `scroll-behavior` animate a
@@ -259,9 +259,9 @@ diff --git a/prefs.rs b/prefs.rs
      pub dom_servo_helpers_enabled: bool,
      pub dom_servoparser_async_html_tokenizer_enabled: bool,
      pub dom_testbinding_enabled: bool,
-@@ -314,6 +323,9 @@
-     pub largest_contentful_paint_enabled: bool,
-     pub layout_animations_test_enabled: bool,
+@@ -328,6 +337,9 @@
+     /// Enable support for `aspect-ratio` on non-replaced boxes.
+     pub layout_css_aspect_ratio_enabled: bool,
      pub layout_css_backdrop_filter_enabled: bool,
 +    /// Mercury: SCR-1 (ED21). Whether scroll anchoring runs in servo-layout
 +    /// (`scroll_anchor_snapshot.rs`): content inserted above the viewport does not move it.
@@ -269,7 +269,7 @@ diff --git a/prefs.rs b/prefs.rs
      // feature: CSS Multicol | #22397 | Web/CSS/Guides/Multicol_layout
      pub layout_css_columns_enabled: bool,
      pub layout_css_container_queries_enabled: bool,
-@@ -425,6 +437,52 @@
+@@ -440,6 +452,52 @@
      /// Exposes internal JS API functions that are usually restricted to `about:...` pages
      /// Useful if you want to get memory report or force GC in a test page
      pub expose_servointernals_globally: bool,
@@ -322,7 +322,7 @@ diff --git a/prefs.rs b/prefs.rs
  }
 
  impl Preferences {
-@@ -479,6 +537,7 @@
+@@ -494,6 +552,7 @@
              dom_serviceworker_enabled: false,
              dom_serviceworker_timeout_seconds: 60,
              dom_sharedworker_enabled: true,
@@ -330,15 +330,15 @@ diff --git a/prefs.rs b/prefs.rs
              dom_servo_helpers_enabled: false,
              dom_servoparser_async_html_tokenizer_enabled: false,
              dom_testbinding_enabled: false,
-@@ -573,6 +632,7 @@
-             largest_contentful_paint_enabled: false,
+@@ -590,6 +649,7 @@
              layout_animations_test_enabled: false,
+             layout_css_aspect_ratio_enabled: false,
              layout_css_backdrop_filter_enabled: false,
 +            layout_css_scroll_anchoring_enabled: true,
              layout_css_columns_enabled: false,
              layout_css_container_queries_enabled: false,
              layout_css_ellipse_corners_enabled: false,
-@@ -615,6 +675,27 @@
+@@ -633,6 +693,27 @@
              user_agent: String::new(),
              viewport_meta_enabled: false,
              expose_servointernals_globally: false,
@@ -363,6 +363,6 @@ diff --git a/prefs.rs b/prefs.rs
 +            media_autoplay_block_origins: String::new(),
 +            media_webrtc_ip_policy: String::new(),
 +            stylo_prefs: String::new(),
+             embedder_name: String::new(),
          }
      }
-

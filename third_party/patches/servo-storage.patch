@@ -1,6 +1,18 @@
 # Mercury's changes to servo-storage 0.9.0, against the crate as published on crates.io
 # (SHA-256 2fc6c232d334f194f9f0bfbea355182a8c0b38348feee0ffdf6f526aeb8982df). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-storage.
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3697,8 +3697,6 @@
+ [[package]]
+ name = "servo-storage-traits"
+ version = "0.9.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97f4e7f57e434f65c07a0f284614501f76faa070c4e3c903a7e8c6213ccd3a17"
+ dependencies = [
+  "malloc_size_of_derive",
+  "serde",
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
@@ -25,7 +37,7 @@ diff --git a/Cargo.toml b/Cargo.toml
 +# adds the choice of IPC channels, which is made at run time from the options; the other test targets do not
 +# make it.
 +[dev-dependencies.servo-base]
-+version = "=0.8.0"
++version = "=0.9.0"
 +features = ["multiprocess"]
 +
  [dev-dependencies.profile]
@@ -55,7 +67,7 @@ diff --git a/client_storage.rs b/client_storage.rs
  }
 
  pub trait ClientStorageThreadFactory {
-@@ -777,6 +784,14 @@
+@@ -787,6 +794,14 @@
                  ClientStorageThreadMessage::Estimate { origin, sender } => {
                      let _ = sender.send(self.engine.estimate(origin));
                  },

@@ -1,5 +1,5 @@
-# Mercury's changes to servo-net-traits 0.8.0, against the crate as published on crates.io
-# (SHA-256 80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-net-traits 0.9.0, against the crate as published on crates.io
+# (SHA-256 834bd68f32a2e2e0f1469062b6e9470056309fa0d8ab7b0ee9e92e40d514ebb7). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-net-traits.
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
@@ -26,7 +26,71 @@ diff --git a/lib.rs b/lib.rs
  pub mod policy_container;
  pub mod pub_domains;
  pub mod quality;
-@@ -810,6 +812,25 @@
+@@ -619,6 +621,63 @@
+         let _ = receiver.recv();
+     }
+
++    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
++        let sites = sites.iter().map(|site| site.to_string()).collect();
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::ClearCacheForSites(sites, sender));
++        let _ = receiver.recv();
++    }
++
++    // Mercury: write the HTTP cache to disk (EF11, net-2).
++    pub fn store_cache_to_disk(&self) {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::StoreCacheToDisk(sender));
++        let _ = receiver.recv();
++    }
++
++    // Mercury: certificate exceptions (EC27, net-2). A revoke rebuilds this stack's HTTP client.
++    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::RevokeCertificateException(
++                host.to_owned(),
++                sender,
++            ));
++        receiver.recv().unwrap_or(0)
++    }
++
++    pub fn restore_certificate_exception(
++        &self,
++        host: &str,
++        certificate: &[u8],
++    ) -> Result<(), String> {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::RestoreCertificateException(
++                host.to_owned(),
++                certificate.to_vec(),
++                sender,
++            ));
++        receiver
++            .recv()
++            .unwrap_or_else(|_| Err("the network thread did not answer".to_owned()))
++    }
++
++    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        let _ = self
++            .core_thread
++            .send(CoreResourceMsg::ListCertificateExceptions(sender));
++        receiver.recv().unwrap_or_default()
++    }
++
+     pub fn cookies(&self) -> Vec<SiteDescriptor> {
+         let (sender, receiver) = generic_channel::channel().unwrap();
+         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
+@@ -818,6 +877,25 @@
      ),
      /// Retrieve the stored cookies as a header string for a given URL.
      GetCookieStringForUrl(ServoUrl, GenericSender<Option<String>>, CookieSource),
@@ -52,6 +116,23 @@ diff --git a/lib.rs b/lib.rs
      /// Retrieve the stored cookies as a vector for the given URL.
      /// The response is sent via the provided sender.
      GetCookiesForUrl(
+@@ -866,6 +944,16 @@
+     GetCacheEntries(GenericSender<Vec<CacheEntryDescriptor>>),
+     /// Clear the network cache.
+     ClearCache(Option<GenericSender<()>>),
++    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++    ClearCacheForSites(Vec<String>, GenericSender<()>),
++    // Mercury: write the HTTP cache to disk (EF11, net-2).
++    StoreCacheToDisk(GenericSender<()>),
++    // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
++    // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
++    // browser sends it to the public and the private stack.
++    RevokeCertificateException(String, GenericSender<usize>),
++    RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>),
++    ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
+     /// Send the service worker network mediator for an origin to CoreResourceThread
+     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
+     /// Message forwarded to file manager's handler
 diff --git a/permissions_policy.rs b/permissions_policy.rs
 new file mode 100644
 --- /dev/null
@@ -376,7 +457,7 @@ diff --git a/policy_container.rs b/policy_container.rs
 
  /// When a policy container is associated with a request, it has an additional state of "Client". As
  /// per the spec:
-@@ -46,6 +48,9 @@
+@@ -45,6 +47,9 @@
      pub embedder_policy: EmbedderPolicy,
      /// <https://html.spec.whatwg.org/multipage/#policy-container-referrer-policy>
      pub referrer_policy: ReferrerPolicy,
@@ -389,7 +470,7 @@ diff --git a/policy_container.rs b/policy_container.rs
 diff --git a/request.rs b/request.rs
 --- a/request.rs
 +++ b/request.rs
-@@ -232,6 +232,13 @@
+@@ -234,6 +234,19 @@
      pub has_trustworthy_ancestor_origin: bool,
      /// <https://fetch.spec.whatwg.org/#determining-the-network-partition-key>
      pub network_partition_key: NetworkPartitionKey,
@@ -400,6 +481,12 @@ diff --git a/request.rs b/request.rs
 +    // `servo-script/navigation.rs`; every other client is false.
 +    /// Whether the browser itself, and not a script, started this navigation.
 +    pub browser_initiated_navigation: bool,
++    // Mercury: true when an ancestor of the document is on another site than it is (EC6b, the SameSite
++    // ancestor chain). Set by `servo-script` (`Document::cross_site_ancestor` for a window,
++    // `navigation.rs` for a nested navigation); workers inherit nothing and every other client is false.
++    /// Whether an ancestor of this document is on another site than it is.
++    #[serde(default)]
++    pub cross_site_ancestor: bool,
  }
 
  /// <https://html.spec.whatwg.org/multipage/#system-visibility-state>

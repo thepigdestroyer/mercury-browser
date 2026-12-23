@@ -1,27 +1,25 @@
-# Mercury's changes to servo-script-traits 0.8.0, against the crate as published on crates.io
-# (SHA-256 6b56acb2276ef730d1a71c1e076b3a8003e7442ce92778847422f773c566d00f). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-script-traits 0.9.0, against the crate as published on crates.io
+# (SHA-256 161a7013b2f3da2a37bf41bcac35a3ccef1ac208e746436969f4c56fe19fbc2a). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-script-traits.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
-@@ -61,6 +61,11 @@
- use stylo_atoms::Atom;
+@@ -62,6 +62,10 @@
  #[cfg(feature = "webgpu")]
  use webgpu_traits::WebGPUMsg;
-+
-+// Mercury: the Mercury message scaffold (ext-engine-a); see mercury/mod.rs.
-+mod mercury;
-+
-+pub use mercury::*;
  use webrender_api::ImageKey;
++
++// Mercury: shared page lifecycle and extension messages.
++mod mercury;
++pub use mercury::*;
  use webrender_api::units::DevicePixel;
 
-@@ -189,6 +194,9 @@
+ /// A representation of the `WebView` state that is kept in each `EventLoop`
+@@ -189,6 +193,8 @@
      ExitPipeline(WebViewId, PipelineId, DiscardBrowsingContext),
      /// Notifies the script that the whole thread should be closed.
      ExitScriptThread,
-+    /// A Mercury lane's message (see `mercury/`): user scripts, the extension bridge and
-+    /// frame evaluation.
++    /// Mercury page lifecycle and extension messages.
 +    Mercury(MercuryConstellationToScript),
      /// Sends a DOM event.
      SendInputEvent(WebViewId, PipelineId, ConstellationInputEvent),
@@ -114,7 +112,7 @@ diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,85 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -134,6 +132,9 @@ new file mode 100644
 +//! `Ext::ApiResponse`, and never a payload: what a page sent must not reach a log.
 +
 +mod ext;
++mod page;
++pub use self::page::PageThreadMsg;
++pub use MercuryConstellationToScript as MercuryScriptThreadMsg;
 +
 +use std::fmt;
 +
@@ -149,6 +150,8 @@ new file mode 100644
 +pub enum MercuryConstellationToScript {
 +    /// User scripts, content scripts and the extension bridge (the `ext` lane).
 +    Ext(ExtToScriptMsg),
++    /// Page lifecycle messages.
++    Page(PageThreadMsg),
 +}
 +
 +impl MercuryConstellationToScript {
@@ -156,6 +159,7 @@ new file mode 100644
 +    pub fn pipeline_id(&self) -> Option<servo_base::id::PipelineId> {
 +        match self {
 +            Self::Ext(message) => message.pipeline_id(),
++            Self::Page(message) => Some(message.pipeline_id()),
 +        }
 +    }
 +}
@@ -165,6 +169,7 @@ new file mode 100644
 +        let lane: &'static str = self.into();
 +        let variant: &'static str = match self {
 +            Self::Ext(message) => message.into(),
++            Self::Page(message) => message.into(),
 +        };
 +        write!(formatter, "{lane}::{variant}")
 +    }
@@ -191,5 +196,59 @@ new file mode 100644
 +    fn the_message_crosses_the_process_boundary() {
 +        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static>() {}
 +        assert_serde::<MercuryConstellationToScript>();
++    }
++}
+diff --git a/mercury/page.rs b/mercury/page.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/page.rs
+@@ -0,0 +1,49 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the page lane. Add variants here only, never in another lane's file.
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++use servo_base::id::PipelineId;
++use strum::IntoStaticStr;
++
++/// Messages from the constellation to a script thread for the `page` lane. `Debug` prints only the
++/// variant name.
++#[derive(Deserialize, IntoStaticStr, Serialize)]
++pub enum PageThreadMsg {
++    /// Ask the page whether it may unload; answered with `UnloadChecked`.
++    PermitUnload {
++        /// The document asked.
++        pipeline_id: PipelineId,
++        /// The question's id, echoed in the answer.
++        request_id: u64,
++    },
++    /// Stop loading the document.
++    StopLoading(PipelineId),
++    /// Reload the document, bypassing the cache.
++    ReloadBypassingCache(PipelineId),
++    /// The navigation of the document was refused.
++    NavigationRefused(PipelineId),
++}
++
++impl PageThreadMsg {
++    /// The document the message is about.
++    pub fn pipeline_id(&self) -> PipelineId {
++        match self {
++            Self::PermitUnload { pipeline_id, .. } => *pipeline_id,
++            Self::StopLoading(pipeline_id) |
++            Self::ReloadBypassingCache(pipeline_id) |
++            Self::NavigationRefused(pipeline_id) => *pipeline_id,
++        }
++    }
++}
++
++impl fmt::Debug for PageThreadMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        let variant: &'static str = self.into();
++        write!(formatter, "{variant}")
 +    }
 +}
