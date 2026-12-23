@@ -17,8 +17,6 @@
 //! With no host registered (`input_hooks`) every call passes the event on and does nothing new
 //! (D5, D22).
 
-#![allow(dead_code)] // wired by keyboard.rs; kept separate so its tests need no window
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -28,7 +26,7 @@ use slint::winit_030::winit;
 use slint::{Timer, TimerMode};
 use talaria_core::BrowserController;
 use winit::event::{ElementState, KeyEvent};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
 
 use crate::ctrl_tab::{self, CtrlTab, CtrlTabEnv, CtrlTabOutcome, RING_HOLD};
 use crate::focus_regions::{self, F6Event, F6Memory};
@@ -48,23 +46,6 @@ pub(crate) fn command(mods: ModifiersState) -> bool {
 /// ⌃ in winit's `ModifiersState`.
 pub(crate) fn control(mods: ModifiersState) -> bool {
     mods.control_key()
-}
-
-/// ⌘ as Slint's `KeyEvent.modifiers` reports it: on macOS Slint sets `control` for ⌘ and `meta`
-/// for ⌃ (the hub-ring review found the swap), so the Command chord is the `control` flag.
-/// Nothing in the hooks reads Slint's modifiers today; code that ever does goes through this and
-/// [`slint_control`].
-pub(crate) fn slint_command(control: bool, _meta: bool) -> bool {
-    control
-}
-
-/// ⌃ as Slint's `KeyEvent.modifiers` reports it (see [`slint_command`]).
-pub(crate) fn slint_control(control: bool, meta: bool) -> bool {
-    if cfg!(target_os = "macos") {
-        meta
-    } else {
-        control
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -129,7 +110,7 @@ pub(crate) enum RingKey {
 }
 
 /// Where the hooks keep what they remember between events.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Hooks {
     ctrl_tab: Option<CtrlTab>,
     f6: F6Memory,
@@ -138,11 +119,48 @@ struct Hooks {
     /// Keys whose ⌥ press went to the ring: their repeats and ups are consumed too, even after
     /// the ring has closed (the ⌥ release that commits comes first).
     ring_keys: Vec<KeyCode>,
+    /// The active tab at the last call (D18: a tab change cancels the ⌃⇥ hold).
+    last_tab: Option<talaria_core::TabId>,
+    /// Tab changes still to be accepted as the arming ⌃⇥ press's own switch (D18). The press
+    /// reaches `shortcuts.rs`, which switches one tab; that change is not a cancel.
+    accepted_tab_changes: u32,
+    /// The controller, for the hold timer, which runs with no key event to read the tab from.
+    /// Weak: the window's hook does not keep the controller alive.
+    controller: Option<std::rc::Weak<RefCell<BrowserController>>>,
 }
 
 impl Hooks {
     fn ctrl_tab(&mut self) -> &mut CtrlTab {
         self.ctrl_tab.get_or_insert_with(|| CtrlTab::new(RING_HOLD))
+    }
+
+    /// Whether the active tab changed since the last call, other than the switches the arming
+    /// presses made themselves (D18).
+    fn tab_changed(&mut self) -> bool {
+        let Some(controller) = self.controller.as_ref().and_then(std::rc::Weak::upgrade) else {
+            return false;
+        };
+        let Ok(controller) = controller.try_borrow() else {
+            return false;
+        };
+        let tab = controller.active_tab_id();
+        match self.last_tab.replace(tab) {
+            None => false,
+            Some(last) if last == tab => false,
+            Some(_) => {
+                if self.accepted_tab_changes > 0 {
+                    self.accepted_tab_changes -= 1;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    /// The next active-tab change is the one this ⌃⇥ press causes in `shortcuts.rs`.
+    fn accept_next_tab_change(&mut self) {
+        self.accepted_tab_changes = self.accepted_tab_changes.saturating_add(1);
     }
 
     /// D23. `ring_open` is `RingHost::is_open()` now.
@@ -213,7 +231,8 @@ fn step_ctrl_tab(
     ring: Option<&dyn RingHost>,
     call: impl FnOnce(&mut CtrlTab, Duration, CtrlTabEnv) -> CtrlTabOutcome,
 ) -> CtrlTabOutcome {
-    let env = CtrlTabEnv::from_host(ring, crate::ime::composition_active());
+    let tab_changed = with_hooks(Hooks::tab_changed);
+    let env = CtrlTabEnv::from_host(ring, crate::ime::composition_active(), tab_changed);
     let now = clock_now();
     let (outcome, deadline) = with_hooks(|hooks| {
         let machine = hooks.ctrl_tab();
@@ -242,8 +261,8 @@ fn arm_ctrl_tab_timer(delay: Option<Duration>) {
 // F6 (D20).
 // ---------------------------------------------------------------------------------------------
 
-/// What the hook does with one classified F6 event. `blocked`: Orbit is open, a sheet covers the
-/// page or an IME composition is open, so F6 passes on unchanged.
+/// What the hook does with one classified F6 event. `blocked`: Orbit or the hub ring is open, a
+/// sheet covers the page or an IME composition is open, so F6 passes on unchanged.
 pub(crate) fn f6_decide(
     memory: &mut F6Memory,
     event: F6Event,
@@ -287,6 +306,34 @@ pub(crate) fn early(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
+    early_parts(
+        window,
+        controller,
+        web_view_focused,
+        &event.physical_key,
+        &event.logical_key,
+        event.state,
+        event.repeat,
+        modifiers,
+        is_synthetic,
+    )
+}
+
+/// [`early`] over the parts of a winit key event (one cannot be built in a test).
+#[allow(clippy::too_many_arguments)]
+fn early_parts(
+    window: &MainWindow,
+    controller: &Rc<RefCell<BrowserController>>,
+    web_view_focused: bool,
+    physical: &PhysicalKey,
+    logical: &Key,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+    is_synthetic: bool,
+) -> bool {
+    // The hold timer runs with no event: it reads the active tab through this.
+    with_hooks(|hooks| hooks.controller = Some(Rc::downgrade(controller)));
     let ring = ring_host();
     let ring_open = ring.as_ref().is_some_and(|ring| ring.is_open());
     if with_hooks(|hooks| hooks.ring_edge(ring_open)) {
@@ -294,14 +341,7 @@ pub(crate) fn early(
     }
 
     let ring_key = with_hooks(|hooks| {
-        hooks.ring_key(
-            ring_open,
-            &event.physical_key,
-            event.state,
-            event.repeat,
-            modifiers,
-            is_synthetic,
-        )
+        hooks.ring_key(ring_open, physical, state, repeat, modifiers, is_synthetic)
     });
     match (ring_key, ring.as_deref()) {
         (RingKey::Send(key), Some(ring)) => {
@@ -314,11 +354,13 @@ pub(crate) fn early(
 
     // The ring is on top while it is open: the ⌥ machine is suspended (D23).
     if !ring_open
-        && option_hook::key(
+        && option_hook::key_parts(
             window,
             controller,
             web_view_focused,
-            event,
+            physical,
+            state,
+            repeat,
             modifiers,
             is_synthetic,
         )
@@ -328,9 +370,9 @@ pub(crate) fn early(
 
     if let Some(orbit) = orbit_host()
         && orbit.is_open()
-        && event.state == ElementState::Pressed
+        && state == ElementState::Pressed
         && !is_synthetic
-        && let Some(key) = option_hook::orbit_key_from_winit(&event.logical_key)
+        && let Some(key) = option_hook::orbit_key_from_winit(logical)
         && orbit.handle_key(
             key,
             option_hook::orbit_mods_from_winit(modifiers),
@@ -340,14 +382,24 @@ pub(crate) fn early(
         return true;
     }
 
-    step_ctrl_tab(ring.as_deref(), |machine, now, env| {
-        machine.on_key(
-            now,
-            ctrl_tab::key_from_winit(event, modifiers, is_synthetic),
-            env,
-        )
-    })
-    .consume
+    let ctrl_key = ctrl_tab::key_from_parts(physical, state, repeat, modifiers, is_synthetic);
+    let outcome = step_ctrl_tab(ring.as_deref(), |machine, now, env| {
+        machine.on_key(now, ctrl_key, env)
+    });
+    if !outcome.consume
+        && ctrl_key.tab
+        && ctrl_key.down
+        && !ctrl_key.repeat
+        && ctrl_key.control
+        && !ctrl_key.command
+        && !ctrl_key.alt
+        && with_hooks(|hooks| hooks.ctrl_tab().deadline().is_some())
+    {
+        // This press reaches `shortcuts.rs`, which switches one tab: that change is this
+        // hold's own, not a cancel of it (D18).
+        with_hooks(Hooks::accept_next_tab_change);
+    }
+    outcome.consume
 }
 
 /// F6 and ⇧F6, after the popups and the suggestion list had their turn (D21). `true` consumes.
@@ -357,7 +409,30 @@ pub(crate) fn f6(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
-    let classified = with_hooks(|hooks| hooks.f6.event_from_winit(event, modifiers, is_synthetic));
+    f6_parts(
+        controller,
+        &event.physical_key,
+        event.state,
+        event.repeat,
+        modifiers,
+        is_synthetic,
+    )
+}
+
+/// [`f6`] over the parts of a winit key event (one cannot be built in a test).
+fn f6_parts(
+    controller: &RefCell<BrowserController>,
+    physical: &PhysicalKey,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+    is_synthetic: bool,
+) -> bool {
+    let classified = with_hooks(|hooks| {
+        hooks
+            .f6
+            .event(physical, state, repeat, modifiers, is_synthetic)
+    });
     if classified == F6Event::Pass {
         return false;
     }
@@ -367,7 +442,8 @@ pub(crate) fn f6(
     };
     let blocked = sheet
         || crate::ime::composition_active()
-        || orbit_host().is_some_and(|orbit| orbit.is_open());
+        || orbit_host().is_some_and(|orbit| orbit.is_open())
+        || ring_host().is_some_and(|ring| ring.is_open());
     let host = focus_host();
     // The memory is borrowed only to record the decision: the host is called outside it.
     let mut memory = with_hooks(|hooks| std::mem::take(&mut hooks.f6));
@@ -404,6 +480,8 @@ pub(crate) fn reset(window: &MainWindow, controller: &Rc<RefCell<BrowserControll
         hooks.f6.reset();
         hooks.ring_keys.clear();
         hooks.ring_was_open = false;
+        hooks.last_tab = None;
+        hooks.accepted_tab_changes = 0;
         hooks.ctrl_tab().reset()
     });
     arm_ctrl_tab_timer(None);
@@ -426,7 +504,7 @@ mod tests {
 
     use super::*;
     use crate::ctrl_tab::CtrlTabKey;
-    use crate::input_hooks::Region;
+    use crate::input_hooks::{OrbitHost, Region};
 
     const NONE: ModifiersState = ModifiersState::empty();
     const ALT: ModifiersState = ModifiersState::ALT;
@@ -454,19 +532,6 @@ mod tests {
         assert!(control(ModifiersState::CONTROL));
         assert!(!control(ModifiersState::SUPER));
         assert!(!command(ALT) && !control(ALT));
-    }
-
-    #[test]
-    fn slints_swapped_flags_are_read_through_one_helper() {
-        // On macOS Slint reports ⌘ as `control` and ⌃ as `meta`.
-        assert!(slint_command(true, false));
-        assert!(!slint_command(false, true));
-        if cfg!(target_os = "macos") {
-            assert!(slint_control(false, true));
-            assert!(!slint_control(true, false));
-        } else {
-            assert!(slint_control(true, false));
-        }
     }
 
     // ---- ring_option_char -------------------------------------------------------------------
@@ -833,6 +898,42 @@ mod tests {
     }
 
     #[test]
+    fn f6_passes_while_the_hub_ring_is_open() {
+        let _guard = fresh();
+        let ring = Rc::new(FakeRing::default());
+        ring.open.set(true);
+        crate::input_hooks::register_ring_host(ring.clone());
+        let focus = Rc::new(focus_host_with(Some(Region::Address)));
+        crate::input_hooks::register_focus_host(focus.clone());
+        let controller = RefCell::new(BrowserController::default());
+
+        assert!(
+            !f6_parts(
+                &controller,
+                &code(KeyCode::F6),
+                ElementState::Pressed,
+                false,
+                NONE,
+                false
+            ),
+            "the ring has the keys"
+        );
+        assert!(focus.focused.borrow().is_empty());
+
+        // Once the ring is closed F6 works again.
+        ring.open.set(false);
+        assert!(f6_parts(
+            &controller,
+            &code(KeyCode::F6),
+            ElementState::Pressed,
+            false,
+            NONE,
+            false
+        ));
+        assert_eq!(*focus.focused.borrow(), vec![Region::Toolbar]);
+    }
+
+    #[test]
     fn f6_with_a_modifier_is_not_ours() {
         let mut memory = F6Memory::new();
         let host = focus_host_with(None);
@@ -891,5 +992,215 @@ mod tests {
             "F6 must not take a key from a popup or the suggestions"
         );
         assert!(f6 < shortcuts);
+    }
+
+    // ---- early(): the composition of the stages (D7, D11, D21, D23) -------------------------
+
+    #[derive(Default)]
+    struct FakeOrbit {
+        available: Cell<bool>,
+        open: Cell<bool>,
+        consume: Cell<bool>,
+        keys: RefCell<Vec<orbit_view::Key>>,
+        progress: RefCell<Vec<f32>>,
+        ends: RefCell<Vec<bool>>,
+    }
+
+    impl OrbitHost for FakeOrbit {
+        fn available(&self) -> bool {
+            self.available.get()
+        }
+        fn is_open(&self) -> bool {
+            self.open.get()
+        }
+        fn handle_key(
+            &self,
+            key: orbit_view::Key,
+            _mods: orbit_view::Mods,
+            _context: orbit_view::KeyContext,
+        ) -> bool {
+            self.keys.borrow_mut().push(key);
+            self.consume.get()
+        }
+        fn pinch_open_progress(&self, progress: f32) {
+            self.progress.borrow_mut().push(progress);
+        }
+        fn pinch_open_end(&self, commit: bool) {
+            self.ends.borrow_mut().push(commit);
+        }
+    }
+
+    fn early_rig() -> (MainWindow, Rc<RefCell<BrowserController>>) {
+        crate::settings::tests::init_slint();
+        let window = MainWindow::new().expect("the main window can be created");
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        (window, controller)
+    }
+
+    fn early_key(
+        window: &MainWindow,
+        controller: &Rc<RefCell<BrowserController>>,
+        physical: KeyCode,
+        logical: Key,
+        state: ElementState,
+        mods: ModifiersState,
+    ) -> bool {
+        early_parts(
+            window,
+            controller,
+            true,
+            &code(physical),
+            &logical,
+            state,
+            false,
+            mods,
+            false,
+        )
+    }
+
+    #[test]
+    fn orbit_keys_are_routed_only_on_key_down_while_orbit_is_open() {
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let orbit = Rc::new(FakeOrbit::default());
+        orbit.consume.set(true);
+        crate::input_hooks::register_orbit_host(orbit.clone());
+        let escape = || Key::Named(winit::keyboard::NamedKey::Escape);
+
+        assert!(!early_key(
+            &window,
+            &controller,
+            KeyCode::Escape,
+            escape(),
+            ElementState::Pressed,
+            NONE
+        ));
+        assert!(orbit.keys.borrow().is_empty(), "Orbit is closed");
+
+        orbit.open.set(true);
+        assert!(early_key(
+            &window,
+            &controller,
+            KeyCode::Escape,
+            escape(),
+            ElementState::Pressed,
+            NONE
+        ));
+        assert!(
+            !early_key(
+                &window,
+                &controller,
+                KeyCode::Escape,
+                escape(),
+                ElementState::Released,
+                NONE
+            ),
+            "key-ups are not Orbit's"
+        );
+        orbit.consume.set(false);
+        assert!(
+            !early_key(
+                &window,
+                &controller,
+                KeyCode::Escape,
+                escape(),
+                ElementState::Pressed,
+                NONE
+            ),
+            "Orbit did not act"
+        );
+        assert_eq!(
+            *orbit.keys.borrow(),
+            vec![orbit_view::Key::Escape, orbit_view::Key::Escape]
+        );
+    }
+
+    #[test]
+    fn option_s_reaches_an_open_ring_before_orbit() {
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let ring = Rc::new(FakeRing::default());
+        ring.open.set(true);
+        crate::input_hooks::register_ring_host(ring.clone());
+        let orbit = Rc::new(FakeOrbit::default());
+        orbit.open.set(true);
+        orbit.consume.set(true);
+        crate::input_hooks::register_orbit_host(orbit.clone());
+
+        assert!(early_key(
+            &window,
+            &controller,
+            KeyCode::KeyS,
+            Key::Character("ß".into()),
+            ElementState::Pressed,
+            ALT
+        ));
+        assert_eq!(*ring.log.borrow(), vec!["option S"]);
+        assert!(orbit.keys.borrow().is_empty(), "the ring is on top (D23)");
+    }
+
+    /// A tiny seeded generator (xorshift): repeatable noise, not a dependency.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next_u64() % bound
+        }
+
+        fn chance(&mut self, percent: u64) -> bool {
+            self.below(100) < percent
+        }
+    }
+
+    #[test]
+    fn five_thousand_events_with_no_hosts_pass_every_key() {
+        // Brief D22 and acceptance item 4, through the hook rather than one machine.
+        let _guard = fresh();
+        let (window, controller) = early_rig();
+        let keys = [
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::Tab,
+            KeyCode::F6,
+            KeyCode::Escape,
+            KeyCode::Digit3,
+            KeyCode::ArrowLeft,
+        ];
+        let mut rng = Lcg(0x5eed_0007);
+        for step in 0..5_000 {
+            let physical = keys[rng.below(keys.len() as u64) as usize];
+            let state = if rng.chance(50) {
+                ElementState::Pressed
+            } else {
+                ElementState::Released
+            };
+            let repeat = rng.chance(20);
+            let mut mods = ModifiersState::empty();
+            mods.set(ModifiersState::ALT, rng.chance(30));
+            mods.set(ModifiersState::CONTROL, rng.chance(30));
+            mods.set(ModifiersState::SHIFT, rng.chance(30));
+            mods.set(ModifiersState::SUPER, rng.chance(10));
+            assert!(
+                !early_parts(
+                    &window,
+                    &controller,
+                    true,
+                    &code(physical),
+                    &Key::Character("s".into()),
+                    state,
+                    repeat,
+                    mods,
+                    false
+                ),
+                "step {step}: a key was consumed with no host"
+            );
+        }
     }
 }

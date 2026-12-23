@@ -29,7 +29,7 @@
 //! redraw) and re-arms the hold timer (D15). The host is never called from inside
 //! `option_keys::with_machine`, so a host that calls back into the hook gets a defined answer.
 
-#![allow(dead_code)] // wired by the input-hooks `wire` item
+#![allow(dead_code)] // input-hooks: layout-switch registers the hosts; until then a few items are unused
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -44,12 +44,10 @@ use mercury_ui::{MainWindow, orbit_view};
 use slint::winit_030::winit;
 use slint::{ComponentHandle, Timer, TimerMode};
 use talaria_core::{BrowserController, GroupId, TabId};
-use winit::event::KeyEvent;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::event::{ElementState, KeyEvent};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 
-use crate::option_keys::{
-    clock_now, event_from_key_event, mods_from_winit, poll_delay, with_machine,
-};
+use crate::option_keys::{clock_now, event_from_parts, mods_from_winit, poll_delay, with_machine};
 
 // ---------------------------------------------------------------------------------------------
 // Settings.
@@ -557,7 +555,31 @@ pub(crate) fn key(
     modifiers: ModifiersState,
     is_synthetic: bool,
 ) -> bool {
-    let Some(event) = event_from_key_event(event, modifiers, is_synthetic) else {
+    key_parts(
+        window,
+        controller,
+        web_view_focused,
+        &event.physical_key,
+        event.state,
+        event.repeat,
+        modifiers,
+        is_synthetic,
+    )
+}
+
+/// [`key`] over the parts of a winit key event (one cannot be built in a test).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn key_parts(
+    window: &MainWindow,
+    controller: &Rc<RefCell<BrowserController>>,
+    web_view_focused: bool,
+    physical: &PhysicalKey,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+    is_synthetic: bool,
+) -> bool {
+    let Some(event) = event_from_parts(physical, state, repeat, modifiers, is_synthetic) else {
         return false;
     };
     let world = read_world(

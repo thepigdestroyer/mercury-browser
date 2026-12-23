@@ -74,7 +74,15 @@ The pure models of the two sections are in `crates/mercury-appearance/src/panels
 
 ### ⌥ group keys
 
-The state machine of the ⌥ group keys is the crate `mercury-option-keys` (no engine, no Slint, time passed in). `tests/machine.rs` has a test per line of its transition table, `tests/spec_table.rs` is an independent reading of the specification, with the five sentences of the design spec as named tests, and `tests/invariants.rs` is a deterministic fuzz of 240,000 events in three capture modes that checks twelve invariants after every call. The card itself is tested in `crates/mercury-ui`: `tests/key_switcher_tiles.rs` (layout, words and models), `key_switcher_render.rs` (software-renderer pictures in light and dark, and clicks), `key_switcher_card.rs` (the real model drawn by the real component) and `a11y_key_switcher.rs` (with `--features test-support`, the reading order frozen in `tests/a11y-snapshots/key-switcher-*.txt`). `apps/mercury-desktop/src/option_keys.rs` holds the winit glue. Nothing calls it yet.
+The state machine of the ⌥ group keys is the crate `mercury-option-keys` (no engine, no Slint, time passed in). `tests/machine.rs` has a test per line of its transition table, `tests/spec_table.rs` is an independent reading of the specification, with the five sentences of the design spec as named tests, and `tests/invariants.rs` is a deterministic fuzz of 240,000 events in three capture modes that checks twelve invariants after every call. The card itself is tested in `crates/mercury-ui`: `tests/key_switcher_tiles.rs` (layout, words and models), `key_switcher_render.rs` (software-renderer pictures in light and dark, and clicks), `key_switcher_card.rs` (the real model drawn by the real component) and `a11y_key_switcher.rs` (with `--features test-support`, the reading order frozen in `tests/a11y-snapshots/key-switcher-*.txt`). `apps/mercury-desktop/src/option_keys.rs` holds the winit glue; the input-hooks lane wires it into `keyboard.rs` (see below).
+
+### Input hooks
+
+The window-level hooks are decided in `apps/mercury-desktop/src/option_hook.rs`, `input_hooks.rs`, `ctrl_tab.rs`, `focus_regions.rs` and `hook_chain.rs`, and only wired in `keyboard.rs`: the ⌥ group keys, the ring's ⌥ keys, Orbit's keys and the pinch-to-Orbit route, the ⌃⇥ hold and the F6 region order. Their hosts are the four seams of `input_hooks.rs` (layout-switch implements them), so everything is testable with fake hosts and plain values:
+
+`input hooks: make test TEST_ARGS="keyboard option_hook input_hooks ctrl_tab focus_regions hook_chain --skip rendering::metal"`
+
+The closure itself (real winit events, a trackpad pinch, a real keyboard) is hands-on only.
 
 ### Accessibility of the interface
 

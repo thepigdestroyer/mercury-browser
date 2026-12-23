@@ -13,10 +13,8 @@
 //! sheet or popup has the keys, or an IME composition is open (D20); this module has no opinion on
 //! those, the hook checks them before calling [`run`].
 
-#![allow(dead_code)] // wired by the input-hooks `wire` item
-
 use slint::winit_030::winit;
-use winit::event::{ElementState, KeyEvent};
+use winit::event::ElementState;
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
 use crate::input_hooks::{FocusHost, Region};
@@ -38,21 +36,6 @@ pub(crate) fn f6_key(
         && !mods.control_key()
         && !mods.alt_key();
     wanted.then_some(mods.shift_key())
-}
-
-/// [`f6_key`] for a winit `KeyEvent` (one cannot be built in a test).
-pub(crate) fn f6_key_from_winit(
-    event: &KeyEvent,
-    mods: ModifiersState,
-    synthetic: bool,
-) -> Option<bool> {
-    f6_key(
-        &event.physical_key,
-        event.state,
-        event.repeat,
-        mods,
-        synthetic,
-    )
 }
 
 /// The region F6 moves to. `available` is what the host reports; `current` is where the focus is.
@@ -109,6 +92,7 @@ pub(crate) struct F6Memory {
 }
 
 impl F6Memory {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -139,22 +123,6 @@ impl F6Memory {
             return F6Event::FollowUp;
         }
         F6Event::Pass
-    }
-
-    /// [`F6Memory::event`] for a winit `KeyEvent`.
-    pub(crate) fn event_from_winit(
-        &mut self,
-        event: &KeyEvent,
-        mods: ModifiersState,
-        synthetic: bool,
-    ) -> F6Event {
-        self.event(
-            &event.physical_key,
-            event.state,
-            event.repeat,
-            mods,
-            synthetic,
-        )
     }
 
     /// The hook consumed the press that [`F6Memory::event`] just returned as [`F6Event::Press`].

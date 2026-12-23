@@ -143,8 +143,16 @@ pub(crate) fn connect_native_keyboard_input(
                     if pinch.orbit_owned()
                         || (window.get_web_view_visible() && window.get_web_view_hovered()) =>
                 {
+                    let phase = pinch_phase(*phase);
                     let tab = controller.borrow().active_tab_id();
-                    let step = pinch.step(tab, pinch_phase(*phase), *delta, orbit_pinch_enabled());
+                    if phase == PinchPhase::Started {
+                        // input-hooks: a closed tab's estimate must not outlive it. Tab ids are
+                        // monotonic, so this only bounds the map, it corrects nothing.
+                        let open: std::collections::HashSet<_> =
+                            controller.borrow().tabs().map(|tab| tab.id()).collect();
+                        pinch.retain_open(|tab| open.contains(&tab));
+                    }
+                    let step = pinch.step(tab, phase, *delta, orbit_pinch_enabled());
                     let orbit = crate::input_hooks::orbit_host();
                     if step.abandoned_orbit
                         && let Some(orbit) = &orbit
@@ -204,16 +212,19 @@ pub(crate) fn connect_native_keyboard_input(
                 WindowEvent::CloseRequested => {
                     crate::settings::main_window_closing();
                     crate::import_ui::main_window_closing();
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 WindowEvent::Focused(false) => {
                     // Key-ups that happen while another window has focus never arrive.
                     shortcut_keys.clear();
                     dismiss_composition(&controller);
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 // input-hooks: a hidden window never delivers the key-up of a held ⌥ or ⌃.
                 WindowEvent::Occluded(true) => {
+                    cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller);
                 }
                 _ => {}
@@ -410,10 +421,9 @@ impl PinchTracker {
         }
     }
 
-    /// The tab closed.
-    #[allow(dead_code)] // input-hooks: item 3 calls it where a tab closes
-    pub(crate) fn forget(&mut self, tab: talaria_core::TabId) {
-        self.page_zoom.remove(&tab);
+    /// Drops the estimates of tabs that are no longer open (called at `Started`).
+    pub(crate) fn retain_open(&mut self, open: impl Fn(talaria_core::TabId) -> bool) {
+        self.page_zoom.retain(|tab, _| open(*tab));
     }
 
     pub(crate) fn orbit_owned(&self) -> bool {
@@ -471,9 +481,8 @@ impl PinchTracker {
         (gesture.owner == PinchOwner::Orbit).then_some(commit)
     }
 
-    /// Ends the gesture without a commit (focus lost, window closing). `Some(false)` if it was
-    /// Orbit's, which must then be told.
-    #[allow(dead_code)] // input-hooks: item 3 calls it on `Focused(false)` and `CloseRequested`
+    /// Ends the gesture without a commit (focus lost, window closing, hidden). `Some(false)` if
+    /// it was Orbit's, which must then be told to spring back.
     pub(crate) fn cancel(&mut self) -> Option<bool> {
         self.finish(true)
     }
@@ -508,11 +517,32 @@ impl PinchTracker {
     }
 }
 
-/// Orbit takes a pinch only when it exists in this layout, "Pinch to open Orbit" is on and it is
-/// not already open. With the setting off the pinch zooms the page.
+/// Whether a pinch may drive Orbit (D14): both settings on, Orbit in this layout and not open.
+fn orbit_pinch_enabled_from(
+    settings: crate::option_hook::HookSettings,
+    host_available: bool,
+    host_open: bool,
+) -> bool {
+    settings.orbit_pinch && settings.orbit && host_available && !host_open
+}
+
+/// Orbit takes a pinch only when the settings allow it, it exists in this layout and it is not
+/// already open.
 fn orbit_pinch_enabled() -> bool {
-    crate::input_hooks::orbit_host()
-        .is_some_and(|host| host.available() && host.pinch_enabled() && !host.is_open())
+    let settings = crate::option_hook::settings();
+    crate::input_hooks::orbit_host().is_some_and(|host| {
+        host.pinch_enabled() && orbit_pinch_enabled_from(settings, host.available(), host.is_open())
+    })
+}
+
+/// Ends an Orbit-owned pinch without a commit: Orbit springs back instead of staying half
+/// lifted. A page pinch just ends.
+fn cancel_orbit_pinch(pinch: &mut PinchTracker) {
+    if pinch.cancel().is_some()
+        && let Some(orbit) = crate::input_hooks::orbit_host()
+    {
+        orbit.pinch_open_end(false);
+    }
 }
 
 pub(crate) fn physical_key_string(key: PhysicalKey) -> String {
@@ -793,6 +823,52 @@ mod tests {
     }
 
     #[test]
+    fn the_pinch_setting_gate_comes_from_the_cached_settings_and_the_host() {
+        use crate::option_hook::HookSettings;
+
+        let settings = HookSettings {
+            orbit_pinch: true,
+            orbit: true,
+            ..HookSettings::default()
+        };
+        assert!(orbit_pinch_enabled_from(settings, true, false));
+        assert!(!orbit_pinch_enabled_from(settings, false, false), "no host");
+        assert!(
+            !orbit_pinch_enabled_from(settings, true, true),
+            "Orbit is open"
+        );
+
+        // SPEC section 6: "If orbit_pinch is off: always forward". A closing pinch that would
+        // otherwise commit at 0.7 stays the page's; so does one with Orbit turned off.
+        for settings in [
+            HookSettings {
+                orbit_pinch: false,
+                ..settings
+            },
+            HookSettings {
+                orbit: false,
+                ..settings
+            },
+        ] {
+            let enabled = orbit_pinch_enabled_from(settings, true, false);
+            assert!(!enabled, "{settings:?}");
+            let mut tracker = PinchTracker::default();
+            tracker.step(TAB_A, PinchPhase::Started, 0.0, enabled);
+            let step = tracker.step(TAB_A, PinchPhase::Moved, -0.3, enabled);
+            assert_eq!(step.route, PinchRoute::Forward, "{settings:?}");
+            assert_eq!(step.finished, None, "{settings:?}");
+        }
+
+        // The same gesture with the settings on is Orbit's, so the test above has teeth.
+        let mut tracker = PinchTracker::default();
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        assert!(matches!(
+            tracker.step(TAB_A, PinchPhase::Moved, -0.3, true).route,
+            PinchRoute::DriveOrbit { .. }
+        ));
+    }
+
+    #[test]
     fn non_finite_pinch_input_goes_to_the_page() {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(route_pinch(1.0, bad, 0.7, true), PinchRoute::Forward);
@@ -1067,11 +1143,29 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_tab_drops_its_estimate() {
+    fn cancelling_a_pinch_ends_an_orbit_gesture_without_a_commit() {
+        let mut tracker = PinchTracker::default();
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        tracker.step(TAB_A, PinchPhase::Moved, -0.3, true);
+        assert!(tracker.orbit_owned());
+        assert_eq!(tracker.cancel(), Some(false), "Orbit must spring back");
+        assert!(!tracker.orbit_owned());
+        assert_eq!(tracker.cancel(), None, "nothing left to tell Orbit");
+
+        // A page gesture is cancelled quietly.
+        let mut tracker = PinchTracker::default();
+        tracker.forwarded(TAB_A, 0.5);
+        tracker.step(TAB_A, PinchPhase::Started, 0.0, true);
+        tracker.step(TAB_A, PinchPhase::Moved, -0.1, true);
+        assert_eq!(tracker.cancel(), None);
+    }
+
+    #[test]
+    fn pruning_drops_the_estimates_of_tabs_that_are_no_longer_open() {
         let mut tracker = PinchTracker::default();
         tracker.forwarded(TAB_A, 0.5);
         tracker.forwarded(TAB_B, 0.5);
-        tracker.forget(TAB_A);
+        tracker.retain_open(|tab| tab == TAB_B);
         assert_eq!(tracker.estimate(TAB_A), 1.0);
         assert_eq!(tracker.estimate(TAB_B), 1.5);
     }
