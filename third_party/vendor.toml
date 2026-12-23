@@ -82,10 +82,10 @@ license = "MPL-2.0"
 
 [[crate]]
 name = "servo-devtools"
-version = "0.8.0"
-checksum = "6ba7f336b4c90414dd61faa71e259a829b11e3135efcdd172f6bc72ab521d6cf"
+version = "0.9.0"
+checksum = "bd6988e400a5b6af7e1deb2c3851563da3fcda84b3f91aa2758d27e50597032e"
 repository = "https://github.com/servo/servo"
-commit = "4e136d8ef31b7c4748fbfac606ca463f3efd7537"
+commit = "d3c09dcb1e33f1106af961a2bb2e9db953b1edf8"
 path = "components/devtools"
 license = "MPL-2.0"
 

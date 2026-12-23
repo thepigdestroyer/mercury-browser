@@ -12,7 +12,9 @@ use talaria_core::{BrowserController, TabId};
 use url::Url;
 
 /// `NSMessage` of the two entries of `NSServices` in `Info.plist.in`.
+#[cfg(test)]
 pub(crate) const OPEN_URL_MESSAGE: &str = "mercuryOpenURLService";
+#[cfg(test)]
 pub(crate) const SEARCH_MESSAGE: &str = "mercurySearchService";
 
 /// Longest text "Open" reads, in characters: a URL is short; a whole document pasted into the
@@ -120,7 +122,9 @@ pub(crate) fn open_service_request(
 ) -> Option<TabId> {
     match request {
         ServiceRequest::Open(url) => {
-            crate::openurl::open_in_tabs(controller, std::slice::from_ref(url));
+            if crate::openurl::open_in_tabs(controller, std::slice::from_ref(url), true) == 0 {
+                return None;
+            }
             // `open_in_tabs` opens in order and selects the last; one URL: the new tab.
             Some(controller.active_tab_id())
         }

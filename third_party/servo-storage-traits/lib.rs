@@ -110,6 +110,16 @@ impl StorageThreads {
         let _ = receiver.recv();
     }
 
+    // Mercury: list origins with actual client databases, including partitioned origins.
+    pub fn client_storage_origins(&self, identifier: StorageIdentifier) -> Vec<OriginDescriptor> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self.client_storage_thread.send(ClientStorageThreadMessage::ListOrigins {
+            identifier,
+            sender,
+        });
+        receiver.recv().unwrap_or_default().into_iter().map(OriginDescriptor::new).collect()
+    }
+
     // Mercury: clear IndexedDB, Cache Storage and service-worker registrations of sites (EC11, net-2).
     pub fn clear_client_storage_for_sites(
         &self,

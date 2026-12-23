@@ -269,6 +269,11 @@ pub enum ClientStorageThreadMessage {
         origin: ImmutableOrigin,
         sender: GenericCallback<Result<(u64, u64), String>>,
     },
+    // Mercury: include sites that have only client databases in the site's data listing.
+    ListOrigins {
+        identifier: StorageIdentifier,
+        sender: GenericSender<Vec<String>>,
+    },
     // Mercury: clear the client-side storage (IndexedDB, Cache Storage, service workers) of sites (EC11, net-2).
     ClearSites {
         sites: Vec<String>,

@@ -20,11 +20,19 @@ pub struct SiteDataSummary {
     pub cookies: usize,
     pub local_storage: bool,
     pub session_storage: bool,
+    pub indexed_db: bool,
+    pub cache_storage: bool,
+    pub service_workers: bool,
 }
 
 impl SiteDataSummary {
     pub const fn is_empty(&self) -> bool {
-        self.cookies == 0 && !self.local_storage && !self.session_storage
+        self.cookies == 0
+            && !self.local_storage
+            && !self.session_storage
+            && !self.indexed_db
+            && !self.cache_storage
+            && !self.service_workers
     }
 }
 
@@ -51,13 +59,16 @@ pub(crate) fn site_data_summary(servo: &Servo, url: &Url) -> SiteDataSummary {
             .site_data_manager()
             .cookies_for_url(url.clone(), CookieSource::HTTP)
             .len();
-        let stored = sites_for(servo, url, StorageType::Local | StorageType::Session)
+        let stored = sites_for(servo, url, crate::site_data::site_data_storage())
             .into_iter()
             .fold(StorageType::empty(), |all, (_, types)| all | types);
         SiteDataSummary {
             cookies,
             local_storage: stored.contains(StorageType::Local),
             session_storage: stored.contains(StorageType::Session),
+            indexed_db: stored.contains(StorageType::IndexedDb),
+            cache_storage: stored.contains(StorageType::CacheStorage),
+            service_workers: stored.contains(StorageType::ServiceWorkers),
         }
     })
 }

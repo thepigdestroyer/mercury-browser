@@ -340,6 +340,30 @@ fn row_count(registry: &Connection, sql: &str, params: &[&dyn rusqlite::ToSql]) 
 }
 
 #[test]
+// Mercury: sites with only IndexedDB data must be listed so the browser can clear them.
+fn client_storage_origins_follow_database_creation_and_site_clearing() {
+    install_test_namespace();
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let handle: ClientStorageThreadHandle =
+        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
+    let origins = |identifier| {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        handle.send(ClientStorageThreadMessage::ListOrigins { identifier, sender }).unwrap();
+        receiver.recv().unwrap()
+    };
+    let storage = obtain_bottle_map(
+        &handle, StorageType::Local, None, StorageIdentifier::IndexedDB,
+        ServoUrl::parse("https://a.test").unwrap().origin(),
+    );
+    assert!(origins(StorageIdentifier::IndexedDB).is_empty());
+    handle.create_database(storage.bottle_id, "notes".into()).recv().unwrap().unwrap();
+    assert_eq!(origins(StorageIdentifier::IndexedDB), ["https://a.test"]);
+    assert!(origins(StorageIdentifier::Caches).is_empty());
+    assert_eq!(clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]), 1);
+    assert!(origins(StorageIdentifier::IndexedDB).is_empty());
+}
+
+#[test]
 fn clearing_a_site_removes_its_indexeddb_bottle_and_database_directories() {
     install_test_namespace();
     let tmp_dir = tempfile::tempdir().unwrap();

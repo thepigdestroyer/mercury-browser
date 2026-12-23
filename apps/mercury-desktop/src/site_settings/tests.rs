@@ -444,6 +444,7 @@ fn a_restored_tab_gets_its_sites_rules_when_it_becomes_active() {
                 title: "Page".to_owned(),
                 zoom_percent: 90,
                 pinned: false,
+                last_active: None,
             },
         )
         .expect("the address resolves");

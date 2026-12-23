@@ -1,9 +1,9 @@
-# Patched servo-devtools 0.8.0
+# Patched servo-devtools 0.9.0
 
-This directory vendors `servo-devtools` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-devtools` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`6ba7f336b4c90414dd61faa71e259a829b11e3135efcdd172f6bc72ab521d6cf`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/devtools`,
+`bd6988e400a5b6af7e1deb2c3851563da3fcda84b3f91aa2758d27e50597032e`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/devtools`,
 plus Mercury's changes in `third_party/patches/servo-devtools.patch`.
 `third_party/vendor.toml` records where it came from.
 

@@ -97,7 +97,7 @@ fn press_keys(window: &SettingsWindow, presses: &[&str]) {
 
 /// Tab stops before the first palette card: the window's own focus scope, the seven sidebar tabs,
 /// the Theme list and the two check boxes above the section.
-const TABS_TO_FIRST_CARD: usize = 7 + 1 + 2 + 1;
+const TABS_TO_FIRST_CARD: usize = section::NAMES.len() + 1 + 2 + 1;
 
 #[test]
 fn the_section_lists_one_radio_per_selectable_palette_in_the_data_order() {

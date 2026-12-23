@@ -256,9 +256,10 @@ pub(crate) fn connect(
         crate::settings::protections_changed();
     });
 
-    window.on_shields_open_settings(|| {
+    let settings_controller = Rc::clone(controller);
+    window.on_shields_open_settings(move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
-        crate::settings::show_privacy();
+        crate::settings::show_privacy(&settings_controller);
     });
 
     // The week's tally reaches the profile every few seconds, and at quit.

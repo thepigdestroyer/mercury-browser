@@ -89,8 +89,11 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>, controller: &Rc<RefCell<BrowserC
 
 /// Opens the window on the Privacy and security section (protections-ui: the shield's
 /// "Settings…" button).
-pub(crate) fn show_privacy(handle: &Rc<SettingsHandle>) {
-    show(handle);
+pub(crate) fn show_privacy(
+    handle: &Rc<SettingsHandle>,
+    controller: &Rc<RefCell<BrowserController>>,
+) {
+    show(handle, controller);
     if let Some(window) = handle.window.window.borrow().as_ref() {
         window.set_section(mercury_ui::settings_sections::section::PRIVACY);
     }
@@ -1041,12 +1044,6 @@ pub(super) mod tests {
             controller.group_tabs(group.id),
             [controller.active_tab_id()]
         );
-    }
-    fn install_services(services: &crate::platform::PlatformServices) {
-        crate::platform::attach_services(Rc::new(crate::platform::PlatformServices {
-            login_item: services.login_item.clone(),
-            ..crate::platform::PlatformServices::fakes().0
-        }));
     }
 
     #[test]

@@ -12,6 +12,11 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+`client_storage.rs` handles `ListOrigins` through `mercury_clear.rs`. The query joins the database
+registry to the requested endpoint, avoiding false positives from empty bottles. The test
+`client_storage_origins_follow_database_creation_and_site_clearing` checks the listing before and
+after a database is created and cleared. Drop this hook when upstream lists client storage.
+
 Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and lane STO-1b (the
 IndexedDB index rows and queries, the ED3 remainder).
 Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and lane net-2.

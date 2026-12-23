@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-devtools"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = "build.rs"
 publish = true
@@ -38,19 +38,15 @@ version = "0.1.14"
 [dependencies.base64]
 version = "0.23.0"
 
-[dependencies.chrono]
-version = "0.4"
-features = ["serde"]
-
 [dependencies.crossbeam-channel]
 version = "0.5"
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-devtools-traits"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.headers]
@@ -59,22 +55,25 @@ version = "0.4"
 [dependencies.http]
 version = "1.4"
 
+[dependencies.jiff]
+version = "1.0.0"
+
 [dependencies.log]
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
 version = "0.1"
 
 [dependencies.net]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.parking_lot]
@@ -82,7 +81,7 @@ version = "0.12"
 features = ["serde"]
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.rand]
@@ -98,13 +97,13 @@ version = "1.0.228"
 version = "1.0"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.uuid]
 version = "1.23.3"
@@ -113,9 +112,13 @@ features = [
     "v5",
 ]
 
-[build-dependencies.chrono]
-version = "0.4"
-features = ["serde"]
+[dev-dependencies.fonts]
+version = "=0.9.0"
+features = ["harfrust"]
+package = "servo-fonts"
+
+[build-dependencies.jiff]
+version = "1.0.0"
 
 [lints.clippy]
 manual_string_new = "warn"

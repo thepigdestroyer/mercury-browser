@@ -48,6 +48,24 @@ pub fn origin_belongs_to_sites(origin: &ImmutableOrigin, sites: &[String]) -> bo
     })
 }
 
+/// Obtaining a bucket creates empty bottles for every endpoint. Only a database
+/// in the requested bottle is evidence of data for that endpoint.
+pub fn client_storage_origins(
+    connection: &Connection,
+    identifier: StorageIdentifier,
+) -> rusqlite::Result<Vec<String>> {
+    let mut query = connection.prepare(
+        "SELECT DISTINCT shelves.origin FROM shelves
+         JOIN sheds ON sheds.id = shelves.shed_id
+         JOIN buckets ON buckets.shelf_id = shelves.id
+         JOIN bottles ON bottles.bucket_id = buckets.id
+         JOIN databases ON databases.bottle_id = bottles.id
+         WHERE sheds.storage_type = 'local' AND bottles.identifier = ?1
+         ORDER BY shelves.origin",
+    )?;
+    query.query_map([identifier.as_str()], |row| row.get(0))?.collect()
+}
+
 /// Clears the client-side storage bottles of the requested `identifiers` for every shelf of the local shed
 /// whose origin belongs to one of `sites` (EC11, net-2). Returns the number of shelves that were cleared.
 ///

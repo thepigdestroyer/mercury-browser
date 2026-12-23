@@ -46,32 +46,44 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/client_storage.rs b/client_storage.rs
 --- a/client_storage.rs
 +++ b/client_storage.rs
-@@ -50,6 +50,8 @@
+@@ -50,6 +50,9 @@
          permission_granted: bool,
      ) -> Result<bool, String>;
      fn estimate(&mut self, origin: ImmutableOrigin) -> Result<(u64, u64), String>;
 +    // Mercury: clear the client-side storage of sites (EC11, net-2).
++    fn list_origins(&self, identifier: StorageIdentifier) -> Vec<String>;
 +    fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize;
  }
 
  struct SqliteEngine {
-@@ -663,6 +665,11 @@
+@@ -663,6 +666,19 @@
 
          Ok((usage, quota))
      }
 +
 +    // Mercury: the logic is in mercury_clear.rs (EC11, net-2).
++    fn list_origins(&self, identifier: StorageIdentifier) -> Vec<String> {
++        crate::mercury_clear::client_storage_origins(&self.connection, identifier)
++            .unwrap_or_else(|error| {
++                warn!("Could not list client storage: {error}");
++                Vec::new()
++            })
++    }
++
 +    fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize {
 +        crate::mercury_clear::clear_client_storage_for_sites(&mut self.connection, &sites, &identifiers)
 +    }
  }
 
  pub trait ClientStorageThreadFactory {
-@@ -787,6 +794,14 @@
+@@ -787,6 +803,17 @@
                  ClientStorageThreadMessage::Estimate { origin, sender } => {
                      let _ = sender.send(self.engine.estimate(origin));
                  },
 +                // Mercury: clear the client-side storage of sites (EC11, net-2).
++                ClientStorageThreadMessage::ListOrigins { identifier, sender } => {
++                    let _ = sender.send(self.engine.list_origins(identifier));
++                },
 +                ClientStorageThreadMessage::ClearSites {
 +                    sites,
 +                    identifiers,
@@ -1851,7 +1863,7 @@ diff --git a/mercury_clear.rs b/mercury_clear.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_clear.rs
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,179 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: site matching for the storage files and threads (EC8/EC11, net-2 lane). A new Mercury file; nothing
@@ -1900,6 +1912,24 @@ new file mode 100644
 +            site_of_host(host, &|h| reg_suffix(h).to_owned())
 +        })
 +    })
++}
++
++/// Obtaining a bucket creates empty bottles for every endpoint. Only a database
++/// in the requested bottle is evidence of data for that endpoint.
++pub fn client_storage_origins(
++    connection: &Connection,
++    identifier: StorageIdentifier,
++) -> rusqlite::Result<Vec<String>> {
++    let mut query = connection.prepare(
++        "SELECT DISTINCT shelves.origin FROM shelves
++         JOIN sheds ON sheds.id = shelves.shed_id
++         JOIN buckets ON buckets.shelf_id = shelves.id
++         JOIN bottles ON bottles.bucket_id = buckets.id
++         JOIN databases ON databases.bottle_id = bottles.id
++         WHERE sheds.storage_type = 'local' AND bottles.identifier = ?1
++         ORDER BY shelves.origin",
++    )?;
++    query.query_map([identifier.as_str()], |row| row.get(0))?.collect()
 +}
 +
 +/// Clears the client-side storage bottles of the requested `identifiers` for every shelf of the local shed
@@ -2058,7 +2088,7 @@ diff --git a/storage_thread.rs b/storage_thread.rs
 diff --git a/tests/client_storage.rs b/tests/client_storage.rs
 --- a/tests/client_storage.rs
 +++ b/tests/client_storage.rs
-@@ -315,3 +315,203 @@
+@@ -315,3 +315,227 @@
      handle.estimate(origin, cb).unwrap();
      assert!(rx.recv().unwrap().is_err());
  }
@@ -2084,6 +2114,30 @@ diff --git a/tests/client_storage.rs b/tests/client_storage.rs
 +    registry
 +        .query_row(sql, params, |row| row.get(0))
 +        .unwrap_or(0)
++}
++
++#[test]
++// Mercury: sites with only IndexedDB data must be listed so the browser can clear them.
++fn client_storage_origins_follow_database_creation_and_site_clearing() {
++    install_test_namespace();
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let handle: ClientStorageThreadHandle =
++        ClientStorageThreadFactory::new(Some(tmp_dir.path().to_path_buf()), false);
++    let origins = |identifier| {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        handle.send(ClientStorageThreadMessage::ListOrigins { identifier, sender }).unwrap();
++        receiver.recv().unwrap()
++    };
++    let storage = obtain_bottle_map(
++        &handle, StorageType::Local, None, StorageIdentifier::IndexedDB,
++        ServoUrl::parse("https://a.test").unwrap().origin(),
++    );
++    assert!(origins(StorageIdentifier::IndexedDB).is_empty());
++    handle.create_database(storage.bottle_id, "notes".into()).recv().unwrap().unwrap();
++    assert_eq!(origins(StorageIdentifier::IndexedDB), ["https://a.test"]);
++    assert!(origins(StorageIdentifier::Caches).is_empty());
++    assert_eq!(clear_sites(&handle, &["a.test"], vec![StorageIdentifier::IndexedDB]), 1);
++    assert!(origins(StorageIdentifier::IndexedDB).is_empty());
 +}
 +
 +#[test]

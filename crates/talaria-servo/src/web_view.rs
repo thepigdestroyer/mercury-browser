@@ -30,12 +30,10 @@ use crate::frame_ready::FrameReadySignal;
 use crate::geolocation::WebViewGeolocation;
 use crate::selection;
 // media session
-// nav-basics: the interim stop and hard reload
 use crate::media_session::{
     ActionRoute, agent_key, frame_from_js, frame_script, mute_script, probe_from_js, probe_script,
     route_action, video_action_script,
 };
-use crate::nav_interim;
 use crate::page_feedback::{DOCUMENT_TITLE_SCRIPT, PageFeedback};
 use crate::page_requests::{ClosesOnDrop, EngineRequest, Navigation, ServoPageRequest};
 use crate::session_data::{AfterEngineCleanup, HandleThenCleanup};
@@ -261,9 +259,7 @@ impl Drop for ServoWebView {
     }
 }
 
-// page-1: the page lane's embedder calls on a tab's web view. The shell lanes (nav-basics, the
-// Stop button, the close prompt, hard reload) call them; they are not part of the
-// `talaria_core::WebView` trait yet.
+// The WebView adapter below forwards Stop and hard reload to the engine's page hooks.
 impl ServoWebView {
     /// Stops loading this page: a pending load is aborted, a loading document stopped.
     pub fn stop_loading(&self) {
@@ -338,13 +334,13 @@ impl TalariaWebView for ServoWebView {
     }
 
     fn stop(&mut self) -> Result<(), Self::Error> {
-        nav_interim::stop_loading(&self.inner);
+        self.stop_loading();
         Ok(())
     }
 
     fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
         self.arm_document_start(Navigation::Reload); // dialogs
-        nav_interim::hard_reload(&self.inner);
+        ServoWebView::reload_bypassing_cache(self);
         Ok(())
     }
 

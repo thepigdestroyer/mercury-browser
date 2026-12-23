@@ -1,55 +1,31 @@
-# Mercury's changes to servo-net 0.8.0, against the crate as published on crates.io
-# (SHA-256 e274e25650db0dacd2a290d13f51effd12735c17d5448403c2c77fea530e034d). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-net 0.9.0, against the crate as published on crates.io
+# (SHA-256 4e4a81cdfd98a2462d0aa61223048c4a33cced3839b14f63034b988c8173456f). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-net.
 diff --git a/Cargo.lock b/Cargo.lock
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -1284,9 +1284,9 @@
-
- [[package]]
- name = "form_urlencoded"
--version = "1.2.2"
-+version = "1.2.3"
- source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
-+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
- dependencies = [
-  "percent-encoding",
- ]
-@@ -3935,8 +3935,6 @@
+@@ -3913,8 +3913,6 @@
  [[package]]
  name = "servo-embedder-traits"
- version = "0.8.0"
+ version = "0.9.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "76d97f10b2d5979cd0ff330ab257a69addcf08e853811f6f97ff12db5f7468af"
+-checksum = "4b54dbe0a750b1ec1306e9350521d71f3223f28c22294840de4184835707a9e7"
  dependencies = [
   "accesskit",
   "bitflags 2.13.2",
-@@ -4215,8 +4213,6 @@
+@@ -4202,8 +4200,6 @@
  [[package]]
  name = "servo-net-traits"
- version = "0.8.0"
+ version = "0.9.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417"
+-checksum = "834bd68f32a2e2e0f1469062b6e9470056309fa0d8ab7b0ee9e92e40d514ebb7"
  dependencies = [
   "bytes",
   "content-security-policy",
-@@ -5368,9 +5364,9 @@
-
- [[package]]
- name = "url"
--version = "2.5.8"
-+version = "2.5.9"
- source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
-+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
- dependencies = [
-  "form_urlencoded",
-  "idna",
 diff --git a/Cargo.toml b/Cargo.toml
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -359,6 +359,10 @@
+@@ -371,6 +371,10 @@
  [dependencies.webrender_api]
  version = "0.70"
 
@@ -64,7 +40,7 @@ diff --git a/certificate_exceptions.rs b/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
 +++ b/certificate_exceptions.rs
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,462 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: certificate exceptions bound to the pair (host, certificate), failing closed. This is a new
@@ -94,9 +70,12 @@ new file mode 100644
 +//! Mercury application (which keeps the brackets of an IPv6 literal, as `url::Url::host_str()` does); the
 +//! tests of both carry the same table of cases.
 +//!
-+//! Revoking ([`HttpState::revoke_certificate_exception`]) affects new connections only. Connections that are
-+//! already open (HTTP/1 keep-alive, HTTP/2) stay authenticated until they close, because `hyper` offers no
-+//! per-host eviction of its pool. That is why Mercury offers no "remove exception" button yet.
++//! Revoking ([`HttpState::revoke_certificate_exception`]) also replaces the HTTP client
++//! ([`ClientSlot`](crate::mercury_client_slot::ClientSlot)), which drops the connections opened under the
++//! exception (HTTP/1 keep-alive, HTTP/2): `hyper` offers no per-host eviction, so the whole client goes. A
++//! request that is already in flight keeps the client it took and finishes on the old connections.
++//! [`HttpState::restore_certificate_exception`] adds a pair from a persisted user decision (the same
++//! refusals as accepting, except the ones about a recorded failure, which does not apply).
 +//!
 +//! HSTS. A response that came over a connection that only an exception made valid must not teach the HSTS list
 +//! (RFC 6797, section 8.1, which processes the header of a response only when the secure transport had no
@@ -482,14 +461,41 @@ new file mode 100644
 +    }
 +
 +    /// Forgets every exception of `host`, and the TLS sessions of the host, so that a new connection is
-+    /// verified again; returns how many exceptions it forgot. This affects new connections only:
-+    /// connections that are already open (HTTP keep-alive, HTTP/2) stay authenticated until they close.
-+    /// An unparsable host revokes nothing.
++    /// verified again; returns how many exceptions it forgot. When one was forgotten the HTTP client is
++    /// replaced too, which drops the connections that were opened under the exception (keep-alive, HTTP/2);
++    /// a request already in flight finishes on the old client. An unparsable host revokes nothing.
 +    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
-+        match server_name_for_host(host) {
-+            Some(name) => self.override_manager.lock().exceptions.revoke(&name),
-+            None => 0,
++        let Some(name) = server_name_for_host(host) else {
++            return 0;
++        };
++        let revoked = self.override_manager.lock().exceptions.revoke(&name);
++        if revoked > 0 {
++            self.client.rebuild();
 +        }
++        revoked
++    }
++
++    /// Restores an exception from a persisted user decision: the pair is added without a prior failure
++    /// record. The refusals are the ones of [`accept_failed_certificate`](Self::accept_failed_certificate)
++    /// that still apply: an unparsable host ([`InvalidHost`](CertificateExceptionRefusal::InvalidHost)) and
++    /// an HSTS host ([`HstsHost`](CertificateExceptionRefusal::HstsHost)). Nothing is added on a refusal.
++    pub fn restore_certificate_exception(
++        &self,
++        host: &str,
++        certificate: &[u8],
++    ) -> Result<(), CertificateExceptionRefusal> {
++        let name = server_name_for_host(host).ok_or(CertificateExceptionRefusal::InvalidHost)?;
++        // HSTS never applies to an IP address (`HstsEntry::new` refuses one).
++        if let ServerName::DnsName(dns_name) = &name {
++            if self.hsts_list.read().is_host_secure(dns_name.as_ref()) {
++                return Err(CertificateExceptionRefusal::HstsHost);
++            }
++        }
++        self.override_manager
++            .lock()
++            .exceptions
++            .insert(name, CertificateDer::from(certificate.to_vec()));
++        Ok(())
 +    }
 +
 +    /// Every certificate exception, sorted by host and then certificate hash.
@@ -517,18 +523,7 @@ diff --git a/connector.rs b/connector.rs
  use crate::hosts::replace_host;
 
  pub const BUF_SIZE: usize = 32768;
-@@ -42,6 +43,10 @@
- /// ALPN identifier for HTTP/2 (RFC 7540 §3.1).
- pub const ALPN_H2: &str = "h2";
-
-+// Mercury: backport of servo/servo#49981 (merge commit 552c43da1). The HTTP/2 default of 16 KiB for the
-+// header list is too small for YouTube, whose responses fail with "client error (SendRequest)".
-+const HTTP2_MAX_HEADER_LIST_SIZE: u32 = 64 * 1024;
-+
- #[derive(Clone)]
- pub struct ServoHttpConnector {
-     inner: HyperHttpConnector,
-@@ -299,14 +304,18 @@
+@@ -301,14 +302,18 @@
  pub type Connector = InstrumentedConnector<ServoHttpConnector>;
  pub type TlsConfig = ClientConfig;
 
@@ -552,7 +547,7 @@ diff --git a/connector.rs b/connector.rs
  }
 
  /// This data structure is used to track certificate verification errors and overrides.
-@@ -321,10 +330,13 @@
+@@ -323,10 +328,13 @@
          Self(Default::default())
      }
 
@@ -570,7 +565,7 @@ diff --git a/connector.rs b/connector.rs
      }
 
      /// Given the a string representation of a sever host name, remove information about
-@@ -334,17 +346,21 @@
+@@ -336,17 +344,21 @@
          &self,
          host: &str,
      ) -> Option<CertificateDer<'static>> {
@@ -602,7 +597,7 @@ diff --git a/connector.rs b/connector.rs
      }
  }
 
-@@ -367,6 +383,10 @@
+@@ -369,6 +381,10 @@
      ignore_certificate_errors: bool,
      override_manager: CertificateErrorOverrideManager,
  ) -> TlsConfig {
@@ -613,7 +608,7 @@ diff --git a/connector.rs b/connector.rs
      let verifier = CertificateVerificationOverrideVerifier::new(
          ca_certificates,
          ignore_certificate_errors,
-@@ -374,10 +394,12 @@
+@@ -376,10 +392,12 @@
      );
      // TODO: After <https://github.com/rustls/rustls-platform-verifier/pull/204> is merged,
      // `dangerous` can be removed.
@@ -628,7 +623,7 @@ diff --git a/connector.rs b/connector.rs
  }
 
  #[derive(Clone)]
-@@ -558,11 +580,11 @@
+@@ -567,11 +585,11 @@
              return Ok(rustls::client::danger::ServerCertVerified::assertion());
          }
 
@@ -645,7 +640,7 @@ diff --git a/connector.rs b/connector.rs
          }
          self.override_manager
              .0
-@@ -609,7 +631,8 @@
+@@ -618,7 +636,8 @@
  }
 
  impl ProxyConnector {
@@ -655,15 +650,6 @@ diff --git a/connector.rs b/connector.rs
          let matcher_builder = hyper_util::client::proxy::matcher::Matcher::builder()
              .http(servo_config::pref!(network_http_proxy_uri))
              .https(servo_config::pref!(network_https_proxy_uri))
-@@ -668,6 +691,8 @@
-
-     Client::builder(TokioExecutor {})
-         .http1_title_case_headers(true)
-+        // The default 16 KiB size is insufficient for certain sites like YouTube
-+        .http2_max_header_list_size(HTTP2_MAX_HEADER_LIST_SIZE)
-         // This is necessary to allow hyper to perform various background tasks for HTTP/2.
-         .timer(TokioTimer::new())
-         // This is necessary for hyper to reap unused idle keep-alive connections.
 diff --git a/cookie.rs b/cookie.rs
 --- a/cookie.rs
 +++ b/cookie.rs
@@ -705,7 +691,102 @@ diff --git a/cookie.rs b/cookie.rs
 diff --git a/cookie_storage.rs b/cookie_storage.rs
 --- a/cookie_storage.rs
 +++ b/cookie_storage.rs
-@@ -219,8 +219,22 @@
+@@ -26,12 +26,16 @@
+ use servo_url::ServoUrl;
+
+ use crate::cookie::ServoCookie;
++use crate::net_policy::SiteKey;
+
+ #[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
+ pub struct CookieStorage {
+-    version: u32,
+-    cookies_map: HashMap<String, Vec<ServoCookie>>,
+-    max_per_host: usize,
++    pub(crate) version: u32,
++    pub(crate) cookies_map: HashMap<String, Vec<ServoCookie>>,
++    pub(crate) max_per_host: usize,
++    // Mercury: partitioned cookies (CHIPS), one jar per top-level site (EC7). Missing in a jar written before this.
++    #[serde(default)]
++    pub(crate) partitions: HashMap<SiteKey, CookieStorage>,
+     #[serde(skip)]
+     listeners: HashMap<CookieStoreId, (ServoUrl, GenericCallback<CookieAsyncResponse>)>,
+ }
+@@ -53,6 +57,7 @@
+             version: 1,
+             cookies_map: HashMap::new(),
+             max_per_host: max_cookies,
++            partitions: HashMap::new(),
+             listeners: HashMap::new(),
+         }
+     }
+@@ -182,6 +187,15 @@
+                     cookie.set_expiry_time_in_past();
+                 }
+             }
++            for partition in self.partitions.values_mut() {
++                partition.delete_cookies_for_sites(&vec![site.clone()]);
++            }
++            // Mercury: the partition keyed by the site (top-level site) goes with the site's data.
++            if let Some(partition) = self.partitions.get_mut(site) {
++                for cookie in partition.cookies_map.values_mut().flat_map(|c| c.iter_mut()) {
++                    cookie.set_expiry_time_in_past();
++                }
++            }
+         }
+     }
+
+@@ -191,6 +205,9 @@
+             .flat_map(|cookies| cookies.iter_mut())
+             .filter(|cookie| !cookie.persistent)
+             .for_each(|cookie| cookie.set_expiry_time_in_past());
++        for partition in self.partitions.values_mut() {
++            partition.clear_session_cookies();
++        }
+     }
+
+     pub fn clear_storage(&mut self, url: Option<&ServoUrl>) {
+@@ -201,8 +218,12 @@
+                     cookie.set_expiry_time_in_past();
+                 }
+             }
++            for partition in self.partitions.values_mut() {
++                partition.clear_storage(Some(url));
++            }
+         } else {
+             self.cookies_map.clear();
++            self.partitions.clear();
+         }
+     }
+
+@@ -215,6 +236,9 @@
+                 }
+             }
+         }
++        for partition in self.partitions.values_mut() {
++            partition.delete_cookie_with_name(url, name.clone());
++        }
+     }
+
+     // http://tools.ietf.org/html/rfc6265#section-5.3
+@@ -332,6 +356,9 @@
+             // > - A user agent evicts expired cookies from the cookie store.
+             self.process_cookie_changes(&expired);
+         }
++        for partition in self.partitions.values_mut() {
++            partition.remove_expired_cookies_for_url(url);
++        }
+     }
+
+     pub fn remove_all_expired_cookies(&mut self) {
+@@ -347,12 +374,30 @@
+         // > process cookie changes.
+         // > - A user agent evicts expired cookies from the cookie store.
+         self.process_cookie_changes(&expired);
++        for partition in self.partitions.values_mut() {
++            partition.remove_all_expired_cookies();
++        }
++        self.partitions.retain(|_, partition| !partition.cookies_map.is_empty());
+     }
 
      // http://tools.ietf.org/html/rfc6265#section-5.4
      pub fn cookies_for_url(&mut self, url: &ServoUrl, source: CookieSource) -> Option<String> {
@@ -729,7 +810,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 
          let reducer = |acc: String, cookie: Cookie<'static>| -> String {
              // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order:
-@@ -238,9 +252,16 @@
+@@ -370,9 +415,16 @@
          };
 
          // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order
@@ -739,16 +820,16 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +        let result = cookie_list
 +            .inspect(|_| sent_count += 1)
 +            .fold(String::new(), reducer);
-+
+
+-        info!(" === COOKIES SENT: {}", result);
 +        // Mercury: log only the number of cookies, never the cookie string (it holds the values of session
 +        // cookies). Servo logs the string at info level (EC13).
 +        info!(" === COOKIES SENT: {} cookie(s)", sent_count);
-
--        info!(" === COOKIES SENT: {}", result);
++
          match result.len() {
              0 => None,
              _ => Some(result),
-@@ -273,12 +294,24 @@
+@@ -405,12 +457,24 @@
          url: &'a ServoUrl,
          source: CookieSource,
      ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
@@ -774,7 +855,45 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
              .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
                  // The user agent SHOULD sort the cookie-list
                  CookieStorage::cookie_comparator(a, b)
-@@ -299,6 +332,11 @@
+@@ -423,14 +487,45 @@
+     }
+
+     pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {
+-        self.cookies_map
+-            .keys()
+-            .cloned()
+-            .map(SiteDescriptor::new)
+-            .collect()
++        // Mercury: the partitions are listed too, under their top-level site and under every host
++        // they hold, so a site whose only cookies are partitioned is visible (and clearable).
++        let mut sites: Vec<String> = self.cookies_map.keys().cloned().collect();
++        for (partition_site, partition) in &self.partitions {
++            sites.push(partition_site.clone());
++            sites.extend(
++                partition
++                    .cookie_site_descriptors()
++                    .into_iter()
++                    .map(|descriptor| descriptor.name),
++            );
++        }
++        sites.sort();
++        sites.dedup();
++        sites.into_iter().map(SiteDescriptor::new).collect()
++    }
++
++    // Mercury: every cookie that matches `url`, the partitioned ones (of every partition) included.
++    // The embedder's site listing uses it; `document.cookie` keeps `cookies_data_for_url`, which
++    // sees the first-party cookies only, as CHIPS requires.
++    pub fn cookies_data_for_url_including_partitions(
++        &mut self,
++        url: &ServoUrl,
++        source: CookieSource,
++    ) -> Vec<Cookie<'static>> {
++        let mut cookies: Vec<Cookie<'static>> = self.cookies_data_for_url(url, source).collect();
++        for partition in self.partitions.values_mut() {
++            cookies.extend(partition.cookies_data_for_url(url, source));
++        }
++        cookies
      }
  }
 
@@ -783,9 +902,71 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +    true
 +}
 +
- fn reg_host(url: &str) -> String {
++
+ /// <https://cookiestore.spec.whatwg.org/#observable-changes>
+ fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<CookieChange> {
+     // > The observable changes for url are the set of cookie changes to cookies in a cookie store
+@@ -450,7 +545,7 @@
+         .collect()
+ }
+
+-fn reg_host(url: &str) -> String {
++pub(crate) fn reg_host(url: &str) -> String {
      let host_for_ip_parse = url
          .strip_prefix('[')
+         .and_then(|url| url.strip_suffix(']'))
+@@ -463,7 +558,7 @@
+     reg_suffix(url).to_lowercase()
+ }
+
+-fn is_cookie_expired(cookie: &ServoCookie) -> bool {
++pub(crate) fn is_cookie_expired(cookie: &ServoCookie) -> bool {
+     matches!(cookie.expiry_time, Some(date_time) if date_time <= SystemTime::now())
+ }
+
+diff --git a/disk_cache.rs b/disk_cache.rs
+--- a/disk_cache.rs
++++ b/disk_cache.rs
+@@ -365,6 +365,39 @@
+         }
+     }
+
++    // Mercury: stores many entries at once, for the persist-at-exit path (mercury_cache.rs, EF11, net-2).
++    pub(crate) async fn store_all(&self, entries: Vec<(CacheKey, CacheEntry)>) {
++        for (key, entry) in entries {
++            self.store(key, entry).await;
++        }
++    }
++
++    // Mercury: removes every disk entry a predicate accepts (mercury_cache.rs, EC11, net-2).
++    pub(crate) async fn remove_where(&self, predicate: &dyn Fn(&CacheKey) -> bool) {
++        let mut inner = self.inner.lock().await;
++        let keys: Vec<String> = inner
++            .entries
++            .iter()
++            .filter(|metadata| predicate(&metadata.key))
++            .map(|metadata| metadata.key.as_ref().to_owned())
++            .collect();
++        for key in &keys {
++            let (query, values) = Query::delete()
++                .from_table(DiskCacheTable::Table)
++                .and_where(Expr::col(DiskCacheTable::Key).eq(key.as_str()))
++                .build_rusqlite(SqliteQueryBuilder);
++            if inner
++                .db
++                .execute(query.as_str(), &*values.as_params())
++                .is_err()
++            {
++                error!("Could not delete cached data from disk");
++            }
++        }
++        inner.entries.retain(|metadata| !predicate(&metadata.key));
++        inner.size = inner.entries.iter().map(|metadata| metadata.size).sum();
++    }
++
+     /// Clears the disk cache.
+     /// Should only be called in sync context and will panic.
+     #[servo_tracing::instrument(skip(self))]
 diff --git a/embedder.rs b/embedder.rs
 --- a/embedder.rs
 +++ b/embedder.rs
@@ -823,21 +1004,22 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  use log::{debug, trace, warn};
  use malloc_size_of_derive::MallocSizeOf;
  use mime::{self, Mime};
-@@ -23,10 +20,9 @@
+@@ -23,10 +20,10 @@
  use net_traits::http_status::HttpStatus;
  use net_traits::policy_container::PolicyContainer;
  use net_traits::request::{
 -    BodyChunkRequest, BodyChunkResponse, CredentialsMode, Destination, Initiator,
 -    InsecureRequestsPolicy, InternalRequest, Origin, ParserMetadata, RedirectMode, Referrer,
--    Request, RequestBody, RequestId, RequestMode, ResponseTainting, is_cors_safelisted_method,
--    is_cors_safelisted_request_header,
+-    Request, RequestBody, RequestId, RequestMode, ResponseTainting, UpgradeInsecureNavigations,
+-    is_cors_safelisted_method, is_cors_safelisted_request_header,
 +    CredentialsMode, Destination, Initiator, InsecureRequestsPolicy, InternalRequest, Origin,
 +    ParserMetadata, RedirectMode, Referrer, Request, RequestBody, RequestId, RequestMode,
-+    ResponseTainting, is_cors_safelisted_method, is_cors_safelisted_request_header,
++    ResponseTainting, UpgradeInsecureNavigations, is_cors_safelisted_method,
++    is_cors_safelisted_request_header,
  };
  use net_traits::response::{Response, ResponseBody, ResponseType, TerminationReason};
  use net_traits::{
-@@ -37,7 +33,6 @@
+@@ -37,7 +34,6 @@
  use parking_lot::Mutex;
  use profile_traits::generic_callback::GenericCallback as ProfileGenericCallback;
  use rustc_hash::FxHashMap;
@@ -845,7 +1027,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  use serde::{Deserialize, Serialize};
  use servo_base::generic_channel::CallbackSetter;
  use servo_base::id::PipelineId;
-@@ -335,6 +330,31 @@
+@@ -337,6 +333,31 @@
      Some(csp_request)
  }
 
@@ -877,7 +1059,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
  /// <https://www.w3.org/TR/CSP/#should-block-request>
  pub fn should_request_be_blocked_by_csp(
      csp_request: &csp::Request,
-@@ -506,7 +526,13 @@
+@@ -508,7 +529,13 @@
      if should_request_be_blocked_due_to_a_bad_port(&request.current_url()) {
          response = Some(Response::network_error(NetworkError::InvalidPort));
      }
@@ -892,7 +1074,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
          response = Some(Response::network_error(NetworkError::MixedContent));
      }
 
-@@ -527,7 +553,12 @@
+@@ -529,7 +556,12 @@
          Referrer::ReferrerUrl(referrer_source) | Referrer::Client(referrer_source) => {
              request.headers.remove(header::REFERER);
              determine_requests_referrer(
@@ -906,7 +1088,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
                  referrer_source,
                  request.current_url(),
              )
-@@ -545,8 +576,8 @@
+@@ -547,8 +579,8 @@
      // Step 11. If recursive is false, then run the remaining steps in parallel.
      // Not applicable: see fetch_async.
 
@@ -917,7 +1099,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 
      // Intercept the request and maybe override the response.
      context
-@@ -553,9 +584,32 @@
+@@ -555,9 +587,32 @@
          .request_interceptor
          .lock()
          .await
@@ -951,7 +1133,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
      let mut response = match response {
          Some(response) => response,
          // Step 12. If response is null, then set response to the result
-@@ -707,8 +761,17 @@
+@@ -709,8 +764,17 @@
              should_be_blocked_due_to_nosniff(request.destination, &response.headers);
          let should_replace_with_mime_type_error = !response_is_network_error &&
              should_be_blocked_due_to_mime_type(request.destination, &response.headers);
@@ -970,7 +1152,16 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
          let should_replace_with_csp_error = csp_request.is_some_and(|csp_request| {
              let (check_result, violations) = should_response_be_blocked_by_csp(
                  &csp_request,
-@@ -1014,67 +1077,10 @@
+@@ -874,6 +938,8 @@
+     // Send Response to Devtools
+     send_response_to_devtools(request, context, &response, None);
+     send_security_info_to_devtools(request, context, &response);
++    // Mercury: the TLS facts of a main-frame document go to the embedder (EC26).
++    crate::mercury_security_info::notify_main_frame_security_info(request, context, &response);
+
+     // Step 23.
+     if !response_loaded {
+@@ -1032,67 +1098,10 @@
      response
  }
 
@@ -1042,7 +1233,7 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 
  /// [Scheme fetch](https://fetch.spec.whatwg.org#scheme-fetch)
  async fn scheme_fetch(
-@@ -1099,9 +1105,8 @@
+@@ -1117,9 +1126,8 @@
          },
 
          "chrome" if url_and_blob_lock.path() == "allowcert" => {
@@ -1057,7 +1248,18 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
 diff --git a/hsts.rs b/hsts.rs
 --- a/hsts.rs
 +++ b/hsts.rs
-@@ -147,6 +147,35 @@
+@@ -139,6 +139,10 @@
+
+     pub fn is_host_secure(&self, host: &str) -> bool {
+         let base_domain = reg_suffix(host);
++        // Mercury: an entry that is itself a public suffix covers its subdomains too (FU-5).
++        if crate::mercury_hsts::is_listed_above(&self.0, base_domain) {
++            return true;
++        }
+         let parts = host[..host.len() - base_domain.len()].rsplit_terminator('.');
+         let mut domain_to_test = base_domain.to_owned();
+
+@@ -164,6 +168,35 @@
  }
 
  impl HstsList {
@@ -1093,10 +1295,51 @@ diff --git a/hsts.rs b/hsts.rs
      pub fn is_host_secure(&self, host: &str) -> bool {
          if PRELOAD_LIST_ENTRIES.is_host_secure(host) {
              info!("{host} is in the preload list");
+diff --git a/http_cache.rs b/http_cache.rs
+--- a/http_cache.rs
++++ b/http_cache.rs
+@@ -128,6 +128,11 @@
+     pub fn from_url(url: ServoUrl) -> CacheKey {
+         CacheKey { url }
+     }
++
++    // Mercury: the URL of the entry, for per-site clearing (mercury_cache.rs, EC11, net-2).
++    pub(crate) fn url(&self) -> &ServoUrl {
++        &self.url
++    }
+ }
+
+ /// A complete cached resource.
+@@ -290,8 +295,10 @@
+ /// to modify the cached entries. This is ok because `CachedResource` are cheap to clone
+ pub struct HttpCache {
+     /// cached responses.
+-    entries: QuickCache,
+-    disk_cache: Option<std::sync::Arc<DiskCache>>,
++    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
++    pub(crate) entries: QuickCache,
++    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
++    pub(crate) disk_cache: Option<std::sync::Arc<DiskCache>>,
+ }
+
+ impl std::fmt::Debug for HttpCache {
 diff --git a/http_loader.rs b/http_loader.rs
 --- a/http_loader.rs
 +++ b/http_loader.rs
-@@ -99,6 +99,12 @@
+@@ -83,6 +83,7 @@
+ };
+ use crate::cookie::ServoCookie;
+ use crate::cookie_storage::CookieStorage;
++use crate::mercury_partitions::{CookieAccess, CookieScope};
+ use crate::decoder::Decoder;
+ #[cfg(feature = "devtools")]
+ use crate::devtools::{
+@@ -98,10 +99,17 @@
+ use crate::fetch::headers::{SecFetchDest, SecFetchMode, SecFetchSite, SecFetchUser};
+ use crate::fetch::methods::{Data, DoneChannel, FetchContext, Target, fetch, main_fetch};
+ use crate::hsts::HstsList;
++use crate::mercury_client_slot::ClientSlot;
+ use crate::http_cache::{
      CacheKey, CachedResourcesOrGuard, HttpCache, ValidationStatus, construct_response,
      invalidate_cached_resources, refresh,
  };
@@ -1109,8 +1352,13 @@ diff --git a/http_loader.rs b/http_loader.rs
  use crate::resource_thread::{AuthCache, AuthCacheEntry};
  use crate::websocket_loader::start_websocket;
 
-@@ -129,6 +135,8 @@
-     pub client: ServoClient,
+@@ -129,9 +137,12 @@
+     pub auth_cache: RwLock<AuthCache>,
+     pub cors_cache: RwLock<CorsCache>,
+     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
+-    pub client: ServoClient,
++    // Mercury: the client is replaceable, so that a revoke drops its pooled connections (EC27, net-2).
++    pub client: ClientSlot,
      pub override_manager: CertificateErrorOverrideManager,
      pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
 +    // Mercury: what the network layer allows (third-party cookies, SameSite, GPC, ...); see net_policy.rs.
@@ -1118,7 +1366,7 @@ diff --git a/http_loader.rs b/http_loader.rs
  }
 
  impl HttpState {
-@@ -167,8 +175,16 @@
+@@ -170,8 +181,16 @@
          let for_proxy = response.status == StatusCode::PROXY_AUTHENTICATION_REQUIRED;
 
          // If this is not actually a navigation request return None.
@@ -1136,7 +1384,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
 
          let (sender, receiver) = tokio::sync::oneshot::channel();
-@@ -179,7 +195,12 @@
+@@ -182,7 +201,12 @@
                  for_proxy,
                  sender,
              ));
@@ -1150,27 +1398,30 @@ diff --git a/http_loader.rs b/http_loader.rs
      }
  }
 
-@@ -355,14 +376,18 @@
+@@ -358,33 +382,53 @@
      }
  }
 
-+// Mercury: only called where the network policy has allowed cookies for the request (`cookies_allowed`), and
-+// `may_send` is the SameSite rule, asked for each cookie (mercury_cookies.rs).
++// Mercury: only called where the network policy gives the request cookie access (`cookie_access`), and
++// `may_send` is the SameSite rule, asked for each cookie (mercury_cookies.rs). `scope` routes partitioned
++// cookies to the partition of the top-level site (EC7).
  fn set_request_cookies(
      url: &ServoUrl,
      headers: &mut HeaderMap,
      cookie_jar: &RwLock<CookieStorage>,
++    scope: &CookieScope,
 +    may_send: &dyn Fn(&cookie::Cookie<'static>) -> bool,
  ) {
      let mut cookie_jar = cookie_jar.write();
      cookie_jar.remove_expired_cookies_for_url(url);
 -    if let Some(cookie_list) = cookie_jar.cookies_for_url(url, CookieSource::HTTP) &&
-+    // Mercury: `cookies_for_request`, the same as `cookies_for_url` with the rule applied.
-+    if let Some(cookie_list) = cookie_jar.cookies_for_request(url, CookieSource::HTTP, may_send) &&
-         let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
+-        let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
++    // Mercury: `cookies_for_scope`, the same as `cookies_for_request` with the scope applied.
++    if let Some(cookie_list) =
++        cookie_jar.cookies_for_scope(url, CookieSource::HTTP, scope, may_send) &&
++            let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
      {
          headers.insert(header::COOKIE, cookie_list_header_value);
-@@ -369,19 +394,30 @@
      }
  }
 
@@ -1180,39 +1431,42 @@ diff --git a/http_loader.rs b/http_loader.rs
 +    cookie_jar: &RwLock<CookieStorage>,
 +    request: &ServoUrl,
 +    cookie_val: &str,
++    scope: &CookieScope,
 +    accept: &dyn Fn(&cookie::Cookie<'static>) -> bool,
 +) {
      let mut cookie_jar = cookie_jar.write();
      let source = CookieSource::HTTP;
 
 -    if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) {
+-        cookie_jar.push(cookie, request, source);
 +    if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) &&
 +        accept(&cookie.cookie)
 +    {
-         cookie_jar.push(cookie, request, source);
++        cookie_jar.push_scoped(cookie, request, source, scope);
      }
  }
 
-+// Mercury: only called where the network policy has allowed cookies for the request (`cookies_allowed`), and
++// Mercury: only called where the network policy gives the request cookie access (`cookie_access`), and
 +// `accept` is the SameSite rule for each cookie (mercury_cookies.rs).
  fn set_cookies_from_headers(
      url: &ServoUrl,
      headers: &HeaderMap,
      cookie_jar: &RwLock<CookieStorage>,
++    scope: &CookieScope,
 +    accept: &dyn Fn(&cookie::Cookie<'static>) -> bool,
  ) {
      for cookie in headers.get_all(header::SET_COOKIE) {
          let cookie_bytes = cookie.as_bytes();
-@@ -389,7 +425,7 @@
+@@ -392,7 +436,7 @@
              continue;
          }
          if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
 -            set_cookie_for_url(cookie_jar, url, cookie_str);
-+            set_cookie_for_url(cookie_jar, url, cookie_str, accept);
++            set_cookie_for_url(cookie_jar, url, cookie_str, scope, accept);
          }
      }
  }
-@@ -1530,6 +1566,14 @@
+@@ -1553,6 +1597,14 @@
              .typed_insert::<UserAgent>(context.user_agent.parse().unwrap());
      }
 
@@ -1227,7 +1481,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      // Steps 8.16 to 8.18
      append_cache_data_to_headers(http_request);
 
-@@ -1555,12 +1599,21 @@
+@@ -1578,12 +1630,23 @@
      if include_credentials {
          // Substep 1
          // TODO http://mxr.mozilla.org/servo/source/components/net/http_loader.rs#504
@@ -1242,11 +1496,13 @@ diff --git a/http_loader.rs b/http_loader.rs
 +        // is asked for each cookie of the others (EC5, EC6; mercury_cookies.rs).
 +        let net_policy = &context.state.net_policy;
 +        let cookie_context = RequestContext::of_request(net_policy, http_request);
-+        if net_policy.cookies_allowed(&cookie_context.sites) {
++        let scope = cookie_context.scope(net_policy);
++        if scope.access != CookieAccess::Nothing {
 +            set_request_cookies(
 +                &current_url,
 +                &mut http_request.headers,
 +                &context.state.cookie_jar,
++                &scope,
 +                &|cookie| mercury_cookies::cookie_may_be_sent(net_policy, &cookie_context, cookie),
 +            );
 +        } else {
@@ -1255,7 +1511,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          // Substep 2
          if !http_request.headers.contains_key(header::AUTHORIZATION) {
              // Substep 3
-@@ -1969,9 +2022,10 @@
+@@ -1992,9 +2055,10 @@
      revalidation_request.service_workers_mode = ServiceWorkersMode::None;
 
      let context = context.clone();
@@ -1268,7 +1524,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      spawn_task(async move {
          let mut target = DiscardFetch;
-@@ -2183,9 +2237,11 @@
+@@ -2206,9 +2270,11 @@
      let url = request.current_url();
      let request_id = request.id.0;
      if log_enabled!(log::Level::Info) {
@@ -1283,7 +1539,20 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2279,9 +2335,14 @@
+@@ -2280,9 +2346,11 @@
+         // Let connection be the result of obtaining a connection, given networkPartitionKey,
+         // request’s current URL, includeCredentials, and newConnection.
+         _ => {
++            // Mercury: one client for the whole request; a revoke replaces the slot's, not this clone (EC27).
++            let client = context.state.client.get();
+             let response_future = obtain_response(
+                 fetch_params,
+-                &context.state.client,
++                &client,
+                 &url,
+                 body,
+                 Some(&request_id),
+@@ -2302,9 +2370,14 @@
      let request = &mut fetch_params.request;
 
      if log_enabled!(log::Level::Info) {
@@ -1301,7 +1570,7 @@ diff --git a/http_loader.rs b/http_loader.rs
          }
      }
 
-@@ -2327,9 +2388,9 @@
+@@ -2350,9 +2423,9 @@
      response.status = HttpStatus::new(response_stream.status(), status_text);
 
      info!(
@@ -1313,7 +1582,7 @@ diff --git a/http_loader.rs b/http_loader.rs
      );
      response.headers = response_stream.headers().clone();
      response.referrer = request.referrer.to_url().cloned();
-@@ -2411,7 +2472,7 @@
+@@ -2434,7 +2507,7 @@
                  future::ready(Ok(response_body_accumulator))
              })
              .and_then(move |complete_response_body| {
@@ -1322,7 +1591,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = complete_response_body.lock();
                  let mut completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2440,13 +2501,13 @@
+@@ -2471,13 +2544,13 @@
              })
              .map_err(move |error| {
                  if let std::io::ErrorKind::InvalidData = error.kind() {
@@ -1338,7 +1607,7 @@ diff --git a/http_loader.rs b/http_loader.rs
                  let mut body = response_body2.lock();
                  let completed_body = match *body {
                      ResponseBody::Receiving(ref mut body) => std::mem::take(body),
-@@ -2475,14 +2536,25 @@
+@@ -2506,14 +2579,27 @@
 
      // TODO this step isn't possible yet
      // Step 15
@@ -1350,11 +1619,13 @@ diff --git a/http_loader.rs b/http_loader.rs
 +    if credentials_flag && response.headers.contains_key(header::SET_COOKIE) {
 +        let net_policy = &context.state.net_policy;
 +        let cookie_context = RequestContext::of_request(net_policy, request);
-+        if net_policy.cookies_allowed(&cookie_context.sites) {
++        let scope = cookie_context.scope(net_policy);
++        if scope.access != CookieAccess::Nothing {
 +            set_cookies_from_headers(
 +                &url,
 +                &response.headers,
 +                &context.state.cookie_jar,
++                &scope,
 +                &|cookie| mercury_cookies::accept_set_cookie(net_policy, &cookie_context, cookie),
 +            );
 +        }
@@ -1369,7 +1640,7 @@ diff --git a/http_loader.rs b/http_loader.rs
 
      // TODO these steps
      // Step 16
-@@ -2634,9 +2706,11 @@
+@@ -2665,9 +2751,11 @@
              return Response::network_error(NetworkError::CorsMethod);
          }
 
@@ -1386,7 +1657,7 @@ diff --git a/http_loader.rs b/http_loader.rs
 diff --git a/image_cache.rs b/image_cache.rs
 --- a/image_cache.rs
 +++ b/image_cache.rs
-@@ -86,11 +86,10 @@
+@@ -89,11 +89,10 @@
      bytes: &[u8],
      usvg_options: Arc<usvg::Options>,
  ) -> Result<usvg::Tree, &'static str> {
@@ -1402,7 +1673,7 @@ diff --git a/image_cache.rs b/image_cache.rs
  }
 
  fn decode_bytes_sync(
-@@ -845,7 +844,8 @@
+@@ -848,7 +847,8 @@
 
          let opt = usvg::Options {
              image_href_resolver: usvg::ImageHrefResolver {
@@ -1424,10 +1695,12 @@ diff --git a/lib.rs b/lib.rs
  pub mod connector;
  pub mod cookie;
  pub mod cookie_storage;
-@@ -19,6 +21,10 @@
+@@ -19,6 +21,12 @@
  pub mod http_loader;
  pub mod image_cache;
  pub mod local_directory_listing;
++// Mercury: preloaded HSTS entries that are public suffixes cover their subdomains (FU-5).
++mod mercury_hsts;
 +// Mercury: keeps cookie and credential values out of the logs (EC13), and refuses very deeply nested SVG
 +// images (D8). Both are Mercury files.
 +mod mercury_log;
@@ -1435,7 +1708,7 @@ diff --git a/lib.rs b/lib.rs
  pub mod protocols;
  pub mod request_interceptor;
  pub mod resource_thread;
-@@ -27,6 +33,18 @@
+@@ -27,6 +35,28 @@
  pub mod test_util;
  mod websocket_loader;
 
@@ -1447,9 +1720,19 @@ diff --git a/lib.rs b/lib.rs
 +pub mod mercury_auth;
 +pub mod mercury_cookies;
 +mod mercury_mixed_content;
++// Mercury: the replaceable HTTP client (EC27, net-2), re-exported for the tests and the shell.
++mod mercury_client_slot;
++pub use mercury_client_slot::ClientSlot;
++// Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
++mod mercury_partitions;
++// Mercury: the TLS facts of a main-frame document to the embedder (EC26, net-2).
++mod mercury_security_info;
++// Mercury: per-site clearing and persist-at-exit of the HTTP cache (EF11/EC11, net-2).
++mod mercury_cache;
 +mod mercury_rewrite;
 +pub mod mercury_ws;
 +pub mod net_policy;
++pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 +
  /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
  pub mod fetch {
@@ -1817,11 +2100,164 @@ new file mode 100644
 +        }
 +    }
 +}
+diff --git a/mercury_cache.rs b/mercury_cache.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_cache.rs
+@@ -0,0 +1,96 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: per-site clearing and persistence of the HTTP cache (EF11/EC11, net-2 lane). A new Mercury file,
++// written from the net-2 spec and the shape of Servo PR #49033 (the store-at-exit message); nothing in it is
++// copied from Servo or another project. The hooks are in `http_cache.rs`, `disk_cache.rs`,
++// `resource_thread.rs` and `servo-net-traits/lib.rs`; `MERCURY.md` lists them.
++
++//! The HTTP cache operations the shell needs but Servo 0.8 does not have: writing the memory cache to disk at
++//! exit (EF11), and removing the entries of a site when its data is cleared (EC11).
++//!
++//! Servo 0.8 only writes an entry to disk when it is evicted from the memory cache, so a short session leaves
++//! an empty disk cache. [`HttpCache::persist_to_disk`] stores every finished entry instead. Clearing matches
++//! by the registrable domain of the entry's URL, as site clearing does, and removes the entry from both the
++//! memory and the disk cache.
++
++use log::info;
++use net_traits::pub_domains::reg_suffix;
++use servo_url::ServoUrl;
++
++use crate::http_cache::{CacheEntry, CacheKey, HttpCache};
++
++/// The site of a host: an IP literal is its own site (the network partition key keeps it as it
++/// is), a domain is its registrable domain. Without the IP arm `reg_suffix("127.0.0.1")` is `"0.1"`.
++// Mercury: IP hosts are their own site (EC11, net-2).
++fn site_of_host(host: &str) -> String {
++    let bare = host
++        .strip_prefix('[')
++        .and_then(|rest| rest.strip_suffix(']'))
++        .unwrap_or(host);
++    if bare.parse::<std::net::IpAddr>().is_ok() {
++        // Kept as written: an IPv6 literal keeps its brackets.
++        return host.to_ascii_lowercase();
++    }
++    reg_suffix(host).to_ascii_lowercase()
++}
++
++/// Whether `url` belongs to one of `sites`: its host's site is one of them.
++fn url_belongs_to_sites(url: &ServoUrl, sites: &[String]) -> bool {
++    let Some(host) = url.host_str() else {
++        return false;
++    };
++    let site = site_of_host(host);
++    sites
++        .iter()
++        .any(|wanted| wanted.eq_ignore_ascii_case(&site))
++}
++
++impl HttpCache {
++    /// Removes the memory and disk entries of `sites` (EC11).
++    // Public because the integration tests in tests/ are a separate crate.
++    pub async fn clear_for_sites(&self, sites: &[String]) {
++        let keys: Vec<CacheKey> = self
++            .entries
++            .iter()
++            .filter(|(key, _)| url_belongs_to_sites(key.url(), sites))
++            .map(|(key, _)| key)
++            .collect();
++        for key in keys {
++            self.entries.remove(&key);
++        }
++        if let Some(disk_cache) = &self.disk_cache {
++            disk_cache
++                .remove_where(&|key: &CacheKey| url_belongs_to_sites(key.url(), sites))
++                .await;
++        }
++    }
++
++    /// Whether the disk cache holds an entry for `url`. For the tests: they read back what
++    /// [`persist_to_disk`](Self::persist_to_disk) wrote without building a second `HttpCache`, which would
++    /// race with the other tests on the process-wide disk-cache preference.
++    #[cfg(feature = "test-util")]
++    pub async fn disk_entry_exists_for_test(&self, url: ServoUrl) -> bool {
++        let Some(disk_cache) = self.disk_cache.clone() else {
++            return false;
++        };
++        disk_cache.get(CacheKey::from_url(url)).await.is_some()
++    }
++
++    /// Writes every entry of the memory cache to the disk cache (EF11). A no-op without a disk cache.
++    // Public because the integration tests in tests/ are a separate crate.
++    pub async fn persist_to_disk(&self) {
++        let Some(disk_cache) = self.disk_cache.clone() else {
++            return;
++        };
++        let entries: Vec<(CacheKey, CacheEntry)> = self
++            .entries
++            .iter()
++            .map(|(key, entry)| (key, entry))
++            .collect();
++        info!(
++            "Persisting {} HTTP cache entries to disk",
++            entries.len()
++        );
++        disk_cache.store_all(entries).await;
++    }
++}
+diff --git a/mercury_client_slot.rs b/mercury_client_slot.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_client_slot.rs
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the HTTP client of the resource thread, replaceable at run time (EC27, net-2 lane). A new Mercury
++// file, written from the net-2 spec; nothing in it is copied from Servo or another project. The hooks are in
++// `http_loader.rs`, `resource_thread.rs`, `certificate_exceptions.rs` and `lib.rs`; `MERCURY.md` lists them.
++
++//! A `ServoClient` behind a lock, with the factory that builds a fresh one.
++//!
++//! Revoking a certificate exception must drop the connections that were opened under it: `hyper` keeps
++//! them in the client's pool (HTTP/1 keep-alive, HTTP/2), and offers no per-host eviction. The only way to
++//! drop them is to replace the whole client, so [`HttpState`](crate::http_loader::HttpState) holds a
++//! [`ClientSlot`] instead of the client: a request takes one clone from [`ClientSlot::get`] at its start,
++//! and a revoke calls [`ClientSlot::rebuild`]. A request that is already in flight keeps the client it
++//! took, so it finishes on the old connections while the next request uses the new client.
++
++use parking_lot::RwLock;
++
++use crate::connector::ServoClient;
++
++/// A `ServoClient` that can be replaced by a newly built one.
++pub struct ClientSlot {
++    client: RwLock<ServoClient>,
++    factory: Box<dyn Fn() -> ServoClient + Send + Sync>,
++}
++
++impl ClientSlot {
++    /// Creates the slot, building the first client with `factory`.
++    pub fn new(factory: Box<dyn Fn() -> ServoClient + Send + Sync>) -> Self {
++        let client = factory();
++        ClientSlot {
++            client: RwLock::new(client),
++            factory,
++        }
++    }
++
++    /// A clone of the current client. A request keeps it for its whole life, so a later rebuild does not
++    /// change its connections.
++    pub fn get(&self) -> ServoClient {
++        self.client.read().clone()
++    }
++
++    /// Replaces the client with a newly built one, dropping the pooled connections of the old one (except
++    /// those a request in flight still holds).
++    pub fn rebuild(&self) {
++        *self.client.write() = (self.factory)();
++    }
++}
 diff --git a/mercury_cookies.rs b/mercury_cookies.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_cookies.rs
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,325 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the cookie rules of the network policy: third-party cookies blocked (EC5) and SameSite enforced
@@ -1864,6 +2300,7 @@ new file mode 100644
 +use crate::cookie::ServoCookie;
 +use crate::cookie_storage::CookieStorage;
 +use crate::http_loader::HttpState;
++use crate::mercury_partitions::{CookieAccess, CookieScope};
 +use crate::net_policy::{
 +    NetPolicy, Party, RequestParts, RequestSites, site_key_of_origin, site_key_of_url,
 +};
@@ -1913,6 +2350,16 @@ new file mode 100644
 +            sites,
 +        }
 +    }
++
++    /// Which cookies the request may use, the partition of its top-level site and the lifetime cap. Counts a
++    /// withheld request once, in [`NetPolicy::stats`]; call it once per request.
++    pub(crate) fn scope(&self, policy: &NetPolicy) -> CookieScope {
++        CookieScope {
++            access: policy.cookie_access(&self.sites),
++            partition: self.sites.top_level.clone().filter(|site| !site.is_empty()),
++            lifetime_cap: policy.cookie_lifetime_cap(),
++        }
++    }
 +}
 +
 +/// RFC 9110 section 9.2.1: the safe methods.
@@ -1937,6 +2384,11 @@ new file mode 100644
 +    let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
 +        return false;
 +    };
++    // Mercury: an ancestor of the document is on another site (EC6b): not same-site, whatever the
++    // initiator looks like.
++    if parts.client.is_some_and(|client| client.cross_site_ancestor) {
++        return false;
++    }
 +    // No redirect hop (and not the first URL) may be on another site.
 +    if parts
 +        .urls
@@ -1986,7 +2438,7 @@ new file mode 100644
 +        Restriction::Strict => context.same_site,
 +        Restriction::Lax => {
 +            context.same_site || (context.sites.top_level_navigation && context.safe_method)
-+        },
++        }
 +    }
 +}
 +
@@ -1998,6 +2450,9 @@ new file mode 100644
 +    context: &RequestContext,
 +    cookie: &Cookie<'_>,
 +) -> bool {
++    if !accept_partitioned(cookie) {
++        return false;
++    }
 +    if !policy.same_site_enforcement() {
 +        return true;
 +    }
@@ -2009,8 +2464,13 @@ new file mode 100644
 +        // Same-site, or a navigation of the top-level page (which may set a cookie for the site it is going to).
 +        Restriction::Strict | Restriction::Lax => {
 +            context.same_site || context.sites.top_level_navigation
-+        },
++        }
 +    }
++}
++
++/// CHIPS (EC7): a `Partitioned` cookie is stored only with `Secure`. Any other cookie passes.
++pub(crate) fn accept_partitioned(cookie: &Cookie<'_>) -> bool {
++    cookie.partitioned() != Some(true) || cookie.secure().unwrap_or(false)
 +}
 +
 +/// The `Cookie` header text for a `GET` that the **browser** makes for a top-level page of its own, outside the
@@ -2028,9 +2488,7 @@ new file mode 100644
 +) -> Option<String> {
 +    let site = site_key_of_url(url);
 +    let context = RequestContext {
-+        same_site: earlier_hops
-+            .iter()
-+            .all(|hop| site_key_of_url(hop) == site),
++        same_site: earlier_hops.iter().all(|hop| site_key_of_url(hop) == site),
 +        safe_method: true,
 +        sites: RequestSites {
 +            top_level: Some(site.clone()),
@@ -2040,17 +2498,19 @@ new file mode 100644
 +            party: Party::First,
 +        },
 +    };
-+    if !policy.cookies_allowed(&context.sites) {
++    let scope = context.scope(policy);
++    if scope.access == CookieAccess::Nothing {
 +        return None;
 +    }
 +    cookie_jar.remove_expired_cookies_for_url(url);
-+    cookie_jar.cookies_for_request(url, CookieSource::HTTP, &|cookie| {
++    cookie_jar.cookies_for_scope(url, CookieSource::HTTP, &scope, &|cookie| {
 +        cookie_may_be_sent(policy, &context, cookie)
 +    })
 +}
 +
-+/// `document.cookie` read: the cookie string the document may see, or `None`. A third-party document (or one
-+/// whose top-level site is unknown) sees nothing while third-party cookies are blocked.
++/// `document.cookie` read: the cookie string the document may see, or `None`. A third-party document sees only
++/// its partitioned cookies while CHIPS is on, and nothing while it is off (or when its top-level site is
++/// unknown).
 +pub(crate) fn document_cookie_string(
 +    state: &HttpState,
 +    url: &ServoUrl,
@@ -2059,18 +2519,19 @@ new file mode 100644
 +) -> Option<String> {
 +    let policy = &state.net_policy;
 +    let context = RequestContext::of_document(policy, url, partition_key);
-+    if !policy.cookies_allowed(&context.sites) {
++    let scope = context.scope(policy);
++    if scope.access == CookieAccess::Nothing {
 +        return None;
 +    }
 +    let mut cookie_jar = state.cookie_jar.write();
 +    cookie_jar.remove_expired_cookies_for_url(url);
-+    cookie_jar.cookies_for_request(url, source, &|cookie| {
++    cookie_jar.cookies_for_scope(url, source, &scope, &|cookie| {
 +        cookie_may_be_sent(policy, &context, cookie)
 +    })
 +}
 +
 +/// `document.cookie` write: the cookies the document may store. A third-party document's writes are dropped
-+/// while third-party cookies are blocked.
++/// while third-party cookies are blocked, except partitioned ones (`Secure`) while CHIPS is on.
 +pub(crate) fn store_document_cookies(
 +    state: &HttpState,
 +    url: &ServoUrl,
@@ -2080,7 +2541,8 @@ new file mode 100644
 +) {
 +    let policy = &state.net_policy;
 +    let context = RequestContext::of_document(policy, url, partition_key);
-+    if !policy.cookies_allowed(&context.sites) {
++    let scope = context.scope(policy);
++    if scope.access == CookieAccess::Nothing {
 +        return;
 +    }
 +    let mut cookie_jar = state.cookie_jar.write();
@@ -2090,7 +2552,7 @@ new file mode 100644
 +            continue;
 +        }
 +        if let Some(cookie) = ServoCookie::new_wrapped(cookie, url, source) {
-+            cookie_jar.push(cookie, url, source);
++            cookie_jar.push_scoped(cookie, url, source, &scope);
 +        }
 +    }
 +}
@@ -2104,27 +2566,182 @@ new file mode 100644
 +
 +/// For the WebSocket handshake (`websocket_loader.rs`): the `Cookie` header value to send, or `None`. The
 +/// caller builds the context once, with [`RequestContext::of_builder`], and passes it to
-+/// [`websocket_may_store_cookies`] and [`accept_set_cookie`] for the response.
++/// [`accept_set_cookie`] for the response (through `mercury_ws::ResponseCookies`).
 +pub(crate) fn websocket_cookie_header(
 +    state: &HttpState,
 +    context: &RequestContext,
 +    url: &ServoUrl,
 +) -> Option<String> {
 +    let policy = &state.net_policy;
-+    if !policy.cookies_allowed(&context.sites) {
++    let scope = context.scope(policy);
++    if scope.access == CookieAccess::Nothing {
 +        return None;
 +    }
 +    let mut cookie_jar = state.cookie_jar.write();
 +    cookie_jar.remove_expired_cookies_for_url(url);
-+    cookie_jar.cookies_for_request(url, CookieSource::HTTP, &|cookie| {
++    cookie_jar.cookies_for_scope(url, CookieSource::HTTP, &scope, &|cookie| {
 +        cookie_may_be_sent(policy, context, cookie)
 +    })
 +}
+diff --git a/mercury_hsts.rs b/mercury_hsts.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_hsts.rs
+@@ -0,0 +1,155 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: a preloaded HSTS entry that is itself a public suffix covers its subdomains (FU-5). This is a
++// new Mercury file; nothing in it is copied from Servo or another project. The hook is in `hsts.rs`,
++// `MERCURY.md` lists it.
 +
-+/// For the WebSocket handshake response: whether the `Set-Cookie` headers that came with it may be looked at
-+/// at all (third-party blocking). Each cookie must then pass [`accept_set_cookie`].
-+pub(crate) fn websocket_may_store_cookies(state: &HttpState, context: &RequestContext) -> bool {
-+    state.net_policy.cookies_allowed(&context.sites)
++//! The HSTS preload check for the host's ancestors above its registrable domain.
++//!
++//! Servo's `HstsPreloadList::is_host_secure` starts its walk at `reg_suffix(host)`, the public suffix
++//! plus one label, and only adds labels from there. An entry that is itself a public suffix (`dev`,
++//! `appspot.com`, ...) is therefore never looked at for a host below it: `dev` covers the bare host
++//! `dev` only, and `http://example.dev/` is not upgraded. Chromium walks every parent down to the
++//! last label, and so does Mercury's `hsts-preload` tool (`Preload::is_secure` in
++//! `crates/mercury-devtools/src/hsts/fstmap.rs`). [`is_listed_above`] closes that gap for the
++//! preload list; the walk at and below the registrable domain stays Servo's own.
++
++/// Whether `map` lists a proper ancestor of `base_domain` (its parent, grandparent, ... down to the
++/// last label) with include-subdomains set.
++///
++/// `base_domain` is the registrable domain of the host being checked, so every ancestor is a
++/// suffix of the host but never the host itself; that is why the exact-host branch of Servo's rule
++/// (`id % 2 == 1 || domain == host`) is just the parity check here. The ids in the FST map are
++/// `2 * rank + include_subdomains`, so an odd id means the entry covers subdomains.
++pub(crate) fn is_listed_above(map: &fst::Map<impl AsRef<[u8]>>, base_domain: &str) -> bool {
++    // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so strip it: a fully-qualified host
++    // must find its public-suffix ancestors like any other.
++    let base_domain = base_domain.strip_suffix('.').unwrap_or(base_domain);
++    let mut ancestor = base_domain.split_once('.').map(|(_, parent)| parent);
++    while let Some(domain) = ancestor {
++        if map.get(domain).is_some_and(|id| id % 2 == 1) {
++            return true;
++        }
++        ancestor = domain.split_once('.').map(|(_, parent)| parent);
++    }
++    false
++}
++
++#[cfg(test)]
++mod tests {
++    use net::hsts::HstsPreloadList;
++
++    /// A preload list from `(host, include_subdomains)` pairs, built with the shipped id scheme
++    /// (`2 * rank + flag`, written in key order) so the parity rule reads it as Servo does.
++    fn preload(entries: &[(&str, bool)]) -> HstsPreloadList {
++        let mut entries = entries.to_vec();
++        entries.sort();
++        entries.dedup_by(|a, b| a.0 == b.0);
++        let mut builder = fst::MapBuilder::memory();
++        for (rank, (host, include_subdomains)) in entries.iter().enumerate() {
++            let id = 2 * rank as u64 + u64::from(*include_subdomains);
++            builder.insert(host, id).expect("keys in order");
++        }
++        let map =
++            fst::Map::new(builder.into_inner().expect("finish the map")).expect("a valid map");
++        HstsPreloadList(map)
++    }
++
++    #[test]
++    fn a_listed_public_suffix_covers_its_subdomains() {
++        let listed = preload(&[("dev", true)]);
++        assert!(listed.is_host_secure("dev"), "the bare host");
++        assert!(listed.is_host_secure("example.dev"), "one label below");
++        assert!(listed.is_host_secure("a.b.dev"), "two labels below");
++
++        // Without the flag an entry covers its exact host only, as at any other domain.
++        let not_listed = preload(&[("dev", false)]);
++        assert!(not_listed.is_host_secure("dev"));
++        assert!(!not_listed.is_host_secure("example.dev"));
++        assert!(!not_listed.is_host_secure("a.b.dev"));
++    }
++
++    #[test]
++    fn a_multi_label_public_suffix_covers_its_subdomains() {
++        // `appspot.com` is a public suffix, so the registrable domain of `foo.appspot.com` is
++        // itself and the walk never reached the entry before.
++        let listed = preload(&[("appspot.com", true)]);
++        assert!(listed.is_host_secure("appspot.com"));
++        assert!(listed.is_host_secure("foo.appspot.com"));
++        assert!(listed.is_host_secure("a.b.appspot.com"));
++
++        let not_listed = preload(&[("appspot.com", false)]);
++        assert!(not_listed.is_host_secure("appspot.com"));
++        assert!(!not_listed.is_host_secure("foo.appspot.com"));
++    }
++
++    #[test]
++    fn a_trailing_dot_host_still_finds_its_public_suffix_ancestor() {
++        // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so the walk must strip it or a
++        // fully-qualified host like `example.dev.` never reaches the `dev` entry.
++        let listed = preload(&[("dev", true)]);
++        assert!(listed.is_host_secure("example.dev."), "one label below");
++        assert!(listed.is_host_secure("a.b.dev."), "two labels below");
++    }
++
++    #[test]
++    fn an_entry_two_levels_above_the_registrable_domain_covers_too() {
++        // `a.b.example.co.uk` has the registrable domain `example.co.uk`, so the walk must visit
++        // `co.uk` and then `uk`. An implementation that stops after one ancestor stops at `co.uk`.
++        let listed = preload(&[("uk", true)]);
++        assert!(listed.is_host_secure("a.b.example.co.uk"));
++    }
++
++    #[test]
++    fn an_entry_above_the_registrable_domain_covers_too() {
++        // Nothing in the list is above a TLD, but the rule is "every ancestor to the last label",
++        // so a flagged `com` would cover every `.com` name (as it would in Chromium).
++        let listed = preload(&[("com", true)]);
++        assert!(listed.is_host_secure("example.com"));
++        assert!(listed.is_host_secure("a.b.example.com"));
++
++        let not_listed = preload(&[("com", false)]);
++        assert!(not_listed.is_host_secure("com"));
++        assert!(!not_listed.is_host_secure("example.com"));
++    }
++
++    #[test]
++    fn ordinary_entries_keep_servos_behaviour() {
++        let flagged = preload(&[("example.com", true)]);
++        assert!(flagged.is_host_secure("example.com"));
++        assert!(flagged.is_host_secure("a.b.example.com"));
++
++        let exact = preload(&[("paypal.com", false), ("www.paypal.com", false)]);
++        assert!(exact.is_host_secure("paypal.com"));
++        assert!(exact.is_host_secure("www.paypal.com"));
++        assert!(!exact.is_host_secure("login.paypal.com"));
++        assert!(!exact.is_host_secure("sub.www.paypal.com"));
++    }
++
++    #[test]
++    fn unrelated_hosts_are_not_secure() {
++        let list = preload(&[("dev", true), ("appspot.com", true), ("example.org", true)]);
++        for host in [
++            "example.com",
++            "notdev",
++            "example.dev.org",
++            "appspot.com.org",
++        ] {
++            assert!(!list.is_host_secure(host), "{host}");
++        }
++    }
++
++    #[test]
++    fn hsts_still_checks_the_ancestors_above_the_registrable_domain() {
++        // A Servo upgrade or a merge that drops the hook would leave the gap silently open.
++        let source = include_str!("hsts.rs");
++        assert!(
++            source.contains("mercury_hsts::is_listed_above"),
++            "hsts.rs no longer calls mercury_hsts::is_listed_above (FU-5)"
++        );
++        assert!(
++            source.contains("let base_domain = reg_suffix(host);"),
++            "hsts.rs changed its walk start; re-check where the hook belongs"
++        );
++    }
 +}
 diff --git a/mercury_log.rs b/mercury_log.rs
 new file mode 100644
@@ -2812,17 +3429,214 @@ new file mode 100644
 +pub(crate) fn report_blocked(context: &FetchContext, request: &Request) {
 +    context.state.embedder_proxy.send(NetToEmbedderMsg::Mercury(
 +        request.target_webview_id,
-+        MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked {
++        MercuryEmbedderMsg::Net(Box::new(NetMsg::MixedContentBlocked {
 +            url: request.current_url(),
 +            destination: request.destination,
-+        }),
++        })),
 +    ));
++}
+diff --git a/mercury_partitions.rs b/mercury_partitions.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_partitions.rs
+@@ -0,0 +1,192 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the partitioned cookie jar (EC7, storage side, net-2 lane, decisions N2-D1 to N2-D3). A new Mercury
++// file, written from the CHIPS draft and the net-2 spec; nothing in it is copied from Servo or another project.
++// The hooks are in `cookie_storage.rs` and `lib.rs`; `MERCURY.md` lists them.
++
++//! Cookies that are kept per top-level site (CHIPS, the `Partitioned` attribute).
++//!
++//! A `Set-Cookie` with `Partitioned` is kept in a **partition**, keyed by the top-level site of the request
++//! that set it (the network partition key). A partition is a [`CookieStorage`] of its own, so every rule of
++//! the jar (the `Secure` rule, the per-host cap, eviction, expiry) applies to it unchanged. A partitioned
++//! cookie that is not `Secure`, or that has no partition key, is refused: nothing is stored, nothing is sent.
++//!
++//! The unpartitioned cookies stay in the main jar and are sent only in [`CookieAccess::Full`] mode. In
++//! [`CookieAccess::PartitionedOnly`] (a third-party request with blocking on) only the partition of the
++//! top-level site is used. In [`CookieAccess::Nothing`] (the top-level site is unknown or opaque) nothing is
++//! stored and nothing is sent.
++//!
++//! At most [`MAX_PARTITIONS`] partitions exist; a new one over the cap is refused, and the cookie with it, while
++//! the existing partitions keep working.
++
++use std::time::{Duration, SystemTime};
++
++use cookie::Cookie;
++use log::{info, warn};
++use net_traits::CookieSource;
++use servo_url::ServoUrl;
++
++use crate::cookie::ServoCookie;
++use crate::cookie_storage::{CookieStorage, is_cookie_expired, reg_host};
++use crate::net_policy::SiteKey;
++
++/// The most partitions one jar holds. A partition beyond this is refused (fail closed).
++pub const MAX_PARTITIONS: usize = 2048;
++
++/// Which cookies a request may use, from the sites of the request (decision N2-D3).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum CookieAccess {
++    /// First party, or allowed: the unpartitioned jar and the partition of the top-level site.
++    Full,
++    /// Third party with blocking on, top-level site known: the partition of the top-level site only.
++    PartitionedOnly,
++    /// Top-level site unknown or opaque with blocking on: no cookie is stored or sent.
++    Nothing,
++}
++
++/// The cookie access of one request or document: its mode and the partition key (the top-level site).
++#[derive(Clone, Debug)]
++pub struct CookieScope {
++    pub access: CookieAccess,
++    pub partition: Option<SiteKey>,
++    /// EF12: the lifetime cap the policy holds when the scope is made; `None` keeps Servo's clamp.
++    pub lifetime_cap: Option<Duration>,
++}
++
++impl CookieStorage {
++    /// Stores a cookie that a request or document set, under the rules of its [`CookieScope`].
++    pub fn push_scoped(
++        &mut self,
++        cookie: ServoCookie,
++        url: &ServoUrl,
++        source: CookieSource,
++        scope: &CookieScope,
++    ) {
++        if scope.access == CookieAccess::Nothing {
++            return;
++        }
++        let mut cookie = cookie;
++        cap_lifetime(&mut cookie, scope.lifetime_cap, SystemTime::now());
++        if cookie.cookie.partitioned() != Some(true) {
++            if scope.access == CookieAccess::Full {
++                self.push(cookie, url, source);
++            }
++            return;
++        }
++        let Some(key) = scope.partition.as_ref() else {
++            return;
++        };
++        if !cookie.cookie.secure().unwrap_or(false) {
++            return;
++        }
++        if !self.partitions.contains_key(key) {
++            if self.partitions.len() >= MAX_PARTITIONS {
++                warn!(" === PARTITION REFUSED: the jar holds {} partitions", MAX_PARTITIONS);
++                return;
++            }
++            self.version = 2;
++        }
++        let max_per_host = self.max_per_host;
++        self.partitions
++            .entry(key.clone())
++            .or_insert_with(|| CookieStorage::new(max_per_host))
++            .push(cookie, url, source);
++    }
++
++    /// The cookie string a request or document may send, under the rules of its [`CookieScope`]: the cookies that
++    /// `may_send` accepts, sorted as RFC 6265 section 5.4 sorts them, in one string.
++    pub fn cookies_for_scope(
++        &mut self,
++        url: &ServoUrl,
++        source: CookieSource,
++        scope: &CookieScope,
++        may_send: &dyn Fn(&Cookie<'static>) -> bool,
++    ) -> Option<String> {
++        if scope.access == CookieAccess::Nothing {
++            return None;
++        }
++        let domain = reg_host(url.host_str().unwrap_or(""));
++        let CookieStorage {
++            cookies_map,
++            partitions,
++            ..
++        } = self;
++
++        let mut matched: Vec<&mut ServoCookie> = Vec::new();
++        if scope.access == CookieAccess::Full {
++            if let Some(cookies) = cookies_map.get_mut(&domain) {
++                matched.extend(
++                    cookies
++                        .iter_mut()
++                        .filter(|c| may_be_sent(c, url, source, may_send)),
++                );
++            }
++        }
++        if let Some(partition) = scope.partition.as_ref().and_then(|key| partitions.get_mut(key)) {
++            if let Some(cookies) = partition.cookies_map.get_mut(&domain) {
++                matched.extend(
++                    cookies
++                        .iter_mut()
++                        .filter(|c| may_be_sent(c, url, source, may_send)),
++                );
++            }
++        }
++        matched.sort_by(|a, b| CookieStorage::cookie_comparator(a, b));
++
++        let sent_count = matched.len();
++        let cookie_string = matched
++            .into_iter()
++            .map(|c| {
++                c.touch();
++                format!("{}={}", c.cookie.name(), c.cookie.value())
++            })
++            .collect::<Vec<_>>()
++            .join("; ");
++        // Mercury: the count only, never the string (EC13), as `cookies_for_request` does.
++        info!(" === COOKIES SENT: {} cookie(s)", sent_count);
++
++        match cookie_string.len() {
++            0 => None,
++            _ => Some(cookie_string),
++        }
++    }
++
++    /// How many partitions the jar holds.
++    pub fn partition_count(&self) -> usize {
++        self.partitions.len()
++    }
++}
++
++/// Whether a cookie of a jar may go with a request to `url`: not expired, it matches the URL, and the caller's
++/// rule accepts it. Expired cookies are never sent, even before the jar's clean-up has run.
++fn may_be_sent(
++    cookie: &ServoCookie,
++    url: &ServoUrl,
++    source: CookieSource,
++    may_send: &dyn Fn(&Cookie<'static>) -> bool,
++) -> bool {
++    !is_cookie_expired(cookie) &&
++        cookie.appropriate_for_url(url, source) &&
++        may_send(&cookie.cookie)
++}
++
++/// EF12: shortens a persistent cookie's expiry to at most `cap` from `now`. A session cookie, a
++/// cookie with no cap and an expiry in the past (a deletion) are unchanged: a cap never resurrects one.
++pub fn cap_lifetime(cookie: &mut ServoCookie, cap: Option<Duration>, now: SystemTime) {
++    let Some(cap) = cap else {
++        return;
++    };
++    if !cookie.persistent {
++        return;
++    }
++    let Some(expiry) = cookie.expiry_time else {
++        return;
++    };
++    if expiry <= now {
++        return;
++    }
++    let capped = now + cap;
++    if capped < expiry {
++        cookie.expiry_time = Some(capped);
++    }
 +}
 diff --git a/mercury_rewrite.rs b/mercury_rewrite.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_rewrite.rs
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,877 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: what the request interceptor tells the embedder about a request (frame identity, EC38 and
@@ -3192,7 +4006,8 @@ new file mode 100644
 +            has_trustworthy_ancestor_origin: false,
 +            network_partition_key: Some(Site::from_origin(&origin_url.origin())),
 +            browser_initiated_navigation: false,
-+        }
++        
++            cross_site_ancestor: false,}
 +    }
 +
 +    /// A subresource request from `page` to `target` (destination none, no-cors).
@@ -3698,6 +4513,99 @@ new file mode 100644
 +            assert!(!text.contains("://"), "{text}");
 +        }
 +    }
++}
+diff --git a/mercury_security_info.rs b/mercury_security_info.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury_security_info.rs
+@@ -0,0 +1,88 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: the TLS facts of a main-frame document to the embedder (EC26). New file; the only hook is
++// the one call in `fetch/methods.rs` beside the devtools security info. `MERCURY.md` lists it.
++
++//! The TLS facts of a main-frame document, for the padlock and the site information (EC26).
++//!
++//! Servo already builds a [`TlsSecurityInfo`] for every response that went over TLS
++//! (`http_loader.rs`, from the rustls handshake) and sends it to devtools. The browser process has no
++//! way to read it, so the padlock could not say anything about the connection of the page.
++//! [`notify_main_frame_security_info`] sends it to the embedder as
++//! `NetMsg::SecurityInfo { url, info }` (`servo-embedder-traits/mercury/net.rs`), converted to
++//! [`MainFrameTlsInfo`] because the embedder-traits crate does not depend on this one.
++//!
++//! Exactly one message per top-level document response, and only when all of these hold: the request
++//! has a web view (a worker's request has none), it is a top-level document ([`is_top_level_document`]:
++//! a document request that is not in a nested browsing context), the response is not a redirect hop
++//! (a manual redirect of a navigation returns its 3xx response here) and it carries TLS information.
++//! A subresource, a frame and an `http` page send nothing.
++//!
++//! The certificate chain travels to the browser process only. It is never logged: the message's
++//! `Debug` is the variant name, and [`MainFrameTlsInfo`]'s prints certificate lengths.
++//!
++//! Design reference (no code copied): Chromium's `SecurityStyleExplanations` / padlock model and
++//! Firefox's `nsISSLStatus` carry the same facts to their browser processes.
++//!
++//! Drop with the hook in `fetch/methods.rs` if Servo sends TLS facts to the embedder itself.
++
++use embedder_traits::{MainFrameTlsInfo, MercuryEmbedderMsg, NetMsg};
++use net_traits::request::Request;
++use net_traits::response::Response;
++
++use crate::embedder::NetToEmbedderMsg;
++use crate::fetch::methods::FetchContext;
++use crate::mercury_rewrite::is_top_level_document;
++
++/// Tell the embedder the TLS facts of the answer to `request`, a main-frame document, when there are
++/// any. See the module documentation for the exact conditions; nothing is sent otherwise.
++pub(crate) fn notify_main_frame_security_info(
++    request: &Request,
++    context: &FetchContext,
++    response: &Response,
++) {
++    let Some(webview) = request.target_webview_id else {
++        return;
++    };
++    if !is_top_level_document(request) {
++        return;
++    }
++    let actual_response = response.actual_response();
++    // A redirect hop is not the document: its 3xx answer has TLS facts of its own.
++    if actual_response
++        .status
++        .try_code()
++        .is_some_and(|code| code.is_redirection())
++    {
++        return;
++    }
++    let Ok(metadata) = response.metadata() else {
++        return;
++    };
++    let Some(tls) = metadata.metadata().tls_security_info.as_ref() else {
++        return;
++    };
++    let url = actual_response
++        .url()
++        .cloned()
++        .unwrap_or_else(|| request.current_url());
++    let info = MainFrameTlsInfo {
++        // The engine's newtypes print their names ("TLS 1.3", "X25519"), not their numbers.
++        protocol_version: tls.protocol_version.as_ref().map(|value| format!("{value:?}")),
++        cipher_suite: tls.cipher_suite.as_ref().map(|value| format!("{value:?}")),
++        key_exchange_group: tls.kea_group_name.as_ref().map(|value| format!("{value:?}")),
++        alpn_protocol: tls.alpn_protocol.clone(),
++        hsts: tls.hsts,
++        certificate_chain_der: tls.certificate_chain_der.clone(),
++    };
++    context
++        .state
++        .embedder_proxy
++        .send(NetToEmbedderMsg::Mercury(
++            Some(webview),
++            MercuryEmbedderMsg::Net(Box::new(NetMsg::SecurityInfo {
++                url,
++                info: Box::new(info),
++            })),
++        ));
 +}
 diff --git a/mercury_svg.rs b/mercury_svg.rs
 new file mode 100644
@@ -4573,7 +5481,7 @@ diff --git a/mercury_ws.rs b/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury_ws.rs
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,137 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: WebSockets through the proxy (EC23a) and the network policy's say in the handshake (EC5, EC25).
@@ -4625,6 +5533,7 @@ new file mode 100644
 +use crate::cookie::ServoCookie;
 +use crate::http_loader::HttpState;
 +use crate::mercury_cookies::{self, RequestContext};
++use crate::mercury_partitions::{CookieAccess, CookieScope};
 +// Mercury: re-exported so that the integration tests (which see only the public API) build the handshake
 +// request the way `resource_thread.rs` does.
 +pub use crate::websocket_loader::create_handshake_request;
@@ -4681,21 +5590,26 @@ new file mode 100644
 +/// (so after redirects, which a WebSocket does not follow, and with the web view's record).
 +pub(crate) struct ResponseCookies {
 +    context: RequestContext,
-+    may_store: bool,
++    scope: CookieScope,
 +}
 +
 +impl ResponseCookies {
 +    pub(crate) fn of_request(state: &HttpState, request: &Request) -> ResponseCookies {
 +        let context = RequestContext::of_request(&state.net_policy, request);
-+        let may_store = mercury_cookies::websocket_may_store_cookies(state, &context);
-+        ResponseCookies { context, may_store }
++        let scope = context.scope(&state.net_policy);
++        ResponseCookies { context, scope }
 +    }
 +
 +    /// Whether this `Set-Cookie` of the answer is stored: third-party blocking first, then the `SameSite`
 +    /// storage rules.
 +    pub(crate) fn accepts(&self, state: &HttpState, cookie: &ServoCookie) -> bool {
-+        self.may_store
++        self.scope.access != CookieAccess::Nothing
 +            && mercury_cookies::accept_set_cookie(&state.net_policy, &self.context, &cookie.cookie)
++    }
++
++    /// Where an accepted `Set-Cookie` of the answer goes (`CookieStorage::push_scoped`).
++    pub(crate) fn scope(&self) -> &CookieScope {
++        &self.scope
 +    }
 +}
 +
@@ -4709,7 +5623,7 @@ diff --git a/net_policy.rs b/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/net_policy.rs
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,584 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: the network policy handle and the sites of a request (EC5, EC6, EC25, EC14, EC17, EC38 core; decisions
@@ -4755,6 +5669,7 @@ new file mode 100644
 +use std::fmt;
 +use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 +use std::sync::{Arc, OnceLock};
++use std::time::Duration;
 +
 +use http::Method;
 +use net_traits::ReferrerPolicy;
@@ -4767,6 +5682,7 @@ new file mode 100644
 +use servo_url::{Host, ImmutableOrigin, ServoUrl};
 +
 +use crate::mercury_auth::AuthLimiter;
++pub use crate::mercury_partitions::CookieAccess;
 +
 +/// A site: the scheme-less registrable domain, in lower case. An IP literal or a single-label host is its
 +/// own key (an IPv6 literal keeps its brackets). The empty string stands for an opaque origin, which has no
@@ -4779,7 +5695,7 @@ new file mode 100644
 +        ImmutableOrigin::Opaque(_) => SiteKey::new(),
 +        ImmutableOrigin::Tuple(_, Host::Domain(domain), _) => {
 +            reg_suffix(domain).to_ascii_lowercase()
-+        },
++        }
 +        ImmutableOrigin::Tuple(_, host, _) => host.to_string().to_ascii_lowercase(),
 +    }
 +}
@@ -4938,14 +5854,20 @@ new file mode 100644
 +
 +struct Inner {
 +    block_third_party_cookies: AtomicBool,
++    // Mercury: partitioned cookies in third-party contexts (CHIPS, EC7).
++    chips_enabled: AtomicBool,
 +    same_site_enforcement: AtomicBool,
 +    same_site_lax_default: AtomicBool,
 +    global_privacy_control: AtomicBool,
 +    referrer_cap: AtomicBool,
 +    /// Top-level sites on which third-party cookies are allowed.
 +    cookies_allowed_on: RwLock<HashSet<SiteKey>>,
++    /// Sign-in exception pairs: (embedded site, top-level site) pairs that keep third-party cookies.
++    signin_pairs: RwLock<HashSet<(SiteKey, SiteKey)>>,
 +    /// Top-level sites on which mixed content is allowed.
 +    mixed_content_allowed_on: RwLock<HashSet<SiteKey>>,
++    /// The longest lifetime a stored cookie keeps (EF12); `None` = Servo 0.8's clamp only.
++    cookie_lifetime_cap: RwLock<Option<Duration>>,
 +    third_party_cookies_blocked: AtomicU64,
 +    auth_limiter: AuthLimiter,
 +}
@@ -4983,12 +5905,15 @@ new file mode 100644
 +    pub fn new() -> NetPolicy {
 +        NetPolicy(Arc::new(Inner {
 +            block_third_party_cookies: AtomicBool::new(false),
++            chips_enabled: AtomicBool::new(false),
 +            same_site_enforcement: AtomicBool::new(false),
 +            same_site_lax_default: AtomicBool::new(false),
 +            global_privacy_control: AtomicBool::new(false),
 +            referrer_cap: AtomicBool::new(false),
 +            cookies_allowed_on: RwLock::new(HashSet::new()),
++            signin_pairs: RwLock::new(HashSet::new()),
 +            mixed_content_allowed_on: RwLock::new(HashSet::new()),
++            cookie_lifetime_cap: RwLock::new(None),
 +            third_party_cookies_blocked: AtomicU64::new(0),
 +            auth_limiter: AuthLimiter::default(),
 +        }))
@@ -5086,22 +6011,97 @@ new file mode 100644
 +        }
 +    }
 +
-+    /// Whether cookies may go with, and come from, a request with these sites. Counts a withheld request in
-+    /// [`NetPolicy::stats`].
-+    pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
++    /// Allows (or stops allowing) third-party cookies between two sites (a sign-in exception pair, EC5):
++    /// requests **to** `embedded` while the top-level site is `top_level` are first party. Both keys are
++    /// lower-cased; an empty key is ignored.
++    pub fn allow_third_party_cookies_between(
++        &self,
++        embedded: SiteKey,
++        top_level: SiteKey,
++        allow: bool,
++    ) {
++        let embedded = embedded.to_ascii_lowercase();
++        let top_level = top_level.to_ascii_lowercase();
++        if embedded.is_empty() || top_level.is_empty() {
++            return;
++        }
++        let mut pairs = self.0.signin_pairs.write();
++        if allow {
++            pairs.insert((embedded, top_level));
++        } else {
++            pairs.remove(&(embedded, top_level));
++        }
++    }
++
++    /// Whether the sign-in exception pairs cover this request: it goes to the embedded site and its
++    /// top-level site is the paired one. Unknown and opaque top-level sites never match.
++    fn pair_allows(&self, sites: &RequestSites) -> bool {
++        let Some(top_level) = sites.top_level.as_deref().filter(|site| !site.is_empty()) else {
++            return false;
++        };
++        self.0
++            .signin_pairs
++            .read()
++            .iter()
++            .any(|(embedded, paired)| embedded == &sites.request && paired == top_level)
++    }
++
++    /// Partitioned cookies (CHIPS) in third-party contexts. Off in [`NetPolicy::new`].
++    pub fn set_chips_enabled(&self, on: bool) {
++        self.0.chips_enabled.store(on, Ordering::Relaxed);
++    }
++
++    pub fn chips_enabled(&self) -> bool {
++        self.0.chips_enabled.load(Ordering::Relaxed)
++    }
++
++    /// EF12: the longest lifetime a stored cookie keeps, applied where a cookie is stored. `None` (the
++    /// default, and Servo 0.8's behaviour) keeps only the 400-day clamp of RFC 6265bis.
++    pub fn set_cookie_lifetime_cap(&self, cap: Option<Duration>) {
++        *self.0.cookie_lifetime_cap.write() = cap;
++    }
++
++    pub fn cookie_lifetime_cap(&self) -> Option<Duration> {
++        *self.0.cookie_lifetime_cap.read()
++    }
++
++    /// Which cookies a request with these sites may use. A request that is not [`CookieAccess::Full`] is
++    /// counted in [`NetPolicy::stats`]. A request is first party when it is not cross site, when its
++    /// top-level site is on the allow list, or when a sign-in exception pair covers it. With third-party
++    /// blocking on, a third-party request may use the partition of its top-level site when CHIPS is on, and
++    /// nothing when its top-level site is unknown.
++    pub fn cookie_access(&self, sites: &RequestSites) -> CookieAccess {
 +        if !self.block_third_party_cookies() || sites.party == Party::First {
-+            return true;
++            return CookieAccess::Full;
 +        }
 +        if let Some(top_level) = sites.top_level.as_deref()
 +            && !top_level.is_empty()
 +            && self.0.cookies_allowed_on.read().contains(top_level)
 +        {
-+            return true;
++            return CookieAccess::Full;
++        }
++        if self.pair_allows(sites) {
++            return CookieAccess::Full;
++        }
++        if let Some(top_level) = sites.top_level.as_deref()
++            && !top_level.is_empty()
++            && self.chips_enabled()
++        {
++            self.0
++                .third_party_cookies_blocked
++                .fetch_add(1, Ordering::Relaxed);
++            return CookieAccess::PartitionedOnly;
 +        }
 +        self.0
 +            .third_party_cookies_blocked
 +            .fetch_add(1, Ordering::Relaxed);
-+        false
++        CookieAccess::Nothing
++    }
++
++    /// Whether cookies may go with, and come from, a request with these sites. Counts a withheld request in
++    /// [`NetPolicy::stats`].
++    pub fn cookies_allowed(&self, sites: &RequestSites) -> bool {
++        self.cookie_access(sites) == CookieAccess::Full
 +    }
 +
 +    /// Enforce the `SameSite` attribute (see `mercury_cookies.rs`). Off in [`NetPolicy::new`].
@@ -5204,7 +6204,7 @@ new file mode 100644
 +        None => Party::Unknown,
 +        Some(top_level) if !top_level.is_empty() && !request.is_empty() && top_level == request => {
 +            Party::First
-+        },
++        }
 +        Some(_) => Party::Third,
 +    }
 +}
@@ -5293,18 +6293,39 @@ diff --git a/request_interceptor.rs b/request_interceptor.rs
 diff --git a/resource_thread.rs b/resource_thread.rs
 --- a/resource_thread.rs
 +++ b/resource_thread.rs
-@@ -66,6 +66,9 @@
+@@ -65,6 +65,11 @@
  use crate::hsts::{self, HstsList};
  use crate::http_cache::{HttpCache, HttpCacheAssignment};
  use crate::http_loader::{HttpState, http_redirect_fetch};
++// Mercury: the replaceable HTTP client of both `HttpState`s (EC27, net-2).
++use crate::mercury_client_slot::ClientSlot;
 +// Mercury: the cookie rules of the network policy, and the policy handle of both `HttpState`s.
 +use crate::mercury_cookies;
 +use crate::net_policy::NetPolicy;
  use crate::protocols::ProtocolRegistry;
  use crate::request_interceptor::RequestInterceptor;
  use crate::websocket_loader::create_handshake_request;
-@@ -227,6 +230,8 @@
-         )),
+@@ -218,13 +223,22 @@
+         cors_cache: RwLock::new(CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: HttpCache::new(HttpCacheAssignment::Public),
+-        client: create_http_client(create_tls_config(
+-            ca_certificates.clone(),
+-            ignore_certificate_errors,
+-            override_manager.clone(),
+-        )),
++        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
++        client: ClientSlot::new(Box::new({
++            let ca_certificates = ca_certificates.clone();
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    ca_certificates.clone(),
++                    ignore_certificate_errors,
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy: embedder_proxy.clone(),
 +        // Mercury: the one policy of this process, which Mercury configures (net_policy.rs).
@@ -5312,8 +6333,27 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      let override_manager = CertificateErrorOverrideManager::new();
-@@ -244,6 +249,8 @@
-         )),
+@@ -235,13 +249,22 @@
+         cors_cache: RwLock::new(CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: HttpCache::new(HttpCacheAssignment::Private),
+-        client: create_http_client(create_tls_config(
+-            ca_certificates,
+-            ignore_certificate_errors,
+-            override_manager.clone(),
+-        )),
++        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
++        client: ClientSlot::new(Box::new({
++            let ca_certificates = ca_certificates.clone();
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    ca_certificates.clone(),
++                    ignore_certificate_errors,
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy,
 +        // Mercury: the same policy as the public state: a private window blocks what a normal one does.
@@ -5321,32 +6361,19 @@ diff --git a/resource_thread.rs b/resource_thread.rs
      };
 
      (Arc::new(http_state), Arc::new(private_http_state))
-@@ -483,6 +490,12 @@
-                 return true;
-             },
-             CoreResourceMsg::DeleteCookieAsync(cookie_store_id, url, name) => {
-+                // Mercury: `cookieStore` messages carry no site, so they are answered as if no cookie
-+                // existed while third-party blocking is on (EC5, decisions D5 and D7).
-+                if mercury_cookies::async_cookie_messages_refused(http_state) {
-+                    self.send_cookie_response(cookie_store_id, CookieData::Delete(Ok(())));
-+                    return true;
-+                }
-                 http_state
-                     .cookie_jar
-                     .write()
-@@ -523,6 +536,11 @@
+@@ -502,6 +525,11 @@
                  }
              },
              CoreResourceMsg::SetCookieForUrlAsync(cookie_store_id, url, cookie, source) => {
 +                // Mercury: answered as if the write were ignored while third-party blocking is on (EC5, D5, D7).
 +                if mercury_cookies::async_cookie_messages_refused(http_state) {
-+                    self.send_cookie_response(cookie_store_id, CookieData::Set(Ok(())));
++                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::Set(Ok(())));
 +                    return true;
 +                }
                  self.resource_manager.set_cookie_for_url(
                      &url,
                      cookie.into_inner().to_owned(),
-@@ -536,6 +554,27 @@
+@@ -518,16 +546,44 @@
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  consumer.send_or_ignore(cookie_jar.cookies_for_url(&url, source));
              },
@@ -5374,31 +6401,37 @@ diff --git a/resource_thread.rs b/resource_thread.rs
              CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
-@@ -546,6 +585,11 @@
++                // Mercury: the partitions' cookies are listed too (the site-information popover).
+                 let cookies = cookie_jar
+-                    .cookies_data_for_url(&url, source)
++                    .cookies_data_for_url_including_partitions(&url, source)
++                    .into_iter()
+                     .map(Serde)
+                     .collect();
                  consumer.send_or_ignore(cookies);
              },
              CoreResourceMsg::GetCookieDataForUrlAsync(cookie_store_id, url, name) => {
 +                // Mercury: answered as if no cookie existed while third-party blocking is on (EC5, D5, D7).
 +                if mercury_cookies::async_cookie_messages_refused(http_state) {
-+                    self.send_cookie_response(cookie_store_id, CookieData::Get(None));
++                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::Get(None));
 +                    return true;
 +                }
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookie = cookie_jar
-@@ -556,6 +600,11 @@
-                 self.send_cookie_response(cookie_store_id, CookieData::Get(cookie));
+@@ -538,6 +594,11 @@
+                 cookie_jar.send_response(cookie_store_id, CookieData::Get(cookie));
              },
              CoreResourceMsg::GetAllCookieDataForUrlAsync(cookie_store_id, url, name) => {
 +                // Mercury: answered as if no cookie existed while third-party blocking is on (EC5, D5, D7).
 +                if mercury_cookies::async_cookie_messages_refused(http_state) {
-+                    self.send_cookie_response(cookie_store_id, CookieData::GetAll(vec![]));
++                    http_state.cookie_jar.read().send_response(cookie_store_id, CookieData::GetAll(vec![]));
 +                    return true;
 +                }
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookies = cookie_jar
-@@ -646,6 +695,19 @@
+@@ -633,6 +694,41 @@
                      sender.send_or_ignore(());
                  }
              },
@@ -5411,18 +6444,50 @@ diff --git a/resource_thread.rs b/resource_thread.rs
 +                let removed = http_state.hsts_list.write().remove_host(&host);
 +                debug!("removed {removed} HSTS entr(ies) of {host}");
 +            },
-+            CoreResourceMsg::RevokeCertificateException(host) => {
-+                let revoked = http_state.revoke_certificate_exception(&host);
-+                debug!("revoked {revoked} certificate exception(s) of {host}");
++            // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
++            CoreResourceMsg::ClearCacheForSites(sites, sender) => {
++                crate::async_runtime::spawn_blocking_task(
++                    http_state.http_cache.clear_for_sites(&sites),
++                );
++                sender.send_or_ignore(());
++            },
++            // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
++            // client, dropping the connections opened under the exception.
++            CoreResourceMsg::RevokeCertificateException(host, sender) => {
++                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
++            },
++            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
++                let restored = http_state
++                    .restore_certificate_exception(&host, &certificate)
++                    .map_err(|refusal| refusal.code().to_owned());
++                sender.send_or_ignore(restored);
++            },
++            CoreResourceMsg::ListCertificateExceptions(sender) => {
++                let entries = http_state
++                    .certificate_exceptions()
++                    .into_iter()
++                    .map(|entry| (entry.host, entry.sha256))
++                    .collect();
++                sender.send_or_ignore(entries);
 +            },
              CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
              CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                  let total = self
+@@ -666,7 +762,8 @@
+             CoreResourceMsg::StoreCacheToDisk(sender) => {
+                 let http_state = http_state.clone();
+                 spawn_task(async move {
+-                    http_state.http_cache.drain_to_disk().await;
++                    // Mercury: persist the public cache in one batch without evicting live entries.
++                    http_state.http_cache.persist_to_disk().await;
+                     let _ = sender.send(());
+                 })
+             },
 diff --git a/tests/certificate_exceptions.rs b/tests/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/certificate_exceptions.rs
-@@ -0,0 +1,1099 @@
+@@ -0,0 +1,1260 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for certificate exceptions bound to (host, certificate); see certificate_exceptions.rs.
@@ -5435,6 +6500,7 @@ new file mode 100644
 +//! is reachable under several host names: `localhost`, `127.0.0.1` and `[::1]`.
 +
 +use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
 +
 +use base64::Engine as _;
 +use fst::Streamer;
@@ -5461,7 +6527,10 @@ new file mode 100644
 +use servo_base::id::{TEST_PIPELINE_ID, TEST_WEBVIEW_ID};
 +use servo_url::ServoUrl;
 +
-+use crate::{create_http_state, fetch_with_context, make_body, make_ssl_server, new_fetch_context};
++use crate::{
++    create_http_state, create_http_state_counting_rebuilds, fetch_with_context, make_body,
++    make_ssl_server, new_fetch_context,
++};
 +
 +/// Host as given, and the spelling the exceptions list it under (`None`: no exception can name it).
 +///
@@ -6074,7 +7143,12 @@ new file mode 100644
 +
 +/// A GET of `https://<host>:<port>/`, `host` as it is written in a URL.
 +fn get(context: &mut FetchContext, host: &str, port: u16) -> Response {
-+    let url = ServoUrl::parse(&format!("https://{host}:{port}/")).expect("a url");
++    get_path(context, host, port, "/")
++}
++
++/// A GET of `https://<host>:<port><path>`.
++fn get_path(context: &mut FetchContext, host: &str, port: u16, path: &str) -> Response {
++    let url = ServoUrl::parse(&format!("https://{host}:{port}{path}")).expect("a url");
 +    let url = UrlWithBlobClaim::for_url(url).expect("not a blob url");
 +    let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
 +        .method(Method::GET)
@@ -6254,11 +7328,14 @@ new file mode 100644
 +pub fn state_that_ignores_certificate_errors() -> net::test::HttpState {
 +    let mut state = create_http_state(None);
 +    state.override_manager = CertificateErrorOverrideManager::new();
-+    state.client = create_http_client(create_tls_config(
-+        CACertificates::Default,
-+        true, /* ignore_certificate_errors */
-+        state.override_manager.clone(),
-+    ));
++    let override_manager = state.override_manager.clone();
++    state.client = net::ClientSlot::new(Box::new(move || {
++        create_http_client(create_tls_config(
++            CACertificates::Default,
++            true, /* ignore_certificate_errors */
++            override_manager.clone(),
++        ))
++    }));
 +    state
 +}
 +
@@ -6522,11 +7599,160 @@ new file mode 100644
 +        "the guard is called from the HTTP fetch and from the WebSocket handshake, and nowhere else"
 +    );
 +}
++
++// ---------------------------------------------------------------------------------------------------
++// Revoking replaces the HTTP client, restoring re-adds a persisted decision (EC27, net-2).
++// ---------------------------------------------------------------------------------------------------
++
++/// A keep-alive TLS server (no `Connection: close`) that counts the requests that reach it, and on
++/// `/slow` revokes the exception of `localhost` from the server side while the request is in flight.
++fn keep_alive_tls_server(
++    state: Arc<net::test::HttpState>,
++) -> (Server, u16, Arc<AtomicUsize>) {
++    let requests = Arc::new(AtomicUsize::new(0));
++    let counted = requests.clone();
++    let handler = move |request: HyperRequest<Incoming>,
++                        response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++        counted.fetch_add(1, Ordering::SeqCst);
++        if request.uri().path() == "/slow" {
++            assert_eq!(state.revoke_certificate_exception("localhost"), 1);
++        }
++        // Nothing may be answered from Servo's HTTP cache: these tests are about connections.
++        response
++            .headers_mut()
++            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
++        *response.body_mut() = make_body(b"Yay!".to_vec());
++    };
++    let (server, url) = make_ssl_server(handler);
++    (server, url.port().expect("the server has a port"), requests)
++}
++
++#[test]
++fn revoking_an_exception_closes_pooled_connections_so_the_next_request_fails_verification() {
++    let mut context = new_fetch_context(None, None);
++    let state = context.state.clone();
++    let (server, port, requests) = keep_alive_tls_server(state.clone());
++    let certificate = server_certificate(&server);
++
++    assert_eq!(
++        certificate_error(&get(&mut context, "localhost", port)),
++        Some(certificate.to_vec())
++    );
++    assert_eq!(
++        state.accept_failed_certificate("localhost", certificate.as_ref()),
++        Ok(())
++    );
++    // This request opens a keep-alive connection.
++    assert!(loaded(&get(&mut context, "localhost", port)));
++    assert_eq!(requests.load(Ordering::SeqCst), 1);
++
++    assert_eq!(state.revoke_certificate_exception("localhost"), 1);
++    let response = get(&mut context, "localhost", port);
++    assert!(
++        certificate_error(&response).is_some(),
++        "the next request must not reuse the connection opened under the exception: {:?}",
++        response.get_network_error()
++    );
++    // The failed handshake never reached the handler: no request went over the old connection.
++    assert_eq!(requests.load(Ordering::SeqCst), 1);
++    server.close();
++}
++
++#[test]
++fn a_request_in_flight_during_a_revoke_finishes_on_the_old_client() {
++    let mut context = new_fetch_context(None, None);
++    let state = context.state.clone();
++    let (server, port, requests) = keep_alive_tls_server(state.clone());
++    let certificate = server_certificate(&server);
++
++    assert_eq!(
++        certificate_error(&get(&mut context, "localhost", port)),
++        Some(certificate.to_vec())
++    );
++    assert_eq!(
++        state.accept_failed_certificate("localhost", certificate.as_ref()),
++        Ok(())
++    );
++    assert!(loaded(&get(&mut context, "localhost", port)));
++
++    // The server revokes the exception while this request is in flight: it finishes on the client and
++    // the connection it took at its start.
++    assert!(loaded(&get_path(&mut context, "localhost", port, "/slow")));
++    assert!(state.certificate_exceptions().is_empty());
++
++    // The next request is a new connection, verified again, so it fails.
++    assert!(!loaded(&get(&mut context, "localhost", port)));
++    assert_eq!(requests.load(Ordering::SeqCst), 2);
++    server.close();
++}
++
++#[test]
++fn restore_adds_an_exception_without_a_prior_failure_and_refuses_hsts_hosts() {
++    let state = create_http_state(None);
++    let certificate = der(b"a certificate");
++    assert!(state.certificate_exceptions().is_empty());
++
++    assert_eq!(
++        state.restore_certificate_exception("nas.local", &certificate),
++        Ok(())
++    );
++    let entries = state.certificate_exceptions();
++    assert_eq!(entries.len(), 1);
++    assert_eq!(entries[0].host, "nas.local");
++
++    assert_eq!(
++        state.restore_certificate_exception("not a host", &certificate),
++        Err(CertificateExceptionRefusal::InvalidHost)
++    );
++
++    state.hsts_list.write().push(
++        HstsEntry::new("hsts.test".to_owned(), IncludeSubdomains::NotIncluded, None).unwrap(),
++    );
++    assert_eq!(
++        state.restore_certificate_exception("hsts.test", &certificate),
++        Err(CertificateExceptionRefusal::HstsHost)
++    );
++    assert_eq!(state.certificate_exceptions().len(), 1);
++}
++
++#[test]
++fn revoking_a_host_with_no_exception_does_not_rebuild_the_client() {
++    let (state, rebuilds) = create_http_state_counting_rebuilds();
++
++    assert_eq!(state.revoke_certificate_exception("nas.local"), 0);
++    assert_eq!(rebuilds.load(Ordering::SeqCst), 0);
++
++    state
++        .override_manager
++        .add_override("nas.local", &der(b"a certificate"))
++        .unwrap();
++    assert_eq!(state.revoke_certificate_exception("nas.local"), 1);
++    assert_eq!(rebuilds.load(Ordering::SeqCst), 1);
++}
++
++#[test]
++fn the_list_shows_restored_and_accepted_entries() {
++    let state = create_http_state(None);
++    state
++        .restore_certificate_exception("b.example", &der(b"two"))
++        .unwrap();
++    state
++        .override_manager
++        .add_override("a.example", &der(b"one"))
++        .unwrap();
++
++    let hosts: Vec<String> = state
++        .certificate_exceptions()
++        .into_iter()
++        .map(|entry| entry.host)
++        .collect();
++    assert_eq!(hosts, vec!["a.example".to_owned(), "b.example".to_owned()]);
++}
 diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/cookie_policy.rs
-@@ -0,0 +1,1632 @@
+@@ -0,0 +1,1978 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for third-party cookies blocked, SameSite enforced and Sec-GPC sent; see net_policy.rs and
@@ -6547,6 +7773,7 @@ new file mode 100644
 +
 +use std::sync::Arc;
 +use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Duration;
 +
 +use http::header::{self, HeaderValue};
 +use http::{Method, StatusCode};
@@ -6574,9 +7801,9 @@ new file mode 100644
 +};
 +
 +use crate::net_policy::{
-+    PROCESS_POLICY_LOCK, claim, client, navigation, nested_navigation, nested_navigation_without_key,
-+    origin_of, parse, script_navigation_from_opaque_origin, site_of, subresource,
-+    top_level_navigation, web_view, worker_request,
++    PROCESS_POLICY_LOCK, claim, client, navigation, nested_navigation,
++    nested_navigation_without_key, origin_of, parse, script_navigation_from_opaque_origin, site_of,
++    subresource, top_level_navigation, web_view, worker_request,
 +};
 +use crate::{
 +    create_generic_embedder_proxy, fetch_with_context, make_body, make_server, make_ssl_server,
@@ -6665,7 +7892,7 @@ new file mode 100644
 +                    response
 +                        .headers_mut()
 +                        .append(header::SET_COOKIE, HeaderValue::from_str(&value).unwrap());
-+                },
++                }
 +                "to" => location = Some(value.into_owned()),
 +                // A navigation that does not commit: 204 No Content (the page stays), or a download.
 +                "status" => status = value.parse::<u16>().ok(),
@@ -6674,8 +7901,8 @@ new file mode 100644
 +                        header::CONTENT_DISPOSITION,
 +                        HeaderValue::from_static("attachment; filename=\"x.bin\""),
 +                    );
-+                },
-+                _ => {},
++                }
++                _ => {}
 +            }
 +        }
 +        let headers = response.headers_mut();
@@ -6700,11 +7927,11 @@ new file mode 100644
 +                response
 +                    .headers_mut()
 +                    .insert(header::LOCATION, HeaderValue::from_str(&location).unwrap());
-+            },
++            }
 +            None => match status {
 +                Some(status) => {
 +                    *response.status_mut() = StatusCode::from_u16(status).unwrap();
-+                },
++                }
 +                None => *response.body_mut() = make_body(b"ok".to_vec()),
 +            },
 +        }
@@ -6830,6 +8057,14 @@ new file mode 100644
 +    context_with(|policy| policy.set_block_third_party_cookies(true))
 +}
 +
++/// Third-party cookies blocked, with partitioned cookies (CHIPS) on.
++fn chips() -> FetchContext {
++    context_with(|policy| {
++        policy.set_block_third_party_cookies(true);
++        policy.set_chips_enabled(true);
++    })
++}
++
 +/// SameSite enforced, third-party cookies not blocked: what is under test is the SameSite rule alone.
 +fn same_site() -> FetchContext {
 +    context_with(|policy| policy.set_same_site_enforcement(true))
@@ -6921,6 +8156,108 @@ new file mode 100644
 +    assert_eq!(
 +        context.state.net_policy.stats().third_party_cookies_blocked,
 +        2
++    );
++}
++
++#[test]
++fn a_capped_cookie_is_not_sent_after_the_cap() {
++    let probe = Probe::new();
++    // A cap of zero expires every persistent cookie at once, so the effect is visible end to end: the
++    // answer is stored, then never sent back.
++    let mut context = context_with(|policy| policy.set_cookie_lifetime_cap(Some(Duration::ZERO)));
++    let set = probe.localhost(&sets("/capped-set", &["long=1; Max-Age=31536000"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/capped-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/capped-get").cookie, None);
++
++    // A session cookie has no expiry to cap: it is sent back.
++    let set = probe.localhost(&sets("/session-set", &["short=1"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/session-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/session-get").cookie.as_deref(), Some("short=1"));
++
++    // Without the cap the same persistent cookie is sent back.
++    let mut context = context_with(|_| {});
++    let set = probe.localhost(&sets("/plain-set", &["long=1; Max-Age=31536000"]));
++    run(&mut context, in_page(&set, PAGE_LOCALHOST));
++    run(&mut context, in_page(&probe.localhost("/plain-get"), PAGE_LOCALHOST));
++    assert_eq!(probe.only("/plain-get").cookie.as_deref(), Some("long=1"));
++}
++
++/// The request's client with the ancestor-chain flag set (EC6b), as script sets it for a document whose
++/// ancestor chain crosses sites. `document` is the request's origin, `top_level` its top-level site.
++fn cross_site_ancestor(
++    builder: RequestBuilder,
++    document: &str,
++    top_level: &str,
++) -> RequestBuilder {
++    let origin = origin_of(document);
++    let mut client = client(origin, false, Some(site_of(top_level)));
++    client.cross_site_ancestor = true;
++    builder.client(client)
++}
++
++#[test]
++fn a_frame_of_a_in_b_in_a_does_not_get_strict_cookies() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &[
++            "strict=1; SameSite=Strict",
++            "lax=1; SameSite=Lax",
++            "plain=1",
++        ],
++    );
++    // The document making the request is a.test, framed by b.test inside a page of a.test: the
++    // chain crosses a site even though initiator and top level agree.
++    let request = cross_site_ancestor(
++        in_page(&probe.localhost("/x"), PAGE_LOCALHOST),
++        PAGE_LOCALHOST,
++        PAGE_LOCALHOST,
++    );
++    run(&mut context, request);
++    assert_eq!(probe.only("/x").cookie_names(), names(&["plain"]));
++}
++
++#[test]
++fn a_same_site_chain_still_gets_strict_cookies() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &[
++            "strict=1; SameSite=Strict",
++            "lax=1; SameSite=Lax",
++            "plain=1",
++        ],
++    );
++    run(
++        &mut context,
++        in_page(&probe.localhost("/y"), PAGE_LOCALHOST),
++    );
++    assert_eq!(
++        probe.only("/y").cookie_names(),
++        names(&["lax", "plain", "strict"])
++    );
++}
++
++#[test]
++fn a_typed_address_is_unaffected() {
++    let probe = Probe::new();
++    let mut context = same_site();
++    seed(
++        &context,
++        &probe.localhost("/"),
++        &["strict=1; SameSite=Strict", "plain=1"],
++    );
++    // A typed address has no ancestors; the flag is false and Strict comes along.
++    run(&mut context, typed(&probe.localhost("/typed")));
++    assert_eq!(
++        probe.only("/typed").cookie_names(),
++        names(&["plain", "strict"])
 +    );
 +}
 +
@@ -7709,6 +9046,7 @@ new file mode 100644
 +
 +fn put_back(policy: &NetPolicy, allowed: &[&str]) {
 +    policy.set_block_third_party_cookies(false);
++    policy.set_chips_enabled(false);
 +    policy.set_same_site_enforcement(false);
 +    policy.set_same_site_lax_default(false);
 +    policy.set_global_privacy_control(false);
@@ -8120,6 +9458,239 @@ new file mode 100644
 +}
 +
 +// ---------------------------------------------------------------------------------------------------
++// Partitioned cookies in third-party contexts (CHIPS, EC7).
++// ---------------------------------------------------------------------------------------------------
++
++#[test]
++fn a_partitioned_third_party_cookie_is_stored_and_sent_back_under_the_same_top_level_site_only() {
++    let probe = Probe::tls();
++    let mut context = chips();
++    context.state =
++        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
++    context.state.net_policy.set_block_third_party_cookies(true);
++    context.state.net_policy.set_chips_enabled(true);
++
++    // A page on localhost embeds 127.0.0.1, which answers with a partitioned, secure cookie.
++    let page_a = "https://localhost:1/";
++    let set = probe.loopback(&sets(
++        "/embed",
++        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
++    ));
++    run(&mut context, in_page(&set, page_a));
++    // Not in the unpartitioned jar.
++    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++
++    // The same top-level site sends it back.
++    run(&mut context, in_page(&probe.loopback("/a"), page_a));
++    assert_eq!(probe.only("/a").cookie.as_deref(), Some("sid=1"));
++
++    // Another top-level site (c.test, the page's site differs) sends none.
++    let page_c = "https://c.test:1/";
++    run(&mut context, in_page(&probe.loopback("/c"), page_c));
++    assert_eq!(probe.only("/c").cookie, None);
++}
++
++#[test]
++fn a_third_party_cookie_without_partitioned_is_still_dropped_with_chips_on() {
++    let probe = Probe::new();
++    let mut context = chips();
++    let page = PAGE_LOCALHOST;
++    let set = probe.loopback(&sets("/embed", &["plain=1; Path=/"]));
++    run(&mut context, in_page(&set, page));
++    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++    run(&mut context, in_page(&probe.loopback("/a"), page));
++    assert_eq!(probe.only("/a").cookie, None);
++}
++
++#[test]
++fn with_chips_off_a_partitioned_third_party_cookie_is_dropped_like_any_other() {
++    let probe = Probe::tls();
++    let mut context = new_fetch_context(None, None);
++    context.state =
++        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
++    context.state.net_policy.set_block_third_party_cookies(true);
++    let page = "https://localhost:1/";
++    let set = probe.loopback(&sets(
++        "/embed",
++        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
++    ));
++    run(&mut context, in_page(&set, page));
++    run(&mut context, in_page(&probe.loopback("/a"), page));
++    assert_eq!(probe.only("/a").cookie, None);
++    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++}
++
++#[test]
++fn a_partitioned_cookie_in_a_first_party_response_is_kept_under_the_pages_own_site() {
++    let probe = Probe::tls();
++    let mut context = chips();
++    context.state =
++        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
++    context.state.net_policy.set_block_third_party_cookies(true);
++    context.state.net_policy.set_chips_enabled(true);
++    // The top level is 127.0.0.1 and the cookie comes from 127.0.0.1: first party, the page's own site.
++    let page = "https://127.0.0.1:1/";
++    let url = probe.loopback(&sets(
++        "/own",
++        &["own=1; Partitioned; Secure; SameSite=None; Path=/"],
++    ));
++    run(&mut context, in_page(&url, page));
++    // Not in the unpartitioned jar: it lives in the partition of the page's site.
++    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++    // The page's own site reads its partition back.
++    run(&mut context, in_page(&probe.loopback("/again"), page));
++    assert_eq!(probe.only("/again").cookie.as_deref(), Some("own=1"));
++    // An embed of the same site (127.0.0.1) inside localhost is under another top-level site: no.
++    run(
++        &mut context,
++        in_page(&probe.loopback("/x"), "https://localhost:1/"),
++    );
++    assert_eq!(probe.only("/x").cookie, None);
++}
++
++#[test]
++fn a_worker_without_a_key_gets_no_partitioned_cookie_and_sets_none() {
++    let probe = Probe::tls();
++    let mut context = chips();
++    context.state =
++        Arc::new(crate::certificate_exceptions::state_that_ignores_certificate_errors());
++    context.state.net_policy.set_block_third_party_cookies(true);
++    context.state.net_policy.set_chips_enabled(true);
++    let page = "https://localhost:1/";
++    // Seed a partitioned cookie through a keyed embed first.
++    let set = probe.loopback(&sets(
++        "/embed",
++        &["sid=1; Secure; Partitioned; SameSite=None; Path=/"],
++    ));
++    run(&mut context, in_page(&set, page));
++
++    // A keyless worker has no top-level site: nothing is sent, and what it sets is refused.
++    run(
++        &mut context,
++        from_keyless_worker(&probe.loopback("/worker")),
++    );
++    assert_eq!(probe.only("/worker").cookie, None);
++    let set = probe.loopback(&sets(
++        "/keyless",
++        &["ghost=1; Secure; Partitioned; SameSite=None; Path=/"],
++    ));
++    run(&mut context, from_keyless_worker(&set));
++    run(&mut context, in_page(&probe.loopback("/after"), page));
++    assert_eq!(probe.only("/after").cookie.as_deref(), Some("sid=1"));
++}
++
++#[test]
++fn document_cookie_in_a_third_party_frame_reads_and_writes_only_partitioned_cookies() {
++    // `document.cookie` of a document served over TLS, so that a `Secure` (partitioned) cookie can be
++    // written: the storage model refuses `Secure` for an insecure origin.
++    const HTTPS_LOOPBACK_DOCUMENT: &str = "https://127.0.0.1:9000/frame";
++    let mut policy = ProcessPolicy::configure(|policy| {
++        policy.set_block_third_party_cookies(true);
++        policy.set_chips_enabled(true);
++    });
++    let harness = Harness::new();
++    harness.seed(HTTPS_LOOPBACK_DOCUMENT, "tracker=1");
++
++    // A document on 127.0.0.1 in a page on localhost: third party. It does not read the unpartitioned jar.
++    assert_eq!(
++        harness.document_cookie(
++            HTTPS_LOOPBACK_DOCUMENT,
++            Some(PAGE_LOCALHOST),
++            Some(TEST_WEBVIEW_ID)
++        ),
++        names(&[])
++    );
++    // Its write of an unpartitioned cookie is dropped...
++    harness.set_document_cookies(
++        HTTPS_LOOPBACK_DOCUMENT,
++        Some(PAGE_LOCALHOST),
++        Some(TEST_WEBVIEW_ID),
++        &["dropped=1"],
++    );
++    assert_eq!(harness.jar(HTTPS_LOOPBACK_DOCUMENT), names(&["tracker"]));
++    // ...and a partitioned one is written to the partition of the top-level site and reads back there only.
++    harness.set_document_cookies(
++        HTTPS_LOOPBACK_DOCUMENT,
++        Some(PAGE_LOCALHOST),
++        Some(TEST_WEBVIEW_ID),
++        &["part=1; Partitioned; Secure; SameSite=None"],
++    );
++    assert_eq!(
++        harness.document_cookie(
++            HTTPS_LOOPBACK_DOCUMENT,
++            Some(PAGE_LOCALHOST),
++            Some(TEST_WEBVIEW_ID)
++        ),
++        names(&["part"])
++    );
++    // The first-party document (top level 127.0.0.1) sees the unpartitioned tracker, not the partition of
++    // localhost.
++    assert_eq!(
++        harness.document_cookie(
++            HTTPS_LOOPBACK_DOCUMENT,
++            Some(PAGE_LOOPBACK),
++            Some(TEST_WEBVIEW_ID)
++        ),
++        names(&["tracker"])
++    );
++    policy.allow_third_party_cookies_on("localhost");
++}
++
++#[test]
++fn cookie_access_is_nothing_when_the_top_level_site_is_unknown_and_blocking_is_on() {
++    let probe = Probe::new();
++    let mut context = chips();
++    // A request whose client carries no partition key has no top-level site: it gets nothing, even with
++    // CHIPS on, and what it sets is refused.
++    let url = probe.loopback(&sets(
++        "/unknown",
++        &["u=1; Secure; Partitioned; SameSite=None"],
++    ));
++    let origin = origin_of(PAGE_LOCALHOST);
++    let builder = with_credentials(
++        RequestBuilder::new(Some(TEST_WEBVIEW_ID), claim(&url), Referrer::NoReferrer)
++            .origin(origin.clone())
++            .client(client(origin, false, None)),
++    );
++    run(&mut context, builder);
++    assert_eq!(probe.only("/unknown").cookie, None);
++    assert_eq!(jar(&context, &probe.loopback("/")), names(&[]));
++}
++
++#[test]
++fn a_signin_pair_gives_the_embedded_site_its_cookies_only_under_the_paired_top_level_site() {
++    let probe = Probe::new();
++    let mut context = blocking();
++    context.state.net_policy.allow_third_party_cookies_between(
++        "127.0.0.1".to_owned(),
++        "a.test".to_owned(),
++        true,
++    );
++
++    // 127.0.0.1 is embedded in a.test: the pair makes it first party, so its cookie is stored and sent.
++    let page_a = "http://a.test:1/";
++    let set = probe.loopback(&sets("/paired", &["pair=1"]));
++    run(&mut context, in_page(&set, page_a));
++    run(&mut context, in_page(&probe.loopback("/read"), page_a));
++    assert_eq!(probe.only("/read").cookie.as_deref(), Some("pair=1"));
++
++    // The same embed under another top-level site gets nothing.
++    run(
++        &mut context,
++        in_page(&probe.loopback("/other"), "http://c.test:1/"),
++    );
++    assert_eq!(probe.only("/other").cookie, None);
++
++    // The pair is one-directional: a.test embedded in 127.0.0.1 is not covered, so localhost's cookie stays home.
++    seed(&context, &probe.localhost("/"), &["own=1"]);
++    run(
++        &mut context,
++        in_page(&probe.localhost("/reverse"), PAGE_LOOPBACK),
++    );
++    assert_eq!(probe.only("/reverse").cookie, None);
++}
++
++// ---------------------------------------------------------------------------------------------------
 +// The guard: a cookie is attached and stored only behind the policy check.
 +// ---------------------------------------------------------------------------------------------------
 +
@@ -8147,9 +9718,10 @@ new file mode 100644
 +            assert!(
 +                before.iter().any(|earlier| {
 +                    let earlier = earlier.trim_start();
-+                    !earlier.starts_with("//") && earlier.contains("cookies_allowed(")
++                    !earlier.starts_with("//")
++                        && (earlier.contains("cookie_access(") || earlier.contains("scope.access"))
 +                }),
-+                "{function} is called at http_loader.rs:{} outside the network policy's `cookies_allowed` check",
++                "{function} is called at http_loader.rs:{} outside the network policy's `cookie_access` check",
 +                index + 1
 +            );
 +        }
@@ -8162,7 +9734,7 @@ new file mode 100644
 diff --git a/tests/fetch.rs b/tests/fetch.rs
 --- a/tests/fetch.rs
 +++ b/tests/fetch.rs
-@@ -795,7 +795,12 @@
+@@ -798,7 +798,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -8176,7 +9748,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
      }
 
      {
-@@ -837,7 +842,10 @@
+@@ -840,7 +845,10 @@
      let embedder_proxy = create_generic_embedder_proxy();
 
      let mut context = FetchContext {
@@ -8188,7 +9760,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
          user_agent: DEFAULT_USER_AGENT.into(),
          devtools_chan: None,
          filemanager: FileManager::new(
-@@ -855,11 +863,7 @@
+@@ -858,11 +866,7 @@
          in_flight_keep_alive_records: Default::default(),
      };
 
@@ -8201,7 +9773,7 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
 
      let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
          .method(Method::GET)
-@@ -942,7 +946,12 @@
+@@ -945,7 +949,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -8218,9 +9790,9 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
 diff --git a/tests/hsts.rs b/tests/hsts.rs
 --- a/tests/hsts.rs
 +++ b/tests/hsts.rs
-@@ -425,3 +425,82 @@
+@@ -427,3 +427,82 @@
      let hsts_list = HstsPreloadList::from_servo_preload();
-     assert_ne!(hsts_list.0.len(), 0);
+     assert_ne!(hsts_list.len(), 0);
  }
 +
 +// Mercury: the Site data viewer lists the HSTS hosts the engine learned and
@@ -8301,10 +9873,200 @@ diff --git a/tests/hsts.rs b/tests/hsts.rs
 +    assert!(!list.is_host_secure("servo.example.com"));
 +    assert!(list.hosts().is_empty());
 +}
+diff --git a/tests/http_cache.rs b/tests/http_cache.rs
+--- a/tests/http_cache.rs
++++ b/tests/http_cache.rs
+@@ -349,3 +349,186 @@
+     println!("cache {:?}", cache);
+     assert!(result.is_some());
+ }
++
++// Mercury: persist the HTTP cache at exit and clear it per site (net-2, EF11/EC11).
++/// The disk-cache tests share the process-wide preferences, so they run one at a time.
++static DISK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++fn disk_preferences(path: &std::path::Path) -> Preferences {
++    Preferences {
++        network_http_cache_size: 4,
++        network_http_disk_cache: path.to_string_lossy().to_string(),
++        network_http_disk_cache_size: 1024 * 1024,
++        ..Default::default()
++    }
++}
++
++async fn store_test_entry(cache: &HttpCache, url: &str, body: &[u8]) {
++    let url = ServoUrl::parse(url).unwrap();
++    let request = RequestBuilder::new(
++        None,
++        UrlWithBlobClaim::new(url.clone(), None),
++        Referrer::NoReferrer,
++    )
++    .pipeline_id(Some(TEST_PIPELINE_ID))
++    .origin(url.origin())
++    .build();
++    let timing = ResourceFetchTiming::new(ResourceTimingType::Navigation);
++    let mut response = Response::new(url, timing);
++    response
++        .headers
++        .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=36000"));
++    *response.body.lock() = ResponseBody::Done(body.to_vec());
++    cache.store(&request, &response).await;
++}
++
++fn request_for(url: &str) -> net_traits::request::Request {
++    let url = ServoUrl::parse(url).unwrap();
++    RequestBuilder::new(
++        None,
++        UrlWithBlobClaim::new(url.clone(), None),
++        Referrer::NoReferrer,
++    )
++    .pipeline_id(Some(TEST_PIPELINE_ID))
++    .origin(url.origin())
++    .build()
++}
++
++#[tokio::test]
++async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_them() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    cache.persist_to_disk().await;
++
++    // The disk cache holds the entry, with a body that deserializes.
++    assert!(
++        cache
++            .disk_entry_exists_for_test(ServoUrl::parse("https://a.test/page").unwrap())
++            .await
++    );
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn persist_with_no_disk_cache_is_a_no_op() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    servo_config::prefs::set(Preferences {
++        network_http_cache_size: 4,
++        ..Default::default()
++    });
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    cache.persist_to_disk().await;
++    assert_eq!(cache.len(), 1);
++    let request = request_for("https://a.test/page");
++    assert!(cache.construct_response(&request, &mut None).await.is_some());
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn persist_with_an_empty_cache_writes_nothing() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    cache.persist_to_disk().await;
++    drop(cache);
++
++    let connection = rusqlite::Connection::open(&path).unwrap();
++    let rows: i64 = connection
++        .query_row("SELECT COUNT(*) FROM disk_cache;", [], |row| row.get(0))
++        .unwrap();
++    assert_eq!(rows, 0);
++    servo_config::prefs::set(Preferences::default());
++}
++
++#[tokio::test]
++async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
++    let _lock = DISK_TEST_LOCK
++        .lock()
++        .unwrap_or_else(|poison| poison.into_inner());
++    let tmp_dir = tempfile::tempdir().unwrap();
++    let path = tmp_dir.path().join("cache.sqlite3");
++    servo_config::prefs::set(disk_preferences(&path));
++
++    let cache = HttpCache::new(HttpCacheAssignment::Public);
++    store_test_entry(&cache, "https://a.test/page", b"a").await;
++    store_test_entry(&cache, "https://x.a.test/other", b"x").await;
++    store_test_entry(&cache, "https://b.test/page", b"b").await;
++    // Mercury: an IP host is its own site; the PSL alone would call it "0.1" (EC11, net-2).
++    store_test_entry(&cache, "http://127.0.0.1/page", b"ip").await;
++    cache.persist_to_disk().await;
++
++    cache.clear_for_sites(&["a.test".to_owned()]).await;
++
++    // Memory: the x.a.test entry goes with a.test, b.test and 127.0.0.1 stay.
++    assert!(
++        cache
++            .construct_response(&request_for("https://a.test/page"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        cache
++            .construct_response(&request_for("https://x.a.test/other"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        cache
++            .construct_response(&request_for("https://b.test/page"), &mut None)
++            .await
++            .is_some()
++    );
++    assert!(
++        cache
++            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
++            .await
++            .is_some(),
++        "a clear for a.test does not touch an IP site"
++    );
++
++    // Disk: the same entries are gone, b.test is still there.
++    for url in ["https://a.test/page", "https://x.a.test/other"] {
++        assert!(
++            !cache
++                .disk_entry_exists_for_test(ServoUrl::parse(url).unwrap())
++                .await,
++            "{url} should have been cleared from the disk cache"
++        );
++    }
++    assert!(
++        cache
++            .disk_entry_exists_for_test(ServoUrl::parse("https://b.test/page").unwrap())
++            .await,
++        "b.test should still be on disk"
++    );
++
++    // Clearing by the IP address itself finds it, on disk and in memory.
++    cache.clear_for_sites(&["127.0.0.1".to_owned()]).await;
++    assert!(
++        cache
++            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
++            .await
++            .is_none()
++    );
++    assert!(
++        !cache
++            .disk_entry_exists_for_test(ServoUrl::parse("http://127.0.0.1/page").unwrap())
++            .await
++    );
++    servo_config::prefs::set(Preferences::default());
++}
 diff --git a/tests/http_loader.rs b/tests/http_loader.rs
 --- a/tests/http_loader.rs
 +++ b/tests/http_loader.rs
-@@ -2009,7 +2009,12 @@
+@@ -2059,7 +2059,12 @@
      // The server certificate is self-signed, so we need to add an override
      // so that the connection works properly.
      for certificate in server.certificates.as_ref().unwrap().iter() {
@@ -8330,7 +10092,7 @@ diff --git a/tests/main.rs b/tests/main.rs
  mod cookie;
  mod cookie_http_state;
  mod data_loader;
-@@ -20,8 +22,19 @@
+@@ -20,8 +22,20 @@
  mod http_cache;
  mod http_loader;
  mod image_cache;
@@ -8343,6 +10105,7 @@ diff --git a/tests/main.rs b/tests/main.rs
 +// WebSockets through the proxy and the limits on sign-in prompts.
 +mod cookie_policy;
 +mod mercury_auth;
++mod mercury_partitions;
 +mod mercury_request_path;
 +mod mercury_ws;
 +mod net_policy;
@@ -8350,8 +10113,25 @@ diff --git a/tests/main.rs b/tests/main.rs
  use std::sync::Arc;
 
  use content_security_policy as csp;
-@@ -124,6 +137,8 @@
-         )),
+@@ -117,16 +131,42 @@
+         cors_cache: RwLock::new(net::fetch::cors_cache::CorsCache::default()),
+         history_states: RwLock::new(FxHashMap::default()),
+         http_cache: net::http_cache::HttpCache::new(net::http_cache::HttpCacheAssignment::Public),
+-        client: create_http_client(create_tls_config(
+-            net::connector::CACertificates::Default,
+-            false, /* ignore_certificate_errors */
+-            override_manager.clone(),
+-        )),
++        client: net::ClientSlot::new(Box::new({
++            let override_manager = override_manager.clone();
++            move || {
++                create_http_client(create_tls_config(
++                    net::connector::CACertificates::Default,
++                    false, /* ignore_certificate_errors */
++                    override_manager.clone(),
++                ))
++            }
++        })),
          override_manager,
          embedder_proxy: fc.unwrap_or_else(|| create_generic_embedder_proxy()),
 +        // Mercury: a policy that behaves as Servo 0.8 does; the tests of the policy switch it on.
@@ -8359,11 +10139,33 @@ diff --git a/tests/main.rs b/tests/main.rs
      }
  }
 
++/// A state whose HTTP client factory counts rebuilds, so a test can assert that a revoke rebuilds
++/// exactly when it removed an exception. The counter starts at zero after the initial client.
++pub fn create_http_state_counting_rebuilds() -> (HttpState, Arc<std::sync::atomic::AtomicUsize>) {
++    let rebuilds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++    let counted = rebuilds.clone();
++    let mut state = create_http_state(None);
++    let override_manager = state.override_manager.clone();
++    state.client = net::ClientSlot::new(Box::new(move || {
++        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++        create_http_client(create_tls_config(
++            CACertificates::Default,
++            false, /* ignore_certificate_errors */
++            override_manager.clone(),
++        ))
++    }));
++    rebuilds.store(0, std::sync::atomic::Ordering::SeqCst);
++    (state, rebuilds)
++}
++
+ fn new_fetch_context(
+     devtools_chan: Option<Sender<DevtoolsControlMsg>>,
+     fc: Option<GenericEmbedderProxy<NetToEmbedderMsg>>,
 diff --git a/tests/mercury_auth.rs b/tests/mercury_auth.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_auth.rs
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,680 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the sign-in prompts of `fetch` and XHR 401s (EC29); see mercury_auth.rs.
@@ -8443,7 +10245,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A `fetch` that the document at `page` (in a page whose top level is `top_level`) makes to `url`.
@@ -9043,11 +10846,329 @@ new file mode 100644
 +    );
 +    assert!(PromptGuard::of(&state, &other_origin).is_none());
 +}
+diff --git a/tests/mercury_partitions.rs b/tests/mercury_partitions.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/mercury_partitions.rs
+@@ -0,0 +1,313 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++// Mercury: tests for the partitioned cookie jar (EC7, storage side): a `Partitioned` cookie is kept per
++// top-level site. See mercury_partitions.rs. New file.
++
++//! The partitioned jar, on its own: no server, no fetch. The jar is driven through `push_scoped` and
++//! `cookies_for_scope` with a scope written by hand, as the network policy builds it.
++
++use net::cookie::ServoCookie;
++use net::cookie_storage::CookieStorage;
++use net::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
++use net_traits::CookieSource;
++use std::time::{Duration, SystemTime};
++use servo_url::ServoUrl;
++
++fn scope(access: CookieAccess, partition: &str) -> CookieScope {
++    CookieScope {
++        access,
++        partition: Some(partition.to_owned()),
++        lifetime_cap: None,
++    }
++}
++
++fn partitioned(cookie: &str, url: &ServoUrl) -> ServoCookie {
++    ServoCookie::from_cookie_string(
++        &format!("{cookie}; Secure; Partitioned"),
++        url,
++        CookieSource::HTTP,
++    )
++    .unwrap()
++}
++
++fn plain(cookie: &str, url: &ServoUrl) -> ServoCookie {
++    ServoCookie::from_cookie_string(cookie, url, CookieSource::HTTP).unwrap()
++}
++
++fn any(_: &cookie::Cookie<'static>) -> bool {
++    true
++}
++
++fn read(jar: &mut CookieStorage, url: &ServoUrl, scope: &CookieScope) -> Option<String> {
++    jar.cookies_for_scope(url, CookieSource::HTTP, scope, &any)
++}
++
++#[test]
++fn a_partitioned_cookie_is_stored_and_read_only_under_its_own_partition() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::PartitionedOnly, "a.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    assert_eq!(read(&mut jar, &url, &a).as_deref(), Some("sid=1"));
++    let c = scope(CookieAccess::PartitionedOnly, "c.test");
++    assert_eq!(read(&mut jar, &url, &c), None);
++}
++
++#[test]
++fn the_same_name_domain_and_path_in_two_partitions_does_not_overwrite() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::PartitionedOnly, "a.test");
++    let c = scope(CookieAccess::PartitionedOnly, "c.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    jar.push_scoped(partitioned("sid=2", &url), &url, CookieSource::HTTP, &c);
++    assert_eq!(jar.partition_count(), 2);
++    assert_eq!(read(&mut jar, &url, &a).as_deref(), Some("sid=1"));
++    assert_eq!(read(&mut jar, &url, &c).as_deref(), Some("sid=2"));
++}
++
++#[test]
++fn an_unpartitioned_cookie_is_refused_in_partitioned_only_mode_and_stored_in_full_mode() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let partitioned_only = scope(CookieAccess::PartitionedOnly, "a.test");
++    jar.push_scoped(
++        plain("plain=1", &url),
++        &url,
++        CookieSource::HTTP,
++        &partitioned_only,
++    );
++    assert_eq!(jar.partition_count(), 0);
++    let full = scope(CookieAccess::Full, "a.test");
++    assert_eq!(read(&mut jar, &url, &full), None);
++    jar.push_scoped(plain("plain=1", &url), &url, CookieSource::HTTP, &full);
++    assert_eq!(read(&mut jar, &url, &full).as_deref(), Some("plain=1"));
++}
++
++#[test]
++fn full_mode_sends_the_unpartitioned_cookies_and_the_partition_of_the_top_level_site() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    jar.push_scoped(plain("plain=1", &url), &url, CookieSource::HTTP, &a);
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    assert_eq!(read(&mut jar, &url, &a).as_deref(), Some("plain=1; sid=1"));
++    let c = scope(CookieAccess::Full, "c.test");
++    assert_eq!(read(&mut jar, &url, &c).as_deref(), Some("plain=1"));
++}
++
++#[test]
++fn a_partitioned_cookie_needs_secure_and_a_key() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    let without_secure =
++        ServoCookie::from_cookie_string("sid=1; Partitioned", &url, CookieSource::HTTP).unwrap();
++    jar.push_scoped(without_secure, &url, CookieSource::HTTP, &a);
++    assert_eq!(jar.partition_count(), 0);
++    assert_eq!(read(&mut jar, &url, &a), None);
++
++    let no_key = CookieScope {
++        access: CookieAccess::Full,
++        partition: None,
++        lifetime_cap: None,
++    };
++    jar.push_scoped(
++        partitioned("sid=2", &url),
++        &url,
++        CookieSource::HTTP,
++        &no_key,
++    );
++    assert_eq!(jar.partition_count(), 0);
++    assert_eq!(read(&mut jar, &url, &no_key), None);
++}
++
++#[test]
++fn the_2049th_partition_is_refused_and_the_first_2048_keep_working() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    for i in 0..=MAX_PARTITIONS {
++        let site = scope(CookieAccess::Full, &format!("site{i}.test"));
++        let cookie = partitioned(&format!("sid={i}"), &url);
++        jar.push_scoped(cookie, &url, CookieSource::HTTP, &site);
++    }
++    assert_eq!(jar.partition_count(), MAX_PARTITIONS);
++    let first = scope(CookieAccess::Full, "site0.test");
++    assert_eq!(read(&mut jar, &url, &first).as_deref(), Some("sid=0"));
++    let refused = scope(CookieAccess::Full, &format!("site{MAX_PARTITIONS}.test"));
++    assert_eq!(read(&mut jar, &url, &refused), None);
++}
++
++#[test]
++fn clearing_a_site_clears_its_cookies_in_every_partition_and_the_partition_keyed_by_it() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let other = ServoUrl::parse("https://other.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    let c = scope(CookieAccess::Full, "c.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    jar.push_scoped(partitioned("sid=2", &url), &url, CookieSource::HTTP, &c);
++    jar.push_scoped(partitioned("oth=3", &other), &other, CookieSource::HTTP, &a);
++    jar.push_scoped(partitioned("oth=4", &other), &other, CookieSource::HTTP, &c);
++
++    jar.delete_cookies_for_sites(&vec!["embed.test".to_owned()]);
++    assert_eq!(read(&mut jar, &url, &a), None);
++    assert_eq!(read(&mut jar, &url, &c), None);
++    assert_eq!(read(&mut jar, &other, &a).as_deref(), Some("oth=3"));
++    assert_eq!(read(&mut jar, &other, &c).as_deref(), Some("oth=4"));
++
++    jar.delete_cookies_for_sites(&vec!["a.test".to_owned()]);
++    assert_eq!(read(&mut jar, &other, &a), None);
++    assert_eq!(read(&mut jar, &other, &c).as_deref(), Some("oth=4"));
++
++    jar.clear_storage(None);
++    assert_eq!(jar.partition_count(), 0);
++}
++
++#[test]
++fn a_jar_with_partitions_round_trips_through_serialisation() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    let bytes = postcard::to_stdvec(&jar).unwrap();
++    let mut back: CookieStorage = postcard::from_bytes(&bytes).unwrap();
++    assert_eq!(back.partition_count(), 1);
++    assert_eq!(read(&mut back, &url, &a).as_deref(), Some("sid=1"));
++}
++
++#[test]
++fn a_jar_with_partitions_round_trips_through_json_and_an_old_jar_without_the_field_loads() {
++    // `cookie_jar.json` is read and written with `servo_base`'s serde_json helpers (resource_thread.rs), so this
++    // is the file path, not a serialisation of our own.
++    let dir = std::env::temp_dir().join(format!("mercury-partitions-json-{}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++
++    // A new file with a partition loads back with it, and with the unpartitioned cookies.
++    let mut jar = CookieStorage::new(150);
++    jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++    servo_base::write_json_to_file(&jar, &dir, "cookie_jar.json");
++    let mut back = CookieStorage::new(1);
++    servo_base::read_json_from_file(&mut back, &dir, "cookie_jar.json");
++    assert_eq!(back.partition_count(), 1);
++    assert_eq!(read(&mut back, &url, &a).as_deref(), Some("keep=1; sid=1"));
++
++    // The file the code before partitions wrote has no `partitions` field: a jar with no partitions, written,
++    // with that field removed, still loads (serde default) and keeps its cookies.
++    let mut plain_jar = CookieStorage::new(150);
++    plain_jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
++    servo_base::write_json_to_file(&plain_jar, &dir, "old_cookie_jar.json");
++    let path = dir.join("old_cookie_jar.json");
++    let text = std::fs::read_to_string(&path).unwrap();
++    let old_format = text.replace(",\n  \"partitions\": {}", "");
++    assert_ne!(old_format, text, "the partitions field was in the file");
++    std::fs::write(&path, old_format).unwrap();
++    let mut old = CookieStorage::new(1);
++    servo_base::read_json_from_file(&mut old, &dir, "old_cookie_jar.json");
++    assert_eq!(old.partition_count(), 0);
++    assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
++
++    std::fs::remove_dir_all(&dir).unwrap();
++}
++
++// ---- the lifetime cap (EF12) ----
++
++const CAP: Duration = Duration::from_secs(180 * 24 * 60 * 60);
++
++fn expiring(cookie: &str, url: &ServoUrl) -> ServoCookie {
++    ServoCookie::from_cookie_string(cookie, url, CookieSource::HTTP).unwrap()
++}
++
++#[test]
++fn a_cookie_with_a_five_hundred_day_max_age_is_capped_to_180_days() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    // 500 days; Servo clamps Max-Age to 400 days first, the cap brings it to 180.
++    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
++    let now = SystemTime::now();
++    cap_lifetime(&mut cookie, Some(CAP), now);
++    let expiry = cookie.expiry_time.expect("a persistent cookie keeps an expiry");
++    assert!(expiry <= now + CAP, "{expiry:?} is later than the cap");
++    assert!(
++        expiry > now + CAP - Duration::from_secs(60),
++        "{expiry:?} is the cap, not something shorter"
++    );
++}
++
++#[test]
++fn a_cookie_expiring_in_ten_days_is_unchanged() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Max-Age=864000", &url);
++    let before = cookie.expiry_time;
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert_eq!(cookie.expiry_time, before);
++}
++
++#[test]
++fn a_session_cookie_stays_a_session_cookie() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1", &url);
++    assert!(!cookie.persistent);
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert_eq!(cookie.expiry_time, None);
++}
++
++#[test]
++fn no_cap_changes_nothing() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Max-Age=43200000", &url);
++    let before = cookie.expiry_time;
++    cap_lifetime(&mut cookie, None, SystemTime::now());
++    assert_eq!(cookie.expiry_time, before);
++}
++
++#[test]
++fn an_expires_in_the_past_still_deletes_the_cookie() {
++    let url = ServoUrl::parse("https://a.test/").unwrap();
++    let mut cookie = expiring("sid=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT", &url);
++    assert!(cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()));
++    cap_lifetime(&mut cookie, Some(CAP), SystemTime::now());
++    assert!(
++        cookie.expiry_time.is_some_and(|expiry| expiry < SystemTime::now()),
++        "a cap must not resurrect a deletion"
++    );
++}
++
++// Mercury: the listing and the cookie query walk the partitions (EC11, net-2).
++#[test]
++fn a_partitioned_cookie_is_listed_for_both_sites_counted_for_its_url_and_clearable() {
++    let mut jar = CookieStorage::new(150);
++    let url = ServoUrl::parse("https://embed.test/x").unwrap();
++    let a = scope(CookieAccess::Full, "a.test");
++    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
++
++    // The listing names the top-level site and the host the cookie belongs to.
++    let mut names: Vec<String> = jar
++        .cookie_site_descriptors()
++        .into_iter()
++        .map(|descriptor| descriptor.name)
++        .collect();
++    names.sort();
++    assert_eq!(names, vec!["a.test".to_owned(), "embed.test".to_owned()]);
++
++    // The popover's cookie query sees it; `document.cookie` does not (it is partitioned).
++    let cookies = jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP);
++    assert_eq!(cookies.len(), 1);
++    assert_eq!(cookies[0].name(), "sid");
++    assert_eq!(
++        jar.cookies_data_for_url(&url, CookieSource::HTTP).count(),
++        0
++    );
++
++    // Clearing every listed name clears it.
++    jar.delete_cookies_for_sites(&names);
++    jar.remove_all_expired_cookies();
++    assert_eq!(jar.partition_count(), 0);
++    assert_eq!(
++        jar.cookies_data_for_url_including_partitions(&url, CookieSource::HTTP)
++            .len(),
++        0
++    );
++}
 diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_request_path.rs
-@@ -0,0 +1,1281 @@
+@@ -0,0 +1,1502 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the request path of the net-1 lane: frame identity on `WebResourceRequest` (EC38,
@@ -9071,8 +11192,8 @@ new file mode 100644
 +
 +use crossbeam_channel::RecvTimeoutError;
 +use embedder_traits::{
-+    MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse, WebResourceResponseMsg,
-+    WebResourceRewrite,
++    MainFrameTlsInfo, MercuryEmbedderMsg, NetMsg, WebResourceRequest, WebResourceResponse,
++    WebResourceResponseMsg, WebResourceRewrite,
 +};
 +use http::StatusCode;
 +use http::header::{self, HeaderMap, HeaderValue};
@@ -9087,8 +11208,8 @@ new file mode 100644
 +use net_traits::blob_url_store::UrlWithBlobClaim;
 +use net_traits::pub_domains::Site;
 +use net_traits::request::{
-+    Destination, InsecureRequestsPolicy, Origin, Referrer, Request, RequestBuilder, RequestClient,
-+    RequestMode,
++    Destination, InsecureRequestsPolicy, Origin, RedirectMode, Referrer, Request, RequestBuilder,
++    RequestClient, RequestMode,
 +};
 +use net_traits::response::{Response, ResponseBody};
 +use net_traits::{IncludeSubdomains, NetworkError, ReferrerPolicy};
@@ -9109,6 +11230,7 @@ new file mode 100644
 +enum Seen {
 +    Requested(Option<WebViewId>, WebResourceRequest),
 +    MixedContentBlocked(Option<WebViewId>, ServoUrl, Destination),
++    SecurityInfo(Option<WebViewId>, ServoUrl, MainFrameTlsInfo),
 +}
 +
 +/// The embedder's thread: it answers each `WebResourceRequested` with the messages `answer` returns and
@@ -9155,8 +11277,15 @@ new file mode 100644
 +                },
 +                Ok(NetToEmbedderMsg::Mercury(
 +                    webview_id,
-+                    MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked { url, destination }),
-+                )) => seen.push(Seen::MixedContentBlocked(webview_id, url, destination)),
++                    MercuryEmbedderMsg::Net(message),
++                )) => match *message {
++                    NetMsg::MixedContentBlocked { url, destination } => {
++                        seen.push(Seen::MixedContentBlocked(webview_id, url, destination))
++                    },
++                    NetMsg::SecurityInfo { url, info } => {
++                        seen.push(Seen::SecurityInfo(webview_id, url, *info))
++                    },
++                },
 +                Ok(_) => {},
 +                Err(RecvTimeoutError::Timeout) => {
 +                    if stopped.load(Ordering::SeqCst) {
@@ -9186,6 +11315,18 @@ new file mode 100644
 +        .filter_map(|seen| match seen {
 +            Seen::MixedContentBlocked(webview_id, url, destination) => {
 +                Some((*webview_id, url.as_str().to_owned(), *destination))
++            },
++            _ => None,
++        })
++        .collect()
++}
++
++/// The TLS facts reports the embedder received: the web view, the URL and the info.
++fn security_info(seen: &[Seen]) -> Vec<(Option<WebViewId>, String, MainFrameTlsInfo)> {
++    seen.iter()
++        .filter_map(|seen| match seen {
++            Seen::SecurityInfo(webview_id, url, info) => {
++                Some((*webview_id, url.as_str().to_owned(), info.clone()))
 +            },
 +            _ => None,
 +        })
@@ -9251,7 +11392,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: partition_key,
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A request of the document at `page` for `target`: the client is the page's window, so the request has
@@ -10329,21 +12471,223 @@ new file mode 100644
 +    assert!(!responses[0].is_network_error());
 +    assert!(reports(&seen).is_empty());
 +}
++
++// ---------------------------------------------------------------------------------------------
++// The TLS facts of a main-frame document (EC26)
++// ---------------------------------------------------------------------------------------------
++
++/// The `https` URL of a TLS test server at `path` (`make_ssl_server` names its server with `http`):
++/// the certificate is for `localhost`.
++fn tls_page(tls_url: &UrlWithBlobClaim, path: &str) -> ServoUrl {
++    let mut url = tls_url.url().into_url();
++    url.set_scheme("https").expect("http to https");
++    url.set_path(path);
++    ServoUrl::from_url(url)
++}
++
++#[test]
++fn a_main_frame_https_document_sends_security_info_with_the_chain_and_protocol() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"secure".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/page");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![navigation(page.as_str(), None, false)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    let reports = security_info(&seen);
++    assert_eq!(reports.len(), 1, "{seen:?}");
++    let (webview, url, info) = &reports[0];
++    assert_eq!(*webview, Some(TEST_WEBVIEW_ID));
++    assert_eq!(url, page.as_str());
++    assert!(
++        info.protocol_version.is_some(),
++        "the negotiated protocol is reported: {info:?}"
++    );
++    assert!(info.cipher_suite.is_some(), "{info:?}");
++    assert!(!info.certificate_chain_der.is_empty(), "{info:?}");
++    assert!(info.certificate_chain_der.iter().all(|der| !der.is_empty()));
++    assert!(!info.hsts, "no HSTS upgrade in this test");
++}
++
++#[test]
++fn a_subresource_over_tls_sends_no_security_info() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"image".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let image = tls_page(&tls_url, "/image.png");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![document_request(
++            "https://top.example/page",
++            image.as_str(),
++            Destination::Image,
++        )],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_nested_frame_navigation_sends_no_security_info() {
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"frame".to_vec());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/frame");
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![navigation(page.as_str(), None, true)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_redirect_hop_sends_no_security_info() {
++    // A manual redirect of a navigation reaches the hook with the 3xx response itself: its TLS facts
++    // are the hop's, not the document's.
++    let (server, tls_url) = make_ssl_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.status_mut() = StatusCode::FOUND;
++            response
++                .headers_mut()
++                .insert(header::LOCATION, HeaderValue::from_static("/landing"));
++            *response.body_mut() = make_body(Vec::new());
++        },
++    );
++    let certificates = server.certificates.clone().expect("the test certificate");
++    let page = tls_page(&tls_url, "/redirect");
++    let mut request = navigation(page.as_str(), None, false);
++    request.redirect_mode = RedirectMode::Manual;
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        move |context| {
++            // The server certificate is self-signed: bind it to `localhost` (as
++            // `a_rewrite_to_an_hsts_host_is_upgraded_to_https_after_it` does).
++            for certificate in certificates.iter() {
++                context
++                    .state
++                    .override_manager
++                    .add_override("localhost", certificate)
++                    .expect("localhost is a valid host name");
++            }
++        },
++        vec![request],
++    );
++    server.close();
++
++    assert_eq!(
++        responses[0].actual_response().status.try_code(),
++        Some(StatusCode::FOUND),
++        "the hop itself is the response"
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
++
++#[test]
++fn a_plain_http_document_sends_no_security_info() {
++    let (server, url) = make_server(
++        |_request: HyperRequest<Incoming>,
++         response: &mut HyperResponse<BoxBody<Bytes, hyper::Error>>| {
++            *response.body_mut() = make_body(b"plain".to_vec());
++        },
++    );
++    let (responses, seen) = run(
++        |_| do_not_intercept(),
++        |_| {},
++        vec![navigation(url.url().as_str(), None, false)],
++    );
++    server.close();
++
++    assert!(
++        !responses[0].is_network_error(),
++        "{:?}",
++        responses[0].get_network_error()
++    );
++    assert!(security_info(&seen).is_empty(), "{seen:?}");
++}
 diff --git a/tests/mercury_unit.rs b/tests/mercury_unit.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_unit.rs
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,16 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
-+// Mercury: runs the unit tests inside Mercury's two lib files, which `[lib] test = false` never compiles.
++// Mercury: runs the unit tests inside Mercury's lib files, which `[lib] test = false` never compiles.
 +
-+//! The unit tests of `mercury_log.rs` (cookie and credential redaction, EC13) and `mercury_svg.rs`
-+//! (the SVG depth guard, D8). The library has `test = false`, so the tests inside those files
-+//! would run in no gate; this module compiles them into the `main` test target instead.
-+//! `include_str!` in them is relative to the real files, so their source-scan guards read the
-+//! crate's `cookie_storage.rs`, `cookie.rs` and `http_loader.rs`.
++//! The unit tests of `mercury_hsts.rs` (the public-suffix preload gap, FU-5), `mercury_log.rs` (cookie
++//! and credential redaction, EC13) and `mercury_svg.rs` (the SVG depth guard, D8). The library has
++//! `test = false`, so the tests inside those files would run in no gate; this module compiles them
++//! into the `main` test target instead. `include_str!` in them is relative to the real files, so their
++//! source-scan guards read the crate's `hsts.rs`, `cookie_storage.rs`, `cookie.rs` and `http_loader.rs`.
 +
++#[path = "../mercury_hsts.rs"]
++mod mercury_hsts;
 +#[path = "../mercury_log.rs"]
 +mod mercury_log;
 +#[path = "../mercury_svg.rs"]
@@ -10352,7 +12696,7 @@ diff --git a/tests/mercury_ws.rs b/tests/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_ws.rs
-@@ -0,0 +1,969 @@
+@@ -0,0 +1,1027 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for WebSockets through the proxy and the network policy in the handshake (EC23a, EC5, EC6,
@@ -10394,6 +12738,7 @@ new file mode 100644
 +use net::fetch::methods::{self, FetchContext, WebSocketChannel};
 +use net::mercury_ws::{connect_tcp, create_handshake_request, destination_for};
 +use net::test::HttpState;
++use net::{CookieAccess, CookieScope};
 +use net_traits::blob_url_store::UrlWithBlobClaim;
 +use net_traits::policy_container::PolicyContainer;
 +use net_traits::pub_domains::Site;
@@ -10817,7 +13162,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// The builder `document/websocket.rs` makes (with the URL scheme already `http`, as `resource_thread.rs`
@@ -10826,7 +13172,13 @@ new file mode 100644
 +fn socket_builder(ws_url: &str, page: &str, top_level: Option<&str>) -> RequestBuilder {
 +    let ws_url = ServoUrl::parse(ws_url).unwrap();
 +    let mut http_url = ws_url.clone();
-+    http_url.as_mut_url().set_scheme("http").unwrap();
++    // `resource_thread.rs`: the fetch URL is the socket URL with `ws` -> `http` and `wss` -> `https`.
++    let scheme = if ws_url.scheme() == "wss" {
++        "https"
++    } else {
++        "http"
++    };
++    http_url.as_mut_url().set_scheme(scheme).unwrap();
 +    let mut builder = RequestBuilder::new(
 +        Some(TEST_WEBVIEW_ID),
 +        UrlWithBlobClaim::from_url_without_having_claimed_blob(http_url),
@@ -11024,6 +13376,56 @@ new file mode 100644
 +        cookie_names(&from_page),
 +        vec!["lax".to_owned(), "plain".to_owned(), "strict".to_owned()]
 +    );
++}
++
++#[test]
++fn a_websocket_handshake_from_a_third_party_frame_sends_the_partitioned_cookie() {
++    // A frame of other.test opens a wss socket to 127.0.0.1 inside a page whose top level is localhost: the
++    // socket is third party, so with CHIPS on it reads the partition of its top-level site (localhost) and not
++    // the unpartitioned jar. `wss` (https) so that the `Secure` cookie can be sent at all.
++    let state = Arc::new(create_http_state(None));
++    mercury_policy(&state);
++    state.net_policy.set_chips_enabled(true);
++    let secure_server = "https://127.0.0.1:4242/";
++    let url = ServoUrl::parse(secure_server).unwrap();
++    let scope = CookieScope {
++        access: CookieAccess::PartitionedOnly,
++        partition: Some("localhost".to_owned()),
++        lifetime_cap: None,
++    };
++    let cookie = ServoCookie::from_cookie_string(
++        "sid=1; Secure; Partitioned; SameSite=None",
++        &url,
++        CookieSource::HTTP,
++    )
++    .expect("a partitioned cookie");
++    state
++        .cookie_jar
++        .write()
++        .push_scoped(cookie, &url, CookieSource::HTTP, &scope);
++    store_cookie(&state, SERVER, "plain=1");
++
++    let request = handshake(
++        &state,
++        socket_builder(
++            "wss://127.0.0.1:4242/",
++            "http://other.test",
++            Some("http://localhost:4242"),
++        ),
++    );
++    assert_eq!(cookie_names(&request), vec!["sid".to_owned()]);
++
++    // Another top-level site is first party here: it reads the unpartitioned jar but not the localhost
++    // partition, so the plain cookie goes and the partitioned one does not.
++    let elsewhere = handshake(
++        &state,
++        socket_builder(
++            "wss://127.0.0.1:4242/",
++            "http://other.test",
++            Some("http://127.0.0.1:4242"),
++        ),
++    );
++    assert_eq!(cookie_names(&elsewhere), vec!["plain".to_owned()]);
 +}
 +
 +// ---- the whole path ----------------------------------------------------------------------------------------
@@ -11326,7 +13728,7 @@ diff --git a/tests/net_policy.rs b/tests/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/net_policy.rs
-@@ -0,0 +1,868 @@
+@@ -0,0 +1,1040 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the network policy handle and the sites of a request; see net_policy.rs.
@@ -11341,7 +13743,9 @@ new file mode 100644
 +
 +use std::sync::Arc;
 +
-+use net::net_policy::{NetPolicy, NetPolicyStats, Party, RequestSites, site_key_of_url};
++use net::net_policy::{
++    CookieAccess, NetPolicy, NetPolicyStats, Party, RequestSites, site_key_of_url,
++};
 +use net_traits::ReferrerPolicy;
 +use net_traits::blob_url_store::UrlWithBlobClaim;
 +use net_traits::policy_container::PolicyContainer;
@@ -11386,7 +13790,8 @@ new file mode 100644
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: key,
 +        browser_initiated_navigation: false,
-+    }
++    
++        cross_site_ancestor: false,}
 +}
 +
 +/// A web view that is not `TEST_WEBVIEW_ID`: the `n`th one of a test namespace.
@@ -11655,13 +14060,21 @@ new file mode 100644
 +    let web_view = web_view(1);
 +
 +    // A frame navigation carries the parent's key: third party to the top-level page, or first party.
-+    let nested = nested_navigation("https://ads.example/frame", "https://top.example/", web_view);
++    let nested = nested_navigation(
++        "https://ads.example/frame",
++        "https://top.example/",
++        web_view,
++    );
 +    let found = sites(&policy, nested);
 +    assert!(!found.top_level_navigation);
 +    assert_eq!(found.party, Party::Third);
 +    assert_eq!(found.top_level.as_deref(), Some("top.example"));
 +
-+    let nested = nested_navigation("https://top.example/other", "https://top.example/", web_view);
++    let nested = nested_navigation(
++        "https://top.example/other",
++        "https://top.example/",
++        web_view,
++    );
 +    assert_eq!(sites(&policy, nested).party, Party::First);
 +
 +    // A frame whose parent the script thread could not see has no key: unknown, never first party, even when
@@ -11712,8 +14125,12 @@ new file mode 100644
 +#[test]
 +fn a_nested_frame_with_the_destination_iframe_is_judged_by_its_parents_key_too() {
 +    let policy = NetPolicy::new();
-+    let frame = nested_navigation("https://ads.example/frame", "https://top.example/", web_view(3))
-+        .destination(Destination::IFrame);
++    let frame = nested_navigation(
++        "https://ads.example/frame",
++        "https://top.example/",
++        web_view(3),
++    )
++    .destination(Destination::IFrame);
 +    let found = sites(&policy, frame);
 +    assert!(!found.top_level_navigation);
 +    assert_eq!(found.party, Party::Third);
@@ -11734,7 +14151,11 @@ new file mode 100644
 +    );
 +    let tracker = sites(
 +        &policy,
-+        worker_request("https://tracker.example/api", "https://top.example/", web_view),
++        worker_request(
++            "https://tracker.example/api",
++            "https://top.example/",
++            web_view,
++        ),
 +    );
 +    assert_eq!(tracker.party, Party::Third);
 +    assert_eq!(tracker.top_level.as_deref(), Some("top.example"));
@@ -11765,18 +14186,30 @@ new file mode 100644
 +            // The page's own workers, with the key of the page they were created by.
 +            sites(
 +                policy,
-+                worker_request("https://page.example/api", "https://page.example/", web_view),
++                worker_request(
++                    "https://page.example/api",
++                    "https://page.example/",
++                    web_view,
++                ),
 +            )
 +            .party,
 +            sites(
 +                policy,
-+                worker_request("https://tracker.example/p", "https://page.example/", web_view),
++                worker_request(
++                    "https://tracker.example/p",
++                    "https://page.example/",
++                    web_view,
++                ),
 +            )
 +            .party,
 +            // A frame of the page that navigates.
 +            sites(
 +                policy,
-+                nested_navigation("https://tracker.example/f", "https://page.example/", web_view),
++                nested_navigation(
++                    "https://tracker.example/f",
++                    "https://page.example/",
++                    web_view,
++                ),
 +            )
 +            .party,
 +            sites(
@@ -12071,7 +14504,7 @@ new file mode 100644
 +                    ReferrerPolicy::StrictOriginWhenCrossOrigin,
 +                    "{policy_in:?}"
 +                )
-+            },
++            }
 +            // `strict-origin`, `same-origin`, `origin`, `no-referrer`, the empty string and the default
 +            // are never changed: `strict-origin` and `same-origin` send less, `origin` is already the origin
 +            // and the empty string means "use the default".
@@ -12195,6 +14628,212 @@ new file mode 100644
 +        "{printed}"
 +    );
 +}
++
++// ---- CHIPS: the three modes of cookie access (EC7) ---------------------------------------------------------
++
++#[test]
++fn a_third_party_request_is_partitioned_only_while_chips_is_on_and_nothing_otherwise() {
++    let policy = blocking_policy();
++    let third = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://a.example/",
++            "https://a.example/",
++        ),
++    );
++    let first = sites(
++        &policy,
++        subresource(
++            "https://a.example/x",
++            "https://a.example/",
++            "https://a.example/",
++        ),
++    );
++    let unknown = sites(
++        &policy,
++        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
++            .origin(origin_of("https://a.example/")),
++    );
++
++    assert!(!policy.chips_enabled());
++    assert_eq!(policy.cookie_access(&third), CookieAccess::Nothing);
++    assert_eq!(policy.cookie_access(&first), CookieAccess::Full);
++    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
++
++    policy.set_chips_enabled(true);
++    assert_eq!(policy.cookie_access(&third), CookieAccess::PartitionedOnly);
++    assert_eq!(policy.cookie_access(&first), CookieAccess::Full);
++    // A request whose top-level site is unknown has no partition to read: nothing, even with CHIPS on.
++    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
++
++    // Blocking off: everything is Full, whatever CHIPS says.
++    policy.set_block_third_party_cookies(false);
++    assert_eq!(policy.cookie_access(&third), CookieAccess::Full);
++}
++
++#[test]
++fn cookie_access_counts_each_withheld_request_once() {
++    let policy = blocking_policy();
++    policy.set_chips_enabled(true);
++    let third = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://a.example/",
++            "https://a.example/",
++        ),
++    );
++    assert_eq!(policy.cookie_access(&third), CookieAccess::PartitionedOnly);
++    assert_eq!(policy.stats().third_party_cookies_blocked, 1);
++    assert!(!policy.cookies_allowed(&third));
++    assert_eq!(policy.stats().third_party_cookies_blocked, 2);
++}
++
++// ---- sign-in exception pairs (EC5 owner row) ---------------------------------------------------------------
++
++#[test]
++fn a_signin_pair_allows_cookies_between_its_two_sites_in_one_direction_only() {
++    let policy = blocking_policy();
++    let embedded_in_a = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://a.example/",
++        ),
++    );
++    let embedded_in_c = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://c.example/",
++        ),
++    );
++    let a_in_b = sites(
++        &policy,
++        subresource(
++            "https://a.example/x",
++            "https://a.example/",
++            "https://b.example/",
++        ),
++    );
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
++    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
++    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
++
++    // Case is folded: the data list is lower case, but the method does not rely on it.
++    policy.allow_third_party_cookies_between("B.example".to_owned(), "A.EXAMPLE".to_owned(), true);
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
++    assert_eq!(policy.cookie_access(&embedded_in_c), CookieAccess::Nothing);
++    // The pair is (embedded, top level): a.example embedded in b.example is not covered.
++    assert_eq!(policy.cookie_access(&a_in_b), CookieAccess::Nothing);
++
++    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), false);
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Nothing);
++}
++
++#[test]
++fn an_empty_or_unknown_top_level_never_matches_a_pair() {
++    let policy = blocking_policy();
++    policy.allow_third_party_cookies_between("b.example".to_owned(), "a.example".to_owned(), true);
++    // Empty keys are ignored when a pair is added.
++    policy.allow_third_party_cookies_between(String::new(), "a.example".to_owned(), true);
++    policy.allow_third_party_cookies_between("b.example".to_owned(), String::new(), true);
++    let embedded_in_a = sites(
++        &policy,
++        subresource(
++            "https://b.example/x",
++            "https://b.example/",
++            "https://a.example/",
++        ),
++    );
++    assert_eq!(policy.cookie_access(&embedded_in_a), CookieAccess::Full);
++
++    // A request with no top-level site is unknown: the pair does not apply.
++    let unknown = sites(
++        &policy,
++        RequestBuilder::new(None, claim("https://b.example/x"), Referrer::NoReferrer)
++            .origin(origin_of("https://b.example/")),
++    );
++    assert_eq!(policy.cookie_access(&unknown), CookieAccess::Nothing);
++
++    // Nor does it for an opaque top-level origin (the empty site key).
++    let opaque = RequestSites {
++        top_level: Some(String::new()),
++        request: "b.example".to_owned(),
++        initiator: None,
++        top_level_navigation: false,
++        party: Party::Unknown,
++    };
++    assert_eq!(policy.cookie_access(&opaque), CookieAccess::Nothing);
++}
+diff --git a/tests/resource_thread.rs b/tests/resource_thread.rs
+--- a/tests/resource_thread.rs
++++ b/tests/resource_thread.rs
+@@ -171,3 +171,61 @@
+         *hosts_table.get("servo.test.server").unwrap()
+     );
+ }
++
++// Mercury: the certificate-exception messages reach both network stacks (EC27, net-2).
++/// The certificate-exception messages go to both network stacks (public and private): a restore is
++/// listed, a revoke forgets it (and rebuilds that stack's HTTP client), on each.
++#[test]
++fn certificate_exceptions_round_trip_on_the_public_and_private_stacks() {
++    let (tx, _rx) = generic_channel::channel().unwrap();
++    let (mtx, _mrx) = generic_channel::channel().unwrap();
++    let (resource_thread, private_resource_thread) = new_core_resource_thread(
++        None,
++        ProfilerChan(Some(tx)),
++        MemProfilerChan(mtx),
++        create_generic_embedder_proxy(),
++        None,
++        CACertificates::Default,
++        false, /* ignore_certificate_errors */
++        std::sync::Arc::new(ProtocolRegistry::default()),
++    );
++    let certificate = vec![1u8, 2, 3];
++    for thread in [&resource_thread, &private_resource_thread] {
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::RestoreCertificateException(
++                "nas.local".to_owned(),
++                certificate.clone(),
++                sender,
++            ))
++            .unwrap();
++        receiver.recv().unwrap().unwrap();
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::ListCertificateExceptions(sender))
++            .unwrap();
++        let entries = receiver.recv().unwrap();
++        assert_eq!(entries.len(), 1);
++        assert_eq!(entries[0].0, "nas.local");
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::RevokeCertificateException(
++                "nas.local".to_owned(),
++                sender,
++            ))
++            .unwrap();
++        assert_eq!(receiver.recv().unwrap(), 1);
++
++        let (sender, receiver) = generic_channel::channel().unwrap();
++        thread
++            .send(CoreResourceMsg::ListCertificateExceptions(sender))
++            .unwrap();
++        assert!(receiver.recv().unwrap().is_empty());
++    }
++    drop(private_resource_thread);
++    let (sender, receiver) = generic_channel::oneshot().unwrap();
++    resource_thread.send(CoreResourceMsg::Exit(sender)).unwrap();
++    receiver.recv().unwrap();
++}
 diff --git a/websocket_loader.rs b/websocket_loader.rs
 --- a/websocket_loader.rs
 +++ b/websocket_loader.rs
@@ -12253,15 +14892,17 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
      let mut protocol_in_use = None;
      if let Some(protocol_name) = response.headers().get("Sec-WebSocket-Protocol") {
          let protocol_name = protocol_name.to_str().unwrap_or("");
-@@ -149,14 +160,16 @@
+@@ -149,14 +160,17 @@
              let Some(cookie) =
                  ServoCookie::from_cookie_string(s, resource_url, CookieSource::HTTP)
          {
+-            jar.push(cookie, resource_url, CookieSource::HTTP);
 +            // Mercury: third-party blocking and the SameSite storage rules (EC5, EC6).
 +            if !cookies.accepts(http_state, &cookie) {
 +                continue;
 +            }
-             jar.push(cookie, resource_url, CookieSource::HTTP);
++            // Mercury: a partitioned cookie goes to the partition of the top-level site (EC7).
++            jar.push_scoped(cookie, resource_url, CookieSource::HTTP, cookies.scope());
          }
      }
 
@@ -12274,16 +14915,16 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      Ok(protocol_in_use)
  }
-@@ -177,7 +190,7 @@
+@@ -178,7 +192,7 @@
 
      dom_action_receiver.set_callback(move |message| {
          let dom_action = message.expect("Ws dom_action message to deserialize");
 -        trace!("handling WS DOM action: {:?}", dom_action);
 +        trace!("handling WS DOM action: {}", variant_for_log(&dom_action));
          match dom_action {
-             WebSocketDomAction::SendMessage(MessageData::Text(data)) => {
-                 if let Err(e) = sender.send(DomMsg::Send(Message::Text(data.into()))) {
-@@ -216,7 +229,7 @@
+             WebSocketDomAction::Abort => {
+                 initiated_close.store(true, Ordering::SeqCst);
+@@ -221,7 +235,7 @@
      loop {
          select! {
              dom_msg = dom_receiver.recv() => {
@@ -12292,7 +14933,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
                  let dom_msg = match dom_msg {
                      Some(msg) => msg,
                      None => break,
-@@ -240,7 +253,7 @@
+@@ -246,7 +260,7 @@
                  }
              }
              ws_msg = stream.next() => {
@@ -12301,7 +14942,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
                  let msg = match ws_msg {
                      Some(Ok(msg)) => msg,
                      Some(Err(e)) => {
-@@ -310,17 +323,15 @@
+@@ -316,17 +330,15 @@
      tls_config: TlsConfig,
      dom_action_receiver: CallbackSetter<WebSocketDomAction>,
  ) -> Result<Response, Error> {
@@ -12309,7 +14950,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 +    trace!("starting WS connection to {}", url_for_log(&client.url()));
 
      let initiated_close = Arc::new(AtomicBool::new(false));
-     let dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
+     let mut dom_receiver = setup_dom_listener(dom_action_receiver, initiated_close.clone());
 
      let url = client.url();
 -    let host = replace_host(url.host_str().expect("URL has no host"));
@@ -12323,20 +14964,20 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      let domain = net_url
          .host()
-@@ -329,7 +340,9 @@
-         .port_or_known_default()
-         .ok_or_else(|| Error::Url(UrlError::UnableToConnect("Unknown port".into())))?;
+@@ -338,7 +350,9 @@
+     // Race the entire connection attempt (including DNS, TCP and TLS) against
+     // cancellation, so a stalled handshake cannot retain the DOM callback.
+     let connection = async {
+-        let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
++        // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
++        let try_socket =
++            mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
+         let socket = try_socket.map_err(Error::Io)?;
+         let connector = TlsConnector::from(Arc::new(tls_config));
 
--    let try_socket = TcpStream::connect((&*domain.to_string(), port)).await;
-+    // Mercury: through the proxy when HTTP would use one (EC23a); `https` here is a `wss` socket.
-+    let try_socket =
-+        mercury_ws::connect_tcp(&domain.to_string(), port, url.scheme() == "https").await;
-     let socket = try_socket.map_err(Error::Io)?;
-     let connector = TlsConnector::from(Arc::new(tls_config));
-
-@@ -352,7 +365,9 @@
-     let (stream, response) =
-         client_async_tls_with_connector_and_config(builder, socket, Some(connector), None).await?;
+@@ -368,7 +382,9 @@
+         result = connection => result?,
+     };
 
 -    let protocol_in_use = process_ws_response(&http_state, &response, &url, protocols)?;
 +    // Mercury: the policy decides which cookies of the answer are stored (EC5, EC6).
@@ -12345,7 +14986,7 @@ diff --git a/websocket_loader.rs b/websocket_loader.rs
 
      if !initiated_close.load(Ordering::SeqCst) {
          if resource_event_sender
-@@ -362,10 +377,13 @@
+@@ -378,10 +394,13 @@
              return Ok(response);
          }
 

@@ -344,12 +344,10 @@ fn open_pending() {
         let opened = open_in_tabs(&mut controller, &urls, true);
         log::info!("openurl: opened {opened} tab(s)");
         for text in searches {
-            let opened = controller.search_url(&text).and_then(|url| {
-                controller.open_tab_with(Some(url.as_str()), TabActivation::Foreground)
-            });
-            match opened {
-                Ok(_) => log::info!("openurl: searched for a Service's text"),
-                Err(error) => log::warn!("openurl: could not open a search: {error}"),
+            let request = crate::platform::services::ServiceRequest::Search(text);
+            if crate::platform::services::open_service_request(&mut controller, &request).is_none()
+            {
+                log::warn!("openurl: could not open a search from Services");
             }
         }
         drop(controller);

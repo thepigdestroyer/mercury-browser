@@ -12,6 +12,10 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+`client_storage.rs` and `lib.rs` expose `ListOrigins` for a single storage identifier. It lets
+Settings and clear-on-exit find sites with client storage alone. Tested by `make test-servo-storage`;
+replace with the upstream site listing once it includes these databases.
+
 Changes made by lane net-1 (Web Locks, ED4) and lane STO-1b (IndexedDB index rows and queries, the ED3 remainder).
 Changes made by lane net-1 (Web Locks, ED4) and lane net-2 (storage keys, EC8).
 

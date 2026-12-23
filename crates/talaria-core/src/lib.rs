@@ -68,7 +68,9 @@ pub use back_list::{
     PopupRow, row_label,
 };
 pub use browser::{
-    BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal, LoadState, PointerButton, PointerButtonAction, display_origin, placeholder_title, FieldFocusInfo, FieldInputType, PasswordSubmittedInfo,
+    BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal,
+    FieldFocusInfo, FieldInputType, LoadState, PasswordSubmittedInfo, PointerButton,
+    PointerButtonAction, display_origin, placeholder_title,
 };
 // media-capture
 pub use capture::CaptureAccess;

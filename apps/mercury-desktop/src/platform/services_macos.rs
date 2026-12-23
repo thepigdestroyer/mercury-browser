@@ -18,10 +18,7 @@ use objc2::{MainThreadMarker, class, msg_send, sel};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::NSString;
 
-use super::services::{
-    OPEN_URL_MESSAGE, SEARCH_MESSAGE, ServiceKind, ServiceRefusal, ServiceRequest,
-    parse_service_text,
-};
+use super::services::{ServiceKind, ServiceRefusal, ServiceRequest, parse_service_text};
 use crate::macos_app_delegate::add_delegate_method;
 
 /// `void method:(id)a second:(id)b third:(id *)c`.
@@ -161,6 +158,7 @@ fn refusal_message(refusal: ServiceRefusal) -> &'static str {
 /// The message names are the ones in `Info.plist`; the selectors are built from them.
 #[cfg(test)]
 mod tests {
+    use super::super::services::{OPEN_URL_MESSAGE, SEARCH_MESSAGE};
     use super::*;
 
     #[test]

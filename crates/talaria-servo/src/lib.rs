@@ -8,8 +8,8 @@ mod console;
 // the content sandbox (R14 EC1): the engine hook's adapter and the launch setting.
 mod content_process;
 // devtools: remote debugging and its connection prompt (the Develop menu).
-mod devtools;
 mod content_sandbox;
+mod devtools;
 mod document_starts;
 mod download_offers;
 mod downloads;
@@ -32,9 +32,7 @@ mod geolocation;
 mod history_events;
 mod http_disk_cache;
 mod load_metrics;
-// nav-basics: stop and hard reload, until the engine's own versions land.
 mod media_session;
-mod nav_interim;
 // engine messages: routes the engine's Mercury message variants to the lanes that own them.
 mod mercury_messages;
 // net: the engine's network policy from the privacy settings, and the net lane's engine messages.
@@ -89,10 +87,10 @@ pub use certificate_exceptions::CertificateException;
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
-pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, FAILED_LINE, server_line};
 pub use content_sandbox::{
     CONTENT_SANDBOX_DEFAULT_ON, SandboxSetting, sandbox_enabled, sandbox_for_run,
 };
+pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, FAILED_LINE, server_line};
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};

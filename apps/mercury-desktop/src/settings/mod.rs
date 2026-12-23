@@ -471,9 +471,9 @@ pub(crate) fn protections_changed() {
 
 // protections-ui
 /// Opens the settings window on the Privacy and security section (the shield's "Settings…").
-pub(crate) fn show_privacy() {
+pub(crate) fn show_privacy(controller: &Rc<RefCell<BrowserController>>) {
     if let Some(handle) = HANDLE.with(|current| current.borrow().upgrade()) {
-        window::show_privacy(&handle);
+        window::show_privacy(&handle, controller);
     }
 }
 
@@ -661,10 +661,11 @@ pub(crate) fn connect(
 
     // site-settings: "Settings for this website…" opens the settings window on that section.
     let open_settings = Rc::downgrade(settings);
+    let site_controller = Rc::clone(controller);
     window.on_open_site_settings(move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         if let Some(settings) = open_settings.upgrade() {
-            window::show(&settings);
+            window::show(&settings, &site_controller);
             if let Some(window) = settings.window.window.borrow().as_ref() {
                 window.set_section(mercury_ui::settings_sections::section::SITE_SETTINGS);
             }

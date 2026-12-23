@@ -19,7 +19,10 @@ use crate::runtime::ServoRuntime;
 /// Every kind of site data the manager holds.
 const ALL_KINDS: StorageType = StorageType::Cookies
     .union(StorageType::Local)
-    .union(StorageType::Session);
+    .union(StorageType::Session)
+    .union(StorageType::IndexedDb)
+    .union(StorageType::CacheStorage)
+    .union(StorageType::ServiceWorkers);
 
 /// What to clear.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,16 +42,24 @@ pub struct SiteDataEntry {
     pub cookies: bool,
     pub local_storage: bool,
     pub session_storage: bool,
+    pub indexed_db: bool,
+    pub cache_storage: bool,
+    pub service_workers: bool,
 }
 
 impl SiteDataEntry {
     pub fn is_empty(&self) -> bool {
-        !(self.cookies || self.local_storage || self.session_storage)
+        !(self.cookies
+            || self.local_storage
+            || self.session_storage
+            || self.indexed_db
+            || self.cache_storage
+            || self.service_workers)
     }
 
     /// What the site holds, for its row: "Cookies, local and session storage".
     pub fn kinds(&self) -> String {
-        match (self.cookies, self.local_storage, self.session_storage) {
+        let web = match (self.cookies, self.local_storage, self.session_storage) {
             (false, false, false) => "",
             (true, false, false) => "Cookies",
             (false, true, false) => "Local storage",
@@ -57,8 +68,17 @@ impl SiteDataEntry {
             (true, false, true) => "Cookies, session storage",
             (false, true, true) => "Local and session storage",
             (true, true, true) => "Cookies, local and session storage",
-        }
-        .to_owned()
+        };
+        [
+            (!web.is_empty()).then_some(web),
+            self.indexed_db.then_some("IndexedDB"),
+            self.cache_storage.then_some("Cache Storage"),
+            self.service_workers.then_some("Service workers"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ")
     }
 }
 
@@ -101,6 +121,9 @@ pub(crate) fn merge_sites(
             cookies: kinds.contains(StorageType::Cookies),
             local_storage: kinds.contains(StorageType::Local),
             session_storage: kinds.contains(StorageType::Session),
+            indexed_db: kinds.contains(StorageType::IndexedDb),
+            cache_storage: kinds.contains(StorageType::CacheStorage),
+            service_workers: kinds.contains(StorageType::ServiceWorkers),
         })
         .collect()
 }
@@ -121,11 +144,7 @@ pub(crate) fn sites_to_clear(entries: &[SiteDataEntry], keep: &[String]) -> Vec<
 /// (IndexedDB, Cache Storage, service-worker registrations). The HTTP cache has its own flag,
 /// and cookies are cleared through `clear_cookies`.
 pub(crate) fn site_data_storage() -> StorageType {
-    StorageType::Local
-        | StorageType::Session
-        | StorageType::IndexedDb
-        | StorageType::CacheStorage
-        | StorageType::ServiceWorkers
+    ALL_KINDS.difference(StorageType::Cookies)
 }
 
 impl ServoRuntime {
@@ -205,7 +224,6 @@ impl ServoRuntime {
             self.clear_hsts_host(&host);
         }
     }
-
 }
 
 /// Clears the cookies and storage of every site not covered by `keep`; returns how many
@@ -236,8 +254,25 @@ fn clear_named(servo: &servo::Servo, sites: &[String]) {
 }
 
 #[cfg(test)]
-mod tests {
+mod storage_tests {
     use super::*;
+
+    #[test]
+    fn client_only_sites_are_included_in_clear_except_kept_sites() {
+        for (kind, label) in [
+            (StorageType::IndexedDb, "IndexedDB"),
+            (StorageType::CacheStorage, "Cache Storage"),
+            (StorageType::ServiceWorkers, "Service workers"),
+        ] {
+            let entries = merge_sites([("app.example".into(), kind)]);
+            assert_eq!(entries.len(), 1);
+            assert!(!entries[0].is_empty());
+            assert_eq!(entries[0].kinds(), label);
+            assert_eq!(sites_to_clear(&entries, &[]), ["app.example"]);
+            assert!(sites_to_clear(&entries, &["https://app.example".into()]).is_empty());
+            assert!(ALL_KINDS.contains(kind));
+        }
+    }
 
     #[test]
     fn site_data_clear_flags_include_the_new_storage_kinds() {
@@ -321,12 +356,18 @@ mod tests {
                     cookies: false,
                     local_storage: true,
                     session_storage: false,
+                    indexed_db: false,
+                    cache_storage: false,
+                    service_workers: false,
                 },
                 SiteDataEntry {
                     site: "b.example".to_owned(),
                     cookies: true,
                     local_storage: false,
                     session_storage: true,
+                    indexed_db: false,
+                    cache_storage: false,
+                    service_workers: false,
                 },
             ]
         );

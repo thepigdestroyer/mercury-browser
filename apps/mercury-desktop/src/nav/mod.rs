@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! Navigation basics (lane nav-basics, R13 W1-6): the back and forward list popup, ⌘-click and
-//! middle-click on links, Open File and file drops, the quit warning. The replaceable engine
-//! stand-ins (Stop, reload bypassing the cache) are in `talaria-servo/src/nav_interim.rs`.
+//! middle-click on links, Open File and file drops, the quit warning. Stop and hard reload
+//! use the engine's page hooks in `talaria-servo/src/web_view.rs`.
 //!
 //! Each submodule has one `install`, called from here, so the shared files only get one line.
 

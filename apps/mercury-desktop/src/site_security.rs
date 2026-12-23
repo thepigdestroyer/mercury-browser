@@ -304,6 +304,15 @@ pub(crate) fn site_data_text(summary: Option<SiteDataSummary>) -> String {
     if summary.session_storage {
         parts.push("session storage".to_owned());
     }
+    if summary.indexed_db {
+        parts.push("IndexedDB".to_owned());
+    }
+    if summary.cache_storage {
+        parts.push("Cache Storage".to_owned());
+    }
+    if summary.service_workers {
+        parts.push("service workers".to_owned());
+    }
     if parts.is_empty() {
         "None".to_owned()
     } else {
@@ -340,6 +349,7 @@ mod tests {
                 cookies: 1,
                 local_storage: false,
                 session_storage: true,
+                ..SiteDataSummary::default()
             })),
             "1 cookie, session storage"
         );
@@ -348,8 +358,20 @@ mod tests {
                 cookies: 3,
                 local_storage: true,
                 session_storage: false,
+                ..SiteDataSummary::default()
             })),
             "3 cookies, local storage"
+        );
+        let summary = SiteDataSummary {
+            indexed_db: true,
+            cache_storage: true,
+            service_workers: true,
+            ..SiteDataSummary::default()
+        };
+        assert!(!summary.is_empty());
+        assert_eq!(
+            site_data_text(Some(summary)),
+            "IndexedDB, Cache Storage, service workers"
         );
     }
 

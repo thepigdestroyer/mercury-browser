@@ -163,8 +163,11 @@ impl SiteDataManager {
 
         let mut add_origins = |origins: Vec<OriginDescriptor>, storage_type: StorageType| {
             for origin in origins {
-                let url =
-                    ServoUrl::parse(&origin.name).expect("Should always be able to parse origins.");
+                // Mercury: one corrupt registry entry must not prevent clearing the others.
+                let Ok(url) = ServoUrl::parse(&origin.name) else {
+                    warn!("Skipping an invalid site-data origin");
+                    continue;
+                };
 
                 // Mercury: a synthetic partition origin is listed under the site of the host it
                 // holds, not as `partition.invalid` (EC11, net-2).
@@ -205,6 +208,19 @@ impl SiteDataManager {
                 .private_storage_threads
                 .webstorage_origins(WebStorageType::Session);
             add_origins(private_origins, StorageType::Session);
+        }
+
+        // Mercury: include client-only sites when enumerating data for clearing (EC11).
+        for (kind, identifier) in [
+            (StorageType::IndexedDb, StorageIdentifier::IndexedDB),
+            (StorageType::CacheStorage, StorageIdentifier::Caches),
+            (StorageType::ServiceWorkers, StorageIdentifier::ServiceWorkerRegistrations),
+        ] {
+            if storage_types.contains(kind) {
+                for threads in [&self.public_storage_threads, &self.private_storage_threads] {
+                    add_origins(threads.client_storage_origins(identifier.clone()), kind);
+                }
+            }
         }
 
         let mut result: Vec<SiteData> = all_sites

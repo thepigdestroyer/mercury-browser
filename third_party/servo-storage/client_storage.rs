@@ -51,6 +51,7 @@ trait RegistryEngine {
     ) -> Result<bool, String>;
     fn estimate(&mut self, origin: ImmutableOrigin) -> Result<(u64, u64), String>;
     // Mercury: clear the client-side storage of sites (EC11, net-2).
+    fn list_origins(&self, identifier: StorageIdentifier) -> Vec<String>;
     fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize;
 }
 
@@ -667,6 +668,14 @@ impl RegistryEngine for SqliteEngine {
     }
 
     // Mercury: the logic is in mercury_clear.rs (EC11, net-2).
+    fn list_origins(&self, identifier: StorageIdentifier) -> Vec<String> {
+        crate::mercury_clear::client_storage_origins(&self.connection, identifier)
+            .unwrap_or_else(|error| {
+                warn!("Could not list client storage: {error}");
+                Vec::new()
+            })
+    }
+
     fn clear_sites(&mut self, sites: Vec<String>, identifiers: Vec<StorageIdentifier>) -> usize {
         crate::mercury_clear::clear_client_storage_for_sites(&mut self.connection, &sites, &identifiers)
     }
@@ -795,6 +804,9 @@ where
                     let _ = sender.send(self.engine.estimate(origin));
                 },
                 // Mercury: clear the client-side storage of sites (EC11, net-2).
+                ClientStorageThreadMessage::ListOrigins { identifier, sender } => {
+                    let _ = sender.send(self.engine.list_origins(identifier));
+                },
                 ClientStorageThreadMessage::ClearSites {
                     sites,
                     identifiers,

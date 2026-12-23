@@ -83,6 +83,9 @@ impl WebView for Recorded {
     fn answer_control(&mut self, _: ControlId, _: ControlAnswer) -> Result<(), Self::Error> {
         Ok(())
     }
+    fn fill_input(&mut self, _: ControlId, _: String) -> Result<(), Self::Error> {
+        unreachable!("navigation does not fill fields")
+    }
     fn answer_page_request(
         &mut self,
         _: PageRequestId,
@@ -101,6 +104,12 @@ impl WebView for Recorded {
     }
     fn probe_media(&mut self) -> Result<(), Self::Error> {
         Ok(())
+    }
+    fn video_action(&mut self, _: talaria_core::VideoAction) -> Result<(), Self::Error> {
+        unreachable!("navigation does not send media commands")
+    }
+    fn save_video_frame(&mut self, _: std::path::PathBuf) -> Result<(), Self::Error> {
+        unreachable!("navigation does not save video frames")
     }
     fn begin_find(&mut self, _: u64) -> Result<(), Self::Error> {
         Ok(())

@@ -65,16 +65,19 @@ impl FakeLoginItem {
     }
 
     /// `register` leaves `RequiresApproval` instead of `Enabled`.
+    #[cfg(test)]
     pub(crate) fn requires_approval(&self) {
         self.approval_needed.set(true);
     }
 
     /// `register` and `unregister` fail with `message`.
+    #[cfg(test)]
     pub(crate) fn fail_with(&self, message: &str) {
         *self.failure.borrow_mut() = Some(message.to_owned());
     }
 
     /// `"register"` and `"unregister"`, in order.
+    #[cfg(test)]
     pub(crate) fn calls(&self) -> Vec<&'static str> {
         self.calls.borrow().clone()
     }

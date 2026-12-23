@@ -1,5 +1,5 @@
-# Mercury's changes to servo-devtools 0.8.0, against the crate as published on crates.io
-# (SHA-256 6ba7f336b4c90414dd61faa71e259a829b11e3135efcdd172f6bc72ab521d6cf). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-devtools 0.9.0, against the crate as published on crates.io
+# (SHA-256 bd6988e400a5b6af7e1deb2c3851563da3fcda84b3f91aa2758d27e50597032e). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-devtools.
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs

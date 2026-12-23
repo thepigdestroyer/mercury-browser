@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thepigdestroyer/mercury-browser/actions/workflows/ci.yml?query=branch%3Amercury"><img src="https://github.com/thepigdestroyer/mercury-browser/actions/workflows/ci.yml/badge.svg?branch=mercury" alt="Continuous integration on the mercury branch"></a>
+  <a href="https://github.com/thepigdestroyer/mercury-browser/actions/workflows/ci.yml?query=branch%3Amaster"><img src="https://github.com/thepigdestroyer/mercury-browser/actions/workflows/ci.yml/badge.svg?branch=master" alt="Continuous integration on master"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon%3B%20Intel%20from%20source)-2a1f4f" alt="Platform: macOS on Apple Silicon, and on Intel when built from source">
-  <img src="https://img.shields.io/badge/engine-Servo%200.8-ff8a2f" alt="Engine: Servo 0.8">
+  <img src="https://img.shields.io/badge/engine-Servo%200.9-ff8a2f" alt="Engine: Servo 0.9">
   <img src="https://img.shields.io/badge/status-preview-orange" alt="Status: preview">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2B%20MPL--2.0-blue" alt="License: PolyForm Noncommercial 1.0.0 and MPL-2.0"></a>
 </p>
@@ -30,7 +30,7 @@ Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, an
 </p>
 
 > [!IMPORTANT]
-> This is a preview. Play with it, hack on it, just don't make it your daily browser or use it for anything sensitive yet. Work happens on the `mercury` branch. `master` has older code and only catches up when a round of work is merged.
+> This is a preview. Use a separate profile and avoid sensitive browsing. `master` is the default branch. Some features are still experimental or have only a library implementation.
 
 > [!WARNING]
 > Web pages do run in separate Servo content processes, but none of those processes is sandboxed by the operating system yet. There's also no Apple Developer ID behind the app: it's signed ad hoc, macOS complains the first time you open it, and updates are manual (sorry, hate apple, I do).
@@ -42,9 +42,9 @@ Mercury is (eventually) meant to be a full browser, not a demo shell around an e
 Some scoping limits are deliberately small for now:
 
 - macOS comes first, Apple Silicon in particular. I started this project with myself in mind as an end user and what I have is a MacBook. Intel Macs build and run it from source too (the Mac I develop on now is one); only the packaged app and disk image are Apple Silicon only. Linux still compiles and CI tests, though I haven't checked the newest rounds of work there by hand, and Windows isn't being built right now and is a low priority ATM.
-- Mercury uses Servo as published, the released `servo` crate (0.8.0). If a feature or a safety check needs the engine changed, that change lives in `third_party/` as a small patch with a note explaining it (the camera and microphone support is one). I am not gonna be forking Servo nor is this meant to serve as a servo alternative in any way.
+- Mercury uses the released `servo` crate (0.9.0). Engine changes live in `third_party/` as patches with a note explaining each change.
 - Privacy is the default. Ads and trackers are blocked out of the box, an outside service only hears from Mercury when a feature needs one (and you can turn that feature off; the filter-list update, at most once a day, is one), and nothing collects crash reports.
-- No extensions, no DRM, no printing. Servo can't do them, so they're off the table until it can.
+- Printing uses Mercury's [print pipeline](docs/developer-guide/printing.md). [Extension support](docs/developer-guide/extensions.md) is experimental. DRM is unavailable.
 
 ## Aims
 
@@ -66,7 +66,7 @@ flowchart TB
   core["talaria-core<br/>tabs, navigation, commands, events"]
   web["talaria-servo<br/>web views, content blocking,<br/>permissions, media"]
   security["mercury-site-security<br/>error pages, certificate exceptions,<br/>safe host names"]
-  servo[("Servo 0.8<br/>plus patches in third_party/")]
+  servo[("Servo 0.9<br/>plus patches in third_party/")]
   subgraph data["profile data"]
     store["mercury-store<br/>history and bookmarks (SQLite)"]
     settings["mercury-settings"]
@@ -117,26 +117,21 @@ flowchart TB
 
 ## Where things stand
 
-```mermaid
-pie showData title Work packages, 10 December 2026
-  "On the mercury branch" : 37
-  "In progress or in review" : 24
-  "Planned" : 3
-```
+The table tracks development areas. An implementation can be present in the workspace while its desktop controls, platform checks or default activation are still pending.
 
 | Area | Status | Notes |
 | --- | --- | --- |
 | Page rendering, GPU compositing through Metal, GPU canvas and WebGL | ✅ Done | |
 | Tabs, pages that open tabs, pop-up blocking, pages closing their own tab | ✅ Done | Pop-ups need a click in the page |
 | Address bar, seven search engines with keywords such as `@wikipedia` | ✅ Done | DuckDuckGo by default |
-| Settings window: search, appearance (four themes, Light/Dark/System), tab groups, home page, clearing data on exit | ✅ Done | The Appearance and Tab groups sections are in |
+| Settings window: search, appearance (five themes, Light/Dark/System), tab groups, home page, clearing data on exit | ✅ Done | The Appearance and Tab groups sections are in |
 | Page dialogs, permission prompts, HTTP sign-in | ✅ Done | Prompts never take the keyboard from you |
 | Site information: padlock and popover, error pages for network and certificate problems, safe display of look-alike host names, HTTPS-only mode | ✅ Done | Typed `http://` addresses try HTTPS first. HTTPS-only is a setting, off by default. No certificate details yet (Servo doesn't give them) |
 | Native drop-down menus, colour picker, macOS file panel, right-click menu | ✅ Done | Pickers open only after a click |
 | macOS menu bar and About window | ✅ Done | |
 | Quitting cleanly from the window, ⌘Q, the Dock, log-out or a terminal signal | ✅ Done | |
 | Audio and video through GStreamer 1.28, bundled with the app | ✅ Done | |
-| Media Source Extensions (MSE): fMP4 and WebM in any chunking, with a GStreamer source | ✅ Done | Adaptive streaming players have the API; DRM is not included |
+| Media Source Extensions (MSE): fMP4 and WebM through GStreamer | 🔄 In progress | Off by default. Set `MERCURY_DEV_MSE=1` for development testing. |
 | Ad and tracker blocking at the network level | ✅ Done | EasyList, EasyPrivacy and Brave lists |
 | Network privacy: third-party cookies blocked, Global Privacy Control sent first, the proxy applied to every hop | ✅ Done | The network policy keeps no record of what a page loads; a request without a partition key counts as third party |
 | System proxy settings and an HTTP disk cache | ✅ Done | |
@@ -160,10 +155,10 @@ pie showData title Work packages, 10 December 2026
 | HSTS preload list, and the tool that refreshes it | ✅ Done | |
 | Cut, copy and paste in pages | ✅ Done | A page's own clipboard API (`navigator.clipboard`) stays off for now |
 | Camera and microphone | ✅ Done | macOS only. Video calls (WebRTC) aren't supported |
-| Location | 🔄 In progress | Off until a Servo patch refuses requests from other sites' frames |
+| Location | 🔄 In progress | macOS only, with frame checks and a permission prompt. Automated runs leave the system provider off. |
 | Filter lists as separate files, updated in the background | ✅ Done | |
 | Servo patches: safety checks, frame identity, password autofill hooks, leave-page prompts and more | 🔄 In progress | Many have landed (frame identity, the accessibility tree, the network policy, MSE); the rest are still pending |
-| A completely redesigned, highly customisable interface | 🔄 In progress | Replaces the look inherited from Hermes. The palette engine, four themes and the tab-group interface have landed; the layout switch is being built |
+| Customisable interface | 🔄 In progress | Five selectable themes, two layouts and tab-group controls. Toolbar customisation still needs desktop wiring. |
 | Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Written into the code, covered by automated tests and read back through macOS's accessibility interface by a test program, but not yet tried with VoiceOver by a person, and not yet run with the GPU renderer. In a long list (history, bookmarks manager) a screen reader reaches only the rows on screen until keyboard scrolling is added. Web pages are described in the next row |
 | Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions and iframes, for the shown tab) and covered by tests without VoiceOver, but not yet tried with VoiceOver by a person; the tests that read a live page run where Servo can render. Reading by character or line, the caret, live regions and tables come later |
 | Phishing protection, search suggestions, password breach checks, translation, update checks | 🗓️ Planned | Waiting for decisions on providers and keys |
@@ -193,17 +188,15 @@ pie showData title Work packages, 10 December 2026
 
 ## Problems and limits
 
-Some of this is Servo 0.8. Some of it is just where Mercury happens to be today. Better to read it here than to trip over it.
-
 **From the engine**
 
-- Media Source Extensions work (fMP4 and WebM through GStreamer), but DRM (EME) is missing, so subscription video sites still won't play, and a site only plays the codecs the bundled GStreamer has. A plain MP4 or WebM file plays fine.
-- DRM, passkeys, extensions, printing, spell-checking, picture-in-picture and WebRTC video calls are all missing too. Camera and microphone capture works on a Mac, but a video-calling site will say your browser isn't supported.
-- Servo has no Permissions Policy, and its requests don't say which frame sent them. So location and a page's own clipboard API (`navigator.clipboard`, which a site's own Copy button uses) stay off for now, and in a few places Mercury treats frames more strictly than other browsers do.
+- Adaptive streaming is off by default. DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
+- Passkey and extension components still need integration and testing. Camera and microphone capture on macOS does not enable WebRTC video calls.
+- Mercury's engine patches add frame and Permissions Policy checks. A page's own clipboard API (`navigator.clipboard`) stays off.
 - Mercury offers to continue past a certificate warning only for addresses on your own network, and never for a site that insists on HTTPS. What you accept is that one certificate for that one site name, until you quit Mercury: the same certificate under another name, or a different certificate under the same name, is refused. You cannot take an exception back before you quit, and a public site has no way past a certificate error.
 - "Leave this page?" shows up on reloads and ordinary navigations. Closing a tab skips it.
 - Refuse a navigation while a page is still loading and the page can get stranded in its loading state, because Servo has already stopped it by the time it asks Mercury.
-- Content processes don't get an operating-system sandbox.
+- The [content sandbox](docs/developer-guide/sandbox.md) is opt-in pending verification on macOS.
 - Site compatibility is whatever Servo implements. Expect the odd page to look or behave differently than it does elsewhere.
 
 **From where Mercury is right now**
@@ -214,18 +207,16 @@ Some of this is Servo 0.8. Some of it is just where Mercury happens to be today.
 - Releases carry an ad-hoc signed macOS disk image (Apple Silicon only) and a Linux x86-64 archive, with SHA-256 checksums and a build-provenance attestation ([how to check them](docs/user-guide/installation.md#verify-a-download)). Neither is notarised, and neither updates itself. No release has been made yet. An Intel Mac builds the app from source with `make run`; `make app-macos` is Apple Silicon only.
 - Building is heavy. A cold build compiles the whole of Servo and wants 15–20 GB free while it runs.
 - Saved logins sit in the Keychain and you can fill one in by hand (right-click the password field), but Mercury doesn't fill them in or save the ones you type into a page's sign-in form on its own. That needs engine hooks, which are on the patch list.
-- Camera and microphone capture is macOS only. Location is built but stays off, as above.
+- Camera, microphone and system location access are macOS only.
 
 ## What's still pending
 
-- Eleven features were in progress; ten have merged (session, history, bookmarks and import, downloads, find, links from other apps, media, camera and microphone, and filter lists). Location is the last: it's built but stays off until a Servo patch tells Mercury which frame is asking.
-- The approved Servo patches, each kept in `third_party/` with a note explaining it.
+- Connecting the remaining standalone libraries to the desktop application and testing the resulting flows.
 - A ground-up redesign of the interface, with themes, layouts and a toolbar you arrange yourself.
 - Trying web pages and the labels of Mercury's own windows with VoiceOver on a real Mac.
 - The outside services in the table above, once providers and keys are settled.
 - An update check in the browser, using the signed update manifest each release already carries.
 - Developer ID signing and notarisation of the macOS release, once there's a Developer ID.
-- Finally, merging `mercury` into `master`.
 
 ## Quick start
 
@@ -248,7 +239,7 @@ You'll need the Xcode command-line tools and [rustup](https://rustup.rs/). The R
 ```bash
 git clone https://github.com/thepigdestroyer/mercury-browser.git
 cd mercury-browser
-git checkout mercury
+git checkout master
 make gstreamer-macos
 make run
 make app-macos

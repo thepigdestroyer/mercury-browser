@@ -57,6 +57,7 @@ fn window() -> (MainWindow, Log) {
         pinned: false,
         url: "https://example.com/".into(),
         audio: TabAudioState::Silent,
+        ..Default::default()
     }])));
     window.set_is_new_tab(false);
     window.set_web_view_visible(true);

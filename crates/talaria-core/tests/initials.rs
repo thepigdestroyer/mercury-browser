@@ -8,6 +8,7 @@ fn restored(url: Option<&str>) -> RestoredTab {
         title: "Page".to_owned(),
         zoom_percent: 100,
         pinned: false,
+        last_active: None,
     }
 }
 
