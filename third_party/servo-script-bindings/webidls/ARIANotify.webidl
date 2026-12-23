@@ -1,6 +1,10 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// Mercury: A11Y-2 (EE8). New file: `ariaNotify()` for Element and Document, from the W3C ARIA
+// draft's ARIANotifyMixin (Baseline 2026). The implementation is in
+// `dom/document/accessibility_notify.rs`; announcements become transient live nodes.
 /*
  * The origin of this IDL file is
  * https://w3c.github.io/aria/#dom-window-arianotify

@@ -108,7 +108,12 @@ fn update_table(
         if layout {
             node.set_role(Role::LayoutTableRow);
         }
-        node.with_accesskit_node(|accesskit| accesskit.set_row_index(row.row_index));
+        node.with_accesskit_node(|accesskit| {
+            accesskit.set_row_index(row.row_index);
+            if let Some(text) = &row.row_index_text {
+                accesskit.set_row_index_text(text.clone());
+            }
+        });
         update.add(&mut node);
     }
 
@@ -152,13 +157,14 @@ fn sort_direction(value: Option<&str>) -> Option<SortDirection> {
     }
 }
 
-/// The header cells a cell's `headers` attribute names become its `labelled_by`.
+/// The header cells associated with a cell (explicit `headers` and the implicit scope) become
+/// its `labelled_by`.
 fn update_header_association(
     tree: &mut AccessibilityTree,
     update: &mut AccessibilityUpdate<'_>,
     analysis: &TableAnalysis<AccNode<'_>>,
 ) {
-    for (cell, headers) in &analysis.column_header_of {
+    for (cell, headers) in &analysis.header_for {
         let Some(cell_node) = tree.node_for_opaque(cell.dom_node().opaque()) else {
             continue;
         };

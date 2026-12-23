@@ -53,7 +53,10 @@ pub struct TableAnalysis<N> {
     pub column_count: usize,
     pub rows: Vec<RowInfo<N>>,
     pub cells: Vec<(N, CellInfo)>,
-    pub column_header_of: Vec<(N, Vec<N>)>,
+    /// The header cells associated with each cell that has any: the ids its `headers` attribute
+    /// names first, then the covering column header(s) above and row header(s) to the left that the
+    /// slot grid implies, without duplicates.
+    pub header_for: Vec<(N, Vec<N>)>,
     /// Cells past the caps (10,000 rows, 1,000 columns, 100,000 cells) that are not in `cells`.
     pub cells_dropped: usize,
 }
@@ -102,7 +105,7 @@ pub(crate) fn build_grid<'n, N: Node<'n>>(table: N) -> Option<TableAnalysis<N>> 
         row_infos.push(RowInfo {
             node: row,
             row_index,
-            row_index_text: row.attr("aria-rowindex").map(str::to_owned),
+            row_index_text: row.attr("aria-rowindextext").map(str::to_owned),
         });
         row_count = row_count.max(row_index.saturating_add(1));
 
@@ -138,8 +141,8 @@ pub(crate) fn build_grid<'n, N: Node<'n>>(table: N) -> Option<TableAnalysis<N>> 
                 row_span,
                 column_span,
                 header: header_of(child),
-                row_index_text: child.attr("aria-rowindex").map(str::to_owned),
-                column_index_text: child.attr("aria-colindex").map(str::to_owned),
+                row_index_text: child.attr("aria-rowindextext").map(str::to_owned),
+                column_index_text: child.attr("aria-colindextext").map(str::to_owned),
             };
             if end > MAX_COLUMNS || cells.len() >= MAX_CELLS {
                 cells_dropped += 1;
@@ -159,7 +162,7 @@ pub(crate) fn build_grid<'n, N: Node<'n>>(table: N) -> Option<TableAnalysis<N>> 
         }
     }
 
-    let column_header_of = column_headers(&cells);
+    let header_for = header_associations(&cells);
     if let Some(count) = number(table, "aria-rowcount") {
         row_count = count;
     }
@@ -173,7 +176,7 @@ pub(crate) fn build_grid<'n, N: Node<'n>>(table: N) -> Option<TableAnalysis<N>> 
         column_count,
         rows: row_infos,
         cells,
-        column_header_of,
+        header_for,
         cells_dropped,
     })
 }
@@ -274,21 +277,88 @@ fn mark(
     }
 }
 
-/// The header cells named by each cell's `headers` attribute, in the order written.
-fn column_headers<'n, N: Node<'n>>(cells: &[(N, CellInfo)]) -> Vec<(N, Vec<N>)> {
+/// The header cells associated with each cell that has any: the ids of its `headers` attribute
+/// first, then the covering column header(s) above and row header(s) to the left from the slot
+/// grid, without duplicates.
+fn header_associations<'n, N: Node<'n>>(cells: &[(N, CellInfo)]) -> Vec<(N, Vec<N>)> {
     let by_id: HashMap<&str, N> = cells
         .iter()
         .filter_map(|(node, _)| node.attr("id").map(|id| (id, *node)))
         .collect();
-    cells
-        .iter()
-        .filter_map(|(node, _)| {
-            let headers = node.attr("headers")?;
-            let resolved = headers
-                .split_whitespace()
-                .filter_map(|id| by_id.get(id).copied())
-                .collect();
-            Some((*node, resolved))
-        })
-        .collect()
+    // Column headers by the column they cover (row, cell index), and row headers by the row they
+    // cover (column, cell index); both in document order, so the entries of one key are sorted.
+    let mut column_headers: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut row_headers: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (index, (_, info)) in cells.iter().enumerate() {
+        if info.header == HeaderKind::None {
+            continue;
+        }
+        let column_end = info
+            .column_index
+            .saturating_add(info.column_span.min(MAX_COLUMNS));
+        let row_end = info.row_index.saturating_add(info.row_span.min(MAX_ROWS));
+        match info.header {
+            HeaderKind::Column => {
+                for column in info.column_index..column_end {
+                    column_headers
+                        .entry(column)
+                        .or_default()
+                        .push((info.row_index, index));
+                }
+            }
+            HeaderKind::Row => {
+                for row in info.row_index..row_end {
+                    row_headers
+                        .entry(row)
+                        .or_default()
+                        .push((info.column_index, index));
+                }
+            }
+            HeaderKind::None => {}
+        }
+    }
+
+    let mut associations = Vec::new();
+    for (node, info) in cells {
+        if info.header != HeaderKind::None {
+            continue;
+        }
+        let mut headers: Vec<N> = Vec::new();
+        let mut push = |header: N| {
+            if !headers.iter().any(|known| known.id() == header.id()) {
+                headers.push(header);
+            }
+        };
+        if let Some(explicit) = node.attr("headers") {
+            for id in explicit.split_whitespace() {
+                if let Some(header) = by_id.get(id) {
+                    push(*header);
+                }
+            }
+        }
+        // The nearest column header above, for each column the cell covers.
+        let column_end = info
+            .column_index
+            .saturating_add(info.column_span.min(MAX_COLUMNS));
+        for column in info.column_index..column_end {
+            let Some(headers) = column_headers.get(&column) else {
+                continue;
+            };
+            let above = headers.partition_point(|(row, _)| *row < info.row_index);
+            if let Some((_, index)) = above.checked_sub(1).map(|index| headers[index]) {
+                push(cells[index].0);
+            }
+        }
+        // The nearest row header to the left in the cell's row.
+        if let Some(headers) = row_headers.get(&info.row_index) {
+            let left = headers.partition_point(|(column, _)| *column < info.column_index);
+            if let Some((_, index)) = left.checked_sub(1).map(|index| headers[index]) {
+                push(cells[index].0);
+            }
+        }
+        if !headers.is_empty() {
+            associations.push((*node, headers));
+        }
+    }
+    associations
 }

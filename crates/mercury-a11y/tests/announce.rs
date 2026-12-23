@@ -12,6 +12,7 @@ use accesskit::{Live, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
 use accesskit_consumer::{
     FilterResult, Node as Seen, Tree as Oracle, TreeChangeHandler, common_filter,
 };
+use mercury_a11y::live::{Politeness, platform_role};
 
 const WINDOW: NodeId = NodeId(0);
 
@@ -154,16 +155,52 @@ fn the_same_aria_notify_text_twice_speaks_twice() {
     assert_eq!(spoken, vec!["Saved".to_string(), "Saved".to_string()]);
 }
 
+/// A generic container carrying `aria-live`, as the engine sends it: the platform role from
+/// [`platform_role`], the live state, and the announcement text.
+fn generic_live(politeness: Politeness, text: Option<&str>) -> Node {
+    let mut node = Node::new(platform_role(Role::GenericContainer, politeness));
+    node.set_live(match politeness {
+        Politeness::Off => Live::Off,
+        Politeness::Polite => Live::Polite,
+        Politeness::Assertive => Live::Assertive,
+    });
+    if let Some(text) = text {
+        node.set_value(text);
+    }
+    node
+}
+
 #[test]
-fn a_generic_container_with_live_never_speaks() {
-    // Brief §6: a `GenericContainer` with `aria-live` is not a live announcement on the platform.
-    // The consumer filter excludes it, so its value is never posted.
-    let mut container = Node::new(Role::GenericContainer);
-    container.set_live(Live::Polite);
-    container.set_value("hidden");
+fn a_generic_container_with_live_is_upgraded_for_the_platform_and_speaks() {
+    // Brief §6: a `GenericContainer` with `aria-live` gets `Status`/`Alert` for the platform,
+    // because `common_filter` excludes every generic container (the old test asserted the
+    // exclusion, i.e. the opposite of the brief). A role from ARIA or HTML stays as it is.
+    assert_eq!(
+        platform_role(Role::GenericContainer, Politeness::Polite),
+        Role::Status
+    );
+    assert_eq!(
+        platform_role(Role::GenericContainer, Politeness::Assertive),
+        Role::Alert
+    );
+    assert_eq!(platform_role(Role::Log, Politeness::Assertive), Role::Log);
     let spoken = spoken(&[
         first(&[], vec![]),
-        update(&[NodeId(1)], vec![(NodeId(1), container)]),
+        update(
+            &[NodeId(1)],
+            vec![(NodeId(1), generic_live(Politeness::Polite, Some("Saved")))],
+        ),
+    ]);
+    assert_eq!(spoken, vec!["Saved".to_string()]);
+}
+
+#[test]
+fn a_live_off_region_is_silent() {
+    let mut node = alert(Some("Saved"));
+    node.set_live(Live::Off);
+    let spoken = spoken(&[
+        first(&[], vec![]),
+        update(&[NodeId(1)], vec![(NodeId(1), node)]),
     ]);
     assert_eq!(spoken, Vec::<String>::new());
 }

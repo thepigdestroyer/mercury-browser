@@ -211,6 +211,18 @@ fn live_a_busy_region_is_silent_until_it_clears() {
 }
 
 #[test]
+fn live_forget_drops_the_remembered_text() {
+    let mut announcer = Announcer::new(20);
+    announcer.observe(0, 1, &polite_log(), "Start", true);
+    announcer.forget(1);
+    let spoken = announcer
+        .observe(100, 1, &polite_log(), "Start done", false)
+        .unwrap();
+    // Nothing is remembered, so the whole text is new (without `forget`: " done").
+    assert_eq!(spoken.text, "Start done");
+}
+
+#[test]
 fn live_at_most_max_per_second() {
     let mut announcer = Announcer::new(20);
     announcer.observe(0, 1, &polite_atomic(), "t0", true);

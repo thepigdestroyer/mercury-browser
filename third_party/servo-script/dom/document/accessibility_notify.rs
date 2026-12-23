@@ -20,6 +20,7 @@
 //! page pays nothing. The text is never logged (decision D9).
 
 use crate::dom::document::Document;
+use layout_api::RestyleReason;
 use script_bindings::str::DOMString;
 
 /// The most announcements that may wait for one reflow.
@@ -36,6 +37,10 @@ pub(crate) fn queue(document: &Document, text: DOMString, high: bool) {
     document
         .accessibility_data_mut()
         .queue_announcement(String::from(text.str()), high);
+    // The announcement is drained at the next reflow, and `ariaNotify()` changes nothing that
+    // would cause one: ask for a rendering update (the next frame restyles and reflows) so an
+    // otherwise idle page still delivers it.
+    document.add_restyle_reason(RestyleReason::DOMChanged);
 }
 
 #[cfg(test)]

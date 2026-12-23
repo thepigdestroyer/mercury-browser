@@ -62,6 +62,18 @@ pub fn live_state<'n, D: Rendering + HostState>(doc: &'n D, node: D::N<'n>) -> O
     })
 }
 
+/// The role the platform sees for a live region (brief §6): a generic container that carries
+/// `aria-live` is a [`Role::Status`] when polite and a [`Role::Alert`] when assertive, because
+/// AccessKit's platform filter excludes every `GenericContainer` and the region would never be
+/// announced. A role that ARIA or HTML already gave the node stays as it is.
+pub fn platform_role(role: Role, politeness: Politeness) -> Role {
+    match (role, politeness) {
+        (Role::GenericContainer, Politeness::Polite) => Role::Status,
+        (Role::GenericContainer, Politeness::Assertive) => Role::Alert,
+        _ => role,
+    }
+}
+
 /// `true` or `false`; anything else is "not specified".
 fn flag(value: Option<&str>) -> Option<bool> {
     match value?.trim().to_ascii_lowercase().as_str() {

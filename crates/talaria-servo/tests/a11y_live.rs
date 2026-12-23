@@ -80,6 +80,40 @@ fn headless_servo_a_polite_log_speaks_what_was_added() {
 
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_a_region_changed_twice_in_place_speaks_both_times() {
+    // An in-place text-node update (`nodeValue =`) does not recompute the region's own AccessKit
+    // node: the region's text must come from the DOM, not from the last announcement it stored.
+    let mut page = A11yPage::load_page("live-regions.html");
+    page.eval("setStatusInPlace('First')");
+    page.spin_until(|page| {
+        with_subtree_text(page, Role::Status, "First")
+            .is_some_and(|node| node.value().as_deref() == Some("First"))
+    });
+
+    page.eval("setStatusInPlace('Second')");
+    page.spin_until(|page| {
+        with_subtree_text(page, Role::Status, "Second")
+            .is_some_and(|node| node.value().as_deref() == Some("Second"))
+    });
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_a_plain_aria_live_div_is_announced() {
+    // Brief §6: a generic container with `aria-live` is given a platform role, or the consumer
+    // filter would exclude it and it could never be announced.
+    let mut page = A11yPage::load_page("live-regions.html");
+    page.eval("makeLive('plain', 'polite')");
+    page.settle();
+    page.eval("setPlain('Now live')");
+    page.spin_until(|page| {
+        with_value(page, "Now live")
+            .is_some_and(|node| node.role() == Role::Status && node.live() == Live::Polite)
+    });
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
 fn headless_servo_a_busy_region_is_silent() {
     let mut page = A11yPage::load_page("live-regions.html");
     page.eval("setBusyText('Working more')");
