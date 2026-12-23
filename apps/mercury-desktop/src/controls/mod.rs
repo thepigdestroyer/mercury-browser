@@ -813,7 +813,7 @@ fn open_popup(
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
             let base_rows = with_media_actions(MenuModel::new(
                 build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url)
-            ), extras.media_playing).rows;
+            ), extras.media_playing).rows().to_vec();
             let mut model =
                 with_env(|env| with_registry(MenuModel::new(base_rows.clone()), &target, env));
             // passwords-ui: "Fill login…" over the focused password field, after the registry

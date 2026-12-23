@@ -1043,7 +1043,7 @@ mod tests {
             self.reload_bypassing_cache_count += 1;
             Ok(())
         }
-        fn read_selection(&mut self, _request_id: u64) -> Result<(), Self::Error> {
+        fn read_menu_selection(&mut self, _request_id: u64) -> Result<(), Self::Error> {
             self.read_selection_count += 1;
             Ok(())
         }

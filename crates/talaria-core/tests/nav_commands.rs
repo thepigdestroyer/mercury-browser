@@ -126,6 +126,9 @@ impl WebView for Recorded {
         self.calls.push("reload_bypassing_cache".to_owned());
         Ok(())
     }
+    fn read_find_link(&mut self, _: u64) -> Result<(), Self::Error> {
+        unreachable!("Find is independent of context menu reads")
+    }
     fn read_selection(&mut self, _: u64) -> Result<(), Self::Error> {
         unreachable!("Look Up is independent of context menu reads")
     }
