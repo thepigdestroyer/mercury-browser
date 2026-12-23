@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The new tab start page (new-tab-start lane), as its own component so that swapping it into
+// main-window.slint after layout-switch slice A is one import and one block. It draws the
+// Mercury mark, a greeting, the search field and the site tiles; the desktop fills the
+// properties and answers the callbacks. It is not imported by main-window.slint yet.
+//
+// MC34: focusing the search field only changes its border; the mark, greeting and tiles stay
+// drawn under it, so a tile can still be clicked while the field has focus.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { MercuryMark } from "../theme/mercury-mark.slint";
+import { NewTabTile, NewTabTileData } from "tile.slint";
+
+export { NewTabTileData }
+
+export component NewTabPage inherits Rectangle {
+    in property <string> greeting: "Good morning";
+    in property <string> search-placeholder: "Search or enter an address";
+    in-out property <string> search-text;
+    // True while the search field has focus (written by the field, settable by the caller).
+    in-out property <bool> field-focused;
+    in property <[NewTabTileData]> tiles;
+    // MI13: the theme's content background, a colour, or a picture (with `has-page-image`).
+    in property <color> page-background: ChromePalette.content-background;
+    in property <bool> has-page-image: false;
+    in property <image> page-image;
+    callback navigate(string);
+    callback tile-activated(int);
+
+    public function focus-search() {
+        search.focus();
+    }
+
+    background: root.page-background;
+    accessible-role: none;
+
+    if root.has-page-image: Image {
+        source: root.page-image;
+        image-fit: cover;
+        accessible-role: none;
+    }
+
+    content := Rectangle {
+        width: parent.width < 640px ? parent.width - 48px : 580px;
+        height: 400px;
+        x: (parent.width - self.width) / 2;
+        y: Math.max(24px, (parent.height - self.height) / 2 - 24px);
+        background: transparent;
+        accessible-role: region;
+        accessible-label: "New tab page";
+
+        VerticalLayout {
+            spacing: 11px;
+
+            HorizontalLayout {
+                alignment: center;
+                height: 84px;
+
+                MercuryMark {
+                    width: 80px;
+                    height: 80px;
+                }
+            }
+
+            Text {
+                height: 40px;
+                text: root.greeting;
+                color: ChromePalette.text;
+                font-size: 28px;
+                font-weight: 650;
+                horizontal-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+
+            Rectangle {
+                height: 48px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: search.has-focus ? ChromePalette.accent : ChromePalette.search-field-border;
+                background: ChromePalette.search-field-background;
+
+                if search.text == "": Text {
+                    x: 18px;
+                    width: parent.width - 82px;
+                    height: parent.height;
+                    text: root.search-placeholder;
+                    color: ChromePalette.placeholder;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+
+                search := TextInput {
+                    x: 18px;
+                    width: parent.width - 82px;
+                    height: parent.height;
+                    text <=> root.search-text;
+                    color: ChromePalette.text;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accessible-label: "Search or enter address";
+                    accessible-placeholder-text: root.search-placeholder;
+
+                    changed has-focus => {
+                        root.field-focused = self.has-focus;
+                    }
+
+                    accepted => {
+                        root.navigate(self.text);
+                    }
+                }
+
+                search-button := Rectangle {
+                    x: parent.width - 52px;
+                    y: 6px;
+                    width: 42px;
+                    height: 36px;
+                    border-radius: 8px;
+                    background: search-touch.pressed
+                        ? ChromePalette.primary-button-pressed
+                        : search-touch.has-hover ? ChromePalette.primary-button-hover : ChromePalette.primary-button-background;
+                    accessible-role: button;
+                    accessible-label: "Search";
+                    accessible-action-default => {
+                        root.navigate(root.search-text);
+                    }
+
+                    Text {
+                        text: "→";
+                        color: ChromePalette.primary-button-text;
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    search-touch := TouchArea {
+                        clicked => {
+                            root.navigate(root.search-text);
+                        }
+                    }
+                }
+            }
+
+            if root.tiles.length > 0: HorizontalLayout {
+                height: 88px;
+                alignment: center;
+                spacing: 8px;
+
+                for tile[i] in root.tiles: NewTabTile {
+                    data: tile;
+                    activated => {
+                        root.tile-activated(i);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -24,6 +24,8 @@ mod group_collapse;
 mod input;
 mod media;
 mod memory_report; // energy-2
+// new-tab-start
+mod new_tab;
 // openurl
 mod navigation_policy;
 // omnibox-core
@@ -121,6 +123,8 @@ pub use memory_report::{
     MEMORY_REPORT_REFRESH, MemoryEntry, MemoryKind, MemoryReport, ProcessMemory, RefreshThrottle,
     TabMemory, TabMemoryInput,
 };
+// new-tab-start
+pub use new_tab::{MAX_TILES, NewTabModel, NewTabTile, TileSource, greeting, search_placeholder};
 // passwords
 pub use login_fill::LoginFill;
 pub use page_icon::PageIcon;

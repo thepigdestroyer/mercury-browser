@@ -27,6 +27,8 @@ mod search;
 mod searches;
 mod site_settings;
 mod suggest;
+// new-tab-start
+mod top_sites;
 
 use std::path::Path;
 
@@ -55,6 +57,8 @@ pub use suggest::{
     BEST_PAGES_EXAMINED, CANDIDATES_PER_RESULT, FRECENCY_REFRESH_AGE_MS, INDEX_ROWS_EXAMINED,
     MAX_SUGGESTIONS, Suggestion,
 };
+// new-tab-start
+pub use top_sites::{MAX_TOP_SITES, PinnedTile, TopSite};
 
 /// The profile database. Owns one SQLite connection.
 #[derive(Debug)]
