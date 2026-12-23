@@ -827,6 +827,38 @@ mod parse_boxes {
     }
 
     #[test]
+    fn pssh_is_kept_as_whole_boxes_and_its_presence_is_recorded_separately() {
+        // Review finding 8: `InitSegment::pssh` is "every pssh box, raw and untouched", so it never
+        // holds a truncated stand-in; `pssh_seen` is what says the segment carried one.
+        use mercury_mse::parse::MAX_PSSH_BYTES;
+        let build =
+            |boxes: &[Vec<u8>]| cat(&[&ftyp(), &moov_of(&[TrackSpec::video(1, 1000)], &[], boxes)]);
+        // One box over the cap: none of it is kept, yet the segment announces protection.
+        let huge = bx("pssh", &payload(7, MAX_PSSH_BYTES + 1000));
+        let init = only_init(&build(&[huge]));
+        assert!(init.pssh_seen, "an oversize pssh is still a pssh");
+        assert!(
+            init.pssh.is_empty(),
+            "pssh holds whole boxes only, never a truncated head"
+        );
+        // Three boxes of which only the first fits under the cap: exactly one comes back.
+        let boxes: Vec<Vec<u8>> = (0..3)
+            .map(|i| bx("pssh", &payload(i, MAX_PSSH_BYTES / 2 + 1)))
+            .collect();
+        let init = only_init(&build(&boxes));
+        assert!(init.pssh_seen);
+        assert_eq!(
+            init.pssh.len(),
+            1,
+            "the boxes past the cap are dropped whole"
+        );
+        // No pssh at all.
+        let init = only_init(&build(&[]));
+        assert!(!init.pssh_seen);
+        assert!(init.pssh.is_empty());
+    }
+
+    #[test]
     fn sample_entries_of_every_codec_this_round_feeds() {
         // Opus in MP4: `dOps` big-endian becomes an OpusHead.
         let mut dops = vec![0, 2];
@@ -878,11 +910,19 @@ mod parse_boxes {
         assert_eq!(init.tracks[0].codec_string, "av01.0.00M.08");
         assert!(matches!(&init.tracks[0].codec, CodecConfig::Av1 { av1c: r } if r == &av1c));
 
-        // A protected entry is read through `sinf/frma` as the codec it wraps.
+        // A protected entry (`encv`/`enca` with a `sinf`) is refused since lane med-1b (decision D16): no
+        // decryptor exists, so it names the wrapped format and says so.
         let sinf = bx("sinf", &cat(&[&bx("frma", b"avc1"), &bx("schi", &[0; 8])]));
         let encv = visual_entry("encv", 320, 180, &cat(&[&bx("avcC", &avcc()), &sinf]));
-        let init = only_init(&init_of_tracks(&[entry_track("vide", 90_000, encv)]));
-        assert_eq!(init.tracks[0].codec_string, "avc1.42C01E");
+        match unsupported_entry("vide", 90_000, encv) {
+            ParseError::Unsupported(m) => {
+                assert!(
+                    m.contains("protected") && m.contains("encv") && m.contains("avc1"),
+                    "{m}"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
 
         // Text and other handlers are ignored next to a video track.
         let text = TrackSpec {
@@ -968,48 +1008,37 @@ mod parse_boxes {
         ))
     }
 
+    /// What the parser still does not feed after lane med-1b's decision D7 (HEVC, AC-3, E-AC-3, FLAC and
+    /// MP3 are in: `parse_codecs.rs`).
     #[test]
-    fn codecs_decision_d4_leaves_out_are_unsupported() {
+    fn codecs_this_build_does_not_feed_are_unsupported() {
         let kind = |e: ParseError| matches!(e, ParseError::Unsupported(_));
         assert!(kind(unsupported_entry(
             "vide",
             90_000,
-            visual_entry("hvc1", 640, 360, &bx("hvcC", &[1; 23]))
-        )));
-        assert!(kind(unsupported_entry(
-            "vide",
-            90_000,
-            visual_entry("hev1", 640, 360, &bx("hvcC", &[1; 23]))
+            visual_entry("dvh1", 640, 360, &bx("hvcC", &[1; 23]))
         )));
         assert!(kind(unsupported_entry(
             "soun",
             48_000,
-            audio_entry("ac-3", 2, 48_000, &bx("dac3", &[0; 3]))
-        )));
-        assert!(kind(unsupported_entry(
-            "soun",
-            48_000,
-            audio_entry("ec-3", 2, 48_000, &bx("dec3", &[0; 5]))
-        )));
-        assert!(kind(unsupported_entry(
-            "soun",
-            48_000,
-            audio_entry("fLaC", 2, 48_000, &bx("dfLa", &[0; 5]))
+            audio_entry("ac-4", 2, 48_000, &bx("dac4", &[0; 8]))
         )));
         assert!(kind(unsupported_entry(
             "soun",
             48_000,
             audio_entry("zzzz", 2, 48_000, &[])
         )));
-        // mp4a with the MPEG-1 audio object type (MP3 in MP4).
-        let mut esds = esds_aac();
-        let at = esds.iter().position(|&b| b == 0x40).unwrap();
-        esds[at] = 0x6B;
-        assert!(kind(unsupported_entry(
-            "soun",
-            48_000,
-            audio_entry("mp4a", 2, 44_100, &esds)
-        )));
+        // mp4a with MPEG-2 AAC (object type 0x66) and the object types of AC-3 and E-AC-3 as MPEG-4 audio.
+        for oti in [0x66u8, 0xA5, 0xA6] {
+            let mut esds = esds_aac();
+            let at = esds.iter().position(|&b| b == 0x40).unwrap();
+            esds[at] = oti;
+            assert!(kind(unsupported_entry(
+                "soun",
+                48_000,
+                audio_entry("mp4a", 2, 44_100, &esds)
+            )));
+        }
         // A sample entry that lacks its configuration box, a video entry in a sound track.
         let e = unsupported_entry("vide", 90_000, visual_entry("avc1", 640, 360, &[]));
         assert!(matches!(e, ParseError::Malformed(_)), "{e:?}");

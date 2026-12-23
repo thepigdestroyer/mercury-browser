@@ -1702,8 +1702,14 @@ mod tests {
     fn the_first_two_waves_preferences_exist_and_stay_off() {
         for enabled in [true, false] {
             let preferences = preferences_with_experimental_web_features(enabled);
+            // `dom_media_source_enabled` is not pinned: `mse_enabled` always sets it from the
+            // product default (`MSE_ON_BY_DEFAULT`), so the flip is one constant. Checked below.
+            assert_eq!(
+                preferences.dom_media_source_enabled,
+                crate::engine_prefs::MSE_ON_BY_DEFAULT,
+                "dom_media_source_enabled follows the product default (experimental features: {enabled})"
+            );
             for name in [
-                "dom_media_source_enabled",
                 "dom_media_capabilities_enabled",
                 "dom_eme_enabled",
                 "dom_picture_in_picture_enabled",
