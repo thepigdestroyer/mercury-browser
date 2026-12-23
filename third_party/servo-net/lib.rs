@@ -21,6 +21,8 @@ pub mod http_cache;
 pub mod http_loader;
 pub mod image_cache;
 pub mod local_directory_listing;
+// Mercury: preloaded HSTS entries that are public suffixes cover their subdomains (FU-5).
+mod mercury_hsts;
 // Mercury: keeps cookie and credential values out of the logs (EC13), and refuses very deeply nested SVG
 // images (D8). Both are Mercury files.
 mod mercury_log;
