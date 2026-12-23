@@ -306,6 +306,7 @@ impl Store {
             refresh_place(&tx, place_id, now_ms)?;
         }
         clear_searches(&tx, range)?;
+        crate::protection::forget_bounce(&tx, Some(from))?;
         tx.commit()?;
         Ok(removed as u64)
     }
@@ -334,6 +335,7 @@ impl Store {
             refresh_place(&tx, place_id, now_ms)?;
         }
         clear_searches(&tx, ClearRange::All)?;
+        crate::protection::forget_bounce(&tx, None)?;
         tx.commit()?;
         Ok(removed as u64)
     }

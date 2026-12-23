@@ -148,6 +148,8 @@ const MIGRATIONS: &[&str] = &[
         last_at  INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX searches_by_last ON searches(last_at);",
+    // Version 4: the protection tables (spec §6).
+    crate::protection::MIGRATION_PROTECTION,
 ];
 
 /// The newest schema version this build understands.

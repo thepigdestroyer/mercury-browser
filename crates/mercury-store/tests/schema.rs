@@ -39,6 +39,9 @@ fn opening_creates_tables_indexes_triggers_and_roots() {
         "protocol_handlers",
         "site_settings_meta",
         "searches",
+        "protection_exceptions",
+        "protection_tally",
+        "protection_bounce",
     ] {
         assert!(tables.iter().any(|t| t == table), "missing table {table}");
     }
