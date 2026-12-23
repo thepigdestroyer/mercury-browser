@@ -650,9 +650,13 @@ impl WebView {
 
     /// Notify this [`WebView`] about a media session event (e.g. play, pause, next track).
     pub fn notify_media_session_action_event(&self, event: MediaSessionActionType) {
+        // Mercury: MED-7. The action names its web view, so the constellation routes it there.
         self.servo()
             .constellation_proxy()
-            .send(EmbedderToConstellationMessage::MediaSessionAction(event));
+            .send(EmbedderToConstellationMessage::MediaSessionAction(
+                self.id(),
+                event,
+            ));
     }
 
     /// Set the page zoom of the [`WebView`]. This sets the final page zoom value of the

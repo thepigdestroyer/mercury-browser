@@ -41,6 +41,22 @@ Changes made by lane net-1 (21 Nov 2026).
 - **Tested by:** compiling `servo-script`; the network policy's side is `servo-net/tests/net_policy.rs` and `cookie_policy.rs`.
 - **Drop when:** Servo gives workers the network partition key of their creator.
 
+Changes made by lane MED-7 (direct wave, 10 Dec 2026).
+
+### One media session per web view — `mercury/media.rs`, `lib.rs`
+
+- **What:** `mercury/media.rs` gains `MediaSessions<View, Pipeline>`, a `HashMap` wrapper with
+  `note_event(view, pipeline, &event) -> bool` (upstream's playback-state filter applied to one web
+  view at a time, then the sender becomes that web view's session), `action_target(view)` and
+  `forget_pipeline(pipeline)`. `lib.rs`'s `EmbedderToConstellationMessage::MediaSessionAction` now
+  carries the `WebViewId` it is addressed to.
+- **Why:** upstream keeps one active media session for all web views (the last sender), so a media
+  key or Now Playing action from one tab reaches another tab's page. The map keeps the same
+  last-sender state per web view, and the action names its web view so it can be routed there.
+- **Tested by:** `cargo test -p servo-constellation-traits media_session` (9 unit tests; part of
+  `make vendored-tests`). The engine test of the plan is not in this branch: it starts an engine.
+- **Drop when:** upstream Servo keeps a media session per web view and addresses actions to it.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

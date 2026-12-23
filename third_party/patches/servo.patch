@@ -1489,7 +1489,22 @@ new file mode 100644
 diff --git a/webview.rs b/webview.rs
 --- a/webview.rs
 +++ b/webview.rs
-@@ -1025,6 +1025,29 @@
+@@ -650,9 +650,13 @@
+
+     /// Notify this [`WebView`] about a media session event (e.g. play, pause, next track).
+     pub fn notify_media_session_action_event(&self, event: MediaSessionActionType) {
++        // Mercury: MED-7. The action names its web view, so the constellation routes it there.
+         self.servo()
+             .constellation_proxy()
+-            .send(EmbedderToConstellationMessage::MediaSessionAction(event));
++            .send(EmbedderToConstellationMessage::MediaSessionAction(
++                self.id(),
++                event,
++            ));
+     }
+
+     /// Set the page zoom of the [`WebView`]. This sets the final page zoom value of the
+@@ -1025,6 +1029,29 @@
      }
 
      pub(crate) fn process_accessibility_tree_update(&self, tree_update: TreeUpdate, epoch: Epoch) {

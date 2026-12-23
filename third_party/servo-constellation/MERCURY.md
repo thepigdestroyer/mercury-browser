@@ -42,6 +42,25 @@ Changes made by lane a11y-1 (21 Nov 2026).
   (ignored, needs a GL context).
 - **Drop when:** upstream Servo activates child documents itself.
 
+Changes made by lane MED-7 (direct wave, 10 Dec 2026).
+
+### One media session per web view, and addressed actions (EA20) — `constellation.rs`, `mercury/media.rs`
+
+- **What:** the global `active_media_session: Option<PipelineId>` becomes
+  `media_sessions: MediaSessions<WebViewId, PipelineId>`; the `MediaSessionEvent` arm calls
+  `note_media_session_event` (the per-web-view filter and record) before forwarding; the
+  `MediaSessionAction` arm and `handle_media_session_action_msg` pass the action's `WebViewId` to
+  `media_session_action`, which sends it to that web view's session or logs that none is
+  registered; `close_pipeline` calls `forget_media_session`. `tracing.rs` matches the action with
+  `(..)` now that it has two fields. The three adapter methods are appended to `mercury/media.rs`
+  and are `pub(crate)`, like the a11y lane's, because `constellation.rs` calls them.
+- **Why:** a media key or Now Playing action must reach the tab it was pressed for, and one tab's
+  metadata must not take another tab's session.
+- **Tested by:** `cargo check -p servo-constellation`; the pure routing is unit-tested in
+  `servo-constellation-traits` (`cargo test -p servo-constellation-traits media_session`). The
+  ignored engine test of the plan is not in this branch (it needs a GL context).
+- **Drop when:** upstream Servo keeps a media session per web view and routes actions by web view.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
