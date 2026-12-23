@@ -6300,6 +6300,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-site-settings"
+version = "0.2.0"
+dependencies = [
+ "mercury-settings",
+ "mercury-store",
+ "psl",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "mercury-store"
 version = "0.2.0"
 dependencies = [
