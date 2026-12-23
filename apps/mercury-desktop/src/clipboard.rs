@@ -26,6 +26,8 @@ pub(crate) const TEST_CLIPBOARD_TEXT_VARIABLE: &str = "MERCURY_TEST_CLIPBOARD_TE
 thread_local! {
     /// Until `configure` says otherwise, a run is treated as automated: never the real clipboard.
     static AUTOMATED: Cell<bool> = const { Cell::new(true) };
+    // url-clean: the run's clipboard, so the browser's own menu commands write to the same one
+    static PASTEBOARD: RefCell<Option<Rc<dyn Pasteboard>>> = const { RefCell::new(None) };
 }
 
 /// Called once at start, before the engine is connected.
@@ -37,11 +39,24 @@ pub(crate) fn configure(automated: bool) {
 pub(crate) fn connect(runtime: &ServoRuntime) {
     let automated = AUTOMATED.with(Cell::get);
     let seed = std::env::var(TEST_CLIPBOARD_TEXT_VARIABLE).ok();
-    runtime.set_pasteboard(pasteboard(pasteboard_for_run(automated, seed)));
+    let pasteboard = pasteboard(pasteboard_for_run(automated, seed));
+    PASTEBOARD.with(|cell| *cell.borrow_mut() = Some(Rc::clone(&pasteboard)));
+    runtime.set_pasteboard(pasteboard);
     runtime.set_user_activation_check(Rc::new(|tab, activation_use| match activation_use {
         ActivationUse::Peek => has_user_activation(tab, Instant::now()),
         ActivationUse::Take => consume_user_activation(tab, Instant::now()),
     }));
+}
+
+// url-clean
+/// Writes `text` to the run's clipboard, as a browser command (not the page) does. Nothing
+/// happens before `connect`.
+pub(crate) fn write_text(text: &str) {
+    PASTEBOARD.with(|cell| {
+        if let Some(pasteboard) = cell.borrow().as_ref() {
+            pasteboard.write_text(text);
+        }
+    });
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -26,6 +26,8 @@ talaria-core = { path = "../talaria-core" }
 mercury-a11y = { path = "../mercury-a11y" }
 # print: the capture machine, page setup and the print flow (`src/full_page.rs`).
 mercury-print = { path = "../mercury-print" }
+# url-clean: the rules and the loop guard for a page's top-level navigation (`src/url_clean.rs`).
+mercury-url-clean = { path = "../mercury-url-clean" }
 # site security: Mercury's error pages, and Servo's other resources (patched, see Cargo.toml).
 getrandom.workspace = true
 mercury-proxy = { path = "../mercury-proxy" }

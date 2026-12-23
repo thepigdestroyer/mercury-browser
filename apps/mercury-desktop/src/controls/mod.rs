@@ -36,6 +36,7 @@ use talaria_core::{
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
+use self::context_menu::with_copy_clean_link; // url-clean
 use self::context_menu::with_media_actions; // media-extras
 use self::context_menu::{
     ContextEnv, ContextRun, ContextTarget, MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow,
@@ -422,6 +423,7 @@ impl Controls {
         let mut fill_login = None; // passwords-ui
         let mut registered = None; // nav-basics
         let mut media_action = None; // media-extras
+        let mut copy_clean = None; // url-clean
         match &mut state.popup {
             Popup::Select { model, rows, .. } => {
                 if let Some(key) = select_key(&event.logical_key) {
@@ -450,6 +452,7 @@ impl Controls {
                             fill_login = login_to_fill(command.as_ref()); // passwords-ui
                             registered = registered_chosen(command.as_ref()); // nav-basics
                             media_action = media_menu_command(command.as_ref()); // media-extras
+                            copy_clean = copy_clean_chosen(command.as_ref()); // url-clean
                             closing = Some(menu_answer(command));
                         }
                         MenuOutcome::Stay => {
@@ -489,6 +492,10 @@ impl Controls {
         if let Some(action) = media_action {
             self.run_media_action(action);
         }
+        // url-clean: after the engine's menu was dismissed
+        if let Some(url) = copy_clean {
+            crate::clipboard::write_text(&url);
+        }
         true
     }
 
@@ -500,6 +507,7 @@ impl Controls {
         let mut fill_login = None; // passwords-ui
         let mut registered = None; // nav-basics
         let mut media_action = None; // media-extras
+        let mut copy_clean = None; // url-clean
         let closing = match &mut state.popup {
             Popup::Select { model, rows, .. } => match model.click(row) {
                 Outcome::Close(answer) => Some((answer, None)),
@@ -513,6 +521,7 @@ impl Controls {
                     fill_login = login_to_fill(command.as_ref()); // passwords-ui
                     registered = registered_chosen(command.as_ref()); // nav-basics
                     media_action = media_menu_command(command.as_ref()); // media-extras
+                    copy_clean = copy_clean_chosen(command.as_ref()); // url-clean
                     Some(menu_answer(command))
                 }
                 MenuOutcome::Stay => None,
@@ -549,6 +558,10 @@ impl Controls {
         }
         if let Some(action) = media_action {
             self.run_media_action(action);
+        }
+        // url-clean: after the engine's menu was dismissed
+        if let Some(url) = copy_clean {
+            crate::clipboard::write_text(&url);
         }
     }
 
@@ -811,9 +824,10 @@ fn open_popup(
             };
             let login = extras.password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
-            let base_rows = with_media_actions(MenuModel::new(
+            let base = with_media_actions(MenuModel::new(
                 build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url)
-            ), extras.media_playing).rows().to_vec();
+            ), extras.media_playing);
+            let base_rows = with_copy_clean_link(base, link_url.as_deref()).rows().to_vec();
             let mut model =
                 with_env(|env| with_registry(MenuModel::new(base_rows.clone()), &target, env));
             // passwords-ui: "Fill login…" over the focused password field, after the registry
@@ -1050,6 +1064,17 @@ fn menu_answer(command: Option<MenuCommand>) -> (ControlAnswer, Option<String>) 
         Some(MenuCommand::Registered { .. }) => (ControlAnswer::Dismiss, None),
         // media-extras: the media action follows the dismissed menu (`key`, `row_clicked`).
         Some(MenuCommand::Video(_) | MenuCommand::SaveVideoFrame) => (ControlAnswer::Dismiss, None),
+        // url-clean: the clipboard write follows the dismissed menu (`copy_clean_chosen`).
+        Some(MenuCommand::CopyCleanLink(_)) => (ControlAnswer::Dismiss, None),
+    }
+}
+
+// url-clean
+/// The clean address "Copy clean link" chose, to write to the clipboard once the menu is gone.
+fn copy_clean_chosen(command: Option<&MenuCommand>) -> Option<String> {
+    match command {
+        Some(MenuCommand::CopyCleanLink(url)) => Some(url.clone()),
+        _ => None,
     }
 }
 
@@ -1768,6 +1793,22 @@ mod tests {
             id: ControlId::new(1),
         });
         assert_eq!(input_method_area(&state, page, 100), None);
+    }
+
+    // url-clean
+    #[test]
+    fn copy_clean_link_dismisses_the_engines_menu_and_copies_after_it() {
+        let clean = MenuCommand::CopyCleanLink("https://a.test/p?id=7".to_owned());
+        assert_eq!(
+            menu_answer(Some(clean.clone())),
+            (ControlAnswer::Dismiss, None)
+        );
+        assert_eq!(
+            copy_clean_chosen(Some(&clean)),
+            Some("https://a.test/p?id=7".to_owned())
+        );
+        assert_eq!(copy_clean_chosen(Some(&MenuCommand::Registered { id: "view-source", payload: String::new() })), None);
+        assert_eq!(copy_clean_chosen(None), None);
     }
 
     // nav-basics

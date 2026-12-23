@@ -58,6 +58,7 @@ mod input_hooks; // input-hooks
 mod keyboard;
 mod keyutils;
 mod layout_switch; // layout-switch
+mod link_cleaning; // url-clean: cleaned links from "Copy clean link" and from other apps
 #[cfg(target_os = "macos")]
 mod macos_app_delegate;
 #[cfg(target_os = "macos")]

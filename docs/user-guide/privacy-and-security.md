@@ -60,6 +60,18 @@ Mercury blocks **third-party cookies** by default. A cookie is third party when 
 
 Some embedded content stops working while its cookies are blocked: sign-in buttons of other sites, comment systems and some video logins. Turn **Cross-site cookies** off for one site in the shield's panel (or untick **Block third-party cookies** in Settings) to allow them there. Partitioned cookies (CHIPS) are blocked like others for now, and local storage, IndexedDB and cached files of third-party frames are **not** yet separated by site, so a tracker can still recognise you through them.
 
+## Link tracking
+
+Mercury removes tracking parameters from the links you follow, unwraps redirect and AMP links, and gives you a clean copy of a link to share. Three settings under the privacy section control it, all on by default (`strip_tracking_params`, `debounce_redirects` and `de_amp`):
+
+- `strip_tracking_params` removes the parameters that identify a visit (such as `utm_source` and `fbclid`).
+- `debounce_redirects` goes straight to the address a redirect would send you to.
+- `de_amp` loads the publisher's own page instead of the AMP viewer or cache address.
+
+Only a top-level page you open by clicking a link (or that the page itself navigates to with a script), or a link another app hands to Mercury, is cleaned. An address you type or paste, a bookmark, a restored session, a reload, back and forward, a `POST` form and the frames inside a page are loaded exactly as written. Mercury stops rewriting a link after two rewrites within ten seconds, so a page cannot loop.
+
+**Copy clean link** in the page menu copies the address of a link without its tracking, whatever the three switches say. It appears only when there is something to remove.
+
 ## Pop-ups
 
 A page may open a new tab or window only in response to a click or key press in that page. Otherwise Mercury blocks it and shows **Pop-up blocked** in the toolbar with a button to allow pop-ups from that site until Mercury quits. Turn blocking off in **Settings → Privacy and security → Block pop-up windows**.

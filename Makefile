@@ -377,7 +377,8 @@ vendored-tests:
 		-p stylo_static_prefs \
 		-p servo-embedder-traits \
 		-p servo-layout-api \
-		-p servo-constellation-traits
+		-p servo-constellation-traits \
+		-p servo-constellation
 
 # The Servo tests of lane txt-1 (EB11): IME sequences against a real engine on a software rendering
 # context, no window. `scripts/ci/engine-tests.sh` runs each test in its own process (Servo allows one engine per

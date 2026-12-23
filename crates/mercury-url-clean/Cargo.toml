@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-url-clean"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Link cleaning that needs no engine: tracking parameters, bounce-tracking (debounce) wrappers and
+# AMP viewer addresses, as data-driven rules (url-clean lane, R13 W1-2).
+[dependencies]
+base64.workspace = true
+log.workspace = true
+percent-encoding.workspace = true
+regex = "1"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true

@@ -185,6 +185,13 @@ path = [
   "spikes/mse/fixtures/webm/video-av1-low-av1c.webm",
   "spikes/mse/fixtures/webm/video-vp9-high.webm",
   "spikes/mse/fixtures/webm/video-vp9-low.webm",
+  "tests/pages/url-clean.html",
+  "tests/pages/url-clean/frame.html",
+  "tests/pages/url-clean/landing.html",
+  "tests/pages/url-clean/submit.html",
+  "crates/mercury-url-clean/data/general-params.json",
+  "crates/mercury-url-clean/data/copy-clean.json",
+  "crates/mercury-url-clean/data/README.md",
 ]
 SPDX-FileCopyrightText = "2026 Mrinal Joshi and the Mercury Browser contributors"
 SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0"
@@ -238,6 +245,16 @@ path = [
   "crates/talaria-servo/resources/adblock/brave-firstparty.txt",
   "crates/talaria-servo/resources/adblock/brave-specific.txt",
   "crates/talaria-servo/resources/adblock/brave-unbreak.txt",
+]
+SPDX-FileCopyrightText = "The brave/adblock-lists contributors (https://github.com/brave/adblock-lists)"
+SPDX-License-Identifier = "MPL-2.0"
+
+# The link-cleaning rule data: clean-urls.json and debounce.json are Brave's, copied unmodified from
+# brave/adblock-lists (MPL-2.0). The other two files are Mercury's own (see the PolyForm list above).
+[[annotations]]
+path = [
+  "crates/mercury-url-clean/data/clean-urls.json",
+  "crates/mercury-url-clean/data/debounce.json",
 ]
 SPDX-FileCopyrightText = "The brave/adblock-lists contributors (https://github.com/brave/adblock-lists)"
 SPDX-License-Identifier = "MPL-2.0"

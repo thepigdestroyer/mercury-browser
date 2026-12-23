@@ -45,6 +45,7 @@ members = [
     "crates/mercury-tab-snapshots",
     "crates/mercury-toolbar",
     "crates/mercury-ui",
+    "crates/mercury-url-clean",
     "crates/mercury-view-source",
     "crates/mercury-workspaces",
     "crates/talaria-core",

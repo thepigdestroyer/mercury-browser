@@ -6351,6 +6351,7 @@ dependencies = [
  "mercury-store",
  "mercury-tab-snapshots",
  "mercury-ui",
+ "mercury-url-clean",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -6734,6 +6735,20 @@ dependencies = [
  "slint",
  "slint-build",
  "talaria-core",
+]
+
+[[package]]
+name = "mercury-url-clean"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -12704,6 +12719,7 @@ dependencies = [
  "mercury-proxy",
  "mercury-reader",
  "mercury-site-security",
+ "mercury-url-clean",
  "mercury-view-source",
  "objc2 0.6.5",
  "objc2-core-location 0.3.2",

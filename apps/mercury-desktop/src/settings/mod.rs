@@ -690,6 +690,15 @@ fn apply_everywhere(
         switches.set_clear_on_exit(apply::exit_clearing(&current.privacy.clear_on_exit));
         // site-data: live; the engine reads it when it clears at quit.
         switches.set_keep_on_exit(current.privacy.site_data_keep_on_exit.clone());
+        // url-clean: the three link-cleaning switches, for the engine and for the links other
+        // apps hand over (`link_cleaning.rs`)
+        let link_cleaning = mercury_url_clean::Options {
+            strip_params: current.privacy.strip_tracking_params,
+            debounce: current.privacy.debounce_redirects,
+            de_amp: current.privacy.de_amp,
+        };
+        switches.set_link_cleaning(link_cleaning);
+        crate::link_cleaning::set_options(link_cleaning);
     }
 
     window.set_show_home_button(current.appearance.show_home_button);

@@ -4161,12 +4161,21 @@ where
             // cares about a navigation that follows it.
             self.handle_allow_navigation_response(source_id, true);
         } else {
-            // Allow the embedder to handle the url itself
+            // Allow the embedder to handle the url itself. Mercury: url-clean sends the method
+            // and whether this is the top-level document, so link cleaning only runs for a
+            // top-level GET (see `mercury/core.rs`).
+            let is_top_level = self
+                .pipelines
+                .get(&source_id)
+                .and_then(|pipeline| self.browsing_contexts.get(&pipeline.browsing_context_id))
+                .is_some_and(|browsing_context| browsing_context.is_top_level());
             self.constellation_to_embedder_proxy.send(
                 ConstellationToEmbedderMsg::AllowNavigationRequest(
                     webview_id,
                     source_id,
                     load_data.url,
+                    load_data.method.as_str().to_owned(),
+                    is_top_level,
                 ),
             );
         }

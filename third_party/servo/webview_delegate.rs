@@ -18,7 +18,10 @@ use embedder_traits::{
 use paint_api::rendering_context::RenderingContext;
 use servo_base::generic_channel::{GenericCallback, GenericSender, SendError};
 use servo_base::id::PipelineId;
-use servo_constellation_traits::EmbedderToConstellationMessage;
+use servo_constellation_traits::{
+    CoreEmbedderMsg, EmbedderToConstellationMessage, MercuryEmbedderToConstellation,
+};
+use servo_url::ServoUrl;
 use tokio::sync::mpsc::UnboundedSender as TokioSender;
 use tokio::sync::oneshot::Sender;
 use url::Url;
@@ -32,6 +35,10 @@ use crate::{RegisterOrUnregister, Servo, WebView, WebViewBuilder};
 /// asynchronously. If not handled, the request will automatically be allowed.
 pub struct NavigationRequest {
     pub url: Url,
+    // Mercury: url-clean. The navigation's method and whether it is the web view's top-level
+    // document; only a top-level GET is link-cleaned.
+    pub method: String,
+    pub is_top_level: bool,
     pub(crate) pipeline_id: PipelineId,
     pub(crate) constellation_proxy: ConstellationProxy,
     pub(crate) response_sent: bool,
@@ -54,6 +61,25 @@ impl NavigationRequest {
             .send(EmbedderToConstellationMessage::AllowNavigationResponse(
                 self.pipeline_id,
                 false,
+            ));
+        self.response_sent = true;
+    }
+
+    // Mercury: url-clean. Replaces the URL of this navigation, then allows it. The constellation
+    // keeps the rewrite only for an approved top-level GET between http(s) addresses.
+    /// Allow this navigation request to proceed, to `url` instead of the requested address.
+    pub fn allow_rewritten(mut self, url: Url) {
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::Mercury(
+                MercuryEmbedderToConstellation::Core(CoreEmbedderMsg::RewriteNavigation(
+                    self.pipeline_id,
+                    ServoUrl::from_url(url),
+                )),
+            ));
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::AllowNavigationResponse(
+                self.pipeline_id,
+                true,
             ));
         self.response_sent = true;
     }
