@@ -248,10 +248,13 @@ pub(crate) fn connect_native_keyboard_input(
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 // input-hooks: a hidden window never delivers the key-up of a held ⌥ or ⌃.
-                WindowEvent::Occluded(true) => {
-                    crate::swipe::reset(&window, &mut swipe_state);
-                    cancel_orbit_pinch(&mut pinch); // input-hooks
-                    crate::hook_chain::reset(&window, &controller);
+                WindowEvent::Occluded(covered) => {
+                    crate::engine::window_occluded(*covered);
+                    if *covered {
+                        crate::swipe::reset(&window, &mut swipe_state);
+                        cancel_orbit_pinch(&mut pinch);
+                        crate::hook_chain::reset(&window, &controller);
+                    }
                 }
                 _ => {}
             }

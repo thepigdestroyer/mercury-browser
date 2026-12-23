@@ -13,6 +13,7 @@ pub mod commands;
 mod controller;
 mod controls;
 mod cursor;
+mod energy; // energy-2
 mod find;
 // gestures
 pub mod gestures;
@@ -22,6 +23,7 @@ mod groups;
 mod group_collapse;
 mod input;
 mod media;
+mod memory_report; // energy-2
 // openurl
 mod navigation_policy;
 // omnibox-core
@@ -33,6 +35,7 @@ mod page_request;
 // sh-pages
 mod site_images;
 mod site_security;
+mod sleep; // energy-2
 mod tab;
 // tab-organise-1
 mod tab_organise;
@@ -41,6 +44,7 @@ mod tab_selection;
 mod text_input;
 // sh-pages
 mod view_source;
+mod visibility_policy; // energy-1
 mod visits;
 mod web_view;
 mod zoom;
@@ -71,6 +75,11 @@ pub use controls::{
     Rgb, SelectEntry, SelectOption,
 };
 pub use cursor::{ColorScheme, PointerCursor};
+// energy-2
+pub use energy::{
+    ActivityReason, AppNapInputs, ENERGY_BALANCED_SLEEP_TIMEOUT, ENERGY_MAXIMUM_SLEEP_TIMEOUT,
+    EnergySaverInputs, EnergySaverLevel,
+};
 pub use find::{
     CONTINUATION_ROUNDS, EndFindRequest, FindMatches, FindOutcome, FindRequest, FindSelection,
     FindState, FindStatus, FindStep,
@@ -105,6 +114,11 @@ pub use omnibox::{
     SWITCH_TO_TAB_ROWS, Scope, ScopeNames, SearchModes, TabCompletion, TabMatch, Typed,
     paste_and_go, remote_suggestions_allowed, return_plan, switch_to_tab_matches,
 };
+// energy-2
+pub use memory_report::{
+    MEMORY_REPORT_REFRESH, MemoryEntry, MemoryKind, MemoryReport, ProcessMemory, RefreshThrottle,
+    TabMemory, TabMemoryInput,
+};
 // passwords
 pub use login_fill::LoginFill;
 pub use page_icon::PageIcon;
@@ -134,6 +148,18 @@ pub use tab_selection::TabSelection;
 pub use text_input::{
     ImeClause, ImeClauseKind, ImeReplacement, TextInputState, Utf16Range, utf8_offset_of_utf16,
     utf16_len, utf16_offset_of_byte,
+};
+// energy-2
+pub use sleep::{
+    BALANCED_SLEEP_TIMEOUT, FORM_INPUT_GRACE, MAXIMUM_SLEEP_TIMEOUT, MODERATE_SLEEP_TIMEOUT,
+    MemoryPressure, MemorySaverLevel, PRESSURE_SLEEP_AGE, RestoredClock, SleepCandidate,
+    SleepConfig, SleepExemption, SleepInputs, SleepReason, may_sleep_now, next_sleep_due,
+    restored_clock, sleep_candidates,
+};
+// energy-1
+pub use visibility_policy::{
+    Exemption, MINIMISED_HIDE_DELAY, OCCLUDED_HIDE_DELAY, ViewVisibility, VisibilityInputs,
+    VisibilityPolicy, WindowCover,
 };
 pub use visits::{NavigationOrigin, VisitKey, VisitUpdate};
 pub use web_view::{WebView, dispatch_command};

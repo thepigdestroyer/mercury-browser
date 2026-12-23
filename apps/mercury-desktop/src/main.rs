@@ -33,6 +33,7 @@ mod ctrl_tab; // input-hooks
 #[cfg(target_os = "macos")]
 mod dock_icon; // themes: the Dock icon follows the theme
 mod downloads; // downloads-ui lane
+mod energy; // energy-1
 mod engine;
 mod filter_lists; // blocklists
 mod find;
@@ -81,6 +82,7 @@ mod passwords;
 #[cfg(target_os = "macos")]
 mod platform_macos;
 mod post_run;
+mod power; // energy-1
 mod profile;
 mod profile_data;
 mod quit;
@@ -269,6 +271,8 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             with_system_proxy(runtime_options(&options, &profile)),
             &settings,
         ),
+        // energy-1: Low Power Mode is read from the system only in interactive launches.
+        power::power_source(media_session::uses_system_services(&options)),
     )?;
     accessibility::install(&window); // a11y-1: the page's tree hangs from the "Page content" node
     // sh-pages: the engine learns which sites have their images off, before any page is created
