@@ -6641,7 +6641,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      pub(crate) fn set_request(&self, request: &IDBRequest) {
          self.request.set(Some(request));
      }
-@@ -211,6 +270,70 @@
+@@ -211,6 +270,103 @@
          }
          Ok(())
      }
@@ -6653,53 +6653,86 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
 +    /// index). Using effective_object_store here is a temporary workaround until execute_async
 +    /// supports ObjectStoreOrIndex as source.
 +    ///
-+    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2, "an index cursor losing its position". The
-+    /// backend has no records for an index (see `IDBIndex::records_for`), so a cursor over an index
-+    /// asks for the whole object store on every step and the reply handler derives the index's
-+    /// records again; the cursor's range then applies to the index's keys. Without this a step
-+    /// of an index cursor walked the records of the object store instead, or stopped after the
-+    /// first one.
++    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2, "an index cursor losing its position", and
++    /// STO-1b. The records of an index come from the backend's index rows, in index order and
++    /// already in the cursor's range; the cursor's range then applies to the index's keys. The
++    /// first step asks for them and the cursor keeps them, so a full walk is one backend query, not
++    /// one per step. Without this a step of an index cursor walked the records of the object store
++    /// instead, or stopped after the first one.
 +    fn execute_iteration(
 +        &self,
 +        cx: &mut JSContext,
 +        request: DomRoot<IDBRequest>,
 +        iteration_param: IterationParam,
 +    ) -> ErrorResult {
-+        let (key_range, index_param) = match &self.source {
++        // What this step asks the backend for.
++        enum Step {
++            /// The object store's records in the cursor's range.
++            Store(IndexedDBKeyRange),
++            /// Nothing: the cursor has the records of its index already (and the store was not
++            /// written to since); the request still goes through the transaction's queue, with a
++            /// range that holds no key, so that it keeps its place in the request order.
++            Nothing,
++            /// The records of the index in the cursor's range.
++            Index {
++                index_name: String,
++                key_range: IndexedDBKeyRange,
++                needs_values: bool,
++            },
++        }
++
++        let (step, index_param) = match &self.source {
 +            ObjectStoreOrIndex::Index(index) => {
-+                // Mercury: with the records of the index at hand (and no write to the store since) the backend
-+                // is asked for nothing, a range that holds no key: the request still goes through the
-+                // transaction's queue, but the step reads the records the cursor kept.
 +                let generation = self.effective_object_store().write_generation();
 +                let snapshot = self.snapshot_at(generation);
-+                let key_range = if snapshot.is_some() {
-+                    range_of_nothing()
++                let step = if snapshot.is_some() {
++                    Step::Nothing
 +                } else {
-+                    IndexedDBKeyRange::default()
++                    Step::Index {
++                        index_name: index.index_name(),
++                        key_range: self.range.clone(),
++                        needs_values: !self.key_only,
++                    }
 +                };
 +                (
-+                    key_range,
++                    step,
 +                    Some(IndexQueryParam {
 +                        index: Trusted::new(&**index),
 +                        range: self.range.clone(),
 +                        count: None,
 +                        kind: IndexQueryKind::Cursor,
-+                        needs_values: !self.key_only,
 +                        generation,
 +                        snapshot,
 +                    }),
 +                )
 +            },
-+            ObjectStoreOrIndex::ObjectStore(_) => (self.range.clone(), None),
++            ObjectStoreOrIndex::ObjectStore(_) => (Step::Store(self.range.clone()), None),
 +        };
 +
 +        IDBRequest::execute_async_indexed(
 +            cx,
 +            &self.effective_object_store(),
 +            |callback| {
-+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
-+                    callback,
-+                    key_range,
++                AsyncOperation::ReadOnly(match step {
++                    Step::Store(key_range) => AsyncReadOnlyOperation::Iterate {
++                        callback,
++                        key_range,
++                    },
++                    Step::Nothing => AsyncReadOnlyOperation::Iterate {
++                        callback,
++                        key_range: range_of_nothing(),
++                    },
++                    Step::Index {
++                        index_name,
++                        key_range,
++                        needs_values,
++                    } => AsyncReadOnlyOperation::IterateIndex {
++                        callback,
++                        index_name,
++                        key_range,
++                        count: None,
++                        needs_values,
++                    },
 +                })
 +            },
 +            Some(request),
@@ -6712,7 +6745,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
  }
 
  impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
-@@ -328,24 +451,8 @@
+@@ -328,24 +484,8 @@
              count: Some(count),
          };
 
@@ -6739,7 +6772,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      }
 
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbcursor-continue>
-@@ -422,24 +529,8 @@
+@@ -422,24 +562,8 @@
              count: None,
          };
 
@@ -6766,7 +6799,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      }
 
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbcursor-continueprimarykey>
-@@ -568,24 +659,8 @@
+@@ -568,24 +692,8 @@
              count: None,
          };
 
@@ -6793,22 +6826,21 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      }
 
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbcursor-update>
-@@ -666,6 +741,10 @@
+@@ -666,6 +774,9 @@
              )));
          };
 
-+        // Mercury: the keys of the new value in each unique index of the store.
-+        let unique_index_keys =
-+            effective_object_store.unique_index_keys_of(cx, cloned_js_value.handle());
++        // Mercury: the keys of the new value in each index of the store.
++        let index_keys = effective_object_store.index_keys_of(cx, cloned_js_value.handle());
 +
          // Step 10. Let operation be an algorithm to run store a record into an object store with
          // this's effective object store, clone, this's effective key, and false.
          // Step 11. Return the result (an IDBRequest) of running asynchronously execute a request
-@@ -680,11 +759,16 @@
+@@ -680,11 +791,16 @@
                      value: serialized_value,
                      should_overwrite: true,
                      key_generator_current_number: None,
-+                    unique_index_keys,
++                    index_keys,
                  })
              },
              None,
@@ -6821,7 +6853,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      }
 
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbcursor-delete>
-@@ -738,6 +822,10 @@
+@@ -738,6 +854,10 @@
              None,
              None,
          )
@@ -6832,7 +6864,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
      }
  }
 
-@@ -762,7 +850,7 @@
+@@ -762,7 +882,7 @@
      global: &GlobalScope,
      cx: &mut JSContext,
      param: &IterationParam,
@@ -6841,7 +6873,7 @@ diff --git a/dom/indexeddb/idbcursor.rs b/dom/indexeddb/idbcursor.rs
  ) -> Result<Option<DomRoot<IDBCursor>>, Error> {
      // Unpack IterationParam
      let cursor = param.cursor.root();
-@@ -1045,3 +1133,58 @@
+@@ -1045,3 +1165,58 @@
      // Step 15. Return cursor.
      Ok(Some(cursor))
  }
@@ -7146,7 +7178,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +// (IDBIndex.get, getKey, getAll, getAllKeys and count, the records of an index derived in script, the
 +// index cursor that keeps asking through its index, no value copies for key-only queries, and `get` and
 +// `getKey` requiring a key). Mercury's other changes to this file are marked `Mercury:` where they are.
-+use std::cmp::Ordering;
++use std::cell::Cell;
 +use std::sync::Arc;
 +
  use dom_struct::dom_struct;
@@ -7157,14 +7189,14 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
  use js::rust::HandleValue;
  use script_bindings::cell::DomRefCell;
  use script_bindings::codegen::GenericBindings::IDBIndexBinding::IDBIndexMethods;
-@@ -13,19 +26,26 @@
+@@ -13,20 +26,48 @@
  use script_bindings::error::{Error, ErrorResult, Fallible};
  use script_bindings::reflector::{Reflector, reflect_dom_object};
  use script_bindings::str::DOMString;
 -use storage_traits::indexeddb::{AsyncOperation, AsyncReadOnlyOperation};
 +use storage_traits::indexeddb::{
-+    AsyncOperation, AsyncReadOnlyOperation, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord,
-+    UniqueIndexKeys,
++    AsyncOperation, AsyncReadOnlyOperation, AsyncSchemaOperation, IndexBackfillEntry, IndexKeys,
++    IndexedDBKeyRange, IndexedDBKeyType, IndexedDBRecord, record_hash,
 +};
 
  use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
@@ -7185,35 +7217,134 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +    index_keys_of, key_type_to_jsval,
 +};
 
++/// Operations of one index that were made while its backfill was queued and must reach the
++/// backend after it (STO-1b review M1). The operation is built (with its reply callback) when the
++/// query is made; only the send waits, so the reply is handled exactly as if it had been sent.
++pub(crate) struct DeferredIndexOperations<T>(Vec<(u64, T)>);
++
++impl<T> Default for DeferredIndexOperations<T> {
++    fn default() -> Self {
++        Self(Vec::new())
++    }
++}
++
++impl<T> DeferredIndexOperations<T> {
++    fn push(&mut self, request_id: u64, operation: T) {
++        self.0.push((request_id, operation));
++    }
++
++    fn take(&mut self) -> Vec<(u64, T)> {
++        std::mem::take(&mut self.0)
++    }
++}
++
  #[dom_struct]
  pub(crate) struct IDBIndex {
-@@ -154,22 +174,351 @@
+     reflector_: Reflector,
+@@ -35,6 +76,12 @@
+     multi_entry: bool,
+     unique: bool,
+     key_path: KeyPath,
++    // Mercury: a backfill of this index is queued (createIndex, or the migration of an existing
++    // database); queries made meanwhile wait for it (STO-1b review M1).
++    backfill_pending: Cell<bool>,
++    #[no_trace]
++    #[ignore_malloc_size_of = "queued index operations"]
++    deferred_operations: DomRefCell<DeferredIndexOperations<AsyncOperation>>,
+ }
+
+ impl IDBIndex {
+@@ -52,6 +99,8 @@
+             multi_entry,
+             unique,
+             key_path,
++            backfill_pending: Cell::new(false),
++            deferred_operations: DomRefCell::new(DeferredIndexOperations::default()),
+         }
+     }
+
+@@ -81,6 +130,52 @@
+         DomRoot::from_ref(&self.object_store)
+     }
+
++    /// The name of this index, as the backend knows it.
++    ///
++    /// Mercury: for callers outside this module, where the generated `Name()` method's trait is
++    /// not in scope (STO-1b).
++    pub(crate) fn index_name(&self) -> String {
++        self.Name().to_string()
++    }
++
++    // Mercury: a backfill of this index is queued (STO-1b review M1).
++
++    /// Marks that the index has a queued backfill: its queries wait behind it.
++    pub(crate) fn set_backfill_pending(&self) {
++        self.backfill_pending.set(true);
++    }
++
++    pub(crate) fn backfill_pending(&self) -> bool {
++        self.backfill_pending.get()
++    }
++
++    /// Keeps a built operation until the backfill has been sent.
++    pub(crate) fn defer_operation(&self, request_id: u64, operation: AsyncOperation) {
++        self.deferred_operations
++            .borrow_mut()
++            .push(request_id, operation);
++    }
++
++    /// Sends the operations that waited for this index's backfill, in the order they were made.
++    /// Called right after the backfill operation was sent, so the backend queues it first.
++    pub(crate) fn release_after_backfill(&self) {
++        self.backfill_pending.set(false);
++        let transaction = self.object_store.transaction();
++        let operations = self.deferred_operations.borrow_mut().take();
++        if transaction.is_finished() || !transaction.is_usable() {
++            // The transaction was aborted meanwhile: its requests will never run, like any other
++            // request of an aborted transaction.
++            return;
++        }
++        for (request_id, operation) in operations {
++            if let Err(error) =
++                IDBRequest::send_indexed_operation(&self.object_store, request_id, operation)
++            {
++                warn!("indexeddb: a deferred index operation was not sent: {error:?}");
++            }
++        }
++    }
++
+     pub(crate) fn verify_not_deleted(&self) -> ErrorResult {
+         let stored_name = self.name.borrow().clone().root();
+         let transaction = self.object_store.transaction();
+@@ -154,22 +249,364 @@
              count: None,
          };
 
 -        IDBRequest::execute_async(
-+        // Mercury: the records of an index are not in the backend (see `records_for`), so it is asked
-+        // for the whole object store and the reply handler of the request derives the index's records
-+        // and applies `range` to them. The cursor does the same on every step, see `IDBCursor`.
-+        // A new cursor has derived nothing yet: this first step scans the store.
++        // Mercury: the records of an index come from the index's own rows in the backend (STO-1b),
++        // in index order and already in `range`; the reply handler keeps them for the later steps
++        // of the cursor (see `IDBCursor`).
 +        let index_param = IndexQueryParam {
 +            index: Trusted::new(self),
-+            range,
++            range: range.clone(),
 +            count: None,
 +            kind: IndexQueryKind::Cursor,
-+            needs_values: !key_only,
 +            generation: self.object_store.write_generation(),
 +            snapshot: None,
 +        };
 +
-+        IDBRequest::execute_async_indexed(
++        IDBRequest::execute_async_indexed_behind_backfill(
              cx,
              &self.object_store,
++            self,
              |callback| {
-                 AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
++                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
                      callback,
--                    key_range: range,
-+                    key_range: IndexedDBKeyRange::default(),
++                    index_name: self.Name().to_string(),
+                     key_range: range,
++                    count: None,
++                    needs_values: !key_only,
                  })
              },
              None,
@@ -7246,11 +7377,10 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +
 +    /// Runs an index query that is not a cursor: get, getKey, getAll, getAllKeys and count.
 +    ///
-+    /// Mercury: Servo's IndexedDB backend keeps no index entries (its `index_data` and
-+    /// `unique_index_data` tables are created and cleared but never written) and cannot derive them,
-+    /// because it stores values as opaque structured-clone blobs. Until it maintains real indexes the
-+    /// records are derived here, in the reply handler of the request (see `records_for`): the backend
-+    /// is asked for the whole object store. That is correct but linear in the size of the store.
++    /// Mercury: the backend keeps the rows of every index and answers the query from them
++    /// (STO-1b): the key range and the count are applied in SQL, and the reply handler answers
++    /// with the records it gets. It used to ask for the whole object store and derive the index
++    /// in script, which was linear in the size of the store.
 +    fn query(
 +        &self,
 +        cx: &mut JSContext,
@@ -7269,21 +7399,51 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +
 +        let index_param = IndexQueryParam {
 +            index: Trusted::new(self),
-+            range,
++            range: range.clone(),
 +            count,
 +            kind,
-+            needs_values,
 +            generation: self.object_store.write_generation(),
 +            snapshot: None,
 +        };
 +
-+        IDBRequest::execute_async_indexed(
++        // get() and getKey() want one record: the backend can stop after the first.
++        let backend_count = match kind {
++            IndexQueryKind::Get | IndexQueryKind::GetKey => Some(1),
++            _ => count,
++        };
++
++        if kind == IndexQueryKind::Count {
++            return IDBRequest::execute_async_indexed_behind_backfill(
++                cx,
++                &self.object_store,
++                self,
++                |callback| {
++                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
++                        callback,
++                        index_name: self.Name().to_string(),
++                        key_range: range,
++                    })
++                },
++                None,
++                None,
++                Some(index_param),
++            )
++            .inspect(|request| {
++                request.set_source(Some(RequestSource::Index(Dom::from_ref(self))));
++            });
++        }
++
++        IDBRequest::execute_async_indexed_behind_backfill(
 +            cx,
 +            &self.object_store,
++            self,
 +            |callback| {
-+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
++                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex {
 +                    callback,
-+                    key_range: IndexedDBKeyRange::default(),
++                    index_name: self.Name().to_string(),
++                    key_range: range,
++                    count: backend_count,
++                    needs_values,
 +                })
 +            },
 +            None,
@@ -7295,19 +7455,12 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +            // Mercury: the source of the request is this index.
 +            request.set_source(Some(RequestSource::Index(Dom::from_ref(self))));
 +        })
-     }
++    }
 +
-+    // Mercury: the keys that `value` has in this index, when the index is unique (net-1 review, finding 3): one
-+    // key, one per member of a multiEntry key, or none when the value has no valid key for it. A value whose key
-+    // extraction throws has none either (the exception is not the put's).
-+    pub(crate) fn unique_index_keys_of(
-+        &self,
-+        cx: &mut JSContext,
-+        value: HandleValue,
-+    ) -> Option<UniqueIndexKeys> {
-+        if !self.unique {
-+            return None;
-+        }
++    // Mercury: the keys that `value` has in this index (net-1 review, finding 3; every index since
++    // STO-1b): one key, one per member of a multiEntry key, or none when the value has no valid key
++    // for it. A value whose key extraction throws has none either (the exception is not the put's).
++    pub(crate) fn index_keys_of(&self, cx: &mut JSContext, value: HandleValue) -> IndexKeys {
 +        let keys = match extract_key(cx, value, &self.key_path, Some(self.multi_entry)) {
 +            Ok(ExtractionResult::Key(key)) => index_keys_of(key, self.multi_entry),
 +            Ok(ExtractionResult::Invalid | ExtractionResult::Failure) => Vec::new(),
@@ -7316,28 +7469,22 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +                Vec::new()
 +            },
 +        };
-+        Some(UniqueIndexKeys {
-+            index_name: String::from(self.Name()),
++        IndexKeys {
++            index_name: self.Name().to_string(),
 +            keys,
-+        })
-+    }
++        }
+     }
 +
-+    /// The records of this index, derived from the records of its object store: the key path is
-+    /// evaluated over each stored value, a record whose value has no valid key for the index is
-+    /// not in it, a multiEntry key gives one record per member, and the result is sorted into
-+    /// index order (key, then primary key). A unique index keeps the first record of a key.
-+    ///
-+    /// `needs_values` is false when only keys are wanted: stored values are then not copied into
-+    /// records that nobody reads.
-+    ///
-+    /// <https://www.w3.org/TR/IndexedDB-3/#index-referenced-value>
-+    pub(crate) fn records_for(
++    /// The keys of each stored record in this index: the key path is evaluated over the record's
++    /// value, a record whose value has no valid key for the index is not in it, and a multiEntry key
++    /// gives one key per member. Read by a backfill (`backfill`), which needs the keys of records
++    /// that existed before the index.
++    fn extracted_entries(
 +        &self,
 +        cx: &mut JSContext,
 +        global: &GlobalScope,
 +        store_records: Vec<IndexedDBRecord>,
-+        needs_values: bool,
-+    ) -> Vec<IndexedDBRecord> {
++    ) -> Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)> {
 +        let mut entries = Vec::with_capacity(store_records.len());
 +
 +        for record in store_records {
@@ -7367,8 +7514,52 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +            entries.push((record, keys));
 +        }
 +
-+        build_index_records(entries, self.unique, needs_values)
++        entries
 +    }
++
++    /// Fills the rows of this index for records that existed before it was created (STO-1b): the
++    /// keys of each stored record, with the hash of the stored bytes they came from, are sent to the
++    /// backend, which applies an entry only while the record still has those bytes.
++    ///
++    /// Mercury: called by the reply handler of the upgrade scan that `createIndex` queues.
++    pub(crate) fn backfill(
++        &self,
++        cx: &mut JSContext,
++        global: &GlobalScope,
++        store_records: Vec<IndexedDBRecord>,
++        // Mercury: the migration of an existing database fills only an index with no rows
++        // (STO-1b review H1).
++        only_if_empty: bool,
++    ) -> Result<(), Error> {
++        // The index was deleted (and maybe another one took its name) since the scan was queued.
++        if !self.object_store.current_index_instance_is(self) {
++            return Ok(());
++        }
++        let entries = backfill_entries_from(self.extracted_entries(cx, global, store_records));
++        let callback = self.object_store.transaction().create_abort_callback()?;
++        self.object_store
++            .send_schema_operation(AsyncSchemaOperation::BackfillIndex {
++                callback,
++                index_name: self.Name().to_string(),
++                entries,
++                only_if_empty,
++            })
++    }
++}
++
++/// The backfill entries of one index from the extracted keys of each stored record. Pure, so that
++/// it can be tested without a JavaScript context.
++fn backfill_entries_from(
++    entries: Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)>,
++) -> Vec<IndexBackfillEntry> {
++    entries
++        .into_iter()
++        .map(|(record, keys)| IndexBackfillEntry {
++            primary_key: record.primary_key,
++            keys,
++            value_hash: record_hash(&record.value),
++        })
++        .collect()
  }
 
 +/// What an index query hands back once the records of the index have been derived.
@@ -7388,6 +7579,13 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +    Count,
 +    /// The records go to a cursor instead of being the answer.
 +    Cursor,
++    /// The records are the object store's, scanned to fill a new index's rows (STO-1b).
++    Backfill,
++    /// The count says whether an index of an existing database has no rows; if it has none, a
++    /// scan and a backfill are queued (the migration of an existing database, STO-1b review H1).
++    MigrationCheck,
++    /// Like [`Self::Backfill`], for the migration: the index is only filled while it has no rows.
++    MigrationBackfill,
 +}
 +
 +/// Everything the reply handler of an `IDBRequest` needs to turn the scan of an object store into
@@ -7400,10 +7598,6 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +    pub(crate) range: IndexedDBKeyRange,
 +    pub(crate) count: Option<u32>,
 +    pub(crate) kind: IndexQueryKind,
-+    /// False when only keys are wanted (getKey, getAllKeys, count, a key cursor). An index query
-+    /// rebuilds its records from a full scan of the object store, and copying every stored value
-+    /// into records nobody reads is the difference between a cheap query and an expensive one.
-+    pub(crate) needs_values: bool,
 +    /// The write generation of the object store when the request was made (see
 +    /// `IDBObjectStore::write_generation`).
 +    ///
@@ -7455,9 +7649,12 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +                keys.to_jsval(cx, answer);
 +            },
 +            IndexQueryKind::Count => answer.set(DoubleValue(records.len() as f64)),
-+            IndexQueryKind::Cursor => {
++            IndexQueryKind::Cursor |
++            IndexQueryKind::Backfill |
++            IndexQueryKind::MigrationCheck |
++            IndexQueryKind::MigrationBackfill => {
 +                return Err(Error::InvalidState(Some(
-+                    "A cursor query does not answer directly".to_owned(),
++                    "A cursor or backfill query does not answer directly".to_owned(),
 +                )));
 +            },
 +        }
@@ -7484,65 +7681,10 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +        .inspect_err(|_| warn!("indexeddb: index record value failed structured deserialize"))
 +}
 +
-+/// The records of an index, from the stored records and the index keys extracted from each of them,
-+/// in index order: by key, then by primary key. A record with no keys is not in the index. A unique
-+/// index keeps the first record of each key.
-+///
-+/// With `needs_values` false the records carry no value; otherwise each carries a copy of the stored
-+/// value (the last key of a record takes the stored value itself).
-+///
-+/// Mercury: the pure part of `IDBIndex::records_for`, split out so that it can be tested without a
-+/// JavaScript context.
-+fn build_index_records(
-+    entries: Vec<(IndexedDBRecord, Vec<IndexedDBKeyType>)>,
-+    unique: bool,
-+    needs_values: bool,
-+) -> Vec<IndexedDBRecord> {
-+    let mut out: Vec<IndexedDBRecord> = Vec::new();
-+
-+    for (record, keys) in entries {
-+        let IndexedDBRecord {
-+            primary_key, value, ..
-+        } = record;
-+        let mut stored_value = needs_values.then_some(value);
-+        let mut keys = keys.into_iter().peekable();
-+        while let Some(key) = keys.next() {
-+            let copy = if keys.peek().is_some() {
-+                stored_value.clone()
-+            } else {
-+                stored_value.take()
-+            };
-+            out.push(IndexedDBRecord {
-+                key,
-+                primary_key: primary_key.clone(),
-+                value: copy.unwrap_or_default(),
-+            });
-+        }
-+    }
-+
-+    // Index order is by index key, then by primary key.
-+    out.sort_by(|a, b| {
-+        a.key
-+            .partial_cmp(&b.key)
-+            .unwrap_or(Ordering::Equal)
-+            .then_with(|| {
-+                a.primary_key
-+                    .partial_cmp(&b.primary_key)
-+                    .unwrap_or(Ordering::Equal)
-+            })
-+    });
-+
-+    // A unique index keeps only the first record for each key.
-+    if unique {
-+        out.dedup_by(|later, earlier| later.key == earlier.key);
-+    }
-+    out
-+}
-+
  impl IDBIndexMethods<crate::DomTypeHolder> for IDBIndex {
      /// <https://www.w3.org/TR/IndexedDB/#dom-idbindex-name>
      fn Name(&self) -> DOMString {
-@@ -224,7 +573,8 @@
+@@ -224,7 +661,8 @@
          }
 
          // Step 9: Set index’s name to name.
@@ -7552,7 +7694,7 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 
          // Step 10: Set this’s name to name.
          *stored_name = name.traced();
-@@ -258,6 +608,41 @@
+@@ -258,6 +696,41 @@
          }
      }
 
@@ -7594,17 +7736,17 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbindex-opencursor>
      fn OpenCursor(
          &self,
-@@ -278,3 +663,153 @@
+@@ -278,3 +751,63 @@
          self.open_cursor(cx, query, direction, true)
      }
  }
 +
-+// Mercury: tests for the pure part of deriving the records of an index (no JavaScript context).
++// Mercury: tests for the pure part of a backfill (no JavaScript context).
 +#[cfg(test)]
 +mod tests {
-+    use storage_traits::indexeddb::{IndexedDBKeyType, IndexedDBRecord};
++    use storage_traits::indexeddb::{IndexedDBKeyType, IndexedDBRecord, record_hash};
 +
-+    use super::build_index_records;
++    use super::{DeferredIndexOperations, backfill_entries_from};
 +
 +    fn number(n: f64) -> IndexedDBKeyType {
 +        IndexedDBKeyType::Number(n)
@@ -7614,138 +7756,48 @@ diff --git a/dom/indexeddb/idbindex.rs b/dom/indexeddb/idbindex.rs
 +        IndexedDBKeyType::String(s.to_owned())
 +    }
 +
-+    /// A stored record with primary key `id` whose value is the bytes of `id`.
-+    fn stored(id: u8) -> IndexedDBRecord {
++    /// A stored record with primary key `id` whose stored bytes are `value`.
++    fn stored(id: u8, value: Vec<u8>) -> IndexedDBRecord {
 +        IndexedDBRecord {
 +            key: number(f64::from(id)),
 +            primary_key: number(f64::from(id)),
-+            value: vec![id],
++            value,
 +        }
 +    }
 +
-+    /// (index key, primary key) of each record, in order.
-+    fn pairs(records: &[IndexedDBRecord]) -> Vec<(IndexedDBKeyType, IndexedDBKeyType)> {
-+        records
-+            .iter()
-+            .map(|record| (record.key.clone(), record.primary_key.clone()))
-+            .collect()
++    #[test]
++    fn each_record_becomes_one_entry_with_its_keys_and_the_hash_of_its_stored_bytes() {
++        let entries = backfill_entries_from(vec![
++            (stored(1, vec![10, 11]), vec![string("a"), string("b")]),
++            (stored(2, vec![20]), vec![]),
++        ]);
++        assert_eq!(entries.len(), 2);
++        assert_eq!(entries[0].primary_key, number(1.0));
++        assert_eq!(entries[0].keys, vec![string("a"), string("b")]);
++        assert_eq!(entries[0].value_hash, record_hash(&[10, 11]));
++        assert_eq!(entries[1].primary_key, number(2.0));
++        assert!(entries[1].keys.is_empty());
++        assert_eq!(entries[1].value_hash, record_hash(&[20]));
 +    }
 +
 +    #[test]
-+    fn records_come_out_in_key_then_primary_key_order() {
-+        let entries = vec![
-+            (stored(1), vec![string("oslo")]),
-+            (stored(2), vec![string("berlin")]),
-+            (stored(3), vec![string("oslo")]),
-+            (stored(4), vec![string("cairo")]),
-+        ];
-+        let records = build_index_records(entries, false, true);
++    fn an_empty_scan_gives_no_entries() {
++        assert!(backfill_entries_from(vec![]).is_empty());
++    }
++
++    // Mercury: operations made while a backfill is queued are kept in order and released
++    // together after it (STO-1b review M1), so the backend processes the backfill first.
++    #[test]
++    fn deferred_operations_keep_their_order_until_the_backfill_is_sent() {
++        let mut deferred: DeferredIndexOperations<&str> = DeferredIndexOperations::default();
++        deferred.push(1, "get");
++        deferred.push(2, "getAll");
++        deferred.push(3, "cursor");
 +        assert_eq!(
-+            pairs(&records),
-+            vec![
-+                (string("berlin"), number(2.0)),
-+                (string("cairo"), number(4.0)),
-+                (string("oslo"), number(1.0)),
-+                (string("oslo"), number(3.0)),
-+            ]
++            deferred.take(),
++            vec![(1, "get"), (2, "getAll"), (3, "cursor")]
 +        );
-+    }
-+
-+    #[test]
-+    fn a_multientry_record_is_in_the_index_once_per_key() {
-+        // Record 1 has the tags a and b, record 2 has b and c, record 3 has none.
-+        let entries = vec![
-+            (stored(1), vec![string("a"), string("b")]),
-+            (stored(2), vec![string("b"), string("c")]),
-+            (stored(3), vec![]),
-+        ];
-+        let records = build_index_records(entries, false, true);
-+        assert_eq!(
-+            pairs(&records),
-+            vec![
-+                (string("a"), number(1.0)),
-+                (string("b"), number(1.0)),
-+                (string("b"), number(2.0)),
-+                (string("c"), number(2.0)),
-+            ]
-+        );
-+    }
-+
-+    #[test]
-+    fn every_key_of_a_record_carries_the_stored_value_when_values_are_wanted() {
-+        let entries = vec![(stored(7), vec![string("a"), string("b"), string("c")])];
-+        let records = build_index_records(entries, false, true);
-+        assert_eq!(records.len(), 3);
-+        assert!(records.iter().all(|record| record.value == vec![7]));
-+    }
-+
-+    #[test]
-+    fn no_value_is_copied_when_only_keys_are_wanted() {
-+        let entries = vec![
-+            (stored(1), vec![string("a"), string("b")]),
-+            (stored(2), vec![string("a")]),
-+        ];
-+        let records = build_index_records(entries, false, false);
-+        assert_eq!(records.len(), 3);
-+        assert!(records.iter().all(|record| record.value.is_empty()));
-+    }
-+
-+    #[test]
-+    fn a_unique_index_keeps_the_first_record_of_a_key() {
-+        let entries = vec![
-+            (stored(3), vec![string("x")]),
-+            (stored(1), vec![string("x")]),
-+            (stored(2), vec![string("y")]),
-+        ];
-+        let records = build_index_records(entries, true, true);
-+        assert_eq!(
-+            pairs(&records),
-+            vec![(string("x"), number(1.0)), (string("y"), number(2.0))]
-+        );
-+    }
-+
-+    #[test]
-+    fn a_unique_multientry_index_keeps_one_record_per_member() {
-+        // Record 1 has x and y, record 2 has y and z: y belongs to the record with the smaller primary key.
-+        let entries = vec![
-+            (stored(1), vec![string("x"), string("y")]),
-+            (stored(2), vec![string("y"), string("z")]),
-+        ];
-+        let records = build_index_records(entries, true, true);
-+        assert_eq!(
-+            pairs(&records),
-+            vec![
-+                (string("x"), number(1.0)),
-+                (string("y"), number(1.0)),
-+                (string("z"), number(2.0)),
-+            ]
-+        );
-+    }
-+
-+    #[test]
-+    fn keys_of_different_types_sort_by_the_specification_order() {
-+        // number < date < string < binary < array
-+        let entries = vec![
-+            (stored(1), vec![IndexedDBKeyType::Array(vec![number(1.0)])]),
-+            (stored(2), vec![string("s")]),
-+            (stored(3), vec![number(5.0)]),
-+            (stored(4), vec![IndexedDBKeyType::Date(1.0)]),
-+        ];
-+        let records = build_index_records(entries, false, false);
-+        let order: Vec<_> = records
-+            .iter()
-+            .map(|record| record.primary_key.clone())
-+            .collect();
-+        assert_eq!(
-+            order,
-+            vec![number(3.0), number(4.0), number(2.0), number(1.0)]
-+        );
-+    }
-+
-+    #[test]
-+    fn an_empty_store_gives_no_records() {
-+        assert!(build_index_records(vec![], false, true).is_empty());
-+        assert!(build_index_records(vec![], true, false).is_empty());
++        assert!(deferred.take().is_empty());
 +    }
 +}
 diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
@@ -7756,10 +7808,19 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
  use storage_traits::indexeddb::{
      self, AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
 -    IndexedDBKeyType, IndexedDBThreadMsg,
-+    IndexedDBKeyType, IndexedDBThreadMsg, UniqueIndexKeys,
++    IndexKeys, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBThreadMsg,
  };
 
  use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
+@@ -40,7 +40,7 @@
+ use crate::dom::globalscope::GlobalScope;
+ use crate::dom::indexeddb::idbcursor::{IDBCursor, IterationParam, ObjectStoreOrIndex};
+ use crate::dom::indexeddb::idbcursorwithvalue::IDBCursorWithValue;
+-use crate::dom::indexeddb::idbindex::IDBIndex;
++use crate::dom::indexeddb::idbindex::{IDBIndex, IndexQueryKind, IndexQueryParam};
+ use crate::dom::indexeddb::idbrequest::IDBRequest;
+ use crate::dom::indexeddb::idbtransaction::IDBTransaction;
+ use crate::dom::indexeddb::key::{
 @@ -105,6 +105,11 @@
      has_key_generator: bool,
      key_generator_current_number: Cell<Option<i64>>,
@@ -7780,7 +7841,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              db_name: db_name.traced(),
          }
      }
-@@ -189,6 +195,36 @@
+@@ -189,6 +195,54 @@
          self.name.borrow().clone().root()
      }
 
@@ -7795,13 +7856,10 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
 +            .set(self.write_generation.get().wrapping_add(1));
 +    }
 +
-+    // Mercury: the keys that `value` has in each unique index of this store, for the put that stores it
-+    // (net-1 review, finding 3). One entry per unique index, with no keys when the value has none for it.
-+    pub(crate) fn unique_index_keys_of(
-+        &self,
-+        cx: &mut JSContext,
-+        value: HandleValue,
-+    ) -> Vec<UniqueIndexKeys> {
++    // Mercury: the keys that `value` has in each index of this store, for the put that stores it
++    // (net-1 review, finding 3; every index since STO-1b). One entry per index, with no keys when the
++    // value has none for it.
++    pub(crate) fn index_keys_of(&self, cx: &mut JSContext, value: HandleValue) -> Vec<IndexKeys> {
 +        let indexes: Vec<DomRoot<IDBIndex>> = self
 +            .index_set
 +            .borrow()
@@ -7810,33 +7868,78 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
 +            .collect();
 +        indexes
 +            .iter()
-+            .filter_map(|index| index.unique_index_keys_of(cx, value))
++            .map(|index| index.index_keys_of(cx, value))
 +            .collect()
++    }
++
++    /// Queues a schema operation on this store's transaction. Mercury: shared by `createIndex` and
++    /// the backfill of a new index (STO-1b).
++    pub(crate) fn send_schema_operation(&self, operation: AsyncSchemaOperation) -> ErrorResult {
++        if self
++            .get_idb_thread()
++            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
++                origin: self.global().origin().immutable().clone(),
++                database_name: self.db_name.to_string(),
++                store_name: self.name.borrow().clone().into(),
++                operation,
++                transaction_serial_number: self.transaction.get_serial_number(),
++            })
++            .is_err()
++        {
++            return Err(Error::Operation(Some(
++                "The storage thread cannot be reached".to_owned(),
++            )));
++        }
++        Ok(())
 +    }
 +
      /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
      pub(crate) fn restore_metadata_after_abort(&self, cx: &mut JSContext) {
          let Some(abort_state) = self.abort_state_on_abort.borrow().as_ref().cloned() else {
-@@ -473,6 +509,8 @@
+@@ -473,6 +527,9 @@
          };
          // Step 12. Let operation be an algorithm to run store a record into an object store with
          // store, clone, key, and no-overwrite flag.
-+        // Mercury: the keys of the value in each unique index, so that the backend can refuse a duplicate.
-+        let unique_index_keys = self.unique_index_keys_of(cx, cloned_js_value.handle());
++        // Mercury: the keys of the value in each index, so that the backend can keep its rows and
++        // refuse a duplicate unique key.
++        let index_keys = self.index_keys_of(cx, cloned_js_value.handle());
          let request = IDBRequest::execute_async(
              cx,
              self,
-@@ -483,6 +521,7 @@
+@@ -483,6 +540,7 @@
                      value: serialized_value,
                      should_overwrite: !no_overwrite,
                      key_generator_current_number: key_generator_current_number_for_put,
-+                    unique_index_keys,
++                    index_keys,
                  })
              },
              None,
-@@ -606,9 +645,13 @@
+@@ -605,10 +663,36 @@
+         self.index_set.borrow().contains_key(name)
      }
 
++    /// The index handles of this store, e.g. for the migration of an existing database
++    /// (STO-1b review H1).
++    pub(crate) fn indexes(&self) -> Vec<DomRoot<IDBIndex>> {
++        self.index_set
++            .borrow()
++            .values()
++            .map(|index| index.as_rooted())
++            .collect()
++    }
++
++    /// Whether `index` is still an index of this store (it was not deleted, and no index replaced it
++    /// under the same name).
++    ///
++    /// Mercury: a backfill runs after the scan that computed it, and in the meantime the index it
++    /// was computed for can be deleted and another one created with the same name (STO-1b).
++    pub(crate) fn current_index_instance_is(&self, index: &IDBIndex) -> bool {
++        self.index_set
++            .borrow()
++            .values()
++            .any(|current| std::ptr::eq(&**current, index))
++    }
++
      /// The caller must ensure that the original index exists.
 -    pub(crate) fn rename_index(&self, name: &TracedDOMString, new_name: &DOMString) {
 +    ///
@@ -7850,7 +7953,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              new_name: new_name.to_string(),
          };
-@@ -625,18 +668,20 @@
+@@ -625,18 +709,20 @@
              .is_err()
          {
              warn!("Could not send AsyncSchemaOperation");
@@ -7880,7 +7983,7 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
      }
  }
 
-@@ -1027,8 +1072,9 @@
+@@ -1027,30 +1113,53 @@
          // Step 11. Let index be a new index in store.
          // Set index’s name to name and key path to keyPath. If unique is set, set index’s unique flag.
          // If multiEntry is set, set index’s multiEntry flag.
@@ -7891,7 +7994,65 @@ diff --git a/dom/indexeddb/idbobjectstore.rs b/dom/indexeddb/idbobjectstore.rs
              index_name: name.to_string(),
              key_path: key_path.clone().into(),
              unique: options.unique,
-@@ -1071,11 +1117,14 @@
+             multi_entry: options.multiEntry,
+         };
++        // Mercury: `send_schema_operation` returns the error instead of a panic (STO-1b refactor).
++        self.send_schema_operation(operation)?;
+
+-        if self
+-            .get_idb_thread()
+-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+-                origin: self.global().origin().immutable().clone(),
+-                database_name: self.db_name.to_string(),
+-                store_name: self.name.borrow().clone().into(),
+-                operation,
+-                transaction_serial_number: self.transaction.get_serial_number(),
+-            })
+-            .is_err()
+-        {
+-            return Err(Error::Operation(None));
+-        }
+-
+         // Step 12. Add index to this object store handle's index set.
+         let index = self.add_index(cx, name, options, key_path);
++        // Mercury: queries on this index wait until its backfill has been sent (STO-1b review
++        // M1): the send of the scan below and of the backfill it produces come first.
++        index.set_backfill_pending();
++
++        // Mercury: an index created on a store that already has records has to see them. The script
++        // cannot derive their keys synchronously, so a scan of the store is queued behind the
++        // CreateIndex operation; its reply sends the keys of the new index for every record
++        // (AsyncSchemaOperation::BackfillIndex, STO-1b). Records written after this get their rows
++        // from their own put; the backfill skips a record that changed meanwhile.
++        if let Err(error) = IDBRequest::execute_async_indexed(
++            cx,
++            self,
++            |callback| {
++                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
++                    callback,
++                    key_range: IndexedDBKeyRange::default(),
++                })
++            },
++            None,
++            None,
++            Some(IndexQueryParam {
++                index: Trusted::new(&*index),
++                range: IndexedDBKeyRange::default(),
++                count: None,
++                kind: IndexQueryKind::Backfill,
++                generation: self.write_generation(),
++                snapshot: None,
++            }),
++        ) {
++            // The scan could not be queued: nothing will fill the index, so queries must not
++            // keep waiting for it.
++            index.release_after_backfill();
++            return Err(error);
++        }
+
+         // Step 13. Return a new index handle associated with index and this object store handle.
+         Ok(index)
+@@ -1071,11 +1180,14 @@
          if !self.index_set.borrow().contains_key(&name) {
              return Err(Error::NotFound(None));
          }
@@ -7932,7 +8093,27 @@ diff --git a/dom/indexeddb/idbopendbrequest.rs b/dom/indexeddb/idbopendbrequest.
      pub(crate) fn get_or_init_connection(
          &self,
          cx: &mut JSContext,
-@@ -246,13 +240,19 @@
+@@ -199,6 +193,19 @@
+         // Step 10.4: Set transaction’s state to active.
+         transaction.set_active_flag(true);
+
++        // Mercury: fill the rows of the indexes that the existing database has and that have
++        // none (a database written before STO-1b), before the page's upgrade handler runs: a
++        // query on such an index during the upgrade waits for its backfill and then sees its
++        // records (STO-1b review H1). A failure to queue it aborts the upgrade, since carrying
++        // on would let index queries silently return nothing.
++        if let Err(error) = transaction.queue_index_migrations(cx) {
++            warn!("indexeddb: could not queue the migration of existing indexes: {error:?}");
++            transaction.set_active_flag(false);
++            transaction.initiate_abort(cx, error);
++            transaction.request_backend_abort();
++            return;
++        }
++
+         // Step 10.5: Let didThrow be the result of firing a version change event
+         // named upgradeneeded at request with old version and version.
+         let did_throw = IDBVersionChangeEvent::fire_version_change_event(
+@@ -246,13 +253,19 @@
          let response_listener = OpenRequestListener {
              open_request: Trusted::new(self),
          };
@@ -7973,7 +8154,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 
  use dom_struct::dom_struct;
  use js::context::JSContext;
-@@ -13,6 +19,7 @@
+@@ -13,12 +19,14 @@
  use js::jsval::{DoubleValue, JSVal, NullValue, ObjectValue, UndefinedValue};
  use js::rust::HandleValue;
  use profile_traits::generic_callback::GenericCallback;
@@ -7981,7 +8162,16 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
  use script_bindings::reflector::{DomObject, reflect_dom_object};
  use serde::{Deserialize, Serialize};
  use servo_base::generic_channel::{GenericSend, SendError};
-@@ -26,27 +33,44 @@
+ use storage_traits::indexeddb::{
+-    AsyncOperation, AsyncReadOnlyOperation, BackendError, BackendResult, IndexedDBKeyType,
+-    IndexedDBRecord, IndexedDBThreadMsg, IndexedDBTxnMode, PutItemResult, SyncOperation,
++    AsyncOperation, AsyncReadOnlyOperation, BackendError, BackendResult, IndexedDBKeyRange,
++    IndexedDBKeyType, IndexedDBRecord, IndexedDBThreadMsg, IndexedDBTxnMode, PutItemResult,
++    SyncOperation,
+ };
+ use stylo_atoms::Atom;
+
+@@ -26,27 +34,44 @@
      IDBRequestMethods, IDBRequestReadyState,
  };
  use crate::dom::bindings::codegen::Bindings::IDBTransactionBinding::IDBTransactionMode;
@@ -8023,13 +8213,13 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
  struct RequestListener {
      request: Trusted<IDBRequest>,
      iteration_param: Option<IterationParam>,
-+    // Mercury: set when this request is an index query or a step of an index cursor, which the
-+    // backend cannot answer itself, see `IDBIndex::records_for`.
++    // Mercury: set when this request is an index query, a step of an index cursor or a backfill,
++    // see `IndexQueryParam`.
 +    index_param: Option<IndexQueryParam>,
      request_id: u64,
  }
 
-@@ -155,10 +179,12 @@
+@@ -155,10 +180,12 @@
          let request = self.request.root();
          let global = request.global();
 
@@ -8046,7 +8236,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
          // Substep 1: Set the result of request to result.
          request.set_ready_state_done();
 
-@@ -166,7 +192,24 @@
+@@ -166,7 +193,40 @@
          let cx: &mut JSContext = &mut realm;
          rooted!(&in(cx) let mut answer = UndefinedValue());
 
@@ -8057,6 +8247,22 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 +        let data = match result {
 +            Ok(data) => data,
 +            Err(error) => {
++                // Mercury: a backfill scan of a store that was deleted meanwhile has nothing to
++                // fill (its rows went with the store), and the upgrade must not abort because of
++                // it (STO-1b review). The queries that waited for the backfill are released and
++                // then fail on their own, like any request of a deleted store.
++                if error == BackendError::StoreNotFound
++                    && let Some(index_param) = self.index_param.as_ref()
++                    && matches!(
++                        index_param.kind,
++                        IndexQueryKind::Backfill | IndexQueryKind::MigrationBackfill
++                    )
++                {
++                    index_param.index.root().release_after_backfill();
++                    transaction.request_finished();
++                    Self::send_request_handled(cx, &transaction, self.request_id);
++                    return;
++                }
 +                Self::handle_async_request_error(
 +                    &global,
 +                    cx,
@@ -8072,8 +8278,65 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              match data {
                  IdbResult::Key(key) => key_type_to_jsval(cx, &key, answer.handle_mut()),
                  IdbResult::Keys(keys) => {
-@@ -214,38 +257,105 @@
-                     answer.handle_mut().set(DoubleValue(count as f64));
+@@ -211,41 +271,182 @@
+                     values.to_jsval(cx, answer.handle_mut());
+                 },
+                 IdbResult::Count(count) => {
+-                    answer.handle_mut().set(DoubleValue(count as f64));
++                    // Mercury: the migration check of an index of an existing database (STO-1b
++                    // review H1). An index with no rows is scanned and backfilled; a non-empty
++                    // one, or one that is gone, is released at once. The scan is queued from a
++                    // reply handler, when the transaction is inactive between tasks, so the
++                    // active check is skipped.
++                    if let Some(index_param) = self
++                        .index_param
++                        .as_ref()
++                        .filter(|index_param| index_param.kind == IndexQueryKind::MigrationCheck)
++                    {
++                        let index = index_param.index.root();
++                        if count == 0 &&
++                            transaction.is_usable() &&
++                            index.object_store().current_index_instance_is(&index)
++                        {
++                            let store = index.object_store();
++                            let queued = IDBRequest::prepare_async_indexed(
++                                cx,
++                                &store,
++                                |callback| {
++                                    AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
++                                        callback,
++                                        key_range: IndexedDBKeyRange::default(),
++                                    })
++                                },
++                                None,
++                                None,
++                                Some(IndexQueryParam {
++                                    index: Trusted::new(&*index),
++                                    range: IndexedDBKeyRange::default(),
++                                    count: None,
++                                    kind: IndexQueryKind::MigrationBackfill,
++                                    generation: store.write_generation(),
++                                    snapshot: None,
++                                }),
++                                false,
++                            )
++                            .and_then(|(_, request_id, operation)| {
++                                IDBRequest::send_indexed_operation(&store, request_id, operation)
++                            });
++                            if let Err(error) = queued {
++                                warn!(
++                                    "indexeddb: could not queue the migration scan of an index: \
++                                     {error:?}"
++                                );
++                                index.release_after_backfill();
++                            }
++                        } else {
++                            index.release_after_backfill();
++                        }
++                        answer.handle_mut().set(DoubleValue(0.0));
++                    } else {
++                        answer.handle_mut().set(DoubleValue(count as f64));
++                    }
                  },
                  IdbResult::Iterate(records) => {
 -                    let param = self.iteration_param.as_ref().expect(
@@ -8083,39 +8346,60 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 -                        Ok(cursor) => cursor,
 -                        Err(e) => {
 -                            warn!("Error reading structuredclone data");
-+                    // Mercury: LunarWerxs pr/indexeddb 4b07849e2. An index query arrives here as
-+                    // the scan of the whole object store that owns the index, because the backend
-+                    // keeps no index entries: derive the records of the index first (see
-+                    // `IDBIndex::records_for`). A query that is not a cursor is answered from them
-+                    // directly; the records of a cursor step go to `iterate_cursor` below.
++                    // Mercury: an index query gets the records of the index from the backend's own
++                    // index rows (STO-1b); it used to get the whole object store and derive them here
++                    // (LunarWerxs pr/indexeddb 4b07849e2). A backfill is the exception: its records
++                    // are the object store's, scanned to fill a new index. A query that is not a
++                    // cursor is answered from the records directly; the records of a cursor step go
++                    // to `iterate_cursor` below.
 +                    let mut answered_directly = false;
 +                    let records: Arc<Vec<IndexedDBRecord>> = match self.index_param.as_ref() {
++                        Some(index_param)
++                            if matches!(
++                                index_param.kind,
++                                IndexQueryKind::Backfill | IndexQueryKind::MigrationBackfill
++                            ) =>
++                        {
++                            let index = index_param.index.root();
++                            let only_if_empty =
++                                index_param.kind == IndexQueryKind::MigrationBackfill;
++                            let result = index.backfill(cx, &global, records, only_if_empty);
++                            // The queries that waited for this backfill go after it, whether
++                            // it could be sent or not (STO-1b review M1).
++                            index.release_after_backfill();
++                            if let Err(error) = result {
++                                Self::handle_async_request_error(
++                                    &global,
++                                    cx,
++                                    request,
++                                    error,
++                                    self.request_id,
++                                );
++                                return;
++                            }
++                            answered_directly = true;
++                            Arc::new(Vec::new())
++                        },
 +                        Some(index_param) => {
 +                            // Mercury: a cursor step that has its records already (see
-+                            // `IDBCursor::execute_iteration`) does not derive them again; the first step
-+                            // derives them and the cursor keeps them (net-1 review, finding 3).
++                            // `IDBCursor::execute_iteration`) does not ask for them again; the first step
++                            // gets them from the index and the cursor keeps them.
 +                            let records = match index_param.snapshot.as_ref() {
 +                                Some(snapshot) => snapshot.clone(),
 +                                None => {
-+                                    let index = index_param.index.root();
-+                                    let mut derived = index.records_for(
-+                                        cx,
-+                                        &global,
-+                                        records,
-+                                        index_param.needs_values,
-+                                    );
-+                                    derived
++                                    let mut records = records;
++                                    records
 +                                        .retain(|record| index_param.range.contains(&record.key));
-+                                    let derived = Arc::new(derived);
-+                                    if index_param.kind == IndexQueryKind::Cursor &&
-+                                        let Some(param) = self.iteration_param.as_ref()
++                                    let records = Arc::new(records);
++                                    if index_param.kind == IndexQueryKind::Cursor
++                                        && let Some(param) = self.iteration_param.as_ref()
 +                                    {
 +                                        param
 +                                            .cursor
 +                                            .root()
-+                                            .keep_snapshot(index_param.generation, derived.clone());
++                                            .keep_snapshot(index_param.generation, records.clone());
 +                                    }
-+                                    derived
++                                    records
 +                                },
 +                            };
 +                            if index_param.kind != IndexQueryKind::Cursor {
@@ -8201,7 +8485,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
                      }
                  },
                  IdbResult::None => {
-@@ -304,16 +414,6 @@
+@@ -304,16 +505,6 @@
              transaction.request_finished();
 
              Self::send_request_handled(cx, &transaction, self.request_id);
@@ -8218,7 +8502,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
          }
      }
 
-@@ -326,10 +426,14 @@
+@@ -326,10 +517,14 @@
          error: Error,
          request_id: u64,
      ) {
@@ -8237,7 +8521,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
          // Substep 1: Set the result of request to undefined.
          rooted!(&in(cx) let undefined = UndefinedValue());
          request.set_result(undefined.handle());
-@@ -400,12 +504,14 @@
+@@ -400,12 +595,14 @@
      #[ignore_malloc_size_of = "mozjs"]
      result: Heap<JSVal>,
      error: MutNullableDom<DOMException>,
@@ -8253,7 +8537,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
      pub fn new_inherited() -> IDBRequest {
          IDBRequest {
              eventtarget: EventTarget::new_inherited(),
-@@ -412,7 +518,7 @@
+@@ -412,7 +609,7 @@
 
              result: Heap::default(),
              error: Default::default(),
@@ -8262,7 +8546,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              transaction: Default::default(),
              ready_state: Cell::new(IDBRequestReadyState::Pending),
          }
-@@ -422,8 +528,12 @@
+@@ -422,8 +619,12 @@
          reflect_dom_object(cx, Box::new(IDBRequest::new_inherited()), global)
      }
 
@@ -8277,17 +8561,18 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
      }
 
      pub fn set_ready_state_done(&self) {
-@@ -476,6 +586,25 @@
+@@ -476,11 +677,95 @@
          T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
          F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
      {
 +        Self::execute_async_indexed(cx, source, operation_fn, request, iteration_param, None)
 +    }
 +
-+    /// As [`execute_async`](Self::execute_async), for a request whose reply has to be reinterpreted
-+    /// through an index before script sees it: `index_param` says how (see `IDBIndex::records_for`).
++    /// As [`execute_async`](Self::execute_async), for a request that belongs to an index:
++    /// `index_param` says what the reply means for it (an index query's records, a cursor step's
++    /// kept records, or a backfill of a new index).
 +    ///
-+    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2.
++    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2; the backend's index rows since STO-1b.
 +    pub fn execute_async_indexed<T, F>(
 +        cx: &mut JSContext,
 +        source: &IDBObjectStore,
@@ -8300,10 +8585,80 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 +        T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
 +        F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
 +    {
++        let (request, request_id, operation) = Self::prepare_async_indexed(
++            cx,
++            source,
++            operation_fn,
++            request,
++            iteration_param,
++            index_param,
++            true,
++        )?;
++        Self::send_indexed_operation(source, request_id, operation)?;
++        Ok(request)
++    }
++
++    /// As [`execute_async_indexed`](Self::execute_async_indexed), but when the index has a
++    /// queued backfill the operation is only built and kept: [`IDBIndex::release_after_backfill`]
++    /// sends it after the backfill, so the backend processes it after the backfill (STO-1b review
++    /// M1: a query on an index created in the same upgrade must see the backfilled records).
++    pub(crate) fn execute_async_indexed_behind_backfill<T, F>(
++        cx: &mut JSContext,
++        source: &IDBObjectStore,
++        index: &IDBIndex,
++        operation_fn: F,
++        request: Option<DomRoot<IDBRequest>>,
++        iteration_param: Option<IterationParam>,
++        index_param: Option<IndexQueryParam>,
++    ) -> Fallible<DomRoot<IDBRequest>>
++    where
++        T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
++        F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
++    {
++        let (request, request_id, operation) = Self::prepare_async_indexed(
++            cx,
++            source,
++            operation_fn,
++            request,
++            iteration_param,
++            index_param,
++            true,
++        )?;
++        if index.backfill_pending() {
++            index.defer_operation(request_id, operation);
++        } else {
++            Self::send_indexed_operation(source, request_id, operation)?;
++        }
++        Ok(request)
++    }
++
++    /// Creates the request, records it in its transaction and builds the operation (with its
++    /// reply callback), without sending it. `require_active` is false for a request that a reply
++    /// handler queues (the migration scan of an existing index): the transaction is inactive
++    /// between tasks but still usable (STO-1b review H1).
++    fn prepare_async_indexed<T, F>(
++        cx: &mut JSContext,
++        source: &IDBObjectStore,
++        operation_fn: F,
++        request: Option<DomRoot<IDBRequest>>,
++        iteration_param: Option<IterationParam>,
++        index_param: Option<IndexQueryParam>,
++        require_active: bool,
++    ) -> Fallible<(DomRoot<IDBRequest>, u64, AsyncOperation)>
++    where
++        T: Into<IdbResult> + for<'a> Deserialize<'a> + Serialize + Send + Sync + 'static,
++        F: FnOnce(GenericCallback<BackendResult<T>>) -> AsyncOperation,
++    {
          // Step 1: Let transaction be the transaction associated with source.
          let transaction = source.transaction();
          let global = transaction.global();
-@@ -489,7 +618,7 @@
+         // Step 2: Assert: transaction is active.
+-        if !transaction.is_active() || !transaction.is_usable() {
++        if require_active && (!transaction.is_active() || !transaction.is_usable()) {
+             return Err(Error::TransactionInactive(None));
+         }
+
+@@ -489,7 +774,7 @@
          // Step 3: If request was not given, let request be a new request with source as source.
          let request = request.unwrap_or_else(|| {
              let new_request = IDBRequest::new(cx, &global);
@@ -8312,7 +8667,16 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              new_request.set_transaction(&transaction);
              new_request
          });
-@@ -508,6 +637,7 @@
+@@ -499,15 +784,10 @@
+
+         // Step 5: Run the operation, and queue a returning task in parallel
+         // the result will be put into `receiver`
+-        let transaction_mode = match transaction.get_mode() {
+-            IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
+-            IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
+-            IDBTransactionMode::Versionchange => IndexedDBTxnMode::Versionchange,
+-        };
+-
          let response_listener = RequestListener {
              request: Trusted::new(&request),
              iteration_param: iteration_param.clone(),
@@ -8320,7 +8684,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
              request_id,
          };
 
-@@ -518,10 +648,21 @@
+@@ -518,10 +798,21 @@
 
          let closure = move |message: Result<BackendResult<T>, SendError>| {
              let response_listener = response_listener.clone();
@@ -8343,7 +8707,7 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
                          if let BackendError::DbErr(e) = e {
                              error!("Error in IndexedDB operation: {}", e);
                          }
-@@ -529,16 +670,35 @@
+@@ -529,18 +820,41 @@
                  );
              }));
          };
@@ -8368,35 +8732,66 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 +            source.note_write();
 +        }
 
++        // Mercury: an Iterate is a cursor step, which needs an iteration_param, or the scan of a
++        // backfill, which has an index_param; an IterateIndex is an index query (no
++        // iteration_param) or a cursor step over an index (one).
          if matches!(
              operation,
              AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate { .. })
          ) {
-+            // Mercury: an Iterate is a cursor step, which needs an iteration_param, or an index
-+            // query, which scans the object store and derives the answer itself (index_param).
              assert!(
 -                iteration_param.is_some(),
 -                "iteration_param must be provided for Iterate"
 +                iteration_param.is_some() || index_param.is_some(),
 +                "iteration_param or index_param must be provided for Iterate"
              );
-         } else {
+-        } else {
++        } else if !matches!(
++            operation,
++            AsyncOperation::ReadOnly(AsyncReadOnlyOperation::IterateIndex { .. })
++        ) {
              assert!(
-@@ -549,7 +709,8 @@
+                 iteration_param.is_none(),
+                 "iteration_param should not be provided for operation other than Iterate"
+@@ -547,10 +861,28 @@
+             );
+         }
 
++        Ok((request, request_id, operation))
++    }
++
++    /// Sends a prepared operation of `source`. Its request was added to the transaction already.
++    ///
++    /// Mercury: no panic when the storage thread cannot be reached; the request is taken out of
++    /// the books of its transaction so that it can still finish.
++    pub(crate) fn send_indexed_operation(
++        source: &IDBObjectStore,
++        request_id: u64,
++        operation: AsyncOperation,
++    ) -> Fallible<()> {
++        let transaction = source.transaction();
++        let global = transaction.global();
++        let transaction_mode = match transaction.get_mode() {
++            IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
++            IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
++            IDBTransactionMode::Versionchange => IndexedDBTxnMode::Versionchange,
++        };
          // Start is a backend database task (spec). Script does not model it with a
          // separate queued task, backend scheduling decides when requests begin.
 -        transaction
-+        // Mercury: no panic when the storage thread cannot be reached; same clean-up as above.
-+        if transaction
-             .global()
+-            .global()
++        if global
              .storage_threads()
              .send(IndexedDBThreadMsg::Async(
-@@ -561,7 +722,15 @@
+                 global.origin().immutable().clone(),
+@@ -561,10 +893,16 @@
                  transaction_mode,
                  operation,
              ))
 -            .unwrap();
+-
+-        // Step 6
+-        Ok(request)
 +            .is_err()
 +        {
 +            error!("Could not send an IndexedDB request to the storage thread");
@@ -8406,10 +8801,11 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 +                "The storage thread cannot be reached".to_owned(),
 +            )));
 +        }
++        Ok(())
+     }
+ }
 
-         // Step 6
-         Ok(request)
-@@ -601,8 +770,19 @@
+@@ -601,8 +939,19 @@
      }
 
      /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbrequest-source>
@@ -8434,8 +8830,22 @@ diff --git a/dom/indexeddb/idbrequest.rs b/dom/indexeddb/idbrequest.rs
 diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 --- a/dom/indexeddb/idbtransaction.rs
 +++ b/dom/indexeddb/idbtransaction.rs
-@@ -43,7 +43,7 @@
+@@ -16,8 +16,8 @@
+ use servo_base::generic_channel::{GenericSend, GenericSender, SendError};
+ use servo_base::id::ScriptEventLoopId;
+ use storage_traits::indexeddb::{
+-    BackendError, IndexedDBIndex, IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation,
+-    TxnCompleteMsg,
++    AsyncOperation, AsyncReadOnlyOperation, BackendError, IndexedDBIndex, IndexedDBKeyRange,
++    IndexedDBThreadMsg, IndexedDBTxnMode, KeyPath, SyncOperation, TxnCompleteMsg,
+ };
+ use stylo_atoms::Atom;
+
+@@ -41,9 +41,10 @@
+ use crate::dom::eventtarget::EventTarget;
+ use crate::dom::globalscope::GlobalScope;
  use crate::dom::indexeddb::idbdatabase::IDBDatabase;
++use crate::dom::indexeddb::idbindex::{IndexQueryKind, IndexQueryParam};
  use crate::dom::indexeddb::idbobjectstore::{IDBObjectStore, IDBObjectStoreAbortState};
  use crate::dom::indexeddb::idbrequest::IDBRequest;
 -use crate::dom::indexeddb::key::map_backend_error_to_dom_error;
@@ -8443,7 +8853,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
  #[dom_struct]
  pub struct IDBTransaction {
-@@ -141,10 +141,12 @@
+@@ -141,10 +142,12 @@
          mode: IDBTransactionMode,
          durability: IDBTransactionDurability,
          scope: &DOMStringList,
@@ -8459,7 +8869,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
              cx,
              global,
              connection,
-@@ -152,7 +154,7 @@
+@@ -152,7 +155,7 @@
              durability,
              scope,
              serial_number,
@@ -8468,7 +8878,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
      }
 
      pub(crate) fn new_with_serial(
-@@ -182,7 +184,7 @@
+@@ -182,7 +185,7 @@
          db_name: DOMString,
          mode: IDBTransactionMode,
          scope: &DOMStringList,
@@ -8477,7 +8887,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
          let backend_mode = match mode {
              IDBTransactionMode::Readonly => IndexedDBTxnMode::Readonly,
              IDBTransactionMode::Readwrite => IndexedDBTxnMode::Readwrite,
-@@ -192,7 +194,16 @@
+@@ -192,7 +195,16 @@
              .filter_map(|i| scope.Item(i))
              .map(String::from)
              .collect();
@@ -8495,7 +8905,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
          global
              .storage_threads()
-@@ -203,9 +214,15 @@
+@@ -203,9 +215,15 @@
                  mode: backend_mode,
                  scope,
              }))
@@ -8513,7 +8923,59 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
      }
 
      /// <https://w3c.github.io/IndexedDB/#transaction-lifecycle>
-@@ -327,14 +344,23 @@
+@@ -293,6 +311,51 @@
+         store_handles.insert(new_name.to_string(), Dom::from_ref(store));
+     }
+
++    /// Queues the migration of the indexes that this existing database has and that have no
++    /// rows (a database written before STO-1b): for each index, a count is asked; an empty one
++    /// is scanned and backfilled, a non-empty one is released at once. Queries made meanwhile
++    /// on such an index wait for its backfill (see `IDBIndex`).
++    ///
++    /// Mercury: STO-1b review H1. Runs when the upgrade transaction is created, before the
++    /// `upgradeneeded` event, so a script that queries an old index during the upgrade sees the
++    /// backfilled rows.
++    pub(crate) fn queue_index_migrations(&self, cx: &mut JSContext) -> Fallible<()> {
++        if self.mode != IDBTransactionMode::Versionchange {
++            return Ok(());
++        }
++        for store_name in self.db.object_store_names_snapshot() {
++            let store = self.ObjectStore(cx, store_name)?;
++            let generation = store.write_generation();
++            for index in store.indexes() {
++                index.set_backfill_pending();
++                let index_name = index.index_name();
++                let index_for_param = Trusted::new(&*index);
++                IDBRequest::execute_async_indexed(
++                    cx,
++                    &store,
++                    move |callback| {
++                        AsyncOperation::ReadOnly(AsyncReadOnlyOperation::CountIndex {
++                            callback,
++                            index_name,
++                            key_range: IndexedDBKeyRange::default(),
++                        })
++                    },
++                    None,
++                    None,
++                    Some(IndexQueryParam {
++                        index: index_for_param,
++                        range: IndexedDBKeyRange::default(),
++                        count: None,
++                        kind: IndexQueryKind::MigrationCheck,
++                        generation,
++                        snapshot: None,
++                    }),
++                )?;
++            }
++        }
++        Ok(())
++    }
++
+     /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
+     fn restore_associated_object_store_handles_after_abort(&self, cx: &mut JSContext) {
+         // Step 5. For each object store handle handle associated with transaction,
+@@ -327,14 +390,23 @@
              let task_source = task_source.clone();
              task_source.queue(task!(handle_commit_result: move |cx| {
                  let this = this.root();
@@ -8542,7 +9004,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
                          this.finalize_abort();
                      }
-@@ -342,8 +368,12 @@
+@@ -342,8 +414,12 @@
                  // TODO: https://w3c.github.io/IndexedDB/#commit-a-transaction
                  // Backend commit/rollback is not yet atomic.
              }));
@@ -8557,7 +9019,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
          let commit_operation = SyncOperation::Commit(
              callback,
-@@ -534,11 +564,20 @@
+@@ -534,11 +610,20 @@
              let task_source = task_source.clone();
              task_source.queue(task!(handle_abort_result: move || {
                  let this = this.root();
@@ -8581,7 +9043,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
          let operation = SyncOperation::Abort(
              callback,
              global.origin().immutable().clone(),
-@@ -545,9 +584,15 @@
+@@ -545,9 +630,15 @@
              String::from(self.db.get_name()),
              self.serial_number,
          );
@@ -8599,7 +9061,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
      }
 
      fn notify_backend_transaction_finished(&self) {
-@@ -697,8 +742,8 @@
+@@ -697,8 +788,8 @@
      ) -> Option<(IDBObjectStoreParameters, Vec<IndexedDBIndex>, Option<i64>)> {
          let global = self.global();
          let idb_sender = global.storage_threads().sender();
@@ -8610,7 +9072,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
 
          let origin = global.origin().immutable().clone();
          let db_name = String::from(self.db.get_name());
-@@ -730,7 +775,13 @@
+@@ -730,7 +821,13 @@
          ))
      }
 
@@ -8625,7 +9087,7 @@ diff --git a/dom/indexeddb/idbtransaction.rs b/dom/indexeddb/idbtransaction.rs
          let trusted_transaction = Trusted::new(self);
          let task_source = self
              .global()
-@@ -744,11 +795,15 @@
+@@ -744,11 +841,15 @@
              let trusted_transaction = trusted_transaction.clone();
              task_source.queue(task!(delete_failed: move |cx| {
                  let transaction = trusted_transaction.root();

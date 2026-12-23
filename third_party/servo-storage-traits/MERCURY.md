@@ -12,7 +12,7 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-Changes made by lane net-1 (Web Locks, ED4).
+Changes made by lane net-1 (Web Locks, ED4) and lane STO-1b (IndexedDB index rows and queries, the ED3 remainder).
 
 ### The Web Locks thread's messages — `lib.rs`, new `weblocks.rs`
 
@@ -27,15 +27,35 @@ Changes made by lane net-1 (Web Locks, ED4).
 - **Tested by:** `servo-storage/tests/weblocks.rs` and the unit tests in `servo-storage/weblocks/mod.rs` (`make test-servo-storage`).
 - **Drop when:** the Servo bump that contains PR #47981 (or its successor).
 
-### The keys of a record in its unique indexes — `indexeddb.rs`
+### The keys of a record in its indexes, index-backed queries and backfill (ED3 remainder, STO-1b) — `indexeddb.rs`
 
-- **What:** `AsyncReadWriteOperation::PutItem` gets `unique_index_keys: Vec<UniqueIndexKeys>` (new struct, `{ index_name, keys }`;
-  0.8.0 lines about 280 and 334): the script computes the keys of the value in each unique index of the store and sends them
-  with the put.
-- **Why:** the backend stores values as opaque structured-clone blobs and cannot evaluate a key path, so a unique index could not
-  be enforced (net-1 review, finding 3). The engine keeps the keys in `unique_index_data` (see `servo-storage/MERCURY.md`).
-- **Tested by:** `servo-storage` `indexeddb/engines/sqlite/unique_index_rows.rs` (the engine) and `servo-script`'s IndexedDB code.
-- **Drop when:** Servo maintains real index rows itself.
+- **What:** `UniqueIndexKeys` became `IndexKeys` (`{ index_name, keys }`, the same shape, now for
+  every index of the store, not only the unique ones) and `AsyncReadWriteOperation::PutItem`'s field
+  `unique_index_keys` became `index_keys: Vec<IndexKeys>` (0.8.0 lines about 280 and 334; net-1
+  added the original). New `IndexBackfillEntry { primary_key, keys, value_hash }` and
+  `record_hash` (FNV-1a 64, shared by script and backend so a backfill can tell whether a record
+  changed since it was scanned). New `AsyncReadOnlyOperation::IterateIndex` (the records of one
+  index in a key range, in index order, optionally with the stored values and a count) and
+  `CountIndex`, and `AsyncSchemaOperation::BackfillIndex`.
+- **Why:** the backend stores values as opaque structured-clone blobs and cannot evaluate a key
+  path, so the script computes the keys; keeping them for every index lets the backend answer index
+  queries from its own rows (they used to be derived in script from the whole object store) and
+  lets a new index see the records that existed before it. Net-1 had started with unique indexes
+  only (net-1 review, finding 3).
+- **Tested by:** `servo-storage`'s `indexeddb/engines/sqlite/index_rows.rs` (rows, queries,
+  backfill) and the unit tests of this crate (`record_hash`, the UTF-16 key order), which
+  `make test-servo-storage` runs; `servo-script`'s IndexedDB tests.
+- **One key order (STO-1b review M3):** `IndexedDBKeyType`'s string comparison compares
+  `encode_utf16()` sequences, not Rust strings: the backend's key encoding serializes UTF-16 code
+  units, so a range applied in SQL and the same range checked in script agree. They differ for an
+  astral character against a BMP code unit above U+D7FF ("😀" is a surrogate pair D83D DE00,
+  *less* than U+E000 in UTF-16 but greater in code point order).
+- **`record_hash` is a heuristic, not a security boundary:** FNV-1a 64 is fast and dependency-free;
+  the backfill uses it only to notice that a record changed between the scan and the backfill. A
+  collision (about 2^-64 per pair) would let a stale key set be applied, or a fresh one skipped,
+  for one record until its next put rewrites the rows. Nothing is trusted on it and no page data
+  decides it.
+- **Drop when:** Servo maintains real index rows itself (servo#47893's gaps).
 
 ## Removing this directory
 

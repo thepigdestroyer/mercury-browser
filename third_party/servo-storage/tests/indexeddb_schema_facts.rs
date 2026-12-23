@@ -9,13 +9,13 @@
 //! `ConstraintViolation`, ...), written as SQL by hand. They call no Mercury code and are **not** evidence that
 //! IndexedDB's multiEntry or unique indexes work. That evidence is:
 //!
-//! - the unit tests of `indexeddb/engines/sqlite/unique_index_rows.rs`, which put records through the engine's
+//! - the unit tests of `indexeddb/engines/sqlite/index_rows.rs`, which put records through the engine's
 //!   own `put_item`, `delete_item`, `clear` and `delete_index` (unique keys, multiEntry members, rollback of a
 //!   refused put);
 //! - the unit tests of `key.rs` and `idbindex.rs` in `servo-script` (key extraction, multiEntry expansion,
 //!   ordering).
 //!
-//! The facts, which the writer in `unique_index_rows.rs` relies on:
+//! Mercury: the facts that the writer in `index_rows.rs` relies on:
 //!
 //! - `index_data` holds several rows for one record (one per member of a multiEntry key), and several records
 //!   may share a member;

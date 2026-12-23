@@ -278,53 +278,86 @@ impl IDBCursor {
     /// index). Using effective_object_store here is a temporary workaround until execute_async
     /// supports ObjectStoreOrIndex as source.
     ///
-    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2, "an index cursor losing its position". The
-    /// backend has no records for an index (see `IDBIndex::records_for`), so a cursor over an index
-    /// asks for the whole object store on every step and the reply handler derives the index's
-    /// records again; the cursor's range then applies to the index's keys. Without this a step
-    /// of an index cursor walked the records of the object store instead, or stopped after the
-    /// first one.
+    /// Mercury: LunarWerxs pr/indexeddb 4b07849e2, "an index cursor losing its position", and
+    /// STO-1b. The records of an index come from the backend's index rows, in index order and
+    /// already in the cursor's range; the cursor's range then applies to the index's keys. The
+    /// first step asks for them and the cursor keeps them, so a full walk is one backend query, not
+    /// one per step. Without this a step of an index cursor walked the records of the object store
+    /// instead, or stopped after the first one.
     fn execute_iteration(
         &self,
         cx: &mut JSContext,
         request: DomRoot<IDBRequest>,
         iteration_param: IterationParam,
     ) -> ErrorResult {
-        let (key_range, index_param) = match &self.source {
+        // What this step asks the backend for.
+        enum Step {
+            /// The object store's records in the cursor's range.
+            Store(IndexedDBKeyRange),
+            /// Nothing: the cursor has the records of its index already (and the store was not
+            /// written to since); the request still goes through the transaction's queue, with a
+            /// range that holds no key, so that it keeps its place in the request order.
+            Nothing,
+            /// The records of the index in the cursor's range.
+            Index {
+                index_name: String,
+                key_range: IndexedDBKeyRange,
+                needs_values: bool,
+            },
+        }
+
+        let (step, index_param) = match &self.source {
             ObjectStoreOrIndex::Index(index) => {
-                // Mercury: with the records of the index at hand (and no write to the store since) the backend
-                // is asked for nothing, a range that holds no key: the request still goes through the
-                // transaction's queue, but the step reads the records the cursor kept.
                 let generation = self.effective_object_store().write_generation();
                 let snapshot = self.snapshot_at(generation);
-                let key_range = if snapshot.is_some() {
-                    range_of_nothing()
+                let step = if snapshot.is_some() {
+                    Step::Nothing
                 } else {
-                    IndexedDBKeyRange::default()
+                    Step::Index {
+                        index_name: index.index_name(),
+                        key_range: self.range.clone(),
+                        needs_values: !self.key_only,
+                    }
                 };
                 (
-                    key_range,
+                    step,
                     Some(IndexQueryParam {
                         index: Trusted::new(&**index),
                         range: self.range.clone(),
                         count: None,
                         kind: IndexQueryKind::Cursor,
-                        needs_values: !self.key_only,
                         generation,
                         snapshot,
                     }),
                 )
             },
-            ObjectStoreOrIndex::ObjectStore(_) => (self.range.clone(), None),
+            ObjectStoreOrIndex::ObjectStore(_) => (Step::Store(self.range.clone()), None),
         };
 
         IDBRequest::execute_async_indexed(
             cx,
             &self.effective_object_store(),
             |callback| {
-                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
-                    callback,
-                    key_range,
+                AsyncOperation::ReadOnly(match step {
+                    Step::Store(key_range) => AsyncReadOnlyOperation::Iterate {
+                        callback,
+                        key_range,
+                    },
+                    Step::Nothing => AsyncReadOnlyOperation::Iterate {
+                        callback,
+                        key_range: range_of_nothing(),
+                    },
+                    Step::Index {
+                        index_name,
+                        key_range,
+                        needs_values,
+                    } => AsyncReadOnlyOperation::IterateIndex {
+                        callback,
+                        index_name,
+                        key_range,
+                        count: None,
+                        needs_values,
+                    },
                 })
             },
             Some(request),
@@ -741,9 +774,8 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
             )));
         };
 
-        // Mercury: the keys of the new value in each unique index of the store.
-        let unique_index_keys =
-            effective_object_store.unique_index_keys_of(cx, cloned_js_value.handle());
+        // Mercury: the keys of the new value in each index of the store.
+        let index_keys = effective_object_store.index_keys_of(cx, cloned_js_value.handle());
 
         // Step 10. Let operation be an algorithm to run store a record into an object store with
         // this's effective object store, clone, this's effective key, and false.
@@ -759,7 +791,7 @@ impl IDBCursorMethods<crate::DomTypeHolder> for IDBCursor {
                     value: serialized_value,
                     should_overwrite: true,
                     key_generator_current_number: None,
-                    unique_index_keys,
+                    index_keys,
                 })
             },
             None,
