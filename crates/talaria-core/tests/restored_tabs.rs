@@ -11,6 +11,7 @@ fn restored(url: Option<&str>, title: &str, zoom_percent: u16) -> RestoredTab {
         title: title.to_owned(),
         zoom_percent,
         pinned: false,
+        last_active: None,
     }
 }
 

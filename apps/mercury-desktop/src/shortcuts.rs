@@ -103,6 +103,9 @@ pub(crate) enum ShortcutAction {
     ToggleDock,
     /// Cmd+Shift+E on macOS, Ctrl+Shift+E elsewhere: opens or closes the corner dial's fan.
     ToggleDial,
+    // tab-organise-1
+    /// Escape: clears the strip's multi-selection.
+    ClearTabSelection,
 }
 
 impl ShortcutAction {
@@ -214,6 +217,13 @@ pub(crate) fn shortcut_action(
         Platform::MacOs => (command, control),
         Platform::Other => (control, command),
     };
+
+    // tab-organise-1: Escape clears the strip's selection (the page and text fields keep it
+    // when focused; see `handle_browser_shortcut`). Fullscreen is handled before this.
+    if matches!(key, Key::Named(NamedKey::Escape)) && !alt && !primary && !secondary && !shift {
+        return Some(ClearTabSelection);
+    }
+
     let character = match key {
         Key::Character(character) => Some(character.to_lowercase()),
         _ => None,
@@ -403,9 +413,14 @@ pub(crate) fn handle_browser_shortcut(
             let platform = Platform::current();
             let page_fullscreen = controller.borrow().active_state().is_fullscreen();
             let action = browser_action(&event.logical_key, modifiers, platform, page_fullscreen)
-                .filter(|_| {
-                    !(yields_to_focused_text(&event.logical_key, platform)
-                        && (web_view_focused.get() || window.get_text_input_focused()))
+                .filter(|action| {
+                    let focused_text = web_view_focused.get() || window.get_text_input_focused();
+                    // tab-organise-1: Escape never takes the key from the page or a text
+                    // field (Cmd+A is not bound at all: it stays Select All).
+                    if matches!(action, ShortcutAction::ClearTabSelection) && focused_text {
+                        return false;
+                    }
+                    !(yields_to_focused_text(&event.logical_key, platform) && focused_text)
                 });
             shortcut_keys.press(event.physical_key, event.repeat, action)
         }
@@ -551,6 +566,15 @@ pub(crate) fn run_shortcut(
         ShortcutAction::ToggleOrbit => crate::layout_switch::toggle_orbit(window, controller),
         ShortcutAction::ToggleDock => crate::layout_switch::toggle_dock(window, controller),
         ShortcutAction::ToggleDial => crate::layout_switch::toggle_dial(window, controller),
+        // tab-organise-1
+        ShortcutAction::ClearTabSelection => {
+            let mut controller = controller.borrow_mut();
+            if controller.selection().is_empty() {
+                return;
+            }
+            controller.set_selection(talaria_core::TabSelection::new());
+            sync_ui(window, &controller);
+        }
     }
 }
 
@@ -794,9 +818,10 @@ mod tests {
             browser_action(&named(NamedKey::Escape), NONE, Platform::MacOs, true),
             Some(ExitFullscreen)
         );
+        // Not fullscreen: Escape is the strip's clear-selection, which yields to the page.
         assert_eq!(
             browser_action(&named(NamedKey::Escape), NONE, Platform::MacOs, false),
-            None
+            Some(ClearTabSelection)
         );
         assert_eq!(
             browser_action(&character("t"), CMD, Platform::MacOs, true),
@@ -847,6 +872,8 @@ mod tests {
             (ToggleOrbit, false), // layout-switch
             (ToggleDock, false),  // layout-switch
             (ToggleDial, false),  // layout-switch
+            // tab-organise-1
+            (ClearTabSelection, false),
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -886,6 +913,7 @@ mod tests {
                 SavePage | ShowDownloads => {} // downloads-ui lane
                 ViewSource => {}               // sh-pages
                 ShowTabRing | ToggleOrbit | ToggleDock | ToggleDial => {} // layout-switch
+                ClearTabSelection => {}        // tab-organise-1
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1044,7 +1072,7 @@ mod tests {
         assert_eq!(mac(character("a"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(mac(character("A"), CMD | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("A"), CTRL | SHIFT), Some(SearchTabs));
-        // Cmd+A stays Select All.
+        // Cmd+A stays Select All (the Edit menu item and the page's own).
         assert_eq!(mac(character("a"), CMD), None);
     }
 
@@ -1475,6 +1503,8 @@ mod tests {
             row("ToggleDock", &["ctrl+cmd+b"], &["ctrl+alt+b"]),
             row("ToggleDial", &["cmd+shift+e"], &["ctrl+shift+e"]),
             row("ToggleOrbit", &["cmd+alt+e"], &["ctrl+alt+e"]),
+            // tab-organise-1: only while the page and text fields are not focused
+            row("ClearTabSelection", &["escape"], &["escape"]),
         ];
         for number in 1..=8_usize {
             table.push(row(

@@ -360,6 +360,34 @@ fn a_restored_group_without_a_usable_name_gets_the_default() {
     assert_eq!(name_of(&book, named), "Saved");
 }
 
+#[test]
+fn a_saved_group_restores_as_a_new_one() {
+    let mut book = GroupBook::new();
+    let id = book
+        .create(Some("Work"), Some(blue()), at(100))
+        .expect("created");
+    book.set_key(id, Some(key('A'))).expect("the key is free");
+    let saved = book.saved_group(id).expect("saved");
+    // The id is not kept (restoring twice never collides); name, colour and key are.
+    assert_eq!(saved.id_hint, None);
+    assert_eq!(saved.name.as_deref(), Some("Work"));
+    assert_eq!(saved.colour, Some(blue()));
+    assert_eq!(saved.key, Some(key('A')));
+
+    // The group is gone (closed): its key is free, so the saved spec gets it back.
+    book.remove(id).expect("removed");
+    let restored = book.restore(saved.clone(), at(200)).expect("restored");
+    assert_eq!(name_of(&book, restored), "Work");
+    assert_eq!(colour_of(&book, restored), blue());
+    assert_eq!(key_of(&book, restored), Some(key('A')));
+
+    // The same spec again: a new group, but no second key A.
+    let third = book.restore(saved, at(300)).expect("restored");
+    assert_eq!(key_of(&book, third), None);
+    assert_eq!(book.len(), 2);
+    assert_eq!(book.saved_group(GroupId::new(99)), None);
+}
+
 // ----- default colours -----------------------------------------------------------------------
 
 #[test]

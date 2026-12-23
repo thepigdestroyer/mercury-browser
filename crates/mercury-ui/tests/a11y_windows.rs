@@ -696,7 +696,7 @@ fn settings_log(window: &SettingsWindow) -> Log {
     log
 }
 
-const SECTIONS: [&str; 7] = section::NAMES;
+const SECTIONS: [&str; 8] = section::NAMES;
 
 #[test]
 fn each_section_constant_selects_the_section_of_its_name() {
@@ -708,6 +708,7 @@ fn each_section_constant_selects_the_section_of_its_name() {
         (section::DOWNLOADS, "Downloads"),
         (section::PASSWORDS, "Passwords"),
         (section::ADVANCED, "Advanced"),
+        (section::TABS, "Tabs"),
     ];
     assert_eq!(constants.map(|(_, name)| name), section::NAMES);
     for (index, name) in constants {
@@ -730,7 +731,7 @@ fn each_section_constant_selects_the_section_of_its_name() {
 }
 
 #[test]
-fn the_settings_sidebar_is_a_tab_list_of_seven_tabs_with_the_chosen_one_selected() {
+fn the_settings_sidebar_is_a_tab_list_of_eight_tabs_with_the_chosen_one_selected() {
     let window = settings_window(section::GENERAL);
 
     let nodes = freeze(&window, "windows-settings-general");
@@ -742,7 +743,7 @@ fn the_settings_sidebar_is_a_tab_list_of_seven_tabs_with_the_chosen_one_selected
         SECTIONS
     );
     for (index, tab) in tabs.iter().enumerate() {
-        assert_eq!(tab.item, Some((index, 7)), "{}", tab.label);
+        assert_eq!(tab.item, Some((index, 8)), "{}", tab.label);
         assert_eq!(tab.selected, Some(index == 0), "{}", tab.label);
         a11y::assert_inside(tab, list);
     }
@@ -923,6 +924,37 @@ fn the_appearance_section_is_frozen_and_its_boxes_toggle() {
         [
             "toggled show-home-button true",
             "toggled show-bookmarks-bar false"
+        ]
+    );
+}
+
+#[test]
+fn the_tabs_section_is_frozen_and_its_controls_toggle() {
+    let window = settings_window(section::TABS);
+
+    let nodes = freeze(&window, "windows-settings-tabs");
+
+    for label in ["Open new tabs", "Close idle tabs"] {
+        find(&nodes, Role::Combobox, label);
+    }
+    for label in [
+        "Switch to a new tab at once",
+        "Return to the opener when a tab closes",
+    ] {
+        find(&nodes, Role::Checkbox, label);
+    }
+    let log = settings_log(&window);
+    press(&window, Role::Checkbox, "Switch to a new tab at once");
+    press(
+        &window,
+        Role::Checkbox,
+        "Return to the opener when a tab closes",
+    );
+    assert_eq!(
+        entries(&log),
+        [
+            "toggled switch-to-new-tab true",
+            "toggled return-to-opener true"
         ]
     );
 }

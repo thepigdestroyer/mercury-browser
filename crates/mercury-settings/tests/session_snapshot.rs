@@ -434,3 +434,34 @@ fn credentials_are_removed_and_urls_stored_as_parsed() {
     assert_eq!(session.closed_tabs[0].tab.url, "http://example.org:8080/x");
     assert_eq!(session.clone().sanitized(), session);
 }
+
+#[test]
+fn a_tabs_last_active_stamp_round_trips_and_a_bad_one_is_dropped() {
+    let session = snapshot(vec![window(
+        vec![
+            TabSnapshot {
+                last_active_ms: Some(1_700_000_000_000),
+                ..tab("https://a.test/")
+            },
+            TabSnapshot {
+                last_active_ms: Some(-5),
+                ..tab("https://b.test/")
+            },
+        ],
+        0,
+    )]);
+    let text = serde_json::to_string(&session).expect("serialises");
+    let back: SessionSnapshot = serde_json::from_str(&text).expect("reads");
+    assert_eq!(
+        back.windows[0].tabs[0].last_active_ms,
+        Some(1_700_000_000_000)
+    );
+
+    let session = session.sanitized();
+    assert_eq!(
+        session.windows[0].tabs[0].last_active_ms,
+        Some(1_700_000_000_000)
+    );
+    // A stamp before the epoch is no stamp.
+    assert_eq!(session.windows[0].tabs[1].last_active_ms, None);
+}

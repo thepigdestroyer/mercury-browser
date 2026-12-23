@@ -3,7 +3,18 @@
 # Reading order of the interface, one element per line: role | label | description | flags.
 # Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
 list | Tab menu | |
-list-item | Pin tab | | unselected, item 0 of 4
-list-item | Duplicate tab | | unselected, item 1 of 4
-list-item | Close tab | | unselected, item 2 of 4
-list-item | Close other tabs | | unselected, item 3 of 4
+list-item | Reload | | unselected, item 0 of 15
+list-item | Duplicate tab | | unselected, item 1 of 15
+list-item | Bookmark this tab | | unselected, item 2 of 15
+list-item | Mute tab | | unselected, item 3 of 15
+list-item | Unload tab | | unselected, item 4 of 15
+list-item | Pin tab | | unselected, item 5 of 15
+list-item | Move tab left | | disabled, unselected, item 6 of 15
+list-item | Move tab right | | disabled, unselected, item 7 of 15
+list-item | Close tab | | unselected, item 8 of 15
+list-item | Close other tabs | | unselected, item 9 of 15
+list-item | Close tabs to the left | | disabled, unselected, item 10 of 15
+list-item | Close tabs to the right | | disabled, unselected, item 11 of 15
+list-item | Close duplicate tabs | | disabled, unselected, item 12 of 15
+list-item | Copy link | | disabled, unselected, item 13 of 15
+list-item | Select all tabs | | unselected, item 14 of 15

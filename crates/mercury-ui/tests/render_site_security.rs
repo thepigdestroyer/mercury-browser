@@ -81,6 +81,11 @@ fn window(theme: ChromeTheme, address: &str) -> MainWindow {
         group_last: false,
         group_key: "".into(),
         group_run_start: 0,
+        // tab-organise-1
+        selected: false,
+        duplicate: false,
+        unloaded: false,
+        menu: Default::default(),
     }])));
     window.set_is_new_tab(false);
     window.set_address(address.into());

@@ -119,6 +119,14 @@ component LabelledRow inherits HorizontalLayout {
     @children
 }
 
+// One saved group preset, listed in the Tabs section: its name, colour and key as the settings
+// store them. "Reopen" makes the group again around the selected tabs (or the active one).
+export struct SavedGroupRow {
+    name: string,
+    colour: string,
+    key: string,
+}
+
 export component SettingsWindow inherits Window {
     // The colour scheme the appearance setting asks for; `unknown` follows the system, whose
     // scheme the browser passes in `system-color-scheme`.
@@ -184,6 +192,17 @@ export component SettingsWindow inherits Window {
     in-out property <string> language;
     in-out property <string> language-problem;
 
+    // Tabs (tab-organise-1)
+    in property <[string]> new-tab-choices: ["At the end", "Next to the opener", "At the start"];
+    in-out property <int> new-tab-index;
+    in-out property <bool> tabs-switch-to-new;
+    in-out property <bool> tabs-return-to-opener;
+    in property <[string]> auto-close-choices: ["Never", "After a day", "After a week", "After a month"];
+    in-out property <int> auto-close-index;
+    // tab-organise-1: the saved group presets and which one to reopen.
+    in property <[SavedGroupRow]> saved-groups;
+    callback reopen-saved-group(int);
+
     // Shown at the top while the settings cannot be saved (newer file, or unreadable).
     in property <string> save-problem;
 
@@ -240,6 +259,7 @@ export component SettingsWindow inherits Window {
         "Downloads",
         "Passwords",
         "Advanced",
+        "Tabs",
     ];
 
     // Without a menu bar of its own, Slint's winit backend installs its default macOS
@@ -871,6 +891,97 @@ export component SettingsWindow inherits Window {
 
                         Note {
                             text: "Kept for later: Mercury Browser is only in English for now.";
+                        }
+                    }
+
+                    // tab-organise-1: the Tabs section (appended last so no section moves)
+                    if root.section == 7: VerticalLayout {
+                        spacing: 12px;
+
+                        LabelledRow {
+                            label: "Open new tabs";
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                accessible-label: "Open new tabs";
+                                model: root.new-tab-choices;
+                                current-index <=> root.new-tab-index;
+                                selected => {
+                                    root.chosen("new-tab-position", self.current-index);
+                                }
+                            }
+                        }
+
+                        CheckBox {
+                            text: "Switch to a new tab at once";
+                            checked <=> root.tabs-switch-to-new;
+                            toggled => {
+                                root.toggled("switch-to-new-tab", self.checked);
+                            }
+                        }
+
+                        CheckBox {
+                            text: "Return to the opener when a tab closes";
+                            checked <=> root.tabs-return-to-opener;
+                            toggled => {
+                                root.toggled("return-to-opener", self.checked);
+                            }
+                        }
+
+                        LabelledRow {
+                            label: "Close idle tabs";
+                            ComboBox {
+                                horizontal-stretch: 1;
+                                accessible-label: "Close idle tabs";
+                                model: root.auto-close-choices;
+                                current-index <=> root.auto-close-index;
+                                selected => {
+                                    root.chosen("auto-close-after", self.current-index);
+                                }
+                            }
+                        }
+
+                        Note {
+                            text: "Pinned, active, loading, audible and grouped tabs are kept, and so are tabs with a dialog or permission prompt open. Unsent form text is not protected yet. A tab's age starts when it was last active, and survives a restart.";
+                        }
+
+                        // tab-organise-1: a saved group reopens from here (MA25).
+                        GroupTitle {
+                            text: "Saved groups";
+                        }
+
+                        if root.saved-groups.length == 0: Note {
+                            text: "No saved groups yet.";
+                        }
+
+                        for group[index] in root.saved-groups: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: group.name;
+                                color: Palette.foreground;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: group.key != "" ? group.colour + " · ⌥" + group.key : group.colour;
+                                color: Palette.foreground.with-alpha(0.62);
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            Button {
+                                text: "Reopen";
+                                accessible-label: "Reopen saved group " + group.name;
+                                clicked => {
+                                    root.reopen-saved-group(index);
+                                }
+                            }
+                        }
+
+                        Note {
+                            text: "Reopens the group around the selected tabs, or the active tab.";
                         }
                     }
                 }

@@ -156,6 +156,7 @@ fn restored(url: &str) -> RestoredTab {
         title: url.to_owned(),
         zoom_percent: 100,
         pinned: false,
+        last_active: None,
     }
 }
 

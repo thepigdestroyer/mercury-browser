@@ -56,6 +56,11 @@ fn window_with_popover(images_available: bool, images_blocked: bool) -> MainWind
         group_last: false,
         group_key: "".into(),
         group_run_start: 0,
+        // tab-organise-1
+        selected: false,
+        duplicate: false,
+        unloaded: false,
+        menu: Default::default(),
     }])));
     window.set_is_new_tab(false);
     window.set_web_view_visible(true);

@@ -151,6 +151,11 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         group_last,
         group_key,
         group_run_start,
+        // tab-organise-1
+        selected,
+        duplicate,
+        unloaded,
+        menu,
     } = a;
     let icons_match = (!*has_icon && !b.has_icon) || *icon == b.icon;
     icons_match
@@ -172,6 +177,10 @@ fn same_row(a: &BrowserTab, b: &BrowserTab) -> bool {
         && *group_last == b.group_last
         && *group_key == b.group_key
         && *group_run_start == b.group_run_start
+        && *selected == b.selected
+        && *duplicate == b.duplicate
+        && *unloaded == b.unloaded
+        && *menu == b.menu
 }
 
 #[cfg(test)]

@@ -102,6 +102,7 @@ pub(crate) fn open_source_tab(controller: &mut BrowserController) -> Option<TabI
         title: String::new(),
         zoom_percent: controller.default_zoom_percent(),
         pinned: false,
+        last_active: None,
     };
     match controller.open_restored_tab(index, &tab) {
         Ok(tab_id) => {

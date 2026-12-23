@@ -102,6 +102,7 @@ fn restored_tab(pinned: bool) -> RestoredTab {
         title: "Restored".to_owned(),
         zoom_percent: 100,
         pinned,
+        last_active: None,
     }
 }
 

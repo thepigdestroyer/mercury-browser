@@ -178,6 +178,10 @@ pub struct TabSnapshot {
     /// pinned tab never has one; one naming no group is read as none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<u64>,
+    /// When the tab last was active, in milliseconds since the Unix epoch, if known. The
+    /// browser ages a restored tab from it (or from the session's save time), never from "now".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_active_ms: Option<i64>,
 }
 
 impl Default for TabSnapshot {
@@ -188,6 +192,7 @@ impl Default for TabSnapshot {
             zoom_percent: 100,
             pinned: false,
             group: None,
+            last_active_ms: None,
         }
     }
 }
@@ -411,6 +416,8 @@ impl TabSnapshot {
             url,
             title,
             zoom_percent: self.zoom_percent.clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT),
+            // A stamp before the epoch is no stamp: such a tab ages from the session's save.
+            last_active_ms: self.last_active_ms.filter(|milliseconds| *milliseconds > 0),
             ..self
         })
     }

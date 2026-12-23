@@ -4,15 +4,15 @@
 //! session counts as changed, which closed tab comes back, and how a saved session is put back.
 
 use std::collections::HashSet;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mercury_settings::{
-    ClosedTab, GroupSnapshot, MAX_GROUPS_PER_WINDOW, SessionSnapshot, TabSnapshot, WindowBounds,
-    WindowSnapshot,
+    ClosedTab, GroupSnapshot, MAX_GROUPS_PER_WINDOW, SavedGroupPreset, SessionSnapshot,
+    TabSnapshot, WindowBounds, WindowSnapshot,
 };
 use talaria_core::{
-    BrowserController, GroupColour, GroupId, GroupKey, RestoredGroup, RestoredTab, Tab, TabGroup,
-    TabId,
+    BrowserController, GroupColour, GroupError, GroupId, GroupKey, RestoredGroup, RestoredTab, Tab,
+    TabGroup, TabId,
 };
 
 /// The address saved for a tab showing the new-tab page. The engine shows that page at
@@ -45,7 +45,22 @@ pub(crate) fn tab_snapshot(tab: &Tab) -> TabSnapshot {
         zoom_percent: state.zoom_percent(),
         pinned: tab.is_pinned(),
         group: tab.group().map(GroupId::value),
+        last_active_ms: tab.last_active_at().and_then(unix_ms),
     }
+}
+
+/// `time` as milliseconds since the Unix epoch, if it is not before it.
+pub(crate) fn unix_ms(time: SystemTime) -> Option<i64> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// The inverse of [`unix_ms`]: `None` for a stamp at or before the epoch.
+pub(crate) fn from_unix_ms(milliseconds: i64) -> Option<SystemTime> {
+    u64::try_from(milliseconds)
+        .ok()
+        .map(|milliseconds| UNIX_EPOCH + Duration::from_millis(milliseconds))
 }
 
 /// What is saved of one tab group: the name, the colour by name (a preset's name or
@@ -100,6 +115,8 @@ pub(crate) fn restored_tab(tab: &TabSnapshot) -> RestoredTab {
         title: tab.title.clone(),
         zoom_percent: tab.zoom_percent,
         pinned: tab.pinned,
+        // The age it had when it was saved; the plan falls back to the session's save time.
+        last_active: tab.last_active_ms.and_then(from_unix_ms),
     }
 }
 
@@ -430,6 +447,35 @@ pub(crate) fn restored_group(group: &GroupSnapshot) -> RestoredGroup {
     }
 }
 
+/// The group to make again from a saved preset (R13 MA25): no id hint (restoring twice never
+/// collides), the preset's name, and its colour and key when they read as a group's. The
+/// settings validation already bounds and shapes them; this is the typed side of the pair.
+pub(crate) fn preset_group(preset: &SavedGroupPreset) -> RestoredGroup {
+    RestoredGroup {
+        id_hint: None,
+        name: (!preset.name.is_empty()).then(|| preset.name.clone()),
+        colour: GroupColour::parse(&preset.colour),
+        key: preset.key.as_deref().and_then(|key| {
+            GroupKey::from_code_name(key).or_else(|| match key.chars().next() {
+                Some(letter) if key.chars().count() == 1 => GroupKey::from_letter(letter),
+                _ => None,
+            })
+        }),
+    }
+}
+
+/// Reopens a saved group preset around `tabs` (the group UI chooses them): the group is made
+/// again with the preset's name, colour and key, or the defaults for a value that does not
+/// read. A window's group always holds at least one tab, so `tabs` must not be empty.
+pub(crate) fn reopen_saved_group(
+    controller: &mut BrowserController,
+    preset: &SavedGroupPreset,
+    tabs: &[TabId],
+    now: SystemTime,
+) -> Result<GroupId, GroupError> {
+    controller.restore_group(preset_group(preset), tabs, now)
+}
+
 /// "Reopen closed tab": opens the run of closed tabs (lowest index first, each at its old index
 /// clamped to the strip), puts them back in their group (the live one with that id, or the
 /// group made again) and selects the first. Returns the tabs opened, in that order.
@@ -491,6 +537,8 @@ pub(crate) fn duplicate_of_active(controller: &BrowserController) -> (usize, Res
             zoom_percent: state.zoom_percent(),
             // tabs-plus: a copy of a pinned tab opens pinned, right after it
             pinned: tab.is_pinned(),
+            // A copy is a new tab: it starts fresh (and is selected, so it is stamped).
+            last_active: None,
         },
     )
 }
@@ -606,7 +654,15 @@ pub(crate) fn plan_restore(
         .windows
         .iter()
         .flat_map(|window| &window.tabs)
-        .map(restored_tab)
+        .map(|tab| {
+            let mut restored = restored_tab(tab);
+            // A tab saved before stamps existed ages from the session's save time: the last
+            // moment it is known to have been alive, never "now" (which would keep it forever).
+            if restored.last_active.is_none() {
+                restored.last_active = from_unix_ms(snapshot.saved_at_ms);
+            }
+            restored
+        })
         .collect();
     let replace = (!tabs.is_empty())
         .then(|| single_blank_tab(controller))
@@ -759,6 +815,7 @@ mod tests {
             zoom_percent: 100,
             pinned: false,
             group: None,
+            last_active_ms: None,
         }
     }
 
@@ -809,6 +866,7 @@ mod tests {
                     zoom_percent: 100,
                     pinned: false,
                     group: None,
+                    last_active_ms: None,
                 },
                 TabSnapshot {
                     zoom_percent: 110,
@@ -1192,6 +1250,7 @@ mod tests {
                     title: "B".to_owned(),
                     zoom_percent: 110,
                     pinned: false,
+                    last_active: None,
                 }
             )
         );
@@ -1264,6 +1323,7 @@ mod tests {
                     zoom_percent: 100,
                     pinned,
                     group: None,
+                    last_active_ms: None,
                 }
             );
             assert_eq!(muted, unmuted);
@@ -1386,6 +1446,37 @@ mod tests {
     // --- the restore plan ---
 
     #[test]
+    fn a_saved_tab_stamp_survives_the_plan_and_an_old_session_ages_from_its_save() {
+        let controller = BrowserController::default();
+        let stamped = TabSnapshot {
+            last_active_ms: Some(1_700_000_000_000),
+            ..saved_tab("https://a.test/", "A")
+        };
+        let unstamped = saved_tab("https://b.test/", "B");
+        let mut snapshot = session(vec![window(vec![stamped, unstamped], 0)]);
+        snapshot.saved_at_ms = 1_600_000_000_000;
+
+        let plan = plan_restore(&snapshot, &controller, false);
+
+        assert_eq!(plan.tabs[0].last_active, from_unix_ms(1_700_000_000_000));
+        // No stamp of its own: the session's save time, never "now".
+        assert_eq!(plan.tabs[1].last_active, from_unix_ms(1_600_000_000_000));
+    }
+
+    #[test]
+    fn tab_snapshot_saves_when_the_tab_was_last_active() {
+        let mut controller = BrowserController::default();
+        let active = controller.active_tab_id();
+        let tab = controller.tabs().find(|tab| tab.id() == active).unwrap();
+        assert_eq!(tab_snapshot(tab).last_active_ms, None);
+
+        let now = UNIX_EPOCH + Duration::from_millis(1_700_000_000_000);
+        controller.stamp_activity(now);
+        let tab = controller.tabs().find(|tab| tab.id() == active).unwrap();
+        assert_eq!(tab_snapshot(tab).last_active_ms, Some(1_700_000_000_000));
+    }
+
+    #[test]
     fn restoring_replaces_a_single_blank_start_tab_and_selects_the_sessions_active_tab() {
         let controller = BrowserController::default();
         let blank = controller.active_tab_id();
@@ -1506,6 +1597,7 @@ mod tests {
                 title: "A".to_owned(),
                 zoom_percent: 150,
                 pinned: false,
+                last_active: None,
             }
         );
         for url in ["about:blank", "about:newtab", "about:home"] {
@@ -2017,6 +2109,58 @@ mod tests {
             };
             assert_eq!(restored_group(&bad).colour, None, "{colour:?}");
         }
+    }
+
+    #[test]
+    fn a_saved_group_preset_reopens_as_a_group() {
+        let mut controller = BrowserController::default();
+        let first = controller.active_tab_id();
+        let second = controller
+            .open_tab_with(None, TabActivation::Background)
+            .expect("opens");
+        let group = controller
+            .create_group(
+                &[first, second],
+                Some("Work"),
+                Some(GroupColour::Preset(GroupPreset::Mint)),
+                SystemTime::now(),
+            )
+            .expect("a group");
+        let saved = group_snapshot(controller.group(group).expect("there"));
+        let preset = SavedGroupPreset {
+            name: saved.name,
+            colour: saved.colour,
+            key: Some("A".to_owned()),
+        };
+
+        // Another tab, then the group goes; reopen the preset around that tab, key free again.
+        let third = controller
+            .open_tab_with(None, TabActivation::Background)
+            .expect("opens");
+        controller.close_group(group).expect("the group closes");
+        let reopened = reopen_saved_group(&mut controller, &preset, &[third], SystemTime::now())
+            .expect("the preset reopens");
+        let group = controller.group(reopened).expect("there");
+        assert_eq!(group.name, "Work");
+        assert_eq!(group.colour, GroupColour::Preset(GroupPreset::Mint));
+        assert_eq!(group.key.map(|key| key.letter()), Some('A'));
+        assert_eq!(controller.group_tabs(reopened), [third]);
+
+        // A preset whose colour and key do not read gives the defaults.
+        let odd = SavedGroupPreset {
+            name: "Odd".to_owned(),
+            colour: "chartreuse".to_owned(),
+            key: Some("not a key".to_owned()),
+        };
+        assert_eq!(
+            preset_group(&odd),
+            RestoredGroup {
+                id_hint: None,
+                name: Some("Odd".to_owned()),
+                colour: None,
+                key: None,
+            }
+        );
     }
 
     #[test]

@@ -397,6 +397,7 @@ fn restored(url: &str, pinned: bool) -> talaria_core::RestoredTab {
         title: url.to_owned(),
         zoom_percent: 100,
         pinned,
+        last_active: None,
     }
 }
 

@@ -67,6 +67,14 @@ impl BrowserController {
         self.activation_clock += 1;
         let shown = self.activation_clock;
         let entering = self.tab_mut(tab_id).and_then(|tab| {
+            // tab-organise-1: coming back to an unloaded tab loads it again
+            if tab.is_unloaded() {
+                let url = tab.state().url().to_owned();
+                tab.mark_reloaded();
+                if !url.is_empty() {
+                    tab.replace_initial_url(url);
+                }
+            }
             tab.set_last_shown(shown);
             tab.set_unread(false);
             tab.group()

@@ -36,9 +36,11 @@ pub mod section {
     pub const PASSWORDS: i32 = 5;
     /// Advanced.
     pub const ADVANCED: i32 = 6;
+    /// Tabs (tab-organise-1: appended last so no section moves).
+    pub const TABS: i32 = 7;
 
     /// The sidebar's names, indexed by the constants above.
-    pub const NAMES: [&str; 7] = [
+    pub const NAMES: [&str; 8] = [
         "General",
         "Appearance",
         "Tab groups",
@@ -46,5 +48,6 @@ pub mod section {
         "Downloads",
         "Passwords",
         "Advanced",
+        "Tabs",
     ];
 }
