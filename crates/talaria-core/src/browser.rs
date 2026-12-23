@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+use std::path::PathBuf;
+
 use url::Url;
 
 use crate::{
@@ -10,7 +12,7 @@ use crate::{PageRequest, PageRequestAnswer, PageRequestId};
 // media session
 use crate::{
     MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction, MediaState,
-    TabAudio,
+    TabAudio, VideoAction, VideoFrameSave,
 };
 // passwords
 use crate::LoginFill;
@@ -178,6 +180,15 @@ pub enum BrowserCommand {
     },
     /// Looks into the page's document; the engine answers with `BrowserEvent::MediaProbed`.
     ProbeMedia,
+    /// Runs an action on the page's video from script.
+    VideoAction {
+        action: VideoAction,
+    },
+    /// Captures the page's current video frame and writes it as a PNG to `path`; the outcome is
+    /// reported with `BrowserEvent::VideoFrameSaved`.
+    SaveVideoFrame {
+        path: PathBuf,
+    },
     // find
     /// The find bar opened: read the page's selection (answered by `FindSelectionRead`).
     BeginFind {
@@ -389,6 +400,10 @@ pub enum BrowserEvent {
     MediaProbed {
         probe: MediaProbe,
     },
+    /// The video-frame save finished: the file, or why nothing was saved.
+    VideoFrameSaved {
+        save: VideoFrameSave,
+    },
     // find
     FindResult {
         request_id: u64,
@@ -504,6 +519,8 @@ pub struct BrowserState {
     media: MediaState,
     /// The user's choice; kept across navigations in the tab.
     audio_muted: bool,
+    /// The last video-frame save in this document, for the media panel.
+    video_frame_save: Option<VideoFrameSave>,
     // find
     find: FindState,
     // passwords: the context menu and the password field it was opened over.
@@ -534,6 +551,7 @@ impl Default for BrowserState {
             // media session
             media: MediaState::default(),
             audio_muted: false,
+            video_frame_save: None,
             // find
             find: FindState::default(),
             password_field_menu: None,
@@ -646,6 +664,10 @@ impl BrowserState {
     pub fn is_audio_muted(&self) -> bool {
         self.audio_muted
     }
+    /// The last video-frame save in this document: the file, or why nothing was saved.
+    pub fn video_frame_save(&self) -> Option<&VideoFrameSave> {
+        self.video_frame_save.as_ref()
+    }
     pub fn audio_indicator(&self) -> TabAudio {
         if self.audio_muted {
             TabAudio::Muted
@@ -655,12 +677,41 @@ impl BrowserState {
             TabAudio::Silent
         }
     }
+    /// The tab's row in the media controls, while its media is playing. The list itself (which
+    /// rows, in what order) is ordered by the media session, which knows when each tab started.
+    pub fn media_overview_entry(&self, tab_id: crate::TabId) -> Option<crate::MediaOverviewEntry> {
+        if !self.media.is_playing() {
+            return None;
+        }
+        let title = self
+            .media
+            .metadata()
+            .map(|metadata| metadata.title.trim())
+            .filter(|title| !title.is_empty())
+            .unwrap_or(self.page_title.trim())
+            .to_owned();
+        Some(crate::MediaOverviewEntry {
+            tab_id,
+            title,
+            site: display_origin(&self.url).map_or_else(String::new, |origin| {
+                // The scheme adds nothing to a site name in a list of tabs.
+                origin
+                    .strip_prefix("https://")
+                    .or_else(|| origin.strip_prefix("http://"))
+                    .unwrap_or(&origin)
+                    .to_owned()
+            }),
+            audible: !self.audio_muted && self.media.is_audible(),
+            muted: self.audio_muted,
+        })
+    }
     pub(crate) fn set_audio_muted(&mut self, muted: bool) {
         self.audio_muted = muted;
     }
     /// The tab's web view is about to be replaced by a new one.
     pub(crate) fn forget_media(&mut self) {
         self.media = MediaState::default();
+        self.video_frame_save = None;
     }
     /// Media belongs to a document: it is forgotten when a new document starts, and when the
     /// page fails or crashes. Load states and address changes alone keep it (a page can send
@@ -799,6 +850,7 @@ impl BrowserState {
             BrowserEvent::MediaMetadataChanged { metadata } => self.media.set_metadata(metadata),
             BrowserEvent::MediaPositionChanged { position } => self.media.set_position(position),
             BrowserEvent::MediaProbed { probe } => self.media.set_probe(probe),
+            BrowserEvent::VideoFrameSaved { save } => self.video_frame_save = Some(save),
             // find
             BrowserEvent::FindResult {
                 request_id,

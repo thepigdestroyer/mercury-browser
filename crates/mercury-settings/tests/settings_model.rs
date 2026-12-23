@@ -76,7 +76,9 @@ const DEFAULT_FILE: &str = r#"{
     "experimental_web_features": true,
     "gpu_canvas": true,
     "pdf": "open_in_mercury",
-    "swipe_navigation": true
+    "swipe_navigation": true,
+    "media_device_camera": "",
+    "media_device_microphone": ""
   },
   "navigation": {
     "command_click_opens_tab": true,
@@ -136,6 +138,8 @@ fn the_defaults_are_the_documented_ones() {
     assert!(settings.passwords.never_save_origins.is_empty());
     assert!(settings.web.experimental_web_features);
     assert!(settings.web.gpu_canvas);
+    assert_eq!(settings.web.media_device_camera, "");
+    assert_eq!(settings.web.media_device_microphone, "");
     assert_eq!(settings.language, None);
 }
 

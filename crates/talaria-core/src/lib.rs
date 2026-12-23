@@ -115,8 +115,8 @@ pub use input::{
 };
 // media session
 pub use media::{
-    MediaMetadata, MediaPlaybackState, MediaPosition, MediaProbe, MediaSessionAction, MediaState,
-    TabAudio,
+    MediaMetadata, MediaOverviewEntry, MediaPlaybackState, MediaPosition, MediaProbe,
+    MediaSessionAction, MediaState, TabAudio, VideoAction, VideoFrameSave, png_from_data_url,
 };
 // omnibox-core
 pub use omnibox::{

@@ -36,6 +36,7 @@ use talaria_core::{
 };
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
+use self::context_menu::with_media_actions; // media-extras
 use self::context_menu::{
     ContextEnv, ContextRun, ContextTarget, MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow,
     build_menu, run_registered, with_login_chooser, with_registry,
@@ -347,8 +348,11 @@ impl Controls {
                             tab_id,
                             id,
                             state.url(),
-                            state.password_field_menu(), // passwords-ui
-                            crate::view_source::can_view_source(controller), // sh-pages
+                            PageMenuExtras {
+                                password_field: state.password_field_menu(),
+                                view_source: crate::view_source::can_view_source(controller),
+                                media_playing: state.media().has_session().then(|| state.media().is_playing()),
+                            },
                         )
                     }
                 }
@@ -417,6 +421,7 @@ impl Controls {
         let mut closing = None;
         let mut fill_login = None; // passwords-ui
         let mut registered = None; // nav-basics
+        let mut media_action = None; // media-extras
         match &mut state.popup {
             Popup::Select { model, rows, .. } => {
                 if let Some(key) = select_key(&event.logical_key) {
@@ -444,6 +449,7 @@ impl Controls {
                         MenuOutcome::Close(command) => {
                             fill_login = login_to_fill(command.as_ref()); // passwords-ui
                             registered = registered_chosen(command.as_ref()); // nav-basics
+                            media_action = media_menu_command(command.as_ref()); // media-extras
                             closing = Some(menu_answer(command));
                         }
                         MenuOutcome::Stay => {
@@ -479,6 +485,10 @@ impl Controls {
                 open_in_background(&window, &self.controller, &address);
             }
         }
+        // media-extras: after the engine's menu was dismissed
+        if let Some(action) = media_action {
+            self.run_media_action(action);
+        }
         true
     }
 
@@ -489,6 +499,7 @@ impl Controls {
         let mut state = self.state.borrow_mut();
         let mut fill_login = None; // passwords-ui
         let mut registered = None; // nav-basics
+        let mut media_action = None; // media-extras
         let closing = match &mut state.popup {
             Popup::Select { model, rows, .. } => match model.click(row) {
                 Outcome::Close(answer) => Some((answer, None)),
@@ -501,6 +512,7 @@ impl Controls {
                 MenuOutcome::Close(command) => {
                     fill_login = login_to_fill(command.as_ref()); // passwords-ui
                     registered = registered_chosen(command.as_ref()); // nav-basics
+                    media_action = media_menu_command(command.as_ref()); // media-extras
                     Some(menu_answer(command))
                 }
                 MenuOutcome::Stay => None,
@@ -535,6 +547,27 @@ impl Controls {
                 open_in_background(&window, &self.controller, &address);
             }
         }
+        if let Some(action) = media_action {
+            self.run_media_action(action);
+        }
+    }
+
+    // media-extras: after the engine's menu was dismissed
+    fn run_media_action(&self, action: MenuCommand) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let mut controller = self.controller.borrow_mut();
+        match action {
+            MenuCommand::Video(action) => {
+                crate::media_session::video_action(&mut controller, action);
+            }
+            MenuCommand::SaveVideoFrame => {
+                crate::media_session::save_video_frame(&window, &mut controller);
+            }
+            _ => return,
+        }
+        crate::engine::request_pump();
     }
 
     fn row_hovered(&self, row: usize) {
@@ -701,14 +734,24 @@ impl Controls {
     }
 }
 
+/// What the page's own menu adds beside the engine's rows.
+#[derive(Debug, Clone, Copy, Default)]
+struct PageMenuExtras {
+    // passwords-ui: the focused password field, if the menu can fill a login.
+    password_field: Option<ControlId>,
+    // sh-pages: the page has a source to view.
+    view_source: bool,
+    // media-extras: Some when the tab has media, and whether it is playing.
+    media_playing: Option<bool>,
+}
+
 fn open_popup(
     window: &MainWindow,
     request: &ControlRequest,
     tab_id: TabId,
     id: ControlId,
     page_url: &str,
-    password_field: Option<ControlId>,
-    view_source: bool, // sh-pages: the page has a source to view
+    extras: PageMenuExtras,
 ) -> Popup {
     match request {
         ControlRequest::Select {
@@ -764,12 +807,13 @@ fn open_popup(
                 image_url: image_url.as_deref(),
                 has_selection,
                 selected_text: None,
-                viewable_source: view_source,
+                viewable_source: extras.view_source,
             };
-            let login = password_field
+            let login = extras.password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
-            let base_rows =
-                build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url);
+            let base_rows = with_media_actions(MenuModel::new(
+                build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url)
+            ), extras.media_playing).rows;
             let mut model =
                 with_env(|env| with_registry(MenuModel::new(base_rows.clone()), &target, env));
             // passwords-ui: "Fill login…" over the focused password field, after the registry
@@ -791,7 +835,7 @@ fn open_popup(
                         link_url: link_url.clone(),
                         image_url: image_url.clone(),
                         has_selection,
-                        viewable_source: view_source,
+                        viewable_source: extras.view_source,
                     },
                     base_rows,
                     login: login.map(|fill| (fill.heading, fill.usernames)),
@@ -823,6 +867,17 @@ fn open_popup(
 fn login_to_fill(command: Option<&MenuCommand>) -> Option<usize> {
     match command {
         Some(MenuCommand::FillLogin(index)) => Some(*index),
+        _ => None,
+    }
+}
+
+// media-extras
+/// The menu command that acts on the tab's media, if that is what was chosen.
+fn media_menu_command(command: Option<&MenuCommand>) -> Option<MenuCommand> {
+    match command {
+        Some(command @ (MenuCommand::Video(_) | MenuCommand::SaveVideoFrame)) => {
+            Some(command.clone())
+        }
         _ => None,
     }
 }
@@ -993,6 +1048,8 @@ fn menu_answer(command: Option<MenuCommand>) -> (ControlAnswer, Option<String>) 
         }
         // nav-basics: the registry entry runs after the menu is dismissed (`key`, `row_clicked`).
         Some(MenuCommand::Registered { .. }) => (ControlAnswer::Dismiss, None),
+        // media-extras: the media action follows the dismissed menu (`key`, `row_clicked`).
+        Some(MenuCommand::Video(_) | MenuCommand::SaveVideoFrame) => (ControlAnswer::Dismiss, None),
     }
 }
 

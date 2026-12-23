@@ -94,6 +94,30 @@ anything the page un-muted.
   sees a helper property on its window, whose name is random for each run and different for every site, so sites cannot use it to recognise each other (and a wrapped `AudioContext` and
   `HTMLMediaElement.prototype.play`), which a script could use to tell that Mercury looked or muted.
 
+## The media controls
+
+While a tab plays media, a speaker appears in the toolbar. Click it to list every tab that plays, most recently started first: each row shows the page's media title (or the page title) and the site. Click a row to switch to that tab; the speaker on the row mutes or unmutes it, like the speaker on the tab itself. A muted tab stays in the list so you can unmute it there. The list closes when nothing plays any more.
+
+The bottom of the list has the camera and microphone a site will get when it asks to use them. Type a device's name to keep it (empty means the system default). Mercury cannot list or open devices itself yet, so this version still gives sites the system's default device; the choice is kept for when the engine can use it.
+
+## Video actions in the page menu
+
+Right-click a page while it is playing media for a menu whose first rows act on the page's video:
+
+- **Play video** or **Pause video**
+- **Mute video**
+- **Loop video**
+- **Show video controls**
+- **Save video frame**
+
+These rows act from inside the page on the tab's video (the one that is playing, else the last one that played), so a page can undo them. They appear on any right-click in a tab that has media, not only on the video itself: the engine does not tell Mercury which element was right-clicked.
+
+## Saving a video frame
+
+**Save video frame** writes the current frame of the tab's video as a PNG image in your Downloads folder, named `Mercury video frame <number>.png`. The media panel says where it went, or why nothing was saved.
+
+A video served from another site without permission to read it (CORS) cannot be captured: the browser is not allowed to read its pixels, and nothing is saved. The same goes for a page with no video, or a video that has not started.
+
 ## Media keys and Now Playing (macOS)
 
 The tab that most recently started playing sound appears in Control Centre's Now Playing. It shows

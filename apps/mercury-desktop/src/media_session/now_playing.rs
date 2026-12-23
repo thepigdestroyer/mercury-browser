@@ -95,6 +95,10 @@ pub(crate) struct NowPlayingPolicy {
     last_position: Option<(TabId, f64)>,
     /// When Servo's session was last seen on a tab other than the one being shown.
     session_elsewhere_at: Option<Instant>,
+    /// Every tab whose media is playing (muted ones too), in the order they started; the
+    /// media controls list the last started first.
+    playing_order: Vec<TabId>,
+    playing_all: HashSet<TabId>,
 }
 
 impl NowPlayingPolicy {
@@ -105,6 +109,22 @@ impl NowPlayingPolicy {
         engine_session: Option<TabId>,
         now: Instant,
     ) -> Option<NowPlayingChange> {
+        // The media controls list every tab that plays, muted ones included, most recently
+        // started first. A tab that pauses leaves the list; resuming puts it back on top.
+        let mut playing_all_now = HashSet::new();
+        for tab in controller.tabs() {
+            if tab.state().media().is_playing() {
+                playing_all_now.insert(tab.id());
+                if !self.playing_all.contains(&tab.id()) {
+                    self.playing_order.retain(|tab_id| *tab_id != tab.id());
+                    self.playing_order.push(tab.id());
+                }
+            }
+        }
+        self.playing_all = playing_all_now;
+        self.playing_order
+            .retain(|tab_id| self.playing_all.contains(tab_id));
+
         let mut playing_now = HashSet::new();
         for tab in controller.tabs() {
             if plays_audibly(tab.state()) {
@@ -181,6 +201,12 @@ impl NowPlayingPolicy {
     /// The tab whose media is in Now Playing.
     pub(crate) fn owner(&self) -> Option<TabId> {
         self.published.as_ref().map(|info| info.tab_id)
+    }
+
+    /// Every tab whose media is playing, most recently started first (muted tabs included:
+    /// they still play, silently).
+    pub(crate) fn playing_order(&self) -> Vec<TabId> {
+        self.playing_order.iter().rev().copied().collect()
     }
 
     /// Whether actions for the published tab can go through Servo's media session.
@@ -425,6 +451,31 @@ mod tests {
         let second = controller.open_tab();
         page(&mut controller, second, "https://b.test/", "Second page");
         (controller, first, second)
+    }
+
+    #[test]
+    fn the_media_controls_list_every_playing_tab_most_recent_first() {
+        let (mut controller, first, second) = two_tabs();
+        let mut policy = NowPlayingPolicy::default();
+
+        start_audible(&mut controller, first);
+        update(&mut policy, &controller);
+        start_audible(&mut controller, second);
+        update(&mut policy, &controller);
+        assert_eq!(policy.playing_order(), vec![second, first]);
+
+        // A muted tab still plays, silently, and stays listed.
+        assert!(controller.toggle_audio_muted(first));
+        update(&mut policy, &controller);
+        assert_eq!(policy.playing_order(), vec![second, first]);
+
+        // Pausing leaves the list; resuming puts the tab first.
+        playback(&mut controller, second, MediaPlaybackState::Paused);
+        update(&mut policy, &controller);
+        assert_eq!(policy.playing_order(), vec![first]);
+        playback(&mut controller, second, MediaPlaybackState::Playing);
+        update(&mut policy, &controller);
+        assert_eq!(policy.playing_order(), vec![second, first]);
     }
 
     #[test]

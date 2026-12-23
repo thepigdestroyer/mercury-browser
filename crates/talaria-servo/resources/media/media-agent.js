@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 // Mercury Browser: the media helper of one document, evaluated by the browser with
 // `evaluate_javascript`. `__TOKEN__` is a random name chosen per browser run and `__CALL__` the
-// command: ["mute", true|false], ["probe"] or ["key", "play"|"pause"].
+// command: ["mute", true|false], ["probe"], ["key", "play"|"pause"] or ["video", "<action>"]
+// (play-pause, mute, loop, controls, frame).
 //
 // Installed once per document as a frozen function in a non-writable, non-configurable,
 // non-enumerable property whose name a page cannot guess in advance; its state lives in the
@@ -174,10 +175,58 @@
       return resume.length;
     }
 
+    // The video a menu action means: one that plays, else the last one that played, else the
+    // last video in the document.
+    function targetVideo() {
+      const list = survey().media.filter((element) => element.localName === "video");
+      return list.find((element) => !element.paused && !element.ended)
+        || list[list.length - 1]
+        || null;
+    }
+
+    function video(action) {
+      const element = targetVideo();
+      if (!element) return null;
+      if (action === "play-pause") {
+        if (element.paused || element.ended) element.play().catch(() => {});
+        else element.pause();
+        return !element.paused;
+      }
+      if (action === "mute") {
+        element.muted = !element.muted;
+        return element.muted;
+      }
+      if (action === "loop") {
+        element.loop = !element.loop;
+        return element.loop;
+      }
+      if (action === "controls") {
+        element.controls = !element.controls;
+        return element.controls;
+      }
+      if (action === "frame") {
+        if (!element.videoWidth || !element.videoHeight) return "";
+        const canvas = document.createElement("canvas");
+        canvas.width = element.videoWidth;
+        canvas.height = element.videoHeight;
+        const context = canvas.getContext("2d");
+        if (!context) return "";
+        try {
+          context.drawImage(element, 0, 0);
+          return canvas.toDataURL("image/png");
+        } catch (error) {
+          // A video from another origin without CORS taints the canvas: no frame can be read.
+          return "tainted";
+        }
+      }
+      return null;
+    }
+
     return Object.freeze(function (command, argument) {
       if (command === "mute") return setMuted(argument === true);
       if (command === "probe") return probe();
       if (command === "key") return key(argument);
+      if (command === "video") return video(argument);
       return null;
     });
   }

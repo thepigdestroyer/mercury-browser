@@ -22,6 +22,8 @@ pub const MAX_URL_BYTES: usize = 8 * 1024;
 pub const MAX_LANGUAGE_TAG_BYTES: usize = 35;
 /// The longest download directory accepted, in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
+/// The longest camera or microphone name kept, in bytes.
+pub const MAX_DEVICE_NAME_BYTES: usize = 200;
 /// How many origins the "never save passwords" list keeps.
 pub const MAX_NEVER_SAVE_ORIGINS: usize = 1000;
 /// The longest entry in the "never save passwords" list, in bytes.
@@ -319,6 +321,10 @@ pub struct WebSettings {
     pub pdf: PdfAction,
     /// Whether a two-finger swipe on the trackpad goes back and forward (gestures lane).
     pub swipe_navigation: bool,
+    /// The camera a page's capture request uses; empty means the system default.
+    pub media_device_camera: String,
+    /// The microphone a page's capture request uses; empty means the system default.
+    pub media_device_microphone: String,
 }
 
 impl Default for WebSettings {
@@ -328,6 +334,8 @@ impl Default for WebSettings {
             gpu_canvas: true,
             pdf: PdfAction::default(),
             swipe_navigation: true,
+            media_device_camera: String::new(),
+            media_device_microphone: String::new(),
         }
     }
 }
@@ -465,7 +473,9 @@ impl Settings {
     /// the default key sequence is cut to its ASCII letters in capitals, the first of each (the
     /// default sequence if none is left; an empty one stays empty); "never save" entries are put
     /// through [`canonical_origin`], those it refuses and duplicates are dropped, and the list
-    /// is cut at [`MAX_NEVER_SAVE_ORIGINS`]; a language that [`is_plausible_language_tag`]
+    /// is cut at [`MAX_NEVER_SAVE_ORIGINS`]. Camera and microphone names are trimmed of
+    /// surrounding space and control characters and cut to [`MAX_DEVICE_NAME_BYTES`].
+    /// A language that [`is_plausible_language_tag`]
     /// refuses becomes `None`; start-up pages that are empty or [`homepage_url`] refuses, and
     /// duplicates, are dropped and the list is cut at [`MAX_STARTUP_PAGES`]; the new tab page's
     /// custom URL goes
@@ -629,6 +639,26 @@ impl Settings {
         self.passwords.never_save_origins = origins;
         repairs.extend(origin_repair);
 
+        // A device is named by the platform's own name or id: plain text, kept short.
+        for (field, name) in [
+            ("web.media_device_camera", &mut self.web.media_device_camera),
+            (
+                "web.media_device_microphone",
+                &mut self.web.media_device_microphone,
+            ),
+        ] {
+            let cleaned = clean_device_name(name);
+            if cleaned != *name {
+                repairs.push(Repair {
+                    field,
+                    reason: format!(
+                        "trimmed to plain text of at most {MAX_DEVICE_NAME_BYTES} bytes"
+                    ),
+                });
+                *name = cleaned;
+            }
+        }
+
         if let Some(language) = &self.language
             && !is_plausible_language_tag(language)
         {
@@ -675,6 +705,24 @@ impl Settings {
 
         (self, repairs)
     }
+}
+
+/// A device name without control characters or surrounding space, at most
+/// [`MAX_DEVICE_NAME_BYTES`] bytes (cut at a character boundary).
+fn clean_device_name(name: &str) -> String {
+    let cleaned = name
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect::<String>();
+    let cleaned = cleaned.trim();
+    if cleaned.len() <= MAX_DEVICE_NAME_BYTES {
+        return cleaned.to_owned();
+    }
+    let mut cut = MAX_DEVICE_NAME_BYTES;
+    while !cleaned.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    cleaned[..cut].to_owned()
 }
 
 /// The form in which `input` is stored as the home page, or `None` if it is not acceptable.

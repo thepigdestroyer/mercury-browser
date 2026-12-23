@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+//! Web platform features: the engine's media state, and where its commands go.
+
+use crate::TabId;
+
 /// What the engine last said about a page's media: from Servo's media session, which every
 /// `<audio>` and `<video>` element reports to, whether or not the page uses the Media Session API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,6 +94,94 @@ pub enum MediaSessionAction {
     Stop,
 }
 
+/// What the page context menu can do to a video, carried out by script in the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoAction {
+    /// Plays a paused video, pauses a playing one.
+    PlayPause,
+    /// Mutes the video element, or unmutes it.
+    Mute,
+    /// Turns looping on, or off.
+    Loop,
+    /// Shows the video's controls, or hides them.
+    ShowControls,
+}
+
+/// The outcome of "Save video frame", for the media panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoFrameSave {
+    Saved { path: String },
+    Failed { problem: String },
+}
+
+/// The PNG bytes of a video-frame data URL (`data:image/png;base64,...`), or `None` for any
+/// other URL. A small decoder, so the engine needs no extra dependency for one image.
+pub fn png_from_data_url(url: &str) -> Option<Vec<u8>> {
+    const PREFIX: &str = "data:image/png;base64,";
+    let encoded = url.strip_prefix(PREFIX)?;
+    let mut bytes = Vec::with_capacity(encoded.len() / 4 * 3);
+    let mut quad = [0u8; 4];
+    let mut filled = 0;
+    let mut padding = 0;
+    for byte in encoded.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padding += 1;
+                continue;
+            }
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        // Data after the padding is not a well-formed encoding.
+        if padding > 0 {
+            return None;
+        }
+        quad[filled] = value;
+        filled += 1;
+        if filled == 4 {
+            bytes.extend_from_slice(&[
+                (quad[0] << 2) | (quad[1] >> 4),
+                (quad[1] << 4) | (quad[2] >> 2),
+                (quad[2] << 6) | quad[3],
+            ]);
+            filled = 0;
+        }
+    }
+    match filled {
+        // Two or three characters carry one byte or two; one cannot be the start of anything.
+        2 => bytes.push(quad[0] << 2 | quad[1] >> 4),
+        3 => {
+            bytes.push(quad[0] << 2 | quad[1] >> 4);
+            bytes.push(quad[1] << 4 | quad[2] >> 2);
+        }
+        0 => {}
+        _ => return None,
+    }
+    // A PNG always starts with its signature; anything else is not a frame.
+    bytes
+        .starts_with(&[0x89, b'P', b'N', b'G'])
+        .then_some(bytes)
+}
+
+/// One tab in the browser's media controls: a tab whose media is playing, as the panel lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaOverviewEntry {
+    pub tab_id: TabId,
+    /// The page's media title when it gave one, else the page's title.
+    pub title: String,
+    /// The site the tab shows, as the address bar names it ("example.com"); empty if unknown.
+    pub site: String,
+    /// The tab's media can be heard: playing, not muted, and not shown to be silent.
+    pub audible: bool,
+    /// The user muted the tab.
+    pub muted: bool,
+}
+
 /// The tab strip's sound indicator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabAudio {
@@ -130,6 +222,11 @@ impl MediaState {
 
     pub const fn is_playing(&self) -> bool {
         matches!(self.playback, MediaPlaybackState::Playing)
+    }
+
+    /// A media session exists: this document's media played, and is playing or paused.
+    pub const fn has_session(&self) -> bool {
+        !matches!(self.playback, MediaPlaybackState::None)
     }
 
     /// Playing, and not shown to be silenced. Only a probe that found playing media, all of it
@@ -179,5 +276,137 @@ impl MediaState {
 
     pub(crate) fn set_probe(&mut self, probe: MediaProbe) {
         self.probe = Some(probe);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::png_from_data_url;
+    use crate::{BrowserEvent, BrowserState, MediaMetadata, MediaPlaybackState, TabId};
+
+    const TAB: TabId = TabId::new(7);
+
+    fn state_playing() -> BrowserState {
+        let mut state = BrowserState::default();
+        state.apply(BrowserEvent::AddressChanged {
+            url: "https://song.test/watch/1".to_owned(),
+        });
+        state.apply(BrowserEvent::PageTitleChanged {
+            title: Some("A song - song.test".to_owned()),
+        });
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::Playing,
+        });
+        state
+    }
+
+    #[test]
+    fn a_playing_tab_is_listed_with_the_page_title_when_media_gives_none() {
+        let entry = state_playing()
+            .media_overview_entry(TAB)
+            .expect("a playing tab is listed");
+        assert_eq!(entry.tab_id, TAB);
+        assert_eq!(entry.title, "A song - song.test");
+        assert_eq!(entry.site, "song.test");
+        assert!(entry.audible && !entry.muted);
+    }
+
+    #[test]
+    fn the_media_title_wins_over_the_page_title_and_blank_ones_do_not() {
+        let mut state = state_playing();
+        let metadata = |title: &str| BrowserEvent::MediaMetadataChanged {
+            metadata: MediaMetadata {
+                title: title.to_owned(),
+                artist: "An artist".to_owned(),
+                album: String::new(),
+            },
+        };
+        state.apply(metadata("The media title"));
+        assert_eq!(
+            state.media_overview_entry(TAB).map(|entry| entry.title),
+            Some("The media title".to_owned())
+        );
+        state.apply(metadata("   "));
+        assert_eq!(
+            state.media_overview_entry(TAB).map(|entry| entry.title),
+            Some("A song - song.test".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_muted_tab_is_listed_as_muted_and_not_audible() {
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaProbed {
+            probe: crate::MediaProbe {
+                playing: 1,
+                audible: 1,
+                unseen: false,
+                fullscreen_video: false,
+            },
+        });
+        state.set_audio_muted(true);
+
+        let entry = state.media_overview_entry(TAB).expect("still listed");
+        assert!(entry.muted);
+        assert!(!entry.audible, "a muted tab makes no sound");
+    }
+
+    #[test]
+    fn a_paused_or_stopped_tab_is_not_listed() {
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::Paused,
+        });
+        assert_eq!(state.media_overview_entry(TAB), None);
+
+        let mut state = state_playing();
+        state.apply(BrowserEvent::MediaPlaybackChanged {
+            state: MediaPlaybackState::None,
+        });
+        assert_eq!(state.media_overview_entry(TAB), None);
+    }
+
+    #[test]
+    fn a_video_frame_save_outcome_is_kept_for_the_media_panel() {
+        let mut state = BrowserState::default();
+        let save = crate::VideoFrameSave::Saved {
+            path: "/Users/me/Downloads/Mercury video frame 1.png".to_owned(),
+        };
+        state.apply(BrowserEvent::VideoFrameSaved { save: save.clone() });
+
+        assert_eq!(state.video_frame_save(), Some(&save));
+    }
+
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+    #[test]
+    fn a_png_data_url_is_decoded_to_its_bytes() {
+        // "iVBORw0KGgo=" is the PNG signature.
+        assert_eq!(
+            png_from_data_url("data:image/png;base64,iVBORw0KGgo="),
+            Some(PNG_SIGNATURE.to_vec())
+        );
+        // Whitespace (some encoders wrap lines) is skipped, and padding ends the data.
+        assert_eq!(
+            png_from_data_url("data:image/png;base64,iVBO\nRw0K Ggo=\n"),
+            Some(PNG_SIGNATURE.to_vec())
+        );
+    }
+
+    #[test]
+    fn anything_that_is_not_a_png_data_url_is_refused() {
+        for url in [
+            "",
+            "iVBORw0KGgo=",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/png,iVBORw0KGgo=",
+            // Not a PNG signature.
+            "data:image/png;base64,aGVsbG8=",
+            // A character outside the alphabet, and a lone leftover character.
+            "data:image/png;base64,iVBO!w0KGgo=",
+            "data:image/png;base64,iVBORw0KGgo=A",
+        ] {
+            assert_eq!(png_from_data_url(url), None, "{url:?}");
+        }
     }
 }
