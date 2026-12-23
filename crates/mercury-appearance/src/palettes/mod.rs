@@ -42,7 +42,7 @@ use crate::palette::Palette;
 
 /// Every palette: the default first, then the other selectable ones in picker order, then the ones
 /// that cannot be chosen.
-static ALL: [Palette; 9] = [
+static ALL: [Palette; 10] = [
     signal::PALETTE,
     forest::PALETTE,
     abyss::PALETTE,

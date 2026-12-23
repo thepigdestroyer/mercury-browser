@@ -1002,7 +1002,6 @@ mod tests {
         open: Cell<bool>,
         consume: Cell<bool>,
         keys: RefCell<Vec<orbit_view::Key>>,
-        progress: RefCell<Vec<f32>>,
         ends: RefCell<Vec<bool>>,
     }
 
@@ -1021,9 +1020,6 @@ mod tests {
         ) -> bool {
             self.keys.borrow_mut().push(key);
             self.consume.get()
-        }
-        fn pinch_open_progress(&self, progress: f32) {
-            self.progress.borrow_mut().push(progress);
         }
         fn pinch_open_end(&self, commit: bool) {
             self.ends.borrow_mut().push(commit);

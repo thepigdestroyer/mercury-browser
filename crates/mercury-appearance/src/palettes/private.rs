@@ -86,5 +86,6 @@ const fn dark(role: Role) -> Colour {
         Role::PagePopupCaption => Colour::hex(0xa2a2a8),
         Role::CaptureIndicator => Colour::hex(0xf2544c),
         Role::CaptureIndicatorGlyph => Colour::hex(0xffffff),
+        Role::PinnedBeadLetter => Colour::hex(0xffffff),
     }
 }

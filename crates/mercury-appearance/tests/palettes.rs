@@ -213,7 +213,7 @@ fn the_default_palette_is_signal_and_can_be_chosen() {
 }
 
 #[test]
-fn four_palettes_can_be_chosen_and_the_others_are_data() {
+fn five_palettes_can_be_chosen_and_the_others_are_data() {
     // The owner's choice of 22 Nov 2026, in the order a picker lists them.
     let chosen: Vec<&str> = palettes::selectable().map(|palette| palette.id).collect();
     assert_eq!(chosen, ["signal", "forest", "abyss", "glacier", "ember"]);
@@ -224,7 +224,7 @@ fn four_palettes_can_be_chosen_and_the_others_are_data() {
         assert!(!palette.selectable, "{id}");
         assert!(palettes::find_selectable(id).is_none(), "{id}");
     }
-    assert_eq!(palettes::all().len(), 9);
+    assert_eq!(palettes::all().len(), 10);
 }
 
 #[test]

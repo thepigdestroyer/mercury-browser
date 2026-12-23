@@ -388,7 +388,7 @@ fn slate() -> PaletteColour {
 /// In the dark scheme `deep` is the colour lightened until it reads on the surface at 4.5:1, since
 /// the ring draws the group's name in it (ring-bands D4). The appearance crate computes that for
 /// each scheme; a name is not a bead mark (see [`mark_for`]).
-fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
+pub(crate) fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
     let scheme = if style.dark {
         Scheme::Dark
     } else {
@@ -410,7 +410,7 @@ fn test_scheme(style: &RowStyle) -> Scheme {
 /// A fill that white text reads on at 4.5:1 in either scheme: the appearance crate's own `deep`
 /// of the colour (never the lightened one of [`swatch_for`]). The bead of a pinned tab is drawn
 /// with it, with a white initial.
-fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
+pub(crate) fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
     swatch_for(colour, style).mark
 }
 

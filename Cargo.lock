@@ -6277,6 +6277,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-boosts"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
 name = "mercury-capture"
 version = "0.2.0"
 dependencies = [
