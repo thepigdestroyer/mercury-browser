@@ -812,7 +812,7 @@ diff --git a/dom/contentscriptglobalscope.rs b/dom/contentscriptglobalscope.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/contentscriptglobalscope.rs
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,147 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -880,6 +880,7 @@ new file mode 100644
 +                #[cfg(feature = "webgpu")]
 +                page.wgpu_id_hub(),
 +                page.inherited_secure_context(),
++                page.upgrade_insecure_navigations_set().clone(),
 +                false,
 +            ),
 +            pipeline_id: window.pipeline_id(),
@@ -3132,7 +3133,15 @@ diff --git a/dom/document/document_event_handler.rs b/dom/document/document_even
 diff --git a/dom/document/document_overlay_handler.rs b/dom/document/document_overlay_handler.rs
 --- a/dom/document/document_overlay_handler.rs
 +++ b/dom/document/document_overlay_handler.rs
-@@ -469,18 +469,11 @@
+@@ -17,7 +17,6 @@
+ use stylo_dom::ElementState;
+
+ use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
+-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
+ use crate::dom::bindings::error::Error;
+ use crate::dom::bindings::inheritance::Castable;
+ use crate::dom::bindings::refcounted::{Trusted, TrustedPromise};
+@@ -469,18 +468,11 @@
          // 3. If the result of running is feature enabled in document for origin on feature,
          // document, and document's origin is "Enabled", then return true.
          //
@@ -3150,7 +3159,7 @@ diff --git a/dom/document/document_overlay_handler.rs b/dom/document/document_ov
 -        // FIXME: Return false.
 +        // Mercury: enforce the header and the iframe's allow/allowfullscreen policy (EC18).
 +        crate::dom::permissionspolicy::allows_policy_feature(
-+            self.document,
++            &self.document,
 +            net_traits::permissions_policy::PolicyFeature::Fullscreen,
 +        )
      }
@@ -3441,7 +3450,7 @@ diff --git a/dom/document/editing.rs b/dom/document/editing.rs
 +                .selection()
 +                .and_then(|selection| selection.GetFocusNode(cx))
 +                .and_then(|node| node.editing_host_of())
-+                .is_some_and(|host| !host.is_inert()),
++                .is_some_and(|host| !host.is_inert(cx)),
          }
      }
 
@@ -12111,7 +12120,7 @@ diff --git a/dom/mercury_forms.rs b/dom/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mercury_forms.rs
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,470 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12439,8 +12448,7 @@ new file mode 100644
 +    };
 +    let document = input.owner_document();
 +    let checks = input.upcast::<Node>().is_connected()
-+        && !input.upcast::<Element>().disabled_state()
-+        && !input.ReadOnly()
++        && !input.is_read_only_or_disabled()
 +        && is_rendered(&input)
 +        && is_fillable(&input)
 +        && document_origin(&document) == origin_at_focus;
@@ -12554,10 +12562,10 @@ new file mode 100644
 +        .and_then(|input| InputMethodType::try_from(&*input.input_type()).ok());
 +    let read_only = input
 +        .as_ref()
-+        .is_some_and(|input| input.read_only_or_disabled())
++        .is_some_and(|input| input.is_read_only_or_disabled())
 +        || textarea
 +            .as_ref()
-+            .is_some_and(|textarea| textarea.read_only_or_disabled())
++            .is_some_and(|textarea| textarea.is_read_only_or_disabled())
 +        || element
 +            .downcast::<crate::dom::types::HTMLElement>()
 +            .is_some_and(|element| element.ContentEditable().str() == "false");
@@ -18593,7 +18601,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
 +
 +        // `from` is read from an up-to-date scroll tree. The target is clamped by the scroll
 +        // tree at every step, so the last step lands exactly on the clamped offset.
-+        let from = self.scroll_offset_query_with_external_scroll_id(scroll_id);
++        let from = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
 +        let target = match element {
 +            Some(element) => SmoothScrollTarget::Element(Dom::from_ref(element)),
 +            None => SmoothScrollTarget::Window(Dom::from_ref(&*self.Document())),
@@ -20900,7 +20908,7 @@ diff --git a/navigation.rs b/navigation.rs
 
          if !request_builder.headers.contains_key(header::ACCEPT) {
              request_builder
-@@ -531,13 +552,32 @@
+@@ -531,13 +552,31 @@
      // fetch quota for navigable's container given url's origin.
      // TODO: Implement this.
 
@@ -20913,10 +20921,9 @@ diff --git a/navigation.rs b/navigation.rs
 +            Some(initiator) => initiator.as_global_scope(),
 +            None => window.as_global_scope(),
 +        };
-+        if initiator_global
-+            .get_csp_list()
-+            .should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
-+        {
++        if initiator_global.call_on_csp_list(|csp_list| {
++            csp_list.should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
++        }) {
 +            return;
 +        }
 +    }
@@ -20934,7 +20941,7 @@ diff --git a/navigation.rs b/navigation.rs
      // Step 24.2. If unloadPromptCanceled is not "continue",
      // or navigable's ongoing navigation is no longer navigationId:
      //
-@@ -554,13 +594,15 @@
+@@ -554,13 +593,15 @@
      // Step 24.4. Queue a global task on the navigation and traversal task source given
      // navigable's active window to abort a document and its descendants given navigable's
      // active document.

@@ -26,7 +26,7 @@ diff --git a/lib.rs b/lib.rs
  pub mod policy_container;
  pub mod pub_domains;
  pub mod quality;
-@@ -619,6 +621,63 @@
+@@ -619,6 +621,54 @@
          let _ = receiver.recv();
      }
 
@@ -37,15 +37,6 @@ diff --git a/lib.rs b/lib.rs
 +        let _ = self
 +            .core_thread
 +            .send(CoreResourceMsg::ClearCacheForSites(sites, sender));
-+        let _ = receiver.recv();
-+    }
-+
-+    // Mercury: write the HTTP cache to disk (EF11, net-2).
-+    pub fn store_cache_to_disk(&self) {
-+        let (sender, receiver) = generic_channel::channel().unwrap();
-+        let _ = self
-+            .core_thread
-+            .send(CoreResourceMsg::StoreCacheToDisk(sender));
 +        let _ = receiver.recv();
 +    }
 +
@@ -90,7 +81,7 @@ diff --git a/lib.rs b/lib.rs
      pub fn cookies(&self) -> Vec<SiteDescriptor> {
          let (sender, receiver) = generic_channel::channel().unwrap();
          let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
-@@ -818,6 +877,25 @@
+@@ -818,6 +868,25 @@
      ),
      /// Retrieve the stored cookies as a header string for a given URL.
      GetCookieStringForUrl(ServoUrl, GenericSender<Option<String>>, CookieSource),
@@ -116,14 +107,12 @@ diff --git a/lib.rs b/lib.rs
      /// Retrieve the stored cookies as a vector for the given URL.
      /// The response is sent via the provided sender.
      GetCookiesForUrl(
-@@ -866,6 +944,16 @@
+@@ -866,6 +935,14 @@
      GetCacheEntries(GenericSender<Vec<CacheEntryDescriptor>>),
      /// Clear the network cache.
      ClearCache(Option<GenericSender<()>>),
 +    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
 +    ClearCacheForSites(Vec<String>, GenericSender<()>),
-+    // Mercury: write the HTTP cache to disk (EF11, net-2).
-+    StoreCacheToDisk(GenericSender<()>),
 +    // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
 +    // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
 +    // browser sends it to the public and the private stack.

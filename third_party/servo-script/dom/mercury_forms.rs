@@ -325,8 +325,7 @@ pub(crate) fn fill_credential(
     };
     let document = input.owner_document();
     let checks = input.upcast::<Node>().is_connected()
-        && !input.upcast::<Element>().disabled_state()
-        && !input.ReadOnly()
+        && !input.is_read_only_or_disabled()
         && is_rendered(&input)
         && is_fillable(&input)
         && document_origin(&document) == origin_at_focus;
@@ -440,10 +439,10 @@ fn editable_details(node: &Node) -> Option<EditableDetails> {
         .and_then(|input| InputMethodType::try_from(&*input.input_type()).ok());
     let read_only = input
         .as_ref()
-        .is_some_and(|input| input.read_only_or_disabled())
+        .is_some_and(|input| input.is_read_only_or_disabled())
         || textarea
             .as_ref()
-            .is_some_and(|textarea| textarea.read_only_or_disabled())
+            .is_some_and(|textarea| textarea.is_read_only_or_disabled())
         || element
             .downcast::<crate::dom::types::HTMLElement>()
             .is_some_and(|element| element.ContentEditable().str() == "false");

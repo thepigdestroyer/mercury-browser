@@ -21,7 +21,7 @@
 /// suffix of the host but never the host itself; that is why the exact-host branch of Servo's rule
 /// (`id % 2 == 1 || domain == host`) is just the parity check here. The ids in the FST map are
 /// `2 * rank + include_subdomains`, so an odd id means the entry covers subdomains.
-pub(crate) fn is_listed_above(map: &fst::Map<Vec<u8>>, base_domain: &str) -> bool {
+pub(crate) fn is_listed_above(map: &fst::Map<impl AsRef<[u8]>>, base_domain: &str) -> bool {
     // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so strip it: a fully-qualified host
     // must find its public-suffix ancestors like any other.
     let base_domain = base_domain.strip_suffix('.').unwrap_or(base_domain);

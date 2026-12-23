@@ -92,13 +92,35 @@ fn async_read_asks_permission_when_gate_on_and_both_activations() {
 
 #[test]
 fn a_text_only_pasteboard_keeps_plain_text_through_the_rich_methods() {
-    let pasteboard = MemoryPasteboard::default();
+    // Exercise the trait's text-only defaults. MemoryPasteboard itself now supports HTML.
+    struct TextOnly(MemoryPasteboard);
+    impl Pasteboard for TextOnly {
+        fn read_text(&self) -> Option<String> {
+            self.0.read_text()
+        }
+        fn write_text(&self, text: &str) {
+            self.0.write_text(text);
+        }
+        fn clear(&self) {
+            self.0.clear();
+        }
+    }
+    let pasteboard = TextOnly(MemoryPasteboard::default());
     pasteboard.write_items(
         &[item("text/plain", "a"), item("text/html", "<b>a</b>")],
         None,
     );
     assert_eq!(pasteboard.read_text().as_deref(), Some("a"));
     assert_eq!(pasteboard.read_items(&[]), vec![item("text/plain", "a")]);
+}
+
+#[test]
+fn a_rich_pasteboard_preserves_both_representations() {
+    let pasteboard = MemoryPasteboard::default();
+    let items = [item("text/plain", "a"), item("text/html", "<b>a</b>")];
+    pasteboard.write_items(&items, None);
+    assert_eq!(pasteboard.read_items(&[]), items);
+    assert_eq!(pasteboard.read_text().as_deref(), Some("a"));
 }
 
 #[test]

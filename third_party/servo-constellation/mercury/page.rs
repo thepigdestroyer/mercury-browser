@@ -21,7 +21,7 @@ use servo_constellation_traits::{
     UnloadTracker, WakeLockLedger, apply_scripts_policy,
 };
 
-use crate::constellation::{Constellation, ExitPipelineMode};
+use crate::constellation::Constellation;
 use crate::embedder::ConstellationToEmbedderMsg;
 
 /// The most unload questions kept waiting for a page's answer.
@@ -297,11 +297,7 @@ where
 
         let had_pending_navigation = !pending.is_empty();
         for change in pending {
-            self.close_pipeline(
-                change.new_pipeline_id,
-                DiscardBrowsingContext::No,
-                ExitPipelineMode::Normal,
-            );
+            self.close_pipeline(change.new_pipeline_id, DiscardBrowsingContext::No);
         }
         if !had_pending_navigation {
             self.send_page_thread_message(

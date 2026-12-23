@@ -2575,7 +2575,7 @@ new file mode 100644
 +/// suffix of the host but never the host itself; that is why the exact-host branch of Servo's rule
 +/// (`id % 2 == 1 || domain == host`) is just the parity check here. The ids in the FST map are
 +/// `2 * rank + include_subdomains`, so an odd id means the entry covers subdomains.
-+pub(crate) fn is_listed_above(map: &fst::Map<Vec<u8>>, base_domain: &str) -> bool {
++pub(crate) fn is_listed_above(map: &fst::Map<impl AsRef<[u8]>>, base_domain: &str) -> bool {
 +    // `reg_suffix` keeps a trailing dot (`pub_domains.rs`), so strip it: a fully-qualified host
 +    // must find its public-suffix ancestors like any other.
 +    let base_domain = base_domain.strip_suffix('.').unwrap_or(base_domain);
@@ -6395,7 +6395,7 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookies = cookie_jar
-@@ -633,6 +694,37 @@
+@@ -633,6 +694,32 @@
                      sender.send_or_ignore(());
                  }
              },
@@ -6404,11 +6404,6 @@ diff --git a/resource_thread.rs b/resource_thread.rs
 +                crate::async_runtime::spawn_blocking_task(
 +                    http_state.http_cache.clear_for_sites(&sites),
 +                );
-+                sender.send_or_ignore(());
-+            },
-+            // Mercury: write the HTTP cache to disk at exit (EF11, net-2).
-+            CoreResourceMsg::StoreCacheToDisk(sender) => {
-+                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
 +                sender.send_or_ignore(());
 +            },
 +            // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
@@ -6433,6 +6428,16 @@ diff --git a/resource_thread.rs b/resource_thread.rs
              CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
              CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
                  let total = self
+@@ -666,7 +753,8 @@
+             CoreResourceMsg::StoreCacheToDisk(sender) => {
+                 let http_state = http_state.clone();
+                 spawn_task(async move {
+-                    http_state.http_cache.drain_to_disk().await;
++                    // Mercury: persist the public cache in one batch without evicting live entries.
++                    http_state.http_cache.persist_to_disk().await;
+                     let _ = sender.send(());
+                 })
+             },
 diff --git a/tests/certificate_exceptions.rs b/tests/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null

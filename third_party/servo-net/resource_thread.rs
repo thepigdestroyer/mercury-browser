@@ -701,11 +701,6 @@ impl ResourceChannelManager {
                 );
                 sender.send_or_ignore(());
             },
-            // Mercury: write the HTTP cache to disk at exit (EF11, net-2).
-            CoreResourceMsg::StoreCacheToDisk(sender) => {
-                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
-                sender.send_or_ignore(());
-            },
             // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
             // client, dropping the connections opened under the exception.
             CoreResourceMsg::RevokeCertificateException(host, sender) => {
@@ -758,7 +753,8 @@ impl ResourceChannelManager {
             CoreResourceMsg::StoreCacheToDisk(sender) => {
                 let http_state = http_state.clone();
                 spawn_task(async move {
-                    http_state.http_cache.drain_to_disk().await;
+                    // Mercury: persist the public cache in one batch without evicting live entries.
+                    http_state.http_cache.persist_to_disk().await;
                     let _ = sender.send(());
                 })
             },

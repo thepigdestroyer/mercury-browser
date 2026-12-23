@@ -90,12 +90,6 @@ impl NetworkManager {
         self.private_resource_threads.clear_cache_for_sites(sites);
     }
 
-    // Mercury: writes the HTTP cache to disk, called at quit unless the cache is cleared (EF11, net-2).
-    pub fn store_http_cache_to_disk(&self) {
-        self.public_resource_threads.store_cache_to_disk();
-        self.private_resource_threads.store_cache_to_disk();
-    }
-
     // Mercury: certificate exceptions of both network stacks (EC27, net-2). A revoke replaces the
     // HTTP client of each, so the connections opened under the exception are dropped in a normal
     // window and in a private one.

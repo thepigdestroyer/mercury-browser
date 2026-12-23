@@ -563,7 +563,7 @@ impl AccessibilityNode {
                 let Some(rendered_text) = layout_data.rendered_text(RangeAny::new(None, None)) &&
                 !rendered_text.is_empty()
             {
-                trace!("node text content = {rendered_text:?}");
+                log::trace!("node text length = {}", rendered_text.len());
                 // FIXME: this should take into account editing selection units (grapheme clusters?)
                 local_damage.insert(self.set_value(rendered_text.as_str()));
                 local_damage.insert(self.clear_hidden());

@@ -17,7 +17,6 @@ use style::dom::OpaqueNode;
 use stylo_dom::ElementState;
 
 use crate::dom::bindings::codegen::Bindings::DocumentBinding::DocumentMethods;
-use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::inheritance::Castable;
 use crate::dom::bindings::refcounted::{Trusted, TrustedPromise};
@@ -471,7 +470,7 @@ impl DocumentOverlayHandler {
         //
         // Mercury: enforce the header and the iframe's allow/allowfullscreen policy (EC18).
         crate::dom::permissionspolicy::allows_policy_feature(
-            self.document,
+            &self.document,
             net_traits::permissions_policy::PolicyFeature::Fullscreen,
         )
     }

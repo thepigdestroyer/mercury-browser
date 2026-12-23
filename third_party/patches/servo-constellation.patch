@@ -1136,7 +1136,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,575 @@
+@@ -0,0 +1,571 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1160,7 +1160,7 @@ new file mode 100644
 +    UnloadTracker, WakeLockLedger, apply_scripts_policy,
 +};
 +
-+use crate::constellation::{Constellation, ExitPipelineMode};
++use crate::constellation::Constellation;
 +use crate::embedder::ConstellationToEmbedderMsg;
 +
 +/// The most unload questions kept waiting for a page's answer.
@@ -1436,11 +1436,7 @@ new file mode 100644
 +
 +        let had_pending_navigation = !pending.is_empty();
 +        for change in pending {
-+            self.close_pipeline(
-+                change.new_pipeline_id,
-+                DiscardBrowsingContext::No,
-+                ExitPipelineMode::Normal,
-+            );
++            self.close_pipeline(change.new_pipeline_id, DiscardBrowsingContext::No);
 +        }
 +        if !had_pending_navigation {
 +            self.send_page_thread_message(

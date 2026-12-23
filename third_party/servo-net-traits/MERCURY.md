@@ -60,8 +60,8 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 ### Closing a site's HTTP cache entries and writing the cache to disk — `lib.rs`
 
 - **What:** `CoreResourceMsg` gains `ClearCacheForSites(Vec<String>, GenericSender<()>)` and
-  `StoreCacheToDisk(GenericSender<()>)`, and `ResourceThreads` gains `clear_cache_for_sites(&[&str])` and
-  `store_cache_to_disk()` beside `clear_cache`.
+  `ResourceThreads` gains `clear_cache_for_sites(&[&str])`. Cache persistence uses Servo 0.9's
+  `StoreCacheToDisk` through the constellation, which addresses only the public network stack.
 - **Why:** the embedding layer must clear one site's HTTP cache (EC11) and persist the cache at quit (EF11).
 - **Tested by:** the engine side in `servo-net/tests/http_cache.rs`; the shell side in `talaria-servo`.
 - **Drop when:** Servo has the same messages (its #49033 has the store one).

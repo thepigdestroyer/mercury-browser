@@ -2789,7 +2789,7 @@ impl Window {
 
         // `from` is read from an up-to-date scroll tree. The target is clamped by the scroll
         // tree at every step, so the last step lands exactly on the clamped offset.
-        let from = self.scroll_offset_query_with_external_scroll_id(scroll_id);
+        let from = self.scroll_offset_query_with_external_scroll_id(cx, scroll_id);
         let target = match element {
             Some(element) => SmoothScrollTarget::Element(Dom::from_ref(element)),
             None => SmoothScrollTarget::Window(Dom::from_ref(&*self.Document())),

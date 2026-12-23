@@ -452,8 +452,8 @@ when it is evicted from memory, so a short session leaves an empty disk cache, a
 - **Tested by:** `tests/http_cache.rs`: persist writes the memory entries so a new cache over the same file reads them;
   persist with no disk cache is a no-op; an empty cache writes nothing; clearing a site removes its memory and disk
   entries only (`x.a.test` goes with `a.test`).
-- **Drop when:** the B1 bump: Servo main has `StoreCacheToDisk` and `Servo::store_http_cache_to_disk` (#49033); delete
-  `persist_to_disk`, the message and the shell wrapper, and keep `clear_for_sites`.
+- **Drop when:** upstream can persist entries in a batch without draining the live cache.
+  Servo 0.9 provides the message and public-stack routing; Mercury retains the batch writer and `clear_for_sites`.
 
 ### 10. The TLS facts of a main-frame document to the embedder (EC26) — `fetch/methods.rs`, `lib.rs`, new `mercury_security_info.rs`
 

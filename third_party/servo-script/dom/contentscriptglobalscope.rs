@@ -65,6 +65,7 @@ impl ContentScriptGlobalScope {
                 #[cfg(feature = "webgpu")]
                 page.wgpu_id_hub(),
                 page.inherited_secure_context(),
+                page.upgrade_insecure_navigations_set().clone(),
                 false,
             ),
             pipeline_id: window.pipeline_id(),

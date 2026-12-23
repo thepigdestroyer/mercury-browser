@@ -561,10 +561,9 @@ pub(crate) fn navigate(
             Some(initiator) => initiator.as_global_scope(),
             None => window.as_global_scope(),
         };
-        if initiator_global
-            .get_csp_list()
-            .should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
-        {
+        if initiator_global.call_on_csp_list(|csp_list| {
+            csp_list.should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
+        }) {
             return;
         }
     }

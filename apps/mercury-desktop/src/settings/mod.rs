@@ -1150,6 +1150,9 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: true,
+                chips: true,
+                signin_exceptions: true,
+                cookie_lifetime_cap_days: Some(180),
             }
         );
 
@@ -1159,6 +1162,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: false,
                 global_privacy_control: true,
+                ..NetPolicySetup::default()
             }
         );
 
@@ -1169,6 +1173,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: false,
+                ..NetPolicySetup::default()
             }
         );
     }
@@ -1192,6 +1197,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: false,
                 global_privacy_control: false,
+                ..NetPolicySetup::default()
             }
         );
     }

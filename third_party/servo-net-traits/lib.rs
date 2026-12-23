@@ -631,15 +631,6 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
-    // Mercury: write the HTTP cache to disk (EF11, net-2).
-    pub fn store_cache_to_disk(&self) {
-        let (sender, receiver) = generic_channel::channel().unwrap();
-        let _ = self
-            .core_thread
-            .send(CoreResourceMsg::StoreCacheToDisk(sender));
-        let _ = receiver.recv();
-    }
-
     // Mercury: certificate exceptions (EC27, net-2). A revoke rebuilds this stack's HTTP client.
     pub fn revoke_certificate_exception(&self, host: &str) -> usize {
         let (sender, receiver) = generic_channel::channel().unwrap();
@@ -946,8 +937,6 @@ pub enum CoreResourceMsg {
     ClearCache(Option<GenericSender<()>>),
     // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
     ClearCacheForSites(Vec<String>, GenericSender<()>),
-    // Mercury: write the HTTP cache to disk (EF11, net-2).
-    StoreCacheToDisk(GenericSender<()>),
     // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
     // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
     // browser sends it to the public and the private stack.

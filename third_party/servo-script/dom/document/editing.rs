@@ -746,7 +746,7 @@ impl EditingContext {
                 .selection()
                 .and_then(|selection| selection.GetFocusNode(cx))
                 .and_then(|node| node.editing_host_of())
-                .is_some_and(|host| !host.is_inert()),
+                .is_some_and(|host| !host.is_inert(cx)),
         }
     }
 

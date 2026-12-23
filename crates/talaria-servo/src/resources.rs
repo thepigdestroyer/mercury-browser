@@ -144,20 +144,32 @@ mod tests {
             Resource::NetErrorHTML,
             Resource::CrashHTML,
         ] {
-            let page = String::from_utf8(MercuryResources.read(resource)).expect("text");
+            let bytes = MercuryResources.read(resource);
+            let page = std::str::from_utf8(bytes.as_ref()).expect("text");
             assert!(page.contains("Mercury Browser"), "{page}");
         }
         assert_eq!(
-            MercuryResources.read(Resource::DomainList),
-            DefaultResourceReader.read(Resource::DomainList)
+            MercuryResources.read(Resource::DomainList).as_ref(),
+            DefaultResourceReader.read(Resource::DomainList).as_ref()
         );
-        assert!(!MercuryResources.read(Resource::HstsPreloadList).is_empty());
-        assert!(!MercuryResources.read(Resource::BrokenImageIcon).is_empty());
+        assert!(
+            !MercuryResources
+                .read(Resource::HstsPreloadList)
+                .as_ref()
+                .is_empty()
+        );
+        assert!(
+            !MercuryResources
+                .read(Resource::BrokenImageIcon)
+                .as_ref()
+                .is_empty()
+        );
     }
 
     #[test]
     fn mercury_serves_its_own_hsts_preload_list() {
         let list = MercuryResources.read(Resource::HstsPreloadList);
+        let list = list.as_ref();
         // `assert!` rather than `assert_eq!`: a failure must not print 1.9 MB of bytes.
         assert!(list == HSTS_PRELOAD_LIST, "not the compiled-in list");
         // ... and that is the file the `hsts-preload` tool refreshes: its default output
@@ -178,6 +190,7 @@ mod tests {
     fn servos_reader_serves_the_hsts_preload_list() {
         // The registered reader is Mercury's, so this is what the network stack loads.
         let list = servo::resources::read_bytes(Resource::HstsPreloadList);
+        let list = list.as_ref();
         assert!(list == HSTS_PRELOAD_LIST, "not the compiled-in list");
     }
 

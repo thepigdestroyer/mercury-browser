@@ -694,7 +694,7 @@ new file mode 100644
 diff --git a/network_manager.rs b/network_manager.rs
 --- a/network_manager.rs
 +++ b/network_manager.rs
-@@ -84,6 +84,47 @@
+@@ -84,6 +84,41 @@
          self.private_resource_threads.clear_cache();
      }
 
@@ -702,12 +702,6 @@ diff --git a/network_manager.rs b/network_manager.rs
 +    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
 +        self.public_resource_threads.clear_cache_for_sites(sites);
 +        self.private_resource_threads.clear_cache_for_sites(sites);
-+    }
-+
-+    // Mercury: writes the HTTP cache to disk, called at quit unless the cache is cleared (EF11, net-2).
-+    pub fn store_http_cache_to_disk(&self) {
-+        self.public_resource_threads.store_cache_to_disk();
-+        self.private_resource_threads.store_cache_to_disk();
 +    }
 +
 +    // Mercury: certificate exceptions of both network stacks (EC27, net-2). A revoke replaces the
