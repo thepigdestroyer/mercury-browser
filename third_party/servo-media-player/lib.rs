@@ -18,6 +18,8 @@ pub mod video;
 // and the script crate name it through the player crate they already depend on.
 pub use mercury_mse as mse;
 
+use malloc_size_of::MallocSizeOf;
+use malloc_size_of_derive::MallocSizeOf;
 use serde::{Deserialize, Serialize};
 use servo_base::generic_channel::{self, GenericSender};
 use servo_media_traits::MediaInstance;
@@ -54,7 +56,7 @@ pub enum PlayerError {
 
 pub type SeekLockMsg = (bool, GenericSender<()>);
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, MallocSizeOf)]
 pub struct SeekLock {
     pub lock_channel: GenericSender<SeekLockMsg>,
 }
@@ -93,7 +95,7 @@ pub enum PlayerEvent {
     StateChanged(PlaybackState),
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, MallocSizeOf)]
 pub enum StreamType {
     /// No seeking is supported in the stream, such as a live stream.
     Stream,
@@ -105,7 +107,7 @@ pub enum StreamType {
     MediaSource,
 }
 
-pub trait Player: Send + MediaInstance {
+pub trait Player: Send + MediaInstance + MallocSizeOf {
     fn play(&self) -> Result<(), PlayerError>;
     fn pause(&self) -> Result<(), PlayerError>;
     fn paused(&self) -> bool;
@@ -152,5 +154,13 @@ pub trait Player: Send + MediaInstance {
         Err(PlayerError::Backend(
             "this media backend cannot play a MediaSource".to_owned(),
         ))
+    }
+    /// Mercury: (MED-1b) `(total, dropped)` video frames of this player so far, for
+    /// `HTMLVideoElement.getVideoPlaybackQuality()`: the frames the video sink rendered plus the ones
+    /// it dropped, and the ones it dropped (late, by its QoS). `None` when the backend does not count,
+    /// or there is no pipeline yet. A default body keeps the backends that do not (the dummy one)
+    /// compiling.
+    fn video_playback_quality(&self) -> Option<(u64, u64)> {
+        None
     }
 }

@@ -976,8 +976,6 @@ pub(crate) struct ParserContext {
     pipeline_id: PipelineId,
     /// The URL for this document.
     url: ServoUrl,
-    /// pushed entry index
-    pushed_entry_index: Option<usize>,
     /// params required in document load algorithms
     navigation_params: NavigationParams,
     /// To report CSP violations to the global that initiated the navigation
@@ -1010,7 +1008,6 @@ impl ParserContext {
             pipeline_id,
             url,
             parent_info,
-            pushed_entry_index: None,
             navigation_params: NavigationParams {
                 policy_container: Default::default(),
                 content_type: None,
@@ -1065,6 +1062,9 @@ impl ParserContext {
             embedder_policy: Default::default(),
             // Step 5. Set result's referrer policy to the result of parsing the `Referrer-Policy` header given response. [REFERRERPOLICY]
             referrer_policy: ReferrerPolicy::parse_header_for_response(&metadata.headers),
+            // Mercury: PERM-1 (EC18): the response's Permissions Policy is applied
+            // once the document's origin is known (see `apply_response_policy`).
+            permissions_policy: Default::default(),
         }
     }
 
@@ -1345,7 +1345,7 @@ impl ParserContext {
         parser.parse_sync(cx);
     }
 
-    /// Store a PerformanceNavigationTiming entry in the globalscope's Performance buffer
+    /// Add a PerformanceNavigationTiming entry to the globalscope's Performance buffer.
     fn submit_resource_timing(&mut self, cx: &mut JSContext) {
         let Some(parser) = self.parser.as_ref() else {
             return;
@@ -1358,10 +1358,10 @@ impl ParserContext {
         let document = &parser.document;
 
         let performance_entry = PerformanceNavigationTiming::new(cx, &document.global(), document);
-        self.pushed_entry_index = document
+        document
             .global()
             .performance(cx)
-            .queue_entry(performance_entry.upcast::<PerformanceEntry>());
+            .add_navigation_entry(performance_entry.upcast::<PerformanceEntry>());
     }
 
     fn finish_synchronous_load_for_initial_about_blank(
@@ -1416,7 +1416,7 @@ impl ParserContext {
         // Step 21.9. Set responsePolicyContainer to the result of creating a
         // policy container from a fetch response given response and request's
         // reserved client.
-        let (policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
+        let (mut policy_container, endpoints_list, link_headers, content_language, redirect_taint) =
             metadata
                 .as_ref()
                 .map(|metadata| {
@@ -1457,6 +1457,17 @@ impl ParserContext {
             self.source_origin.clone(),
         );
 
+        // Mercury: PERM-1 (EC18): the Permissions Policy of the response header and of
+        // the container this document is loaded in (PP 9.1, 9.2, 9.6).
+        crate::dom::permissionspolicy::apply_response_policy(
+            &mut policy_container,
+            &metadata
+                .as_ref()
+                .and_then(|metadata| metadata.headers.clone()),
+            &origin.immutable().clone().into_url_origin(),
+            &self.navigation_params.policy_container.permissions_policy,
+        );
+
         let Some(document) = script_thread.handle_page_headers_available(
             cx,
             self.webview_id,
@@ -1492,7 +1503,13 @@ impl ParserContext {
         policy_container.csp_list.should_navigation_response_to_navigation_request_be_blocked(
             cx,
             window,
-            self.url.clone().into_url(),
+            // Mercury: PERM-1 (EC19): the response's final URL after redirects, not the
+            // URL the navigation started from.
+            metadata
+                .as_ref()
+                .map(|metadata| metadata.final_url.clone())
+                .unwrap_or_else(|| self.url.clone())
+                .into_url(),
             &origin.immutable().clone().into_url_origin(),
         )
         // navigationParams's reserved environment is non-null and the result of
@@ -1556,7 +1573,9 @@ impl ParserContext {
         if let Some(error) = error {
             let page = match error {
                 NetworkError::SslValidation(reason, bytes) => {
-                    let page = resources::read_string(Resource::BadCertHTML);
+                    let bytes_resource = resources::read_bytes(Resource::BadCertHTML);
+                    let page = str::from_utf8(bytes_resource.as_ref())
+                        .expect("BadCertHTML Resource not valid utf8");
                     let page = page.replace("${reason}", &reason);
                     let encoded_bytes = general_purpose::STANDARD_NO_PAD.encode(bytes);
                     let page = page.replace("${bytes}", encoded_bytes.as_str());
@@ -1567,11 +1586,15 @@ impl ParserContext {
                 NetworkError::HttpError(reason) |
                 NetworkError::ResourceLoadError(reason) |
                 NetworkError::MimeType(reason) => {
-                    let page = resources::read_string(Resource::NetErrorHTML);
+                    let resource_bytes = resources::read_bytes(Resource::NetErrorHTML);
+                    let page = str::from_utf8(resource_bytes.as_ref())
+                        .expect("NetErrorHTML Resource not valid utf8");
                     page.replace("${reason}", &reason)
                 },
                 NetworkError::Crash(details) => {
-                    let page = resources::read_string(Resource::CrashHTML);
+                    let resource_bytes = resources::read_bytes(Resource::CrashHTML);
+                    let page = str::from_utf8(resource_bytes.as_ref())
+                        .expect("CrashHTML Resource not valid utf8");
                     page.replace("${details}", &details)
                 },
                 NetworkError::UnsupportedScheme |
@@ -1710,16 +1733,6 @@ impl ParserContext {
             }
         }
 
-        // TODO: Only update if this is the current document resource.
-        if let Some(pushed_index) = self.pushed_entry_index {
-            let performance_entry =
-                PerformanceNavigationTiming::new(cx, &document.global(), &document);
-            document
-                .global()
-                .performance(cx)
-                .update_entry(pushed_index, performance_entry.upcast::<PerformanceEntry>());
-        }
-
         if document.is_initial_about_blank() {
             self.finish_synchronous_load_for_initial_about_blank(cx, &document);
         }
@@ -1753,6 +1766,7 @@ fn insert_an_element_at_the_adjusted_insertion_location(
         &node_to_insert,
         adjusted_insertion_location_parent,
         adjusted_insertion_location_child,
+        &[],
     )
     .is_err()
     {

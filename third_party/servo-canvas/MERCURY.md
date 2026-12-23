@@ -1,11 +1,11 @@
-# Patched servo-canvas 0.8.0
+# Patched servo-canvas 0.9.0
 
-This directory vendors `servo-canvas` 0.8.0, Servo's 2D-canvas paint thread and
+This directory vendors `servo-canvas` 0.9.0, Servo's 2D-canvas paint thread and
 its drawing backends, under its original MPL-2.0 license. It is the crate
 exactly as published on crates.io (checksum
-`318945d504987838d404bb7dce122e0ad17afeaf02ebd3d3a3167b739b73db7d`), built from
+`be975c7ab3c4ffa64e5209bdf1689e91eb3b5e1c92c8136b3eb25b889fd7c2f4`), built from
 https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/canvas`.
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/canvas`.
 
 The crate was published without a licence file. Its `Cargo.toml` declares
 `license = "MPL-2.0"` and every source file carries the MPL-2.0 header; the

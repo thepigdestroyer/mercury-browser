@@ -1,14 +1,14 @@
-# Patched servo-script-bindings 0.8.0
+# Patched servo-script-bindings 0.9.0
 
-This directory vendors `servo-script-bindings` 0.8.0, Servo's WebIDL files and
+This directory vendors `servo-script-bindings` 0.9.0, Servo's WebIDL files and
 binding generator, under its original licences: `license = "MPL-2.0 AND
 BSD-3-Clause"` — the crate's own code and the WebIDL parser are MPL-2.0 (file
 headers); the bundled PLY (`third_party/ply`) is BSD-3-Clause (licence text in
 `third_party/ply/ply/lex.py` and `yacc.py`). It is the crate exactly as
 published on crates.io (checksum
-`75f9bbcb6eb03e96610c1cbd9e71a26869874178e4f109a9a1c3f810bce88f81`), built from
+`09ad82fec7474c9eb617084276fa3e85ea10bbe33cd50e76b7c57f11b37eb423`), built from
 https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/script_bindings`. `third_party/patches/servo-script-bindings.patch` is the difference from the
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/script_bindings`. `third_party/patches/servo-script-bindings.patch` is the difference from the
 published crate, and `make servo-patches-check` fails if the two disagree.
 
 It is part of the media-capture patch described in
@@ -74,3 +74,52 @@ or Servo gives capture its own preference.
    `undefined print(); // Mercury: print-1 (was commented out).`), so the bindings generate the `WindowMethods::Print`
    member that `third_party/servo-script/dom/window/print.rs` implements (it sends the browser a request and does not
    print). Drop when Servo implements `print()` itself, and then keep only what Mercury needs.
+
+7. **`getVideoPlaybackQuality()`** (MED-1b, Mercury's own): new `webidls/VideoPlaybackQuality.webidl`, a
+   partial interface in `webidls/HTMLVideoElement.webidl`, `codegen/Bindings.conf` (`cx` for
+   `GetVideoPlaybackQuality` in the `HTMLVideoElement` entry), all behind `dom_media_source_enabled`.
+   Drop when a Servo release has it.
+
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+7. **The content-script world (EE21).** New `webidls/ContentScriptGlobalScope.webidl`
+   (`[Global=ContentScript, Exposed=ContentScript]`), implemented in `servo-script`'s
+   `dom/contentscriptglobalscope.rs`; `webidls/EventTarget.webidl` gets `ContentScript` in its
+   `Exposed` list (`AbortSignal` is `Exposed=*`, and WebIDL requires the parent wherever the child
+   is); `codegen/Bindings.conf` gives the interface `HasOrigin`. New `mercury/` directory:
+   `mercury/world.rs` holds the thread-local request that makes `create_global_object`
+   (`interface.rs`, one hook line) create the content-script global in a compartment of its own
+   instead of the page's (spec D-E6: a Rust hook, not `useSystemCompartment`, which would also
+   replace the runtime's trusted principals). `lib.rs` declares `pub mod mercury;`.
+   Drop when Servo has content-script worlds.
+
+### a11y-2: `ariaNotify()` WebIDL (EE8, 9 Dec 2026)
+
+7. **new `webidls/ARIANotify.webidl`:** the W3C ARIA draft's `ARIANotifyMixin`
+   (`undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {})`),
+   `AriaNotifyOptions { AriaNotifyPriority priority = "normal" }`, the enum
+   `AriaNotifyPriority { "normal", "high" }`, and `Element includes ARIANotifyMixin; Document includes
+   ARIANotifyMixin;`. No `Bindings.conf` entry: the method takes no `JSContext` and no realm. The
+   generated `AriaNotify` trait methods are implemented in `servo-script`'s `element.rs` and
+   `document.rs` (see `third_party/servo-script/MERCURY.md`). Drop when a Servo release carries the
+   same IDL.
+
+### txt-2 (9 Dec 2026)
+
+7. **`Clipboard.read()` and `Clipboard.write()`** (ED16): `webidls/Clipboard.webidl` uncomments `read()` and `write()`
+   (the `dom_async_clipboard_enabled` pref stays). The Rust side is `third_party/servo-script/dom/clipboard/`
+   (`clipboard.rs`, `clipboarditem.rs`); see `third_party/servo-script/MERCURY.md`, change 26. Drop when a Servo
+   release implements the item-based async clipboard methods.
+
+8. **`HTMLInputElement.showPicker()`** (ED15): `webidls/HTMLInputElement.webidl` adds
+   `[Throws] undefined showPicker();` and `codegen/Bindings.conf` puts `'ShowPicker'` in the `HTMLInputElement`
+   `cx` list. It is the hand-ported backport of servo/servo#50032 (see `THIRD-PARTY-NOTICES.md`); the Rust side
+   is `third_party/servo-script/dom/html/form_controls/htmlinputelement.rs`, described in
+   `third_party/servo-script/MERCURY.md`, change 28. Drop when a Servo release has showPicker().
+
+### Page lane: wake lock release (H22)
+
+7. **`webidls/WakeLock.webidl`:** `WakeLockSentinel` enables `Promise<undefined> release()` and `attribute EventHandler
+   onrelease`, which the scaffold kept commented out. `codegen/Bindings.conf` gives `WakeLockSentinel` a `realm` entry
+   for `Release`, so the method gets a `CurrentRealm` as `WakeLock.Request` does. The Rust side is `third_party/servo-script/dom/wakelock/wakelocksentinel.rs`;
+   see `third_party/servo-script/MERCURY.md`. Drop when the upstream WebIDL enables them.

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use bitflags::bitflags;
 use embedder_traits::InputMethodType;
-use js::context::JSContext;
+use js::context::{JSContext, NoGC};
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::HTMLInputElementBinding::HTMLInputElementMethods;
 use script_bindings::domstring::DOMString;
@@ -162,6 +162,8 @@ pub(crate) enum InputActivationType {
     Button(ButtonInputActivation),
     Checkbox(CheckboxInputActivation),
     Color(ColorInputActivation),
+    // Mercury: the date and time pickers (ED15).
+    DateTime(DateTimeInputActivation),
     File(FileInputActivation),
     Image(ImageInputActivation),
     Radio(RadioInputActivation),
@@ -175,6 +177,11 @@ impl InputActivationType {
             InputType::Button(_) => Some(Self::Button(ButtonInputActivation)),
             InputType::Checkbox(_) => Some(Self::Checkbox(CheckboxInputActivation)),
             InputType::Color(_) => Some(Self::Color(ColorInputActivation)),
+            InputType::Date(_) |
+            InputType::Time(_) |
+            InputType::Month(_) |
+            InputType::Week(_) |
+            InputType::DatetimeLocal(_) => Some(Self::DateTime(DateTimeInputActivation)),
             InputType::File(_) => Some(Self::File(FileInputActivation)),
             InputType::Image(_) => Some(Self::Image(ImageInputActivation)),
             InputType::Radio(_) => Some(Self::Radio(RadioInputActivation)),
@@ -189,6 +196,7 @@ impl InputActivationType {
             Self::Button(input_type) => input_type as &dyn SpecificInputActivationType,
             Self::Checkbox(input_type) => input_type as &dyn SpecificInputActivationType,
             Self::Color(input_type) => input_type as &dyn SpecificInputActivationType,
+            Self::DateTime(input_type) => input_type as &dyn SpecificInputActivationType,
             Self::File(input_type) => input_type as &dyn SpecificInputActivationType,
             Self::Image(input_type) => input_type as &dyn SpecificInputActivationType,
             Self::Radio(input_type) => input_type as &dyn SpecificInputActivationType,
@@ -404,7 +412,12 @@ pub(crate) trait SpecificInputType {
     }
 
     /// <https://html.spec.whatwg.org/multipage/#the-required-attribute%3Asuffering-from-being-missing>
-    fn suffers_from_being_missing(&self, input: &HTMLInputElement, value: &DOMString) -> bool {
+    fn suffers_from_being_missing(
+        &self,
+        _no_gc: &NoGC,
+        input: &HTMLInputElement,
+        value: &DOMString,
+    ) -> bool {
         input.Required() &&
             input.value_mode() == ValueMode::Value &&
             input.is_mutable() &&
@@ -507,6 +520,22 @@ pub(crate) trait SpecificInputType {
         _checked: bool,
         _previously_checked: bool,
     ) {
+    }
+}
+
+/// Mercury: the click activation of a date/time input opens its picker (ED15).
+#[derive(Clone, Copy)]
+pub(crate) struct DateTimeInputActivation;
+
+impl SpecificInputActivationType for DateTimeInputActivation {
+    fn activation_behavior(
+        &self,
+        cx: &mut js::context::JSContext,
+        input: &HTMLInputElement,
+        _event: &Event,
+        _target: &EventTarget,
+    ) {
+        input.show_the_picker_if_applicable(cx);
     }
 }
 

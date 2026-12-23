@@ -83,7 +83,7 @@ fn slint_gets_its_royalty_free_exception_and_only_that_branch_is_credited() {
 #[test]
 fn vendor_toml_lists_servo_and_slints_winit_backend_with_its_licence_note() {
     let vendor = VendorFile::load(&root()).unwrap();
-    let servo = vendor.find("servo", "0.8.0").expect("servo is vendored");
+    let servo = vendor.find("servo", "0.9.0").expect("servo is vendored");
     assert_eq!(
         servo.repository.as_deref(),
         Some("https://github.com/servo/servo")

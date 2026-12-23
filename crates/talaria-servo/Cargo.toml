@@ -7,6 +7,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mercury-userscripts = { path = "../mercury-userscripts" }
 # a11y-1: the page tree reaches the window (`src/accessibility.rs`).
 accesskit.workspace = true
 adblock.workspace = true
@@ -22,6 +23,8 @@ rusqlite.workspace = true
 serde_json.workspace = true
 servo.workspace = true
 talaria-core = { path = "../talaria-core" }
+# net-2: the sign-in exception list and the TLS summary (Servo-free, EC5/EC26).
+mercury-net-policy = { path = "../mercury-net-policy" }
 # a11y-1: which tab's page tree reaches the window (`src/accessibility.rs`).
 mercury-a11y = { path = "../mercury-a11y" }
 # print: the capture machine, page setup and the print flow (`src/full_page.rs`).
@@ -30,6 +33,8 @@ mercury-print = { path = "../mercury-print" }
 mercury-url-clean = { path = "../mercury-url-clean" }
 # site security: Mercury's error pages, and Servo's other resources (patched, see Cargo.toml).
 getrandom.workspace = true
+# R14 EC1: the content sandbox the engine hook uses (`content_sandbox.rs`).
+mercury-sandbox = { path = "../mercury-sandbox" }
 mercury-proxy = { path = "../mercury-proxy" }
 # reading: the reader page the `mercury-reader:` handler serves (`reader_protocol.rs`).
 mercury-reader = { path = "../mercury-reader" }
@@ -44,10 +49,10 @@ mercury-view-source = { path = "../mercury-view-source" }
 image.workspace = true
 # sh-pages: the engine's own bad-port list (`should_request_be_blocked_due_to_a_bad_port`), HSTS
 # list, cookie jar type and locale, reused by the re-fetch so that it follows the same rules.
-servo-net = "=0.8.0"
-servo-net-traits = "=0.8.0"
+servo-net = "=0.9.0"
+servo-net-traits = "=0.9.0"
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
-servo-default-resources = "=0.8.0"
+servo-default-resources = "=0.9.0"
 url.workspace = true
 
 # The content process's parent watchdog (`content_process.rs`) is Unix-only.
@@ -93,4 +98,6 @@ objc2-foundation = { workspace = true, features = [
 accesskit_consumer.workspace = true
 # find: runs the find-in-page script's tests in a JavaScript engine written in Rust.
 boa_engine.workspace = true
+# ext-engine-a: the parity test between the engine's match-pattern matcher and the shell's.
+mercury-extensions = { path = "../mercury-extensions" }
 tempfile.workspace = true

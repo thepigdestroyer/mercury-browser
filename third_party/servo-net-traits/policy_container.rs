@@ -9,6 +9,8 @@ use malloc_size_of_derive::MallocSizeOf;
 use serde::{Deserialize, Serialize};
 
 use crate::ReferrerPolicy;
+// Mercury: Permissions Policy data (PERM-1, EC18).
+use crate::permissions_policy::PermissionsPolicy;
 
 /// When a policy container is associated with a request, it has an additional state of "Client". As
 /// per the spec:
@@ -39,13 +41,15 @@ impl RequestPolicyContainer {
 /// <https://html.spec.whatwg.org/multipage/#policy-containers>
 #[derive(Clone, Debug, Default, Deserialize, MallocSizeOf, Serialize)]
 pub struct PolicyContainer {
-    #[ignore_malloc_size_of = "Defined in rust-content-security-policy"]
     /// <https://html.spec.whatwg.org/multipage/#policy-container-csp-list>
     pub csp_list: Option<CspList>,
     /// <https://html.spec.whatwg.org/multipage/#policy-container-embedder-policy>
     pub embedder_policy: EmbedderPolicy,
     /// <https://html.spec.whatwg.org/multipage/#policy-container-referrer-policy>
     pub referrer_policy: ReferrerPolicy,
+    /// <https://html.spec.whatwg.org/multipage/#policy-container-permissions-policy>
+    /// Mercury: Permissions Policy (PERM-1, EC18).
+    pub permissions_policy: PermissionsPolicy,
 }
 
 impl PolicyContainer {

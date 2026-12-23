@@ -1,23 +1,63 @@
-# Mercury's changes to servo-script-bindings 0.8.0, against the crate as published on crates.io
-# (SHA-256 75f9bbcb6eb03e96610c1cbd9e71a26869874178e4f109a9a1c3f810bce88f81). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-script-bindings 0.9.0, against the crate as published on crates.io
+# (SHA-256 09ad82fec7474c9eb617084276fa3e85ea10bbe33cd50e76b7c57f11b37eb423). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-script-bindings.
-diff --git a/Cargo.toml b/Cargo.toml
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -82,7 +82,8 @@
- features = ["std"]
-
- [dependencies.js]
--version = "=0.26.13"
-+# Mercury: mozjs 0.27.0 (SpiderMonkey 153.7.0, mozjs_sys 153.7.0-0) for its security fixes, servo/servo#49907.
-+version = "=0.27.0"
- features = [
-     "intl",
-     "libz-sys",
 diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 --- a/codegen/Bindings.conf
 +++ b/codegen/Bindings.conf
-@@ -871,8 +871,9 @@
+@@ -140,7 +140,7 @@
+ },
+
+ 'Clipboard': {
+-    'realm': ['ReadText', 'WriteText'],
++    'realm': ['Read', 'ReadText', 'Write', 'WriteText'],
+ },
+
+ 'ClipboardItem': {
+@@ -168,6 +168,13 @@
+     'cx': ['Subscribe', 'GetSubscriptions', 'Unsubscribe'],
+ },
+
++# Mercury: the extension bridge of the ext lane (ext-engine-a, EE24): `call` takes the realm,
++# and the lane's own helper trait declares its `Func` gate.
++'MercuryExtensionBridge': {
++    'cx': ['Call'],
++    'additionalTraits': ["crate::interfaces::MercuryExtensionBridgeHelpers"],
++},
++
+ 'CountQueuingStrategy': {
+     'cx': ['GetSize'],
+ },
+@@ -180,6 +187,13 @@
+     'realm': ['Get', 'Store', 'Create', 'PreventSilentAccess'],
+ },
+
++# Mercury: the content-script global of the ext lane (ext-engine-a, EE21). It has its own
++# compartment (chosen by a Rust hook in interface.rs, not `useSystemCompartment`), so that the
++# page can neither see nor reach it; its origin is the page's.
++'ContentScriptGlobalScope': {
++    'additionalTraits': ["crate::interfaces::HasOrigin"],
++},
++
+ 'CSS': {
+     'cx': ['PaintWorklet'],
+ },
+@@ -862,6 +876,7 @@
+         'Select',
+         'SelectFiles',
+         'SetCustomValidity',
++        'ShowPicker',
+         'SetRangeText',
+         'SetRangeText_',
+         'ShowPicker',
+@@ -1083,6 +1098,7 @@
+
+ 'HTMLVideoElement': {
+     'weakReferenceable': True,
++    'cx': ['GetVideoPlaybackQuality'], # Mercury: (MED-1b)
+ },
+
+ 'IDBCursor': {
+@@ -1101,8 +1117,9 @@
      'cx': ['Cmp', 'Databases', 'DeleteDatabase', 'Open'],
  },
 
@@ -28,8 +68,8 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'IDBKeyRange': {
-@@ -918,6 +919,12 @@
-     'cx': ['Blur', 'Focus'],
+@@ -1149,6 +1166,12 @@
+     'cx': ['Blur', 'Dataset', 'Focus'],
  },
 
 +# Mercury: Web Locks (servo/servo#47981). `realm` like StorageManager's promise methods; the pull request
@@ -41,7 +81,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaDevices': {
      'realm': ['GetUserMedia'],
      'cx': ['EnumerateDevices'],
-@@ -935,6 +942,17 @@
+@@ -1166,6 +1189,17 @@
      'cx': ['GetMetadata'],
  },
 
@@ -59,7 +99,7 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  'MediaStreamTrack': {
      'cx': ['Clone'],
  },
-@@ -975,9 +993,10 @@
+@@ -1210,9 +1244,10 @@
      'realm': ['Disable', 'Enable', 'GetState', 'SetHeaderValue'],
  },
 
@@ -70,8 +110,19 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
 +        'Storage', 'Plugins', 'UserActivation', 'WakeLock', 'Xr', 'MediaDevices', 'MediaSession', 'Permissions', 'GetGamepads', 'Locks'],
  },
 
- 'WakeLock': {
-@@ -1520,8 +1539,9 @@
+ 'SVGCircleElement': {
+@@ -1315,6 +1350,10 @@
+     'realm': ['Request'],
+ },
+
++'WakeLockSentinel': {
++    'realm': ['Release'],
++},
++
+ 'Node': {
+     'cx': ['AppendChild', 'ChildNodes', 'CloneNode', 'InsertBefore', 'Normalize', 'RemoveChild', 'ReplaceChild', 'SetNodeValue', 'SetTextContent'],
+     'no_gc': ['CompareDocumentPosition'],
+@@ -1940,8 +1979,9 @@
      'realm': ['CreateImageBitmap', 'CreateImageBitmap_', 'Fetch'],
  },
 
@@ -82,41 +133,221 @@ diff --git a/codegen/Bindings.conf b/codegen/Bindings.conf
  },
 
  'Worklet': {
-diff --git a/codegen/codegen.py b/codegen/codegen.py
---- a/codegen/codegen.py
-+++ b/codegen/codegen.py
-@@ -9528,7 +9528,8 @@
- def process_arg(expr: str, arg: IDLArgument | FakeArgument) -> str:
-     if arg.type.isGeckoInterface() and not arg.type.unroll().inner.isCallback():
-         if arg.variadic or arg.type.isSequence():
--            expr += ".r()"
-+            # Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+            expr += ".as_ref_slice()"
-         elif arg.type.nullable() and arg.optional and not arg.defaultValue:
-             expr += ".as_ref().map(Option::as_deref)"
-         elif arg.type.nullable() or arg.optional and not arg.defaultValue:
-diff --git a/root.rs b/root.rs
---- a/root.rs
-+++ b/root.rs
-@@ -461,7 +461,8 @@
-     T: JSTraceable + DomObject,
- {
-     /// Returns the slice of `T` references.
--    fn r(&self) -> &[&T];
-+    // Mercury: backport of servo/servo#49649 (10c279faeb3a): DomSlice::r() is now as_ref_slice(). Drop at the bump that has it.
-+    fn as_ref_slice(&self) -> &[&T];
+diff --git a/interface.rs b/interface.rs
+--- a/interface.rs
++++ b/interface.rs
+@@ -148,9 +148,14 @@
+     let mut options = RealmOptions::default();
+     options.creationOptions_.traceGlobal_ = Some(trace);
+     options.creationOptions_.sharedMemoryAndAtomics_ = false;
+-    if use_system_compartment {
++    // Mercury: the ext lane's content-script global gets a compartment of its own, never one
++    // shared with the page (EE21, mercury/world.rs).
++    if crate::mercury::world::take_isolated_compartment_request() {
+         options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
+         options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
++    } else if use_system_compartment {
++        options.creationOptions_.compSpec_ = CompartmentSpecifier::NewCompartmentAndZone;
++        options.creationOptions_.__bindgen_anon_1.comp_ = std::ptr::null_mut();
+     } else {
+         select_compartment(cx, &mut options);
+     }
+@@ -673,8 +678,8 @@
+             let global = GetNonCCWObjectGlobal(*new_target);
+             let proto_or_iface_cache = get_proto_or_iface_array(global);
+             desired_proto.set((*proto_or_iface_cache)[proto_id as usize]);
+-            if *new_target != *original_new_target &&
+-                !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
++            if *new_target != *original_new_target
++                && !js::rust::wrappers2::JS_WrapObject(cx, desired_proto)
+             {
+                 return Err(());
+             }
+diff --git a/interfaces.rs b/interfaces.rs
+--- a/interfaces.rs
++++ b/interfaces.rs
+@@ -138,6 +138,11 @@
+     fn is_servo_internal(cx: &mut JSContext, global: HandleObject) -> bool;
  }
 
- impl<T> DomSlice<T> for [Dom<T>]
-@@ -469,7 +470,7 @@
-     T: JSTraceable + DomObject,
- {
-     #[inline]
--    fn r(&self) -> &[&T] {
-+    fn as_ref_slice(&self) -> &[&T] {
-         let _ = mem::transmute::<Dom<T>, &T>;
-         unsafe { &*(self as *const [Dom<T>] as *const [&T]) }
-     }
++// Mercury: the ext lane's extension bridge (ext-engine-a, EE24): its `Func` gate.
++pub trait MercuryExtensionBridgeHelpers {
++    fn is_extension_context(cx: &mut JSContext, global: HandleObject) -> bool;
++}
++
+ pub trait TestBindingHelpers {
+     fn condition_satisfied(cx: &mut JSContext, global: HandleObject) -> bool;
+     fn condition_unsatisfied(cx: &mut JSContext, global: HandleObject) -> bool;
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -37,6 +37,8 @@
+ pub mod like;
+ mod lock;
+ mod mem;
++// Mercury: the ext lane's hooks (EE21); see mercury/mod.rs.
++pub mod mercury;
+ mod namespace;
+ pub mod num;
+ pub mod observablearray;
+diff --git a/mercury/mod.rs b/mercury/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/mod.rs
+@@ -0,0 +1,14 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EE21). It holds the
++// request that makes a content-script global get its own compartment, so that `interface.rs`
++// needs one hook line and `Bindings.conf` no `useSystemCompartment` (which would also replace
++// the runtime's trusted principals, spec D-E6).
++
++//! The ext lane's hooks into the binding generator's runtime.
++//!
++//! [`world`]: the compartment request a content-script global's creation sets.
++
++pub mod world;
+diff --git a/mercury/world.rs b/mercury/world.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/world.rs
+@@ -0,0 +1,36 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EE21). The content-script world's compartment.
++
++use std::cell::Cell;
++
++thread_local! {
++    /// Whether the next global created by `create_global_object` is a content-script global.
++    static ISOLATED_COMPARTMENT_REQUESTED: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Ask `create_global_object` to put the next global in a new compartment of its own.
++/// `servo-script`'s world calls it immediately before wrapping a `ContentScriptGlobalScope`.
++pub fn request_isolated_compartment() {
++    ISOLATED_COMPARTMENT_REQUESTED.with(|requested| requested.set(true));
++}
++
++/// Take the request: true exactly once per [`request_isolated_compartment`].
++pub(crate) fn take_isolated_compartment_request() -> bool {
++    ISOLATED_COMPARTMENT_REQUESTED.with(|requested| requested.replace(false))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_request_is_taken_exactly_once() {
++        assert!(!take_isolated_compartment_request());
++        request_isolated_compartment();
++        assert!(take_isolated_compartment_request());
++        assert!(!take_isolated_compartment_request());
++    }
++}
+diff --git a/webidls/ARIANotify.webidl b/webidls/ARIANotify.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/ARIANotify.webidl
+@@ -0,0 +1,31 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: A11Y-2 (EE8). New file: `ariaNotify()` for Element and Document, from the W3C ARIA
++// draft's ARIANotifyMixin (Baseline 2026). The implementation is in
++// `dom/document/accessibility_notify.rs`; announcements become transient live nodes.
++/*
++ * The origin of this IDL file is
++ * https://w3c.github.io/aria/#dom-window-arianotify
++ *
++ * Copyright © 2012 W3C® (MIT, ERCIM, Keio), All Rights Reserved. W3C
++ * liability, trademark and document use rules apply.
++ */
++
++// Mercury: A11Y-2 EE8. New file (the W3C ARIA draft's ARIANotifyMixin; upstream Servo 0.8 has none).
++interface mixin ARIANotifyMixin {
++  undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {});
++};
++
++dictionary AriaNotifyOptions {
++  AriaNotifyPriority priority = "normal";
++};
++
++enum AriaNotifyPriority {
++  "normal",
++  "high"
++};
++
++Element includes ARIANotifyMixin;
++Document includes ARIANotifyMixin;
+diff --git a/webidls/Clipboard.webidl b/webidls/Clipboard.webidl
+--- a/webidls/Clipboard.webidl
++++ b/webidls/Clipboard.webidl
+@@ -8,9 +8,11 @@
+
+ [SecureContext, Exposed=Window, Pref="dom_async_clipboard_enabled"]
+ interface Clipboard : EventTarget {
+-  // Promise<ClipboardItems> read();
++  // Mercury: read() and write() enabled (lane txt-2, ED16); the pref stays.
++  Promise<ClipboardItems> read();
+   Promise<DOMString> readText();
+-  // Promise<undefined> write(ClipboardItems data);
++  // Mercury: write() enabled (lane txt-2, ED16).
++  Promise<undefined> write(ClipboardItems data);
+   Promise<undefined> writeText(DOMString data);
+ };
+
+diff --git a/webidls/ContentScriptGlobalScope.webidl b/webidls/ContentScriptGlobalScope.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/ContentScriptGlobalScope.webidl
+@@ -0,0 +1,13 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file is Mercury's own (lane ext-engine-a, EE21). The content-script world's
++// global: one per (window, extension), in its own compartment of the page's zone
++// (third_party/servo-script/dom/contentscriptglobalscope.rs). Its prototype chain reaches the
++// page window through a cross-compartment wrapper, so `document`, `fetch`, `setTimeout` and
++// every Window-exposed interface work and are created in the page's realm.
++
++[Global=ContentScript, Exposed=ContentScript]
++interface ContentScriptGlobalScope: GlobalScope {
++};
+diff --git a/webidls/EventTarget.webidl b/webidls/EventTarget.webidl
+--- a/webidls/EventTarget.webidl
++++ b/webidls/EventTarget.webidl
+@@ -5,7 +5,9 @@
+  * https://dom.spec.whatwg.org/#interface-eventtarget
+  */
+
+-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
++// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
++// `AbortSignal` is `Exposed=*`, so every global a child is exposed in must have its parent too.
++[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
+ // skip-unless CARGO_FEATURE_DEVTOOLS begin
+ ,DebuggerGlobalScope
+ // skip-unless CARGO_FEATURE_DEVTOOLS end
+diff --git a/webidls/GlobalScope.webidl b/webidls/GlobalScope.webidl
+--- a/webidls/GlobalScope.webidl
++++ b/webidls/GlobalScope.webidl
+@@ -5,7 +5,8 @@
+ // This interface is entirely internal to Servo, and should not be accessible to
+ // web pages.
+
+-[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow
++// Mercury: ContentScript is the ext lane's content-script global (ext-engine-a, EE21).
++[Exposed=(Window,Worker,Worklet,DissimilarOriginWindow,ContentScript
+ // skip-unless CARGO_FEATURE_DEVTOOLS begin
+ ,DebuggerGlobalScope
+ // skip-unless CARGO_FEATURE_DEVTOOLS end
 diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 --- a/webidls/HTMLMediaElement.webidl
 +++ b/webidls/HTMLMediaElement.webidl
@@ -130,6 +361,20 @@ diff --git a/webidls/HTMLMediaElement.webidl b/webidls/HTMLMediaElement.webidl
 
  [Exposed=Window, Abstract]
  interface HTMLMediaElement : HTMLElement {
+diff --git a/webidls/HTMLVideoElement.webidl b/webidls/HTMLVideoElement.webidl
+--- a/webidls/HTMLVideoElement.webidl
++++ b/webidls/HTMLVideoElement.webidl
+@@ -18,3 +18,10 @@
+   [Pref="media_testing_enabled"]
+   attribute EventHandler onpostershown;
+ };
++
++// Mercury: (MED-1b) https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality
++// (lane med-1b, decision D5), behind `dom_media_source_enabled`.
++partial interface HTMLVideoElement {
++  [Pref="dom_media_source_enabled"]
++  VideoPlaybackQuality getVideoPlaybackQuality();
++};
 diff --git a/webidls/IDBIndex.webidl b/webidls/IDBIndex.webidl
 --- a/webidls/IDBIndex.webidl
 +++ b/webidls/IDBIndex.webidl
@@ -259,6 +504,24 @@ diff --git a/webidls/MediaStreamTrack.webidl b/webidls/MediaStreamTrack.webidl
 +enum MediaStreamTrackState {
 +    "live",
 +    "ended"
++};
+diff --git a/webidls/MercuryExtensionBridge.webidl b/webidls/MercuryExtensionBridge.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/MercuryExtensionBridge.webidl
+@@ -0,0 +1,13 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file is Mercury's own (lane ext-engine-a, EE24). The extension bridge: a page
++// gets one as `mercuryExtension` only when it is an extension page (mercury-extension://) or a
++// content-script world, never an ordinary page (the Func gate).
++
++[Exposed=(Window,ContentScript), Func="MercuryExtensionBridge::is_extension_context"]
++interface MercuryExtensionBridge : EventTarget {
++  // The arguments and the result are JSON strings; the engine never parses them.
++  [Throws] Promise<DOMString> call(DOMString namespace, DOMString function, DOMString argsJson);
 +};
 diff --git a/webidls/Navigator.webidl b/webidls/Navigator.webidl
 --- a/webidls/Navigator.webidl
@@ -482,6 +745,38 @@ diff --git a/webidls/URL.webidl b/webidls/URL.webidl
    static undefined revokeObjectURL(DOMString url);
 
    USVString toJSON();
+diff --git a/webidls/VideoPlaybackQuality.webidl b/webidls/VideoPlaybackQuality.webidl
+new file mode 100644
+--- /dev/null
++++ b/webidls/VideoPlaybackQuality.webidl
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
++
++// Mercury: (MED-1b) written by Mercury from the Media Playback Quality specification (lane med-1b,
++// decision D5), behind `dom_media_source_enabled` like the rest of Media Source Extensions.
++// https://w3c.github.io/media-playback-quality/#videoplaybackquality
++
++[Exposed=Window, Pref="dom_media_source_enabled"]
++interface VideoPlaybackQuality {
++  readonly attribute DOMHighResTimeStamp creationTime;
++  readonly attribute unsigned long totalVideoFrames;
++  readonly attribute unsigned long droppedVideoFrames;
++  readonly attribute unsigned long corruptedVideoFrames;
++};
+diff --git a/webidls/WakeLock.webidl b/webidls/WakeLock.webidl
+--- a/webidls/WakeLock.webidl
++++ b/webidls/WakeLock.webidl
+@@ -21,6 +21,7 @@
+   readonly attribute boolean released;
+   readonly attribute WakeLockType type;
+
+-  // Promise<void> release();
+-  // attribute EventHandler onrelease;
++  // Mercury: release() and onrelease are enabled with the sentinel's implementation (H22).
++  Promise<undefined> release();
++  attribute EventHandler onrelease;
+ };
 diff --git a/webidls/WebLock.webidl b/webidls/WebLock.webidl
 new file mode 100644
 --- /dev/null

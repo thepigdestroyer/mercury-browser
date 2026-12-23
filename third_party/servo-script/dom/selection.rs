@@ -36,16 +36,14 @@ use crate::dom::comparator::compare_dom_positions;
 use crate::dom::document::Document;
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::iterators::{PrePostIteration, UnrootedFollowingFlatTreeNodesTraversal};
-use crate::dom::node::{Node, NodeTraits};
 use crate::dom::range::Range;
 use crate::dom::selection_range::{RootedSelectionBoundary, SelectionBoundary, SelectionRange};
 use crate::dom::staticrange::StaticRange;
 use crate::dom::traversal::FlatTreeForSelectionNoGcTraversal;
-// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 use crate::dom::types::{HTMLInputElement, HTMLTextAreaElement, ShadowRoot};
-// Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it. (`Element` joins
-// this line; upstream also moved the `Node` and `NodeTraits` imports here.)
-use crate::dom::{CharacterData, Element, FlatTreeParent, NodeDamage, NodeFlags, StartOrEnd};
+use crate::dom::{
+    CharacterData, Element, FlatTreeParent, Node, NodeDamage, NodeFlags, NodeTraits, StartOrEnd,
+};
 
 /// Used value of [`user-select`](https://drafts.csswg.org/css-ui-4/#propdef-user-select):
 /// like the computed value but excludes `auto`.
@@ -532,6 +530,20 @@ impl Selection {
         let (container, offset) = match self.direction.get() {
             Direction::Forwards => (range.start.container.as_rooted(), range.start.offset),
             _ => (range.end.container.as_rooted(), range.end.offset),
+        };
+        Some(RootedSelectionBoundary::new_with_utf16_offset(
+            container, offset,
+        ))
+    }
+
+    // Mercury: A11Y-2 EE6-C. The focus end, beside composed_anchor_position: the selection the
+    // accessibility tree reports needs both ends.
+    pub(crate) fn composed_focus_position(&self) -> Option<RootedSelectionBoundary> {
+        let range = self.range.borrow();
+        let range = range.as_ref()?;
+        let (container, offset) = match self.direction.get() {
+            Direction::Forwards => (range.end.container.as_rooted(), range.end.offset),
+            _ => (range.start.container.as_rooted(), range.start.offset),
         };
         Some(RootedSelectionBoundary::new_with_utf16_offset(
             container, offset,
@@ -1717,7 +1729,6 @@ impl<'no_gc> FlatTreeSelection<'no_gc> {
         })
     }
 
-    // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
     fn is_collapsed(&self) -> bool {
         self.start.container == self.end.container && self.start.offset == self.end.offset
     }
@@ -1785,7 +1796,6 @@ impl<'no_gc> Iterator for VisibleSelectionTraversal<'no_gc> {
                         self.skip_subtree = true;
                     }
 
-                    // Mercury: backport of servo/servo#49885 (afc9224b1). Drop at the bump that has it.
                     if let Some(element) = node.downcast::<Element>() &&
                         let Some(shadow_root) = element.shadow_root() &&
                         shadow_root.is_user_agent_widget()
@@ -1883,6 +1893,10 @@ impl<'no_gc> VisibleSelectionFlagUpdate<'no_gc> {
         character_data: &CharacterData,
         range: Option<RangeAny<Utf32CodeUnits>>,
     ) {
+        // Mercury: A11Y-2 EE6-C. The text node's selection changed: its Label carries the new one.
+        crate::dom::document::accessibility_attributes::damage_for_selection_change(
+            character_data.upcast::<Node>(),
+        );
         if character_data.set_text_run_selection(range, self.paints_caret) {
             self.needs_new_display_list = true;
         } else {
@@ -1902,7 +1916,6 @@ impl<'no_gc> VisibleSelectionFlagUpdate<'no_gc> {
                 flat_tree_selection.range_for_character_data(character_data)
             });
             self.set_character_data_selection(character_data, range);
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         } else if node.set_element_selection(
             flat_tree_selection.is_some_and(|selection| !selection.is_collapsed()),
         ) {

@@ -24,8 +24,10 @@ Work happens on the `mercury` branch. Each feature is developed on its own branc
 11. [Camera and microphone](media-capture.md): how pages get them, and testing with fake devices only.
 12. [PDF viewer](pdf.md): how a PDF reaches the viewer, where PDFium comes from and how it is pinned, the helper process and its protocol, and the limits.
 13. [Media Source Extensions](media-source.md): how `MediaSource` and `SourceBuffer` run on Mercury's own backend, the development switch, and the test pages.
-14. [Releases](releases.md): the macOS disk image, the Linux archive, the update manifest and the documentation site.
-15. [Contributing](contributing.md): how to prepare a focused, reviewable change.
+14. [Testing Media Source Extensions](mse-testing.md): the one command for the window run (pages, WPT, dash.js, Shaka, hls.js), the failure classes, and the by-hand list for real sites.
+15. [Content sandbox](sandbox.md): the macOS Seatbelt confinement of content processes, staged off, and how to finish and verify its profile.
+16. [Releases](releases.md): the macOS disk image, the Linux archive, the update manifest and the documentation site.
+17. [Contributing](contributing.md): how to prepare a focused, reviewable change.
 
 ## Repository map
 
@@ -52,6 +54,8 @@ Work happens on the `mercury` branch. Each feature is developed on its own branc
 | `crates/mercury-filter-lists` | The ad and tracker filter lists as data files with a manifest, the engine built from them at start-up, and the background updates |
 | `crates/mercury-site-security` | Internationalised names shown safely, Mercury's network, certificate and crash pages, and the certificate-exception request |
 | `crates/mercury-proxy` | Which proxy Mercury uses, with no engine inside: the system's proxy settings as data, the choice between them and the `http_proxy`, `https_proxy` and `no_proxy` variables, and `mercury_proxy::apply_process_proxy`, which every reqwest client that talks to the web calls so that it goes where Servo's requests go |
+| `crates/mercury-dnr` | The `declarativeNetRequest` evaluator for browser extensions: rule parsing, limits, URL filters, and the verdict or request rewrite for one request, without the engine ([details](extensions.md#declarativenetrequest-mercury-dnr)) |
+| `crates/mercury-extensions` | Browser extensions without the engine: reading and verifying `.crx` and `.xpi` packages, the manifest, the update-check model and the permission model ([details](extensions.md)) |
 | `crates/mercury-tab-snapshots` | Small pictures of the open tabs, for the Orbit view, kept in memory only: the shrink to at most 480 by 300 pixels, the store under a 128 MB cap and the rules for when a picture is taken ([details](servo-integration.md#tab-snapshots)) |
 | `crates/mercury-option-keys` | The ⌥ group-key state machine, a pure module with injected time: quick ⌥ + letter passes to the page, a 0.4 s hold opens the "Switch group" card, letter then digit then ⌥ up commits. Nothing wires it into the keyboard yet |
 | `crates/mercury-toolbar` | The toolbar's items and their order, as data: the item kinds and their stored ids, the leading and trailing regions around the address field with the rules that keep them valid and repair a damaged or newer file, and customise-mode undo. No engine and no Slint |

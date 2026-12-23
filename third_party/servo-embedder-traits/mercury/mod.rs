@@ -23,11 +23,15 @@
 //! `Core::Probe`, and never a payload: what a page sent must not reach a log.
 
 mod a11y;
+mod clipboard;
 mod core;
+mod ext;
+mod forms;
 mod media;
 mod net;
 mod page;
 mod print;
+mod sandbox;
 mod text;
 
 use std::fmt;
@@ -36,11 +40,15 @@ use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 
 pub use self::a11y::*;
+pub use self::clipboard::*;
 pub use self::core::*;
+pub use self::ext::*;
+pub use self::forms::*;
 pub use self::media::*;
 pub use self::net::*;
 pub use self::page::*;
 pub use self::print::*;
+pub use self::sandbox::*;
 pub use self::text::*;
 
 /// A message from the engine to Mercury, grouped by the lane that owns it.
@@ -57,14 +65,17 @@ pub enum MercuryEmbedderMsg {
     A11y(A11yMsg),
     /// Media: MSE, EME, autoplay, capture and WebRTC (the `media` lane).
     Media(MediaMsg),
-    /// Network and privacy messages that need the embedder (the `net` lane).
-    Net(NetMsg),
+    /// Network and privacy messages that need the embedder (the `net` lane). Boxed: the lane's message
+    /// enum is larger than a pointer, and the wrapper crosses the process boundary.
+    Net(Box<NetMsg>),
     /// Page and document features: storage, locks, viewport (the `page` lane).
     Page(PageMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
     Text(TextMsg),
     /// Printing requested by the page or the browser (the `print` lane).
     Print(PrintMsg),
+    /// User scripts, content scripts, the extension bridge and frames (the `ext` lane).
+    Ext(ExtMsg),
 }
 
 impl fmt::Debug for MercuryEmbedderMsg {
@@ -74,10 +85,11 @@ impl fmt::Debug for MercuryEmbedderMsg {
             Self::Core(message) => message.into(),
             Self::A11y(message) => message.into(),
             Self::Media(message) => message.into(),
-            Self::Net(message) => message.into(),
+            Self::Net(message) => (&**message).into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
             Self::Print(message) => message.into(),
+            Self::Ext(message) => message.variant_name(),
         };
         write!(formatter, "{lane}::{variant}")
     }
@@ -99,6 +111,7 @@ mod tests {
         assert_send_static::<PageMsg>();
         assert_send_static::<TextMsg>();
         assert_send_static::<PrintMsg>();
+        assert_send_static::<ExtMsg>();
     }
 
     #[test]
@@ -132,10 +145,10 @@ mod tests {
             size <= EMBEDDER_MSG_SIZE_IN_SERVO_0_8 + size_of::<usize>(),
             "EmbedderMsg is {size} bytes; Servo 0.8.0 had {EMBEDDER_MSG_SIZE_IN_SERVO_0_8}"
         );
-        // The variant itself (a web view id and a message) is far smaller than the largest one:
-        // 12 bytes of `Option<WebViewId>` padded to 16, plus the 24-byte `MercuryEmbedderMsg`
-        // (an 8-byte discriminant and a 16-byte lane payload; see `mercury/net.rs`).
-        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 40);
+        // The variant itself (a web view id and a message) is pinned at its size with the real
+        // lane payloads (page's MainDocumentResponse is the largest). A bigger payload must be
+        // boxed rather than grow the enum: the assertion above is the one that must hold.
+        assert!(size_of::<(Option<servo_base::id::WebViewId>, MercuryEmbedderMsg)>() <= 136);
     }
 
     #[test]

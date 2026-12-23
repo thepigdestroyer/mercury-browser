@@ -58,6 +58,8 @@ pub mod filemanager_thread;
 pub mod http_status;
 pub mod image_cache;
 pub mod mime_classifier;
+// Mercury: Permissions Policy data (PERM-1, EC18).
+pub mod permissions_policy;
 pub mod policy_container;
 pub mod pub_domains;
 pub mod quality;
@@ -634,10 +636,52 @@ impl ResourceThreads {
             .send(CoreResourceMsg::ClearHstsHost(host.to_owned()));
     }
 
-    pub fn revoke_certificate_exception(&self, host: &str) {
-        let _ = self.core_thread.send(
-            CoreResourceMsg::RevokeCertificateException(host.to_owned()),
-        );
+    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
+        let sites = sites.iter().map(|site| site.to_string()).collect();
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ClearCacheForSites(sites, sender));
+        let _ = receiver.recv();
+    }
+
+    // Mercury: certificate exceptions (EC27, net-2). A revoke rebuilds this stack's HTTP client.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RevokeCertificateException(
+                host.to_owned(),
+                sender,
+            ));
+        receiver.recv().unwrap_or(0)
+    }
+
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::RestoreCertificateException(
+                host.to_owned(),
+                certificate.to_vec(),
+                sender,
+            ));
+        receiver
+            .recv()
+            .unwrap_or_else(|_| Err("the network thread did not answer".to_owned()))
+    }
+
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ListCertificateExceptions(sender));
+        receiver.recv().unwrap_or_default()
     }
 
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
@@ -748,6 +792,12 @@ impl ResourceThreads {
             .core_thread
             .send(CoreResourceMsg::EmbedderClearSessionCookies(id));
     }
+
+    pub fn store_cache_to_disk(&self, sender: GenericSender<()>) {
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::StoreCacheToDisk(sender));
+    }
 }
 
 impl GenericSend<CoreResourceMsg> for ResourceThreads {
@@ -777,6 +827,8 @@ pub enum MessageData {
 
 #[derive(Debug, Deserialize, Serialize, MallocSizeOf)]
 pub enum WebSocketDomAction {
+    /// Abort connection establishment, even if the network has already connected.
+    Abort,
     SendMessage(MessageData),
     Close(Option<u16>, Option<String>),
 }
@@ -855,7 +907,6 @@ pub enum CoreResourceMsg {
     // (servo-net/resource_thread.rs).
     ListHstsHosts(GenericSender<Vec<String>>),
     ClearHstsHost(String),
-    RevokeCertificateException(String),
     /// Retrieve the stored cookies as a vector for the given URL.
     /// The response is sent via the provided sender.
     GetCookiesForUrl(
@@ -887,7 +938,6 @@ pub enum CoreResourceMsg {
     /// Delete all session cookies (cookies without an expiry or max-age).
     DeleteSessionCookies(GenericSender<()>),
     DeleteCookie(ServoUrl, String),
-    DeleteCookieAsync(CookieStoreId, ServoUrl, String),
     NewCookieListener(
         CookieStoreId,
         GenericCallback<CookieAsyncResponse>,
@@ -905,6 +955,14 @@ pub enum CoreResourceMsg {
     GetCacheEntries(GenericSender<Vec<CacheEntryDescriptor>>),
     /// Clear the network cache.
     ClearCache(Option<GenericSender<()>>),
+    // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+    ClearCacheForSites(Vec<String>, GenericSender<()>),
+    // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
+    // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
+    // browser sends it to the public and the private stack.
+    RevokeCertificateException(String, GenericSender<usize>),
+    RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>),
+    ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
     /// Send the service worker network mediator for an origin to CoreResourceThread
     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
     /// Message forwarded to file manager's handler
@@ -916,6 +974,7 @@ pub enum CoreResourceMsg {
     CollectMemoryReport(ReportsChan),
     RevokeTokenForFile(BlobTokenRevocationRequest),
     RefreshTokenForFile(BlobTokenRefreshRequest),
+    StoreCacheToDisk(GenericSender<()>),
 }
 
 #[derive(Debug, Deserialize, MallocSizeOf, Serialize)]
@@ -1300,17 +1359,22 @@ pub enum CookieSource {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CookieChange {
-    changed: Vec<Serde<Cookie<'static>>>,
-    deleted: Vec<Serde<Cookie<'static>>>,
+    pub cookie: Serde<Cookie<'static>>,
+    pub type_: CookieChangeType,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum CookieChangeType {
+    Changed,
+    Deleted,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum CookieData {
-    Change(CookieChange),
+    Change(Vec<CookieChange>),
     Get(Option<Serde<Cookie<'static>>>),
     GetAll(Vec<Serde<Cookie<'static>>>),
     Set(Result<(), ()>),
-    Delete(Result<(), ()>),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

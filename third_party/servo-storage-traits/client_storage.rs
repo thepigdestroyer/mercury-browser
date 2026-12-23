@@ -178,7 +178,7 @@ impl FromStr for Mode {
 }
 
 /// <https://storage.spec.whatwg.org/#storage-identifier>
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum StorageIdentifier {
     Caches,
     IndexedDB,
@@ -268,6 +268,13 @@ pub enum ClientStorageThreadMessage {
     Estimate {
         origin: ImmutableOrigin,
         sender: GenericCallback<Result<(u64, u64), String>>,
+    },
+    // Mercury: clear the client-side storage (IndexedDB, Cache Storage, service workers) of sites (EC11, net-2).
+    ClearSites {
+        sites: Vec<String>,
+        identifiers: Vec<StorageIdentifier>,
+        /// The number of storage shelves that were cleared.
+        sender: GenericSender<usize>,
     },
     Exit(GenericSender<()>),
 }

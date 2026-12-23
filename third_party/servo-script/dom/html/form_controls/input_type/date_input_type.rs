@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use crate::dom::bindings::str::{DOMString, FromInputValueString, ToInputValueString};
 use crate::dom::html::form_controls::htmlinputelement::HTMLInputElement;
 use crate::dom::html::form_controls::input_type::SpecificInputType;
+use crate::dom::node::UnbindContext;
 use crate::dom::html::form_controls::input_type::text_input_widget::TextInputWidget;
 
 #[derive(Default, JSTraceable, MallocSizeOf, PartialEq)]
@@ -18,6 +19,23 @@ pub(crate) struct DateInputType {
 }
 
 impl SpecificInputType for DateInputType {
+    // Mercury: the picker of this date/time type (ED15).
+    fn show_the_picker_if_applicable(&self, cx: &mut JSContext, input: &HTMLInputElement) {
+        crate::dom::mercury_forms::show_date_time_picker(cx, input);
+    }
+
+    fn unbind_from_tree(
+        &self,
+        _cx: &mut JSContext,
+        input: &HTMLInputElement,
+        _form_owner: Option<script_bindings::root::DomRoot<
+            crate::dom::html::form_controls::htmlformelement::HTMLFormElement,
+        >>,
+        _context: &UnbindContext,
+    ) {
+        crate::dom::mercury_forms::hide_date_time_picker(input);
+    }
+
     fn text_input_widget(&self) -> Option<&DomRefCell<TextInputWidget>> {
         Some(&self.text_input_widget)
     }

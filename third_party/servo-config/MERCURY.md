@@ -1,9 +1,9 @@
-# Patched servo-config 0.8.0
+# Patched servo-config 0.9.0
 
-This directory vendors `servo-config` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-config` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`cdc1c3fa6136a6d3337ba6297118e3ce5194a9e5a17d41ef91a4973fde68d74e`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/config`,
+`abb47a952cc57d9fec613b313826289f7a098be87482c7885950f14e445f1599`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/config`,
 plus Mercury's changes in `third_party/patches/servo-config.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -57,6 +57,28 @@ Changes made by lane K0 (engine base, 19 Nov 2026). Mercury's own additions, not
   entries, `false`, last value wins, unknown and malformed entries returned, empty list, other names, `prefs::set`
   applying the list) and `engine_prefs::tests::every_stylo_name_exists_and_is_applied_by_servo`.
 - **Drop when:** Stylo or Servo forwards preferences by name (nothing like it in Servo main on 19 Nov 2026).
+
+### 3. The smooth-scrolling switch (ED20, lane scr-1) — `prefs.rs`
+
+- **What:** `dom_smooth_scrolling_enabled: bool`, default `true`, read in
+  `servo-script/dom/window/window.rs` `perform_a_scroll`: when it is off every scroll is instant, exactly as
+  before smooth scrolling existed. It is the reduced-motion switch until `matchMedia` exists (EB17).
+- **Why:** a page or a test must be able to turn the animation off, and reduced motion has no other way in
+  yet.
+- **Upstream:** none (`components/config/prefs.rs`).
+- **Tested by:** `talaria-servo` `engine_prefs` tests (the name exists) and the engine test
+  `mercury_scrolling`.
+- **Drop when:** `prefers-reduced-motion` is available and the animation honours it (EB17).
+
+### 4. The scroll-anchoring switch (ED21, lane scr-1) — `prefs.rs`
+
+- **What:** `layout_css_scroll_anchoring_enabled: bool`, default `true`, read in `servo-layout`
+  (`scroll_anchor_snapshot.rs` `capture`): when it is off no anchor is taken and no offset adjusted.
+- **Why:** a page or test must be able to turn the whole pass off while comparing behaviour with the
+  engine's, and a bug can be bisected to it.
+- **Upstream:** none (`components/config/prefs.rs`).
+- **Tested by:** the engine test `mercury_scrolling` (`scroll_anchoring_pref_off_does_not_anchor`).
+- **Drop when:** upstream implements scroll anchoring.
 
 ## Removing this directory
 

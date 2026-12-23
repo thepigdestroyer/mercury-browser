@@ -5,7 +5,7 @@
 //! (`localStorage`, `sessionStorage`) and the HTTP cache; and listing it, for the all-sites
 //! viewer (site-data lane).
 //!
-//! Servo 0.8 cannot clear any of these by date (`SiteDataManager` clears by site or all,
+//! Servo 0.9 cannot clear any of these by date (`SiteDataManager` clears by site or all,
 //! `NetworkManager::clear_cache` clears everything), so each kind is cleared entirely, whatever
 //! time range the user chose for history.
 
@@ -24,7 +24,8 @@ const ALL_KINDS: StorageType = StorageType::Cookies
 /// What to clear.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SiteDataKinds {
-    /// Every cookie, and every site's local and session storage.
+    /// Every cookie, and every site's local and session storage (and the client storage of
+    /// net-2: IndexedDB, Cache Storage, service-worker registrations).
     pub cookies_and_site_data: bool,
     /// The HTTP cache.
     pub cache: bool,
@@ -116,6 +117,16 @@ pub(crate) fn sites_to_clear(entries: &[SiteDataEntry], keep: &[String]) -> Vec<
         .map(|entry| entry.site.clone())
         .collect()
 }
+/// The storage kinds "cookies and site data" covers: web storage and net-2's client storage
+/// (IndexedDB, Cache Storage, service-worker registrations). The HTTP cache has its own flag,
+/// and cookies are cleared through `clear_cookies`.
+pub(crate) fn site_data_storage() -> StorageType {
+    StorageType::Local
+        | StorageType::Session
+        | StorageType::IndexedDb
+        | StorageType::CacheStorage
+        | StorageType::ServiceWorkers
+}
 
 impl ServoRuntime {
     /// Clears the chosen kinds of site data, all of it. Returns false if the engine's resource
@@ -126,7 +137,7 @@ impl ServoRuntime {
             if kinds.cookies_and_site_data {
                 let manager = servo.site_data_manager();
                 manager.clear_cookies(None);
-                let storage = StorageType::Local | StorageType::Session;
+                let storage = site_data_storage();
                 let sites = manager
                     .site_data(storage)
                     .iter()
@@ -195,13 +206,6 @@ impl ServoRuntime {
         }
     }
 
-    /// Revokes a certificate exception the user accepted this session.
-    pub fn revoke_certificate_exception(&self, host: &str) {
-        let servo = self.servo();
-        contained("revoking a certificate exception", || {
-            servo.network_manager().revoke_certificate_exception(host)
-        })
-    }
 }
 
 /// Clears the cookies and storage of every site not covered by `keep`; returns how many
@@ -229,6 +233,28 @@ fn clear_named(servo: &servo::Servo, sites: &[String]) {
     }
     let names = sites.iter().map(String::as_str).collect::<Vec<_>>();
     servo.site_data_manager().clear_site_data(&names, ALL_KINDS);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_data_clear_flags_include_the_new_storage_kinds() {
+        let storage = site_data_storage();
+        for kind in [
+            StorageType::Local,
+            StorageType::Session,
+            StorageType::IndexedDb,
+            StorageType::CacheStorage,
+            StorageType::ServiceWorkers,
+        ] {
+            assert!(storage.contains(kind), "{kind:?}");
+        }
+        // Cookies are cleared separately and the HTTP cache has its own flag.
+        assert!(!storage.contains(StorageType::Cookies));
+        assert!(!storage.contains(StorageType::HttpCache));
+    }
 }
 
 /// Runs `call`, which talks to the engine's site-data or network manager. Those calls are

@@ -8,7 +8,8 @@ use dom_struct::dom_struct;
 use js::context::JSContext;
 use js::conversions::ToJSValConvertible;
 use js::gc::MutableHandleValue;
-use js::jsval::NullValue;
+use js::jsapi::Heap;
+use js::jsval::{JSVal, NullValue};
 use js::rust::HandleValue;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::IDBObjectStoreBinding::IDBIndexParameters;
@@ -19,7 +20,7 @@ use script_bindings::reflector::{Reflector, reflect_dom_object};
 use servo_base::generic_channel::{GenericSend, GenericSender};
 use storage_traits::indexeddb::{
     self, AsyncOperation, AsyncReadOnlyOperation, AsyncReadWriteOperation, AsyncSchemaOperation,
-    IndexedDBKeyType, IndexedDBThreadMsg, UniqueIndexKeys,
+    IndexKeys, IndexedDBKeyRange, IndexedDBKeyType, IndexedDBThreadMsg,
 };
 
 use crate::dom::bindings::codegen::Bindings::IDBCursorBinding::IDBCursorDirection;
@@ -40,7 +41,7 @@ use crate::dom::domstringlist::DOMStringList;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::indexeddb::idbcursor::{IDBCursor, IterationParam, ObjectStoreOrIndex};
 use crate::dom::indexeddb::idbcursorwithvalue::IDBCursorWithValue;
-use crate::dom::indexeddb::idbindex::IDBIndex;
+use crate::dom::indexeddb::idbindex::{IDBIndex, IndexQueryKind, IndexQueryParam};
 use crate::dom::indexeddb::idbrequest::IDBRequest;
 use crate::dom::indexeddb::idbtransaction::IDBTransaction;
 use crate::dom::indexeddb::key::{
@@ -99,6 +100,8 @@ pub struct IDBObjectStore {
     reflector_: Reflector,
     name: DomRefCell<TracedDOMString>,
     key_path: Option<KeyPath>,
+    #[ignore_malloc_size_of = "mozjs"]
+    cached_key_path: Heap<JSVal>,
     index_set: DomRefCell<HashMap<TracedDOMString, Dom<IDBIndex>>>,
     abort_state_on_abort: DomRefCell<Option<IDBObjectStoreRollbackState>>,
     transaction: Dom<IDBTransaction>,
@@ -154,6 +157,7 @@ impl IDBObjectStore {
             reflector_: Reflector::new(),
             name: DomRefCell::new(name.traced()),
             key_path,
+            cached_key_path: Heap::default(),
             index_set: DomRefCell::new(HashMap::new()),
             abort_state_on_abort: DomRefCell::new(Some(IDBObjectStoreRollbackState {
                 newly_created_during_transaction,
@@ -206,13 +210,10 @@ impl IDBObjectStore {
             .set(self.write_generation.get().wrapping_add(1));
     }
 
-    // Mercury: the keys that `value` has in each unique index of this store, for the put that stores it
-    // (net-1 review, finding 3). One entry per unique index, with no keys when the value has none for it.
-    pub(crate) fn unique_index_keys_of(
-        &self,
-        cx: &mut JSContext,
-        value: HandleValue,
-    ) -> Vec<UniqueIndexKeys> {
+    // Mercury: the keys that `value` has in each index of this store, for the put that stores it
+    // (net-1 review, finding 3; every index since STO-1b). One entry per index, with no keys when the
+    // value has none for it.
+    pub(crate) fn index_keys_of(&self, cx: &mut JSContext, value: HandleValue) -> Vec<IndexKeys> {
         let indexes: Vec<DomRoot<IDBIndex>> = self
             .index_set
             .borrow()
@@ -221,8 +222,29 @@ impl IDBObjectStore {
             .collect();
         indexes
             .iter()
-            .filter_map(|index| index.unique_index_keys_of(cx, value))
+            .map(|index| index.index_keys_of(cx, value))
             .collect()
+    }
+
+    /// Queues a schema operation on this store's transaction. Mercury: shared by `createIndex` and
+    /// the backfill of a new index (STO-1b).
+    pub(crate) fn send_schema_operation(&self, operation: AsyncSchemaOperation) -> ErrorResult {
+        if self
+            .get_idb_thread()
+            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
+                origin: self.global().storage_origin(),
+                database_name: self.db_name.to_string(),
+                store_name: self.name.borrow().clone().into(),
+                operation,
+                transaction_serial_number: self.transaction.get_serial_number(),
+            })
+            .is_err()
+        {
+            return Err(Error::Operation(Some(
+                "The storage thread cannot be reached".to_owned(),
+            )));
+        }
+        Ok(())
     }
 
     /// <https://w3c.github.io/IndexedDB/#abort-an-upgrade-transaction>
@@ -509,8 +531,9 @@ impl IDBObjectStore {
         };
         // Step 12. Let operation be an algorithm to run store a record into an object store with
         // store, clone, key, and no-overwrite flag.
-        // Mercury: the keys of the value in each unique index, so that the backend can refuse a duplicate.
-        let unique_index_keys = self.unique_index_keys_of(cx, cloned_js_value.handle());
+        // Mercury: the keys of the value in each index, so that the backend can keep its rows and
+        // refuse a duplicate unique key.
+        let index_keys = self.index_keys_of(cx, cloned_js_value.handle());
         let request = IDBRequest::execute_async(
             cx,
             self,
@@ -521,7 +544,7 @@ impl IDBObjectStore {
                     value: serialized_value,
                     should_overwrite: !no_overwrite,
                     key_generator_current_number: key_generator_current_number_for_put,
-                    unique_index_keys,
+                    index_keys,
                 })
             },
             None,
@@ -644,6 +667,28 @@ impl IDBObjectStore {
         self.index_set.borrow().contains_key(name)
     }
 
+    /// The index handles of this store, e.g. for the migration of an existing database
+    /// (STO-1b review H1).
+    pub(crate) fn indexes(&self) -> Vec<DomRoot<IDBIndex>> {
+        self.index_set
+            .borrow()
+            .values()
+            .map(|index| index.as_rooted())
+            .collect()
+    }
+
+    /// Whether `index` is still an index of this store (it was not deleted, and no index replaced it
+    /// under the same name).
+    ///
+    /// Mercury: a backfill runs after the scan that computed it, and in the meantime the index it
+    /// was computed for can be deleted and another one created with the same name (STO-1b).
+    pub(crate) fn current_index_instance_is(&self, index: &IDBIndex) -> bool {
+        self.index_set
+            .borrow()
+            .values()
+            .any(|current| std::ptr::eq(&**current, index))
+    }
+
     /// The caller must ensure that the original index exists.
     ///
     /// Mercury: returns an error, and changes nothing, when the rename cannot be sent to the
@@ -659,7 +704,7 @@ impl IDBObjectStore {
         if self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.db_name.to_string(),
                 store_name: self.name.borrow().clone().into(),
                 operation,
@@ -1007,10 +1052,15 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
 
     /// <https://www.w3.org/TR/IndexedDB-3/#dom-idbobjectstore-keypath>
     fn KeyPath(&self, cx: &mut JSContext, mut ret_val: MutableHandleValue) {
-        match &self.key_path {
-            Some(KeyPath::String(path)) => path.to_jsval(cx, ret_val),
-            Some(KeyPath::StringSequence(paths)) => paths.to_jsval(cx, ret_val),
-            None => ret_val.set(NullValue()),
+        if self.cached_key_path.get().is_undefined() {
+            match &self.key_path {
+                Some(KeyPath::String(path)) => path.to_jsval(cx, ret_val.reborrow()),
+                Some(KeyPath::StringSequence(paths)) => paths.to_jsval(cx, ret_val.reborrow()),
+                None => ret_val.set(NullValue()),
+            }
+            self.cached_key_path.set(ret_val.get());
+        } else {
+            ret_val.set(self.cached_key_path.get());
         }
     }
 
@@ -1080,23 +1130,45 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
             unique: options.unique,
             multi_entry: options.multiEntry,
         };
-
-        if self
-            .get_idb_thread()
-            .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
-                database_name: self.db_name.to_string(),
-                store_name: self.name.borrow().clone().into(),
-                operation,
-                transaction_serial_number: self.transaction.get_serial_number(),
-            })
-            .is_err()
-        {
-            return Err(Error::Operation(None));
-        }
+        // Mercury: `send_schema_operation` returns the error instead of a panic (STO-1b refactor).
+        self.send_schema_operation(operation)?;
 
         // Step 12. Add index to this object store handle's index set.
         let index = self.add_index(cx, name, options, key_path);
+        // Mercury: queries on this index wait until its backfill has been sent (STO-1b review
+        // M1): the send of the scan below and of the backfill it produces come first.
+        index.set_backfill_pending();
+
+        // Mercury: an index created on a store that already has records has to see them. The script
+        // cannot derive their keys synchronously, so a scan of the store is queued behind the
+        // CreateIndex operation; its reply sends the keys of the new index for every record
+        // (AsyncSchemaOperation::BackfillIndex, STO-1b). Records written after this get their rows
+        // from their own put; the backfill skips a record that changed meanwhile.
+        if let Err(error) = IDBRequest::execute_async_indexed(
+            cx,
+            self,
+            |callback| {
+                AsyncOperation::ReadOnly(AsyncReadOnlyOperation::Iterate {
+                    callback,
+                    key_range: IndexedDBKeyRange::default(),
+                })
+            },
+            None,
+            None,
+            Some(IndexQueryParam {
+                index: Trusted::new(&*index),
+                range: IndexedDBKeyRange::default(),
+                count: None,
+                kind: IndexQueryKind::Backfill,
+                generation: self.write_generation(),
+                snapshot: None,
+            }),
+        ) {
+            // The scan could not be queued: nothing will fill the index, so queries must not
+            // keep waiting for it.
+            index.release_after_backfill();
+            return Err(error);
+        }
 
         // Step 13. Return a new index handle associated with index and this object store handle.
         Ok(index)
@@ -1130,7 +1202,7 @@ impl IDBObjectStoreMethods<crate::DomTypeHolder> for IDBObjectStore {
         if self
             .get_idb_thread()
             .send(IndexedDBThreadMsg::AsyncSchemaOperation {
-                origin: self.global().origin().immutable().clone(),
+                origin: self.global().storage_origin(),
                 database_name: self.db_name.to_string(),
                 store_name: self.name.borrow().clone().into(),
                 operation,

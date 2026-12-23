@@ -1,9 +1,9 @@
-# Patched servo-storage 0.8.0
+# Patched servo-storage 0.9.0
 
-This directory vendors `servo-storage` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-storage` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`346be02eac3b3be12d17a806b56076f2cb706adbe2aa1b3331964a77ec3a5856`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/storage`,
+`2fc6c232d334f194f9f0bfbea355182a8c0b38348feee0ffdf6f526aeb8982df`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/storage`,
 plus Mercury's changes in `third_party/patches/servo-storage.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -12,7 +12,22 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3).
+Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and lane STO-1b (the
+IndexedDB index rows and queries, the ED3 remainder).
+Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and lane net-2.
+
+### Storage keys for third-party contexts (EC8) and complete clearing (EC11) — `lib.rs`, `webstorage/mod.rs`, new `mercury_clear.rs`
+
+- **What:** `mercury_clear.rs` (new, PolyForm) matches a stored origin descriptor to a site: by the site of its
+  host, or by a partition key (`storage_traits::mercury_partition`) either keyed by the site or holding it as the
+  embedded host, with an IP host as its own site. `webstorage/mod.rs`'s `take_origins_for_sites` uses it instead of `ServoUrl::parse(..).expect(..)`
+  + `registered_domain_name`, so a partition descriptor is clearable and a corrupt one is skipped with a `warn!`
+  instead of panicking. `lib.rs` has `pub(crate) mod mercury_clear;`.
+- **Why:** EC8 keeps a third party's web storage under a synthetic partition origin; EC11 clears it when the
+  site is cleared. Review focus 5 of the net-2 plan.
+- **Tested by:** `servo-storage/tests/webstorage.rs` (`clear_data_for_sites_removes_partitions_keyed_by_the_site_and_hosted_on_it`,
+  `list_origins_after_a_restart_still_clears_the_partition`) and `tests/mercury_partition.rs`.
+- **Drop when:** never (Mercury's own storage partitioning).
 
 ### The Web Locks thread — `lib.rs`, `storage_thread.rs`, new `weblocks/mod.rs`
 
@@ -42,27 +57,57 @@ Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3).
   process killed while it holds a lock (`--multiprocess`, in a window) is still an open item, and `dom_web_locks_enabled` stays off.
   Run with `make test-servo-storage` (the crate has dev-dependencies, so cargo runs it on its own manifest, with
   `servo-storage-traits` patched in).
-
-### Unique indexes (ED3) — `indexeddb/engines/sqlite.rs`, new `indexeddb/engines/sqlite/unique_index_rows.rs`
-
-- **What:** `put_item` takes the keys of the record in each unique index of its store (`UniqueIndexKeys`, from `servo-script`) and
-  `unique_index_rows.rs` keeps them in `unique_index_data`, whose primary key `(index_id, value)` makes a second record with the
-  same key in the same index a SQLite constraint violation, which the script reports as a `ConstraintError`. A put runs in one
-  savepoint, so a refused put leaves nothing behind (not the record, not a row, not the key generator's number); a put again of
-  a record replaces its rows; `delete_item`, `clear` and `delete_index` remove them (a lookup by record is created on first use so that a
-  bulk load is not quadratic); a multiEntry index has one row per member. 0.8.0 lines about 237 (`put_item`), 280 and 294
-  (`delete_item`, `clear`), 432 (`delete_index`), 551 (the `PutItem` arm).
-- **Limits:** a unique index created on a store that already has records does not see them (nothing backfills the rows), and neither
-  do records written before this change, so a duplicate of an old record is not caught. Non-unique indexes have no rows; their
-  queries are answered by the script (`servo-script/MERCURY.md`, change 15).
-- **Why:** Dexie-style `&email` schemas silently stored duplicates (net-1 review, finding 3).
-- **Tested by:** the unit tests of `unique_index_rows.rs` (a duplicate is refused and changes nothing, an update replaces its rows,
-  multiEntry members are unique across records, delete, range delete, clear and delete-index free the keys), which put records through the
-  engine's own `put_item`, `delete_item`, `clear` and `delete_index` on an in-memory database made with the engine's own
-  `create_tables`. `tests/indexeddb_schema_facts.rs` (formerly `indexeddb_multientry.rs`) pins facts about SQLite and Servo's schema
-  by hand-written SQL, calls no Mercury code and is **not** evidence for ED3.
-- **Drop when:** Servo maintains real index rows (servo#47893's gaps).
 - **Drop when:** the Servo bump that contains PR #47981.
+
+### Indexes (ED3) — `indexeddb/engines/sqlite.rs`, new `indexeddb/engines/sqlite/index_rows.rs`
+
+- **What:** the script sends the keys of the record in each index of its store with the put
+  (`IndexKeys`, from `servo-storage-traits`), and `index_rows.rs` keeps them: a non-unique index in
+  `index_data` (primary key `(index_id, value, object_data_key)`, so records may share a key), a
+  unique index in `unique_index_data` (primary key `(index_id, value)`, so a second record with the
+  same key is a SQLite constraint violation, which the script reports as a `ConstraintError`). A put
+  runs in one savepoint, so a refused put leaves nothing behind (not the record, not a row, not the
+  key generator's number); a put again of a record replaces its rows; `delete_item`, `clear`,
+  `delete_index` and `delete_store` remove them. The delete of a record's old rows before a
+  backfill writes new ones is by `(index_id, object_store_id, object_data_key)`: without
+  `object_store_id` it could not use the record lookup index and scanned the table once per
+  record, quadratic in a backfill (STO-1b review M2). `index_data_by_record` (created with the tables,
+  and once when an older database is opened, like `unique_index_data_by_record`) keeps the delete
+  of a record's rows from being a table scan. 0.8.0 lines about 237 (`put_item`), 280 and 294
+  (`delete_item`, `clear`), 432 (`delete_index`), 551 (the `PutItem` arm). Net-1 started this with
+  the unique indexes only; STO-1b finished it.
+- **Index-backed queries (STO-1b):** `AsyncReadOnlyOperation::IterateIndex` reads the rows of one
+  index in a key range in index order (`value`, then `object_data_key`), joined with `object_data`
+  for the stored value only when it is asked for, with `LIMIT` for a count; `CountIndex` is a SQL
+  `COUNT(*)`. Before, the script asked for the whole object store and derived and sorted the index
+  in script: linear in the size of the store. A queued request for an index that is gone answers
+  nothing.
+- **Backfill (STO-1b):** `AsyncSchemaOperation::BackfillIndex` fills the rows of an index created on
+  a store that already has records. The script scans the store after `createIndex`, extracts the
+  keys of each value and sends them with the hash of the stored bytes; an entry is applied only
+  while the record still has those bytes, so a write that ran between the scan and the backfill is
+  not overwritten with stale keys. A duplicate in a unique index aborts the upgrade with a
+  `ConstraintError`. The inserts of one backfill run in one savepoint.
+- **Migration of existing databases (STO-1b review H1):** a database written before this change is
+  migrated when it is upgraded. For each index of each existing store, the upgrade asks the
+  backend whether the index has rows; an index with none is scanned by the script (which extracts
+  its keys) and backfilled, an index that has rows is left alone (`BackfillIndex.only_if_empty`).
+  A query on an index whose backfill is queued waits for it (the backend gets the backfill first,
+  STO-1b review M1), so a query in the upgrade handler sees the migrated rows. A backfill whose
+  store was deleted in the same upgrade does nothing (the upgrade is not aborted). A unique index
+  whose stored data has duplicates still aborts the upgrade, as creating it would.
+- **Limits:** key extraction stays in script (the backend cannot evaluate key paths). The
+  migration fills an index only when it has no rows at all: a partly-filled index (net-1 wrote
+  unique rows, older records have none) is not detected.
+- **Why:** Dexie-style schemas silently stored duplicates (net-1 review, finding 3), and every
+  index query read and sorted the whole store (STO-1b).
+- **Tested by:** the unit tests of `index_rows.rs` (rows of both tables, multiEntry, update, range
+  delete, clear, delete-index, range and count queries with ordering, bounds, count and value
+  choice, backfill and its guards, a unique refusal); they put records through the engine's own
+  `put_item`, `delete_item`, `clear` and `delete_index` on an in-memory database made with the
+  engine's own `create_tables`. `tests/indexeddb_schema_facts.rs` pins facts about SQLite and
+  Servo's schema by hand-written SQL, calls no Mercury code and is **not** evidence for ED3.
+- **Drop when:** Servo maintains real index rows and index queries (servo#47893's gaps).
 
 `Cargo.lock` of this crate is changed the same way (`servo-storage-traits` as a path package; listed as `unmarked` in `third_party/vendor.toml`), so that `make test-servo-storage` runs against the vendored traits crate.
 

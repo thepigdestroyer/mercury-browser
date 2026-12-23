@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-userscripts"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# User scripts and user styles without the engine: the `==UserScript==` and `==UserStyle==`
+# metadata parsers, the library of installed scripts and its one JSON file. The engine-side
+# injection types live in `servo-embedder-traits` (`mercury/ext/`); `talaria-servo` turns this
+# crate's `InjectionSpec` into them.
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+url.workspace = true

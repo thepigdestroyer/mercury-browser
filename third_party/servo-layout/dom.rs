@@ -2,9 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::cell::OnceCell;
 use std::marker::PhantomData;
-// Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 use std::sync::atomic::Ordering;
+// Mercury: A11Y-2 EE6-B.
+use std::sync::Arc;
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use layout_api::{
@@ -24,11 +26,12 @@ use style::selector_parser::PseudoElement;
 use style::values::specified::box_::DisplayOutside as StyloDisplayOutside;
 use web_atoms::{local_name, ns};
 
+use crate::BoxTree;
 use crate::cell::{ArcRefCell, WeakRefCell};
 use crate::context::LayoutContext;
 use crate::dom_traversal::{Contents, NodeAndStyleInfo};
 use crate::flexbox::FlexLevelBox;
-use crate::flow::inline::text_run::TextRun;
+use crate::flow::inline::text_run::{SharedTextRunData, TextRun};
 use crate::flow::inline::{
     InlineFormattingContext, InlineItem, SharedInlineStyles, WeakInlineItem,
 };
@@ -96,7 +99,17 @@ impl InnerDOMLayoutData {
 
     fn repair_style(&self, node: &ServoLayoutNode, context: &SharedStyleContext) {
         if let Some(layout_object) = &*self.self_box.borrow() {
-            layout_object.repair_style(context, node, &node.style(context));
+            let new_style = node.style(context);
+            let style = if node.as_element().is_some_and(|element| element.is_root()) {
+                BoxTree::style_with_writing_mode_source_style(
+                    new_style,
+                    &BoxTree::writing_mode_source_style(context, *node),
+                )
+            } else {
+                new_style
+            };
+
+            layout_object.repair_style(context, node, &style);
         }
 
         for pseudo_layout_data in self.pseudo_boxes.iter() {
@@ -532,6 +545,9 @@ pub(crate) trait NodeExt<'dom> {
     fn is_html_br_element(&self) -> bool;
     /// Return true if the element is an HTML `<wbr>` element.
     fn is_html_wbr_element(&self) -> bool;
+    /// Mercury: A11Y-2 EE6-B. The shared data of this text node's text run (its transformed text
+    /// and offset map), for the accessibility text-run walk (`accessibility/text_runs.rs`).
+    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>>;
     /// Returns the relevant data wrapping into respective struct and its size in pixels.
     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)>;
     fn as_canvas(&self) -> Option<(CanvasInfo, PhysicalSize<f64>)>;
@@ -614,6 +630,16 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
     fn is_html_wbr_element(&self) -> bool {
         self.as_html_element()
             .is_some_and(|element| element.local_name() == &local_name!("wbr"))
+    }
+
+    // Mercury: A11Y-2 EE6-B.
+    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>> {
+        let inner = self.inner_layout_data()?;
+        let self_box = inner.self_box.borrow();
+        match self_box.as_ref()? {
+            LayoutBox::Text(text_run) => Some(text_run.borrow().run_data.clone()),
+            _ => None,
+        }
     }
 
     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)> {
@@ -919,13 +945,26 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
         let Display::GeneratingBox(display) = box_style.display.into() else {
             return false;
         };
-        let contents = || {
-            assert!(
-                self.pseudo_element_chain().is_empty(),
-                "Shouldn't try to rebuild box tree from a pseudo-element"
-            );
-            Contents::for_element(info.node, layout_context)
-        };
+        assert!(
+            self.pseudo_element_chain().is_empty(),
+            "Shouldn't try to rebuild box tree from a pseudo-element"
+        );
+
+        // Do not attempt this kind of incremental layout when elements are in the top layer.
+        //
+        // TODO: This can cause a full box tree rebuild to escape to the entire page, so this should
+        // be handled incrementally as well. It requires special handling for the backdrop pseudo,
+        // which we do not implement yet.
+        let was_in_top_layer = self.with_layout_box_base(|base| base.style.in_top_layer());
+        if info.style.in_top_layer() || was_in_top_layer != Some(false) {
+            return false;
+        }
+
+        // TODO: Use a `LazyCell` once `LazyCell::into_inner()` stabilizes.
+        let contents = OnceCell::new();
+        let compute_contents = || Contents::for_element(info.node, layout_context);
+        let display =
+            || display.used_value_for_contents(contents.get_or_init(compute_contents), &info);
         match layout_box {
             LayoutBox::DisplayContents(..) => false,
             LayoutBox::BlockLevel(block_level) => {
@@ -940,7 +979,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                         let DisplayGeneratingBox::OutsideInside {
                             outside: DisplayOutside::Block,
                             inside: display_inside,
-                        } = display
+                        } = display()
                         else {
                             return false;
                         };
@@ -948,7 +987,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                             BlockLevelCreator::new_for_inflow_block_level_element(
                                 &info,
                                 display_inside,
-                                contents(),
+                                contents.into_inner().unwrap_or_else(compute_contents),
                                 independent_formatting_context.propagated_data,
                             ),
                             BlockLevelCreator::Independent { .. }
@@ -996,7 +1035,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                     true
                 },
                 InlineItem::Atomic(atomic_box, _, _) => {
-                    let flags = match contents() {
+                    let flags = match contents.get_or_init(compute_contents) {
                         Contents::NonReplaced(_) => FragmentFlags::empty(),
                         Contents::Replaced(_) => FragmentFlags::IS_REPLACED,
                         Contents::Widget(_) => FragmentFlags::IS_WIDGET,
@@ -1036,7 +1075,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
             },
             LayoutBox::TableLevelBox(table_level_box) => match table_level_box {
                 TableLevelBox::Caption(caption) => {
-                    if display !=
+                    if display() !=
                         DisplayGeneratingBox::LayoutInternal(DisplayLayoutInternal::TableCaption)
                     {
                         return false;
@@ -1045,7 +1084,7 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
                     true
                 },
                 TableLevelBox::Cell(table_cell) => {
-                    if display !=
+                    if display() !=
                         DisplayGeneratingBox::LayoutInternal(DisplayLayoutInternal::TableCell)
                     {
                         return false;

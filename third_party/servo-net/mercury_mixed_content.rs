@@ -76,9 +76,9 @@ fn blocked(context: &FetchContext, request: &Request, blocked_by_spec: bool) -> 
 pub(crate) fn report_blocked(context: &FetchContext, request: &Request) {
     context.state.embedder_proxy.send(NetToEmbedderMsg::Mercury(
         request.target_webview_id,
-        MercuryEmbedderMsg::Net(NetMsg::MixedContentBlocked {
+        MercuryEmbedderMsg::Net(Box::new(NetMsg::MixedContentBlocked {
             url: request.current_url(),
             destination: request.destination,
-        }),
+        })),
     ));
 }

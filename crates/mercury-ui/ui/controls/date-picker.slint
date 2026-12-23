@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+import { PopupColors, PopupStyle, PopupButton } from "page-popup.slint";
+
+// One day cell of the month grid; `in-month` days belong to the shown month, `disabled` days
+// are outside the input's min/max.
+export struct DateCell {
+    day: int,
+    in-month: bool,
+    disabled: bool,
+    selected: bool,
+}
+
+// The popover for `<input type=date|time|month|week|datetime-local>` (TXT-2 T11b): a month grid
+// for the date kinds and hour/minute steppers for the time kinds. The model is
+// `crates/mercury-ui/src/date_picker.rs`; the page keeps keyboard focus while it is open, so its
+// keys arrive through the browser's key handling.
+export component DatePicker inherits Rectangle {
+    in property <string> origin;
+    in property <string> kind;
+    in property <string> title;
+    in property <[DateCell]> days;
+    in property <int> selected;
+    in property <bool> show-calendar: true;
+    in property <bool> show-time: false;
+    in property <int> hour;
+    in property <int> minute;
+    callback day-picked(int);
+    callback previous-month();
+    callback next-month();
+    callback hour-changed(int);
+    callback minute-changed(int);
+    callback done();
+    callback cancelled();
+
+    property <PopupColors> colors: PopupStyle.colors;
+    property <[string]> weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+    pure function pad(value: int) -> string {
+        return value < 10 ? "0" + value : "" + value;
+    }
+
+    preferred-width: 280px;
+    preferred-height: root.show-calendar ? (root.show-time ? 372px : 336px) : 110px;
+    clip: true;
+    background: root.colors.background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.colors.border;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: root.colors.shadow;
+    accessible-role: groupbox;
+    accessible-label: root.origin == "" ? "Date picker" : "Date picker from " + root.origin;
+
+    VerticalLayout {
+        padding: 10px;
+        padding-top: 4px;
+        spacing: 6px;
+
+        Text {
+            height: 20px;
+            text: root.origin;
+            color: root.colors.muted;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        // The month header: previous, title, next.
+        HorizontalLayout {
+            height: 26px;
+            visible: root.show-calendar;
+            Rectangle {
+                width: 26px;
+                border-radius: 5px;
+                background: previous-touch.pressed ? root.colors.highlight : transparent;
+                accessible-role: button;
+                accessible-label: "Previous month";
+                accessible-action-default => { root.previous-month(); }
+                Text {
+                    text: "‹";
+                    color: root.colors.text;
+                    font-size: 18px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                previous-touch := TouchArea {
+                    clicked => { root.previous-month(); }
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.title;
+                color: root.colors.text;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Rectangle {
+                width: 26px;
+                border-radius: 5px;
+                background: next-touch.pressed ? root.colors.highlight : transparent;
+                accessible-role: button;
+                accessible-label: "Next month";
+                accessible-action-default => { root.next-month(); }
+                Text {
+                    text: "›";
+                    color: root.colors.text;
+                    font-size: 18px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                next-touch := TouchArea {
+                    clicked => { root.next-month(); }
+                }
+            }
+        }
+
+        // The weekday names, Sunday first like the model's grid.
+        HorizontalLayout {
+            height: 16px;
+            visible: root.show-calendar;
+            for name in root.weekdays: Text {
+                width: 36px;
+                text: name;
+                color: root.colors.muted;
+                font-size: 10px;
+                horizontal-alignment: center;
+                accessible-role: none;
+            }
+        }
+
+        // Six weeks of day cells.
+        for row in 6: HorizontalLayout {
+            height: 26px;
+            visible: root.show-calendar;
+            for column in 7: Rectangle {
+                width: 36px;
+                height: 24px;
+                border-radius: 5px;
+                property <DateCell> cell-data: root.days[row * 7 + column];
+                property <int> cell-index: row * 7 + column;
+                background: cell-index == root.selected ? root.colors.highlight : (cell-touch.has-hover && !cell-data.disabled ? root.colors.button : transparent);
+                opacity: cell-data.disabled ? 0.4 : 1;
+
+                Text {
+                    text: "" + parent.cell-data.day;
+                    color: parent.cell-index == root.selected ? root.colors.highlight-text : root.colors.text;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+
+                cell-touch := TouchArea {
+                    enabled: !parent.cell-data.disabled;
+                    clicked => { root.day-picked(parent.cell-index); }
+                }
+            }
+        }
+
+        // Hour and minute, for the time kinds.
+        HorizontalLayout {
+            height: 30px;
+            visible: root.show-time;
+            spacing: 6px;
+            alignment: center;
+            Text {
+                text: "Time";
+                color: root.colors.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Rectangle {
+                width: 40px;
+                height: 26px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: root.colors.border;
+                accessible-role: spinbox;
+                accessible-label: "Hour";
+                accessible-value: root.pad(root.hour);
+                accessible-action-increment => { root.hour-changed(Math.mod(root.hour + 1, 24)); }
+                accessible-action-decrement => { root.hour-changed(Math.mod(root.hour + 23, 24)); }
+                Text {
+                    text: root.pad(root.hour);
+                    color: root.colors.text;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                hour-touch := TouchArea {
+                    clicked => { root.hour-changed(Math.mod(root.hour + 1, 24)); }
+                }
+            }
+            Text {
+                text: ":";
+                color: root.colors.text;
+                font-size: 13px;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            Rectangle {
+                width: 40px;
+                height: 26px;
+                border-radius: 5px;
+                border-width: 1px;
+                border-color: root.colors.border;
+                accessible-role: spinbox;
+                accessible-label: "Minute";
+                accessible-value: root.pad(root.minute);
+                accessible-action-increment => { root.minute-changed(Math.mod(root.minute + 1, 60)); }
+                accessible-action-decrement => { root.minute-changed(Math.mod(root.minute + 59, 60)); }
+                Text {
+                    text: root.pad(root.minute);
+                    color: root.colors.text;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+                minute-touch := TouchArea {
+                    clicked => { root.minute-changed(Math.mod(root.minute + 1, 60)); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 8px;
+            alignment: end;
+            PopupButton {
+                width: 72px;
+                label: "Cancel";
+                colors: root.colors;
+                clicked => { root.cancelled(); }
+            }
+            PopupButton {
+                width: 72px;
+                label: "Done";
+                primary: true;
+                colors: root.colors;
+                clicked => { root.done(); }
+            }
+        }
+    }
+}

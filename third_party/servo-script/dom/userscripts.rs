@@ -11,7 +11,15 @@ use crate::realms::enter_auto_realm;
 
 pub(crate) fn load_script(head: &HTMLHeadElement) {
     let doc = head.owner_document();
-    let userscripts = doc.window().userscripts().to_owned();
+    // Mercury: ext lane: only legacy scripts run here; new-style ones run at their run-at point
+    // (EE20, mercury/ext/user_content.rs).
+    let userscripts: Vec<_> = doc
+        .window()
+        .userscripts()
+        .iter()
+        .filter(|user_script| user_script.injection().is_none())
+        .cloned()
+        .collect();
     if userscripts.is_empty() {
         return;
     }

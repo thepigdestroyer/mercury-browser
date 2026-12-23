@@ -24,7 +24,11 @@
 
 use std::rc::Rc;
 
-use embedder_traits::MercuryEmbedderMsg;
+use embedder_traits::{
+    ClipboardReadReply, ClipboardRefusal, ClipboardWriteReply, MercuryEmbedderMsg, TextMsg,
+};
+
+use crate::clipboard_delegate::{ClipboardReadRequest, ClipboardWriteRequest};
 use log::debug;
 use servo_base::id::WebViewId;
 use servo_constellation_traits::EmbedderToConstellationMessage;
@@ -36,25 +40,87 @@ use crate::Servo;
 use crate::servo_delegate::ServoDelegate;
 use crate::webview::WebView;
 
+// Mercury: the ext lane's own file (bridge and frame tree, EE24/EE31).
+mod ext;
+// Mercury: the page lane's embedder half (H-page). Lane-only; nothing else is edited.
+pub(crate) mod page;
+
 /// Deliver a Mercury lane message: to the delegate of `webview` when the web view still exists,
 /// and to the delegate of the whole `Servo` instance when the message names no web view or the web
 /// view is gone. `webview_id` is only used for the log line about a vanished web view.
 ///
 /// The message is never printed in full: its `Debug` output is only the variant path.
+// Mercury: text lane, TXT-2 T2. The one public entry the engine test crate uses to reach `deliver`.
+#[doc(hidden)]
+pub fn deliver_for_test(
+    webview_id: Option<WebViewId>,
+    webview: Option<WebView>,
+    servo_delegate: &Rc<dyn ServoDelegate>,
+    message: MercuryEmbedderMsg,
+) {
+    deliver(webview_id, webview, servo_delegate, message)
+}
+
 pub(crate) fn deliver(
     webview_id: Option<WebViewId>,
     webview: Option<WebView>,
     servo_delegate: &Rc<dyn ServoDelegate>,
     message: MercuryEmbedderMsg,
 ) {
+    // Mercury: ext lane: a `Frames` reply answers the callback that asked for it, not the
+    // delegate (EE31, mercury/ext.rs).
+    let message = match message {
+        MercuryEmbedderMsg::Ext(ext) => match ext::answer_frame_request(ext) {
+            Some(ext) => MercuryEmbedderMsg::Ext(ext),
+            None => return,
+        },
+        message => message,
+    };
     match webview {
-        Some(webview) => webview.delegate().notify_mercury_message(webview, message),
+        Some(webview) => match message {
+            // Mercury: text lane, TXT-2 T2. Rich clipboard requests go to the clipboard delegate.
+            MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(write)) => {
+                let delegate = webview.clipboard_delegate();
+                delegate.set_items(webview.clone(), ClipboardWriteRequest::from(*write));
+            },
+            MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(read)) => {
+                let delegate = webview.clipboard_delegate();
+                delegate.get_items(webview.clone(), ClipboardReadRequest::from(*read));
+            },
+            message => webview.delegate().notify_mercury_message(webview, message),
+        },
         None => {
             if let Some(webview_id) = webview_id {
                 debug!("Mercury message {message:?} for gone web view {webview_id:?}");
             }
+            // Mercury: text lane, TXT-2 T2. A clipboard request with no web view to answer for
+            // it is refused on its own reply channel, so the caller never waits on a dropped one.
+            let message = match refuse_clipboard_without_web_view(message) {
+                Some(message) => message,
+                None => return,
+            };
             servo_delegate.notify_mercury_message(message);
+        }
+    }
+}
+
+/// Answer a clipboard request that has no web view with a refusal and return `None`. Any other
+/// message is handed back for the Servo delegate.
+fn refuse_clipboard_without_web_view(message: MercuryEmbedderMsg) -> Option<MercuryEmbedderMsg> {
+    match message {
+        MercuryEmbedderMsg::Text(TextMsg::ClipboardWrite(write)) => {
+            if let Some(reply) = write.reply {
+                let _ = reply.send(ClipboardWriteReply::Refused(ClipboardRefusal::NotAllowed));
+            }
+            None
         },
+        MercuryEmbedderMsg::Text(TextMsg::ClipboardRead(read)) => {
+            let _ = read
+                .reply
+                .send(ClipboardReadReply::Refused(ClipboardRefusal::NotAllowed));
+            None
+        },
+        message => Some(message),
     }
 }
 
@@ -108,4 +174,5 @@ mod tests {
         deliver(Some(webview_id), None, &delegate, probe());
         assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
     }
+
 }

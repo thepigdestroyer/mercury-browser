@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use crate::api::{
     ElementReadyState, EosError, FeedBatch, FeedState, Limits, MediaSourceReadyState, MemoryBudget,
-    MseError, MseEvent, Ns, SourceBufferId, TimeRange, TrackConfig, TrackKind, TypeSupport,
+    MseError, MseEvent, Ns, OpId, SourceBufferId, TimeRange, TrackConfig, TrackKind, TypeSupport,
     ns_to_secs, secs_to_ns,
 };
 use crate::mime::{ParsedType, parse_type};
@@ -346,8 +346,13 @@ impl MediaSource {
             )));
         }
         let generation = self.tick();
+        let had_tracks = self.buffers[i].processor.first_init_received();
         self.buffers[i].discard(generation);
         self.prune_tombstones();
+        if had_tracks {
+            // `FrameFeed::tracks()` changes (D17): the consumer reads it again when woken.
+            self.push_wake();
+        }
         Ok(())
     }
 
@@ -563,7 +568,11 @@ impl MediaSource {
     /// element's error, ended to open, coded frame eviction, the buffer full flag. Returns the
     /// generation the worker must carry. When eviction took data a `BufferedChanged` event is pushed
     /// even if the call then fails.
-    pub fn begin_append(&mut self, id: SourceBufferId, len: usize) -> Result<u64, MseError> {
+    pub fn begin_append(
+        &mut self,
+        id: SourceBufferId,
+        len: usize,
+    ) -> Result<(u64, OpId), MseError> {
         let i = self.settable(id)?;
         if self.errored {
             return Err(MseError::InvalidState(
@@ -598,8 +607,10 @@ impl MediaSource {
                 "the source buffer cannot hold {len} more bytes; remove() media it no longer needs"
             )));
         }
+        let op = OpId(self.tick());
         self.buffers[i].busy = Some(Busy::Append);
-        Ok(self.buffers[i].generation)
+        self.buffers[i].op = op;
+        Ok((self.buffers[i].generation, op))
     }
 
     /// Undoes `begin_append` when the worker could not be started.
@@ -618,7 +629,7 @@ impl MediaSource {
         id: SourceBufferId,
         start: f64,
         end: f64,
-    ) -> Result<(u64, Ns, Option<Ns>), MseError> {
+    ) -> Result<(u64, OpId, Ns, Option<Ns>), MseError> {
         let i = self.settable(id)?;
         if self.duration.is_nan() {
             return Err(MseError::Type(
@@ -637,9 +648,11 @@ impl MediaSource {
             )));
         }
         self.reopen_if_ended();
+        let op = OpId(self.tick());
         self.buffers[i].busy = Some(Busy::Remove);
+        self.buffers[i].op = op;
         let end = end.is_finite().then(|| secs_to_ns(end));
-        Ok((self.buffers[i].generation, secs_to_ns(start), end))
+        Ok((self.buffers[i].generation, op, secs_to_ns(start), end))
     }
 
     pub fn cancel_remove(&mut self, id: SourceBufferId) {
@@ -651,8 +664,14 @@ impl MediaSource {
     }
 
     /// `abort()`: an append in progress ends silently (the DOM fires `abort` and `updateend` itself and
-    /// the worker's result becomes stale), the parser state is reset, the append window is reset. The
-    /// range removal algorithm cannot be aborted.
+    /// the worker's result becomes stale), the parser state is reset, the append window is reset.
+    ///
+    /// Step 3, "if the range removal algorithm is running, throw an InvalidStateError", holds for the
+    /// page from `remove()` until its `RemoveDone` has been handled, which is longer than this model's
+    /// `busy` flag lasts: the worker clears `busy` and only then posts the event. So the refusal below is
+    /// a second line of defence that sees only the part where the worker is still at work; the DOM
+    /// decides step 3 with `source_buffer_ops::SourceBufferOps::check_abort`, which also covers the time
+    /// between the worker finishing and the DOM handling `RemoveDone`, before it calls this.
     pub fn abort(&mut self, id: SourceBufferId) -> Result<(), MseError> {
         let i = self.live_index(id)?;
         if self.ready_state != MediaSourceReadyState::Open {
@@ -770,9 +789,10 @@ impl MediaSource {
             return;
         }
         self.buffers[i].busy = None;
+        let op = self.buffers[i].op;
         match failure {
             None => {
-                self.push_guarded(MseEvent::AppendDone { id }, id, generation);
+                self.push_guarded(MseEvent::AppendDone { id, op }, id, generation);
                 self.push_wake();
             }
             Some(failure) => {
@@ -784,6 +804,7 @@ impl MediaSource {
                 self.push_guarded(
                     MseEvent::AppendError {
                         id,
+                        op,
                         kind: failure.kind,
                     },
                     id,
@@ -802,6 +823,8 @@ impl MediaSource {
     }
 
     /// The worker's part of `remove`: coded frame removal, then `RemoveDone` with `updating` false.
+    /// `busy` is clear from here on, before the DOM has handled `RemoveDone`: the page's range removal
+    /// algorithm is still running until then (see [`MediaSource::abort`]).
     pub fn run_remove(&mut self, id: SourceBufferId, generation: u64, start: Ns, end: Option<Ns>) {
         let Some(i) = self.index(id) else { return };
         if self.buffers[i].removed
@@ -815,7 +838,8 @@ impl MediaSource {
             log::error!("mercury-mse: a panic while removing coded frames");
         }
         self.buffers[i].busy = None;
-        self.push_guarded(MseEvent::RemoveDone { id }, id, generation);
+        let op = self.buffers[i].op;
+        self.push_guarded(MseEvent::RemoveDone { id, op }, id, generation);
     }
 
     // ---- SourceBuffer: buffered ----
@@ -1004,7 +1028,22 @@ impl MediaSource {
             self.feed.suppliers[slot] = Some(id);
             self.feed.cursors[slot] = None;
         }
-        let position = self.feed.position;
+        // A cursor that starts while another kind's cursor already runs belongs to a late track (a
+        // source buffer added or initialized after the pipeline started, D17) or to a new supplier: it
+        // starts where playback is, not at the position of the last seek, or the whole stream before
+        // the playback position would be sent to a pipeline that is already past it.
+        let late = self.feed.cursors[slot].is_none()
+            && self
+                .feed
+                .cursors
+                .iter()
+                .enumerate()
+                .any(|(k, c)| k != slot && c.is_some());
+        let position = if late {
+            self.feed.position.max(self.position)
+        } else {
+            self.feed.position
+        };
         let known = self.feed.known_config[slot];
         let processor = &self.buffers[i].processor;
         let cursor = self.feed.cursors[slot]

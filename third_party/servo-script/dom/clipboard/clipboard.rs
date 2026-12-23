@@ -2,81 +2,35 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::str::FromStr;
 
 use data_url::mime::Mime;
 use dom_struct::dom_struct;
-use embedder_traits::EmbedderMsg;
 use js::context::JSContext;
 use js::realm::CurrentRealm;
 use js::rust::HandleValue as SafeHandleValue;
 use script_bindings::reflector::reflect_dom_object;
 use servo_constellation_traits::BlobImpl;
 
-use super::clipboarditem::Representation;
-use crate::dom::bindings::codegen::Bindings::ClipboardBinding::{
-    ClipboardMethods, PresentationStyle,
+use crate::dom::bindings::codegen::Bindings::ClipboardBinding::ClipboardMethods;
+use crate::dom::bindings::conversions::{
+    ConversionResult, FromJSValConvertible, StringificationBehavior,
 };
+use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::bindings::reflector::DomGlobal;
 use crate::dom::bindings::root::DomRoot;
 use crate::dom::bindings::str::DOMString;
 use crate::dom::blob::Blob;
+use crate::dom::clipboard::clipboarditem::{ClipboardItem, Representation};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
-use crate::dom::window::Window;
-use crate::realms::enter_auto_realm;
-use crate::routed_promise::{RoutedPromiseListener, callback_promise};
-
-/// The fulfillment handler for the reacting to representationDataPromise part of
-/// <https://w3c.github.io/clipboard-apis/#dom-clipboard-readtext>.
-#[derive(Clone, JSTraceable, MallocSizeOf)]
-#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
-struct RepresentationDataPromiseFulfillmentHandler {
-    promise: TracedPromise,
-}
-
-impl js::gc::Rootable for RepresentationDataPromiseFulfillmentHandler {}
-
-impl Callback for RepresentationDataPromiseFulfillmentHandler {
-    /// The fulfillment case of Step 3.4.1.1.4.3 of
-    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-readtext>.
-    fn callback(&self, cx: &mut CurrentRealm, v: SafeHandleValue) {
-        // If v is a DOMString, then follow the below steps:
-        // Resolve p with v.
-        // Return p.
-        self.promise.resolve(cx, v);
-
-        // NOTE: Since we ask text from arboard, v can't be a Blob
-        // If v is a Blob, then follow the below steps:
-        // Let string be the result of UTF-8 decoding v’s underlying byte sequence.
-        // Resolve p with string.
-        // Return p.
-    }
-}
-
-/// The rejection handler for the reacting to representationDataPromise part of
-/// <https://w3c.github.io/clipboard-apis/#dom-clipboard-readtext>.
-#[derive(Clone, JSTraceable, MallocSizeOf)]
-#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
-struct RepresentationDataPromiseRejectionHandler {
-    promise: TracedPromise,
-}
-
-impl js::gc::Rootable for RepresentationDataPromiseRejectionHandler {}
-
-impl Callback for RepresentationDataPromiseRejectionHandler {
-    /// The rejection case of Step 3.4.1.1.4.3 of
-    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-readtext>.
-    fn callback(&self, cx: &mut CurrentRealm, _v: SafeHandleValue) {
-        // Reject p with "NotFoundError" DOMException in realm.
-        // Return p.
-        self.promise.reject_error(cx, Error::NotFound(None));
-    }
-}
+use crate::tasks::task_source::SendableTaskSource;
 
 #[dom_struct]
 pub(crate) struct Clipboard {
@@ -104,6 +58,15 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
 
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
+
         // Step 3 Run the following steps in parallel:
 
         // TODO Step 3.1 Let r be the result of running check clipboard read permission.
@@ -112,14 +75,50 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // to reject p with "NotAllowedError" DOMException in realm.
         // Step 3.2.2 Abort these steps.
 
-        // Step 3.3 Let data be a copy of the system clipboard data.
+        // Mercury: a read is refused unless the page has transient activation and is same-origin
+        // with the top level, and the reply rejects instead of panicking if it is dropped (EB13).
         let window = global.as_window();
-        let callback = callback_promise(&p, self, global.task_manager().clipboard_task_source());
-        window.send_to_embedder(EmbedderMsg::GetClipboardText(window.webview_id(), callback));
+        if !crate::dom::mercury_clipboard::async_gate_passes(window) ||
+            !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
+
+        // Step 3.3 Let data be a copy of the system clipboard data.
+        let mut trusted_promise = Some(TrustedPromise::from(&p));
+        let task_source = global.task_manager().clipboard_task_source().to_sendable();
+        let on_reply = move |reply: Result<embedder_traits::ClipboardReadReply, _>| {
+            let Some(trusted_promise) = trusted_promise.take() else {
+                return;
+            };
+            let refused = matches!(
+                &reply,
+                Ok(embedder_traits::ClipboardReadReply::Refused(_)) | Err(_)
+            );
+            let text = match reply {
+                Ok(embedder_traits::ClipboardReadReply::Items(items)) => items
+                    .into_iter()
+                    .find(|item| is_text_plain(&item.mime))
+                    .map(|item| String::from_utf8_lossy(&item.bytes).into_owned())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            };
+            task_source.queue(task!(readtext_reply: move |cx| {
+                let promise = trusted_promise.root(cx);
+                if refused {
+                    promise.reject_error(cx, Error::NotAllowed(None));
+                } else {
+                    promise.resolve_native(cx, &DOMString::from(text));
+                }
+            }));
+        };
+        if crate::dom::mercury_clipboard::async_read(window, Vec::new(), on_reply).is_err() {
+            p.reject_error(realm, Error::NotAllowed(None));
+        }
 
         // Step 3.4 Queue a global task on the clipboard task source,
         // given realm’s global object, to perform the below steps:
-        // NOTE: We queue the task inside route_promise and perform the steps inside handle_response
+        // NOTE: The reply is queued on the clipboard task source above.
 
         p
     }
@@ -131,6 +130,15 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
 
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
+
         // Step 3 Run the following steps in parallel:
 
         // TODO write permission could be removed from spec
@@ -140,146 +148,323 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // to reject p with "NotAllowedError" DOMException in realm.
         // Step 3.2.2 Abort these steps.
 
-        let trusted_promise = TrustedPromise::from(&p);
-        let bytes = Vec::from(data);
+        // Mercury: a write is refused unless the page has transient activation and is same-origin
+        // with the top level; a dropped reply rejects instead of panicking (EB13).
+        let window = global.as_window();
+        if !crate::dom::mercury_clipboard::async_gate_passes(window) ||
+            !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
 
         // Step 3.3 Queue a global task on the clipboard task source,
         // given realm’s global object, to perform the below steps:
-        global.task_manager().clipboard_task_source().queue(
-            task!(write_to_system_clipboard: move |cx| {
+        // Step 3.3.1 to 3.3.5: the text is one text/plain;charset=utf-8 item, written in one request.
+        let mut trusted_promise = Some(TrustedPromise::from(&p));
+        let task_source = global.task_manager().clipboard_task_source().to_sendable();
+        let item = embedder_traits::ClipboardItem {
+            mime: TEXT_PLAIN_MIME.to_owned(),
+            bytes: Vec::from(data),
+        };
+        let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
+            let Some(trusted_promise) = trusted_promise.take() else {
+                return;
+            };
+            let written = matches!(reply, Ok(embedder_traits::ClipboardWriteReply::Written));
+            task_source.queue(task!(writetext_reply: move |cx| {
                 let promise = trusted_promise.root(cx);
-                let global = promise.global();
-
-                // Step 3.3.1 Let itemList be an empty sequence<Blob>.
-                let mut item_list = Vec::new();
-
-                // Step 3.3.2 Let textBlob be a new Blob created with: type attribute set to "text/plain;charset=utf-8",
-                // and its underlying byte sequence set to the UTF-8 encoding of data.
-                let text_blob = Blob::new(
-                    cx,
-                    &global,
-                    BlobImpl::new_from_bytes(bytes, "text/plain;charset=utf-8".into()),
-                );
-
-                // Step 3.3.3 Add textBlob to itemList.
-                item_list.push(text_blob);
-
-                // Step 3.3.4 Let option be set to "unspecified".
-                let option = PresentationStyle::Unspecified;
-
-                // Step 3.3.5 Write blobs and option to the clipboard with itemList and option.
-                write_blobs_and_option_to_the_clipboard(global.as_window(), item_list, option);
-
-                // Step 3.3.6 Resolve p.
-                promise.resolve_native(cx, &());
-            }),
-        );
+                // Step 3.3.6 Resolve p, or reject with NotAllowedError when refused or dropped.
+                if written {
+                    promise.resolve_native(cx, &());
+                } else {
+                    promise.reject_error(cx, Error::NotAllowed(None));
+                }
+            }));
+        };
+        if crate::dom::mercury_clipboard::async_write(window, vec![item], on_reply).is_err() {
+            p.reject_error(realm, Error::NotAllowed(None));
+        }
 
         // Step 3.4 Return p.
         p
     }
-}
 
-impl RoutedPromiseListener<crate::DomTypeHolder, Result<String, String>> for Clipboard {
-    fn handle_response(
-        &self,
-        cx: &mut js::context::JSContext,
-        response: Result<String, String>,
-        promise: &RootedPromise,
-    ) {
+    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-read>
+    fn Read(&self, realm: &mut CurrentRealm) -> RootedPromise {
         let global = self.global();
-        let text = response.unwrap_or_default();
+        let p = Promise::new_in_realm(realm);
+        let window = global.as_window();
+        // Mercury: the same gate as readText (EB13, spec D7).
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &window.Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
+        ) || !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) ||
+            !crate::dom::mercury_clipboard::async_gate_passes(window) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
 
-        // Step 3.4.1 For each systemClipboardItem in data:
-        // Step 3.4.1.1 For each systemClipboardRepresentation in systemClipboardItem:
-        // TODO: Arboard provide the first item that has a String representation
+        let mut trusted_promise = Some(TrustedPromise::from(&p));
+        let task_source = global.task_manager().clipboard_task_source().to_sendable();
+        let on_reply = move |reply: Result<embedder_traits::ClipboardReadReply, _>| {
+            let Some(trusted_promise) = trusted_promise.take() else {
+                return;
+            };
+            let refused = matches!(
+                &reply,
+                Ok(embedder_traits::ClipboardReadReply::Refused(_)) | Err(_)
+            );
+            let items = match reply {
+                Ok(embedder_traits::ClipboardReadReply::Items(items)) => items,
+                _ => Vec::new(),
+            };
+            task_source.queue(task!(read_reply: move |cx| {
+                let promise = trusted_promise.root(cx);
+                if refused {
+                    promise.reject_error(cx, Error::NotAllowed(None));
+                    return;
+                }
+                let global = promise.global();
+                let window = global.as_window();
+                // One item with a representation per supported type the delegate returned.
+                // The item is made first and each representation is stored in its traced cell
+                // as soon as it exists: a `TracedPromise` is not a GC root, and the next
+                // iteration's allocations (a Blob, a resolved Promise) can collect it.
+                let item = ClipboardItem::new_from_representations(cx, &window, Vec::new());
+                for clipboard_item in items {
+                    let mime = mime_essence(&clipboard_item.mime).to_owned();
+                    if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
+                        continue;
+                    }
+                    let Ok(mime_type) = Mime::from_str(&clipboard_item.mime) else {
+                        continue;
+                    };
+                    let blob = Blob::new(
+                        cx,
+                        &global,
+                        BlobImpl::new_from_bytes(clipboard_item.bytes, mime),
+                    );
+                    let data = Promise::new_resolved(cx, &global, blob).to_traced();
+                    item.representations().borrow_mut().push(Representation {
+                        mime_type,
+                        is_custom: false,
+                        data,
+                    });
+                }
+                promise.resolve_native(cx, &vec![item]);
+            }));
+        };
+        if crate::dom::mercury_clipboard::async_read(window, Vec::new(), on_reply).is_err() {
+            p.reject_error(realm, Error::NotAllowed(None));
+        }
+        p
+    }
 
-        // Step 3.4.1.1.1 Let mimeType be the result of running the
-        // well-known mime type from os specific format algorithm given systemClipboardRepresentation’s name.
-        // Note: This is done by arboard, so we just convert the format to a MIME
-        let mime_type = Mime::from_str("text/plain").unwrap();
+    /// <https://w3c.github.io/clipboard-apis/#dom-clipboard-write>
+    fn Write(&self, realm: &mut CurrentRealm, data: Vec<DomRoot<ClipboardItem>>) -> RootedPromise {
+        let global = self.global();
+        let p = Promise::new_in_realm(realm);
+        // An empty sequence is a TypeError, as Chromium does: nothing is written and the
+        // clipboard is not cleared.
+        if data.is_empty() {
+            p.reject_error(realm, Error::Type(c"Nothing to write".to_owned()));
+            return p;
+        }
+        let window = global.as_window();
+        // Mercury: the same gate as writeText (EB13, spec D7).
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &window.Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
+        ) || !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) ||
+            !crate::dom::mercury_clipboard::async_gate_passes(window) {
+            p.reject_error(realm, Error::NotAllowed(None));
+            return p;
+        }
 
-        // Step 3.4.1.1.2 If mimeType is null, continue this loop.
-        // Note: Since the previous step is infallible, we don't need to handle this case
-
-        // Step 3.4.1.1.3 Let representation be a new representation.
-        rooted!(&in(cx) let representation = Representation {
-            mime_type,
-            is_custom: false,
-            data: Promise::new_resolved(cx, &global, DOMString::from(text)).to_traced(),
+        let task_source = global.task_manager().clipboard_task_source().to_sendable();
+        let state = Rc::new(WriteState {
+            promise: p.to_traced(),
+            task_source,
+            pending: Cell::new(0),
+            items: RefCell::new(Vec::new()),
+            refused: Cell::new(false),
+            sent: Cell::new(false),
         });
 
-        // Step 3.4.1.1.4 If representation’s MIME type essence is "text/plain", then:
+        // Collect first, then attach: an already-settled promise runs its handler at once.
+        let mut pending = Vec::new();
+        for item in data.iter() {
+            for representation in item.representations().borrow().iter() {
+                let mime = mime_essence(&representation.mime_type.to_string()).to_owned();
+                if !SUPPORTED_MIME_TYPES.contains(&mime.as_str()) {
+                    // Like Chromium, a type the engine cannot write rejects the whole call.
+                    state.refused.set(true);
+                    continue;
+                }
+                pending.push((representation.data.root(realm), mime));
+            }
+        }
+        state.pending.set(pending.len());
+        for (representation_data_promise, mime) in pending {
+            rooted!(&in(realm) let mut fulfillment_handler = Some(WriteFulfillmentHandler {
+                state: state.clone(),
+                mime,
+            }));
+            rooted!(&in(realm) let mut rejection_handler = Some(WriteRejectionHandler {
+                state: state.clone(),
+            }));
+            let handler = PromiseNativeHandler::new(
+                realm,
+                &global,
+                fulfillment_handler
+                    .take()
+                    .map(|handler| Box::new(handler) as Box<dyn Callback>),
+                rejection_handler
+                    .take()
+                    .map(|handler| Box::new(handler) as Box<dyn Callback>),
+            );
+            representation_data_promise.append_native_handler(realm, &handler);
+        }
+        state.finish_if_done(realm);
 
-        // Step 3.4.1.1.4.1 Set representation’s MIME type to mimeType.
-        // Note: Done when creating a new representation
-
-        // Step 3.4.1.1.4.2 Let representationDataPromise be the representation’s data.
-        // Step 3.4.1.1.4.3 React to representationDataPromise:
-        rooted!(&in(cx) let mut fulfillment_handler = Some(RepresentationDataPromiseFulfillmentHandler {
-            promise: promise.to_traced(),
-        }));
-        rooted!(&in(cx) let mut rejection_handler = Some(RepresentationDataPromiseRejectionHandler {
-            promise: promise.to_traced(),
-        }));
-        let handler = PromiseNativeHandler::new(
-            cx,
-            &global,
-            fulfillment_handler
-                .take()
-                .map(|handler| Box::new(handler) as Box<dyn Callback>),
-            rejection_handler
-                .take()
-                .map(|handler| Box::new(handler) as Box<dyn Callback>),
-        );
-        let mut realm = enter_auto_realm(cx, &*global);
-        let cx = &mut realm.current_realm();
-        representation.data.append_native_handler(cx, &handler);
-
-        // Step 3.4.2 Reject p with "NotFoundError" DOMException in realm.
-        // Step 3.4.3 Return p.
-        // NOTE: We follow the same behaviour of Gecko by doing nothing if no text is available instead of rejecting p
+        p
     }
 }
 
-/// <https://w3c.github.io/clipboard-apis/#write-blobs-and-option-to-the-clipboard>
-fn write_blobs_and_option_to_the_clipboard(
-    window: &Window,
-    items: Vec<DomRoot<Blob>>,
-    _presentation_style: PresentationStyle,
-) {
-    // TODO Step 1 Let webCustomFormats be a sequence<Blob>.
+/// The MIME types the engine writes and reads through the clipboard request (spec D5, ED16).
+const SUPPORTED_MIME_TYPES: &[&str] = &["text/plain", "text/html", "image/png"];
 
-    // Step 2 For each item in items:
-    for item in items {
-        // TODO support more formats than just text/plain
-        // Step 2.1 Let formatString be the result of running os specific well-known format given item’s type.
+/// The one MIME type of plain text: `writeText` writes it and every lookup compares its
+/// essence (a delegate may answer `text/plain;charset=utf-8`).
+const TEXT_PLAIN_MIME: &str = "text/plain";
 
-        // Step 2.2 If formatString is empty then follow the below steps:
+/// The essence of a MIME type, without its parameters: `text/plain;charset=utf-8` gives
+/// `text/plain`.
+fn mime_essence(mime: &str) -> &str {
+    mime.split(';').next().unwrap_or(mime).trim()
+}
 
-        // Step 2.2.1 Let webCustomFormatString be the item’s type.
-        // Step 2.2.2 Let webCustomFormat be an empty type.
-        // Step 2.2.3 If webCustomFormatString starts with "web " prefix,
-        // then remove the "web " prefix and store the remaining string in webMimeTypeString.
-        // Step 2.2.4 Let webMimeType be the result of parsing a MIME type given webMimeTypeString.
-        // Step 2.2.5 If webMimeType is failure, then abort all steps.
-        // Step 2.2.6 Let webCustomFormat’s type's essence equal to webMimeType.
-        // Step 2.2.7 Set item’s type to webCustomFormat.
-        // Step 2.2.8 Append webCustomFormat to webCustomFormats.
+/// Whether `mime` is plain text, whatever its parameters.
+fn is_text_plain(mime: &str) -> bool {
+    mime_essence(mime).eq_ignore_ascii_case(TEXT_PLAIN_MIME)
+}
 
-        // Step 2.3 Let payload be the result of UTF-8 decoding item’s underlying byte sequence.
-        // Step 2.4 Insert payload and presentationStyle into the system clipboard
-        // using formatString as the native clipboard format.
-        window.send_to_embedder(EmbedderMsg::SetClipboardText(
-            window.webview_id(),
-            String::from_utf8(
-                item.get_bytes()
-                    .expect("No bytes found for Blob created by caller"),
-            )
-            .expect("DOMString contained invalid bytes"),
-        ));
+/// The shared state of one `Clipboard.write()`: the page's promise and the representations still
+/// to convert. Every representation promise settles into here; the last one sends the request.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct WriteState {
+    promise: TracedPromise,
+    task_source: SendableTaskSource,
+    pending: Cell<usize>,
+    #[no_trace]
+    #[ignore_malloc_size_of = "plain clipboard bytes"]
+    items: RefCell<Vec<embedder_traits::ClipboardItem>>,
+    refused: Cell<bool>,
+    sent: Cell<bool>,
+}
+
+impl WriteState {
+    fn settle_one(&self, cx: &mut CurrentRealm) {
+        self.pending.set(self.pending.get().saturating_sub(1));
+        self.finish_if_done(cx);
     }
 
-    // TODO Step 3 Write web custom formats given webCustomFormats.
-    // Needs support to arbitrary formats inside arboard
+    fn finish_if_done(&self, cx: &mut CurrentRealm) {
+        if self.pending.get() > 0 || self.sent.get() {
+            return;
+        }
+        self.sent.set(true);
+        let promise = self.promise.root(cx);
+        if self.refused.get() {
+            promise.reject_error(cx, Error::NotAllowed(None));
+            return;
+        }
+        let global = promise.global();
+        let window = global.as_window();
+        let items = self.items.borrow().clone();
+        let task_source = self.task_source.clone();
+        let mut trusted_promise = Some(TrustedPromise::from(&promise));
+        let reply_source = task_source.clone();
+        let on_reply = move |reply: Result<embedder_traits::ClipboardWriteReply, _>| {
+            let Some(trusted_promise) = trusted_promise.take() else {
+                return;
+            };
+            let written = matches!(reply, Ok(embedder_traits::ClipboardWriteReply::Written));
+            reply_source.queue(task!(write_reply: move |cx| {
+                let promise = trusted_promise.root(cx);
+                if written {
+                    promise.resolve_native(cx, &());
+                } else {
+                    promise.reject_error(cx, Error::NotAllowed(None));
+                }
+            }));
+        };
+        if crate::dom::mercury_clipboard::async_write(&window, items, on_reply).is_err() {
+            promise.reject_error(cx, Error::NotAllowed(None));
+        }
+    }
+}
+
+/// Turns one representation's data promise (a `Blob` or a `DOMString`) into clipboard bytes.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct WriteFulfillmentHandler {
+    #[conditional_malloc_size_of]
+    state: Rc<WriteState>,
+    mime: String,
+}
+
+impl js::gc::Rootable for WriteFulfillmentHandler {}
+
+impl Callback for WriteFulfillmentHandler {
+    fn callback(&self, cx: &mut CurrentRealm, v: SafeHandleValue) {
+        let mut item = None;
+        // A string first only when it is a string: an object would stringify to "[object Blob]".
+        if v.get().is_string() {
+            if let Ok(ConversionResult::Success(string)) =
+                DOMString::from_jsval(cx, v, StringificationBehavior::Default)
+            {
+                item = Some(embedder_traits::ClipboardItem {
+                    mime: self.mime.clone(),
+                    bytes: string.as_bytes(cx.no_gc()).to_owned(),
+                });
+            }
+        } else if let Ok(result) = DomRoot::<Blob>::from_jsval(cx, v, ()) &&
+            let Some(blob) = result.get_success_value() &&
+            // Check the size before reading, and refuse file-backed data: its bytes are a
+            // blocking file-manager round trip on this thread, and anything over the item cap
+            // would be refused after the read anyway.
+            blob.size() <= embedder_traits::MAX_CLIPBOARD_ITEM_BYTES as u64 &&
+            !blob.is_file_backed() &&
+            let Ok(bytes) = blob.get_bytes()
+        {
+            item = Some(embedder_traits::ClipboardItem {
+                mime: self.mime.clone(),
+                bytes,
+            });
+        }
+        match item {
+            Some(item) => self.state.items.borrow_mut().push(item),
+            None => self.state.refused.set(true),
+        }
+        self.state.settle_one(cx);
+    }
+}
+
+/// A representation's data promise failed: the whole write rejects.
+#[derive(JSTraceable, MallocSizeOf)]
+#[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
+struct WriteRejectionHandler {
+    #[conditional_malloc_size_of]
+    state: Rc<WriteState>,
+}
+
+impl js::gc::Rootable for WriteRejectionHandler {}
+
+impl Callback for WriteRejectionHandler {
+    fn callback(&self, cx: &mut CurrentRealm, _v: SafeHandleValue) {
+        self.state.refused.set(true);
+        self.state.settle_one(cx);
+    }
 }

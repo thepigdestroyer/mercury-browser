@@ -6,24 +6,34 @@ use std::sync::LazyLock;
 
 use accesskit::Role;
 use bitflags::bitflags;
+use malloc_size_of_derive::MallocSizeOf;
 use rustc_hash::{FxHashMap, FxHashSet};
 use style::Atom;
+// Mercury: A11Y-2 EE6-C.
+use style::dom::OpaqueNode;
 
 bitflags! {
     #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
     pub struct AccessibilityDamage: u16 {
         /// The properties of this node (other than children) have changed.
-        const Node = 0b0001;
+        const Node = 1 << 0;
         /// Children have been added to or removed from this node.
-        const Children = 0b0010;
+        const Children = 1 << 1;
         /// This node and its descendants have bounds damage from layout.
-        const Layout = 0b0100;
-
-        /// All properties of this node need to be recomputed.
-        const Rebuild = 0b0111;
+        const Layout = 1 << 2;
     }
 }
 malloc_size_of::malloc_size_of_is_0!(AccessibilityDamage);
+
+/// Mercury: A11Y-2 (EE8). One `ariaNotify()` announcement, queued by script and drained into the
+/// reflow request; layout turns it into a transient live node.
+#[derive(Clone, Debug, Default, PartialEq, Eq, MallocSizeOf)]
+pub struct Announcement {
+    /// The text to announce.
+    pub text: String,
+    /// `priority: "high"`: assertive (an alert) instead of polite (a status).
+    pub high: bool,
+}
 
 // Mercury: a11y-1 item 4: layout no longer consults `SUPPORTED_ARIA_ROLES` (or
 // `ARIA_ROLE_TO_ACCESSKIT_ROLE`) to decide a node's role: `mercury_a11y::roles` maps the whole ARIA role
@@ -140,3 +150,30 @@ pub static ACCESSKIT_ROLE_TO_ARIA_ROLE: LazyLock<FxHashMap<Role, Atom>> = LazyLo
     accesskit_to_aria.insert(Role::GenericContainer, Atom::from("none"));
     accesskit_to_aria
 });
+
+// Mercury: A11Y-2 EE6-C. What script knows about the selection at a reflow; layout maps it onto
+// the text runs of each Label and text control.
+
+/// The selection of this reflow: the document selection and the focused text control's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AccessibilitySelection {
+    pub document: Option<DomSelectionEnds>,
+    pub control: Option<ControlSelection>,
+}
+
+/// The document selection's ends: a node and a UTF-32 offset in its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DomSelectionEnds {
+    pub anchor: (OpaqueNode, usize),
+    pub focus: (OpaqueNode, usize),
+}
+
+/// The selection of the focused text control: its node, the start and end of the selected range
+/// (UTF-32 offsets in its value, start <= end) and whether it was made backwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlSelection {
+    pub node: OpaqueNode,
+    pub start: usize,
+    pub end: usize,
+    pub backward: bool,
+}

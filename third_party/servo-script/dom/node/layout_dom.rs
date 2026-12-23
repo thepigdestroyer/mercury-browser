@@ -317,7 +317,6 @@ impl<'dom> LayoutDom<'dom, Node> {
     }
 
     pub(crate) fn text_node_paints_caret(&self) -> bool {
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         self.parent_node_ref()
             .is_some_and(|parent| parent.is_text_container_of_single_line_input()) ||
             (self
@@ -336,7 +335,6 @@ impl<'dom> LayoutDom<'dom, Node> {
 
     pub(crate) fn replaced_is_selected(&self) -> bool {
         let unsafe_self = self.unsafe_get();
-        // Mercury: backport of servo/servo#49613 (af5f54ba7). Drop at the bump that has it.
         if !unsafe_self.get_flag(NodeFlags::OVERLAPS_DOCUMENT_SELECTION) ||
             unsafe_self.get_flag(NodeFlags::SELECTION_INHIBITED)
         {

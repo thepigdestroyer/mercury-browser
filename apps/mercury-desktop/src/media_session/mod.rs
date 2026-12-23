@@ -13,6 +13,7 @@ mod display_sleep;
 mod macos;
 mod now_playing;
 mod probe;
+mod wake_lock;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ use talaria_core::{
 };
 
 pub(crate) use display_sleep::{DisplaySleepPolicy, PowerAssertions};
+pub(crate) use wake_lock::display_awake;
 
 /// Which implementation stands behind a service trait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

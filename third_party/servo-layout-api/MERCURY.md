@@ -1,9 +1,9 @@
-# Patched servo-layout-api 0.8.0
+# Patched servo-layout-api 0.9.0
 
-This directory vendors `servo-layout-api` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-layout-api` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`3ba7c3c73cc25b20dbdf2f6b04a886a6dc595dc7d11c8b412200570d04f1555e`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/layout`,
+`fb0ffcdadcd444f975910031373304f0b1f6185aa9f09ae4079667690b8994b4`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/layout`,
 plus Mercury's changes in `third_party/patches/servo-layout-api.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -30,6 +30,21 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
 - **What:** a comment only. Layout no longer limits a node's role to the safe list; `mercury_a11y::roles` maps the whole
   ARIA role set. The statics stay for script's `computedRole`.
 - **Drop when:** upstream servo#46241 lands.
+
+## Changes: page accessibility (lane a11y-2, 9 Dec 2026)
+
+### Announcements reach layout with the reflow request (EE8) — `accessibility.rs`, `lib.rs`
+
+- **What:** new `Announcement { text: String, high: bool }` (an `ariaNotify()` call: its text and whether
+  `priority` was `"high"`), and `ReflowRequestAccessibility` gains `announcements: Vec<Announcement>`.
+  Script queues the announcements of the document's `AccessibilityData` and drains them into this field
+  at reflow; layout turns each into a transient live node (see `servo-layout/MERCURY.md`).
+- **Why:** there is no embedder API for announcements, so `ariaNotify()` and live text reach the
+  platform adapter as ordinary tree updates.
+- **Upstream:** none.
+- **Tested by:** `crates/talaria-servo/tests/a11y_live.rs` (`headless_servo_*`, run by
+  `make test-a11y-pages` where Servo can render).
+- **Drop when:** upstream adds an announcement API to AccessKit or Servo.
 Changes made by lane txt-1 (text, 21 Nov 2026).
 
 ### Typed highlights for text runs (EB7) — new `highlights.rs`, `lib.rs`, `layout_node.rs`
@@ -48,6 +63,36 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
 - **Upstream:** none (the CSS Custom Highlight API is not implemented in 0.8).
 - **Tested by:** 13 unit tests in `highlights.rs` and `servo-layout/tests/highlights.rs`.
 - **Drop when:** never as a whole; reconcile if upstream adds highlights.
+
+## Changes: selection (lane a11y-2, 9 Dec 2026)
+
+### The document and control selection at a reflow (EE6-C) — `accessibility.rs`, `lib.rs`
+
+- **What:** `AccessibilitySelection { document: Option<DomSelectionEnds>, control: Option<ControlSelection> }`,
+  `DomSelectionEnds { anchor, focus: (OpaqueNode, usize) }` (UTF-32 offsets in the node's text) and
+  `ControlSelection { node, start, end, backward }`, plus `ReflowRequestAccessibility::selection`, filled by script
+  (`accessibility_attributes::selection_state`) and read by layout's text runs.
+- **Why:** a text selection reaches AccessKit on each touched `Label` and on a text control, so layout must see the
+  document selection and the focused control's range (with its direction).
+- **Upstream:** none in 0.8.
+- **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context) and the
+  pure mapping tests in `servo-layout`'s `text_runs.rs`.
+- **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
+## Changes: smooth scrolling (lane scr-1, 10 Dec 2026)
+
+### The `scroll-behavior` query (ED20) — `lib.rs`
+
+- **What:** `ScrollBehaviorQueryResponse { Auto, Smooth }` next to `ScrollContainerResponse`,
+  `QueryMsg::ScrollBehaviorQuery` and the trait method
+  `Layout::query_scroll_behavior(&self, node: Option<TrustedNodeAddress>) -> ScrollBehaviorQueryResponse`
+  next to `query_scrolling_area`. Implemented in `servo-layout` (`layout_impl.rs`, `query.rs`) and called
+  from `servo-script` (`dom/window/window.rs`, `perform_a_scroll`).
+- **Why:** `scrollTo({behavior: 'auto'})` must animate when the scroller's computed `scroll-behavior` is
+  `smooth`. The property is Stylo's (behind `layout.css.scroll-behavior.enabled`), so script asks layout for
+  the computed value instead of duplicating the style system.
+- **Upstream:** nothing (Servo has no smooth scrolling yet).
+- **Tested by:** the engine test `mercury_scrolling` (`scroll_behavior_css_animates`).
+- **Drop when:** Servo implements smooth scrolling and its own version of this query.
 
 ## Removing this directory
 

@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.88.0"
 name = "servo-net"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["The Servo Project Developers"]
 build = false
 publish = true
@@ -29,6 +29,10 @@ repository = "https://github.com/servo/servo"
 resolver = "2"
 
 [features]
+aws-lc-rs = [
+    "dep:aws-lc-rs",
+    "rustls/aws-lc-rs",
+]
 devtools = ["dep:devtools_traits"]
 test-util = [
     "hyper-util/server-graceful",
@@ -68,6 +72,7 @@ features = ["tokio-rustls-webpki-roots"]
 [dependencies.aws-lc-rs]
 version = "1.17"
 features = ["aws-lc-sys"]
+optional = true
 default-features = false
 
 [dependencies.base64]
@@ -75,10 +80,6 @@ version = "0.23.0"
 
 [dependencies.bytes]
 version = "1.0"
-features = ["serde"]
-
-[dependencies.chrono]
-version = "0.4"
 features = ["serde"]
 
 [dependencies.content-security-policy]
@@ -96,16 +97,16 @@ version = "0.5"
 version = "0.3"
 
 [dependencies.devtools_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 package = "servo-devtools-traits"
 
 [dependencies.embedder_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-embedder-traits"
 
 [dependencies.fonts]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-fonts"
 
 [dependencies.fst]
@@ -161,7 +162,7 @@ features = [
 ]
 
 [dependencies.hyper_serde]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-hyper-serde"
 
 [dependencies.imsz]
@@ -173,11 +174,14 @@ version = "0.23"
 [dependencies.itertools]
 version = "0.15"
 
+[dependencies.jiff]
+version = "1.0.0"
+
 [dependencies.log]
 version = "0.4.32"
 
 [dependencies.malloc_size_of]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-malloc-size-of"
 
 [dependencies.malloc_size_of_derive]
@@ -190,14 +194,14 @@ version = "0.3.13"
 version = "2.0.5"
 
 [dependencies.net_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-net-traits"
 
 [dependencies.nom]
 version = "8.0.0"
 
 [dependencies.paint_api]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-paint-api"
 
 [dependencies.parking_lot]
@@ -205,7 +209,7 @@ version = "0.12"
 features = ["serde"]
 
 [dependencies.pixels]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-pixels"
 
 [dependencies.postcard]
@@ -214,7 +218,7 @@ features = ["use-std"]
 default-features = false
 
 [dependencies.profile_traits]
-version = "=0.8.0"
+version = "=0.9.0"
 package = "servo-profile-traits"
 
 [dependencies.quick_cache]
@@ -229,7 +233,7 @@ version = "0.10"
 version = "1.12"
 
 [dependencies.resvg]
-version = "0.48.1"
+version = "0.50.0"
 
 [dependencies.rusqlite]
 version = "0.38"
@@ -244,7 +248,6 @@ features = [
     "logging",
     "std",
     "tls12",
-    "aws-lc-rs",
 ]
 default-features = false
 
@@ -269,23 +272,29 @@ version = "0.8.0"
 version = "1.0.228"
 
 [dependencies.servo-base]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-config]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-default-resources]
-version = "=0.8.0"
+version = "=0.9.0"
 optional = true
 
 [dependencies.servo-tracing]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo-url]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [dependencies.servo_arc]
 version = "0.6.0"
+
+[dependencies.sha1]
+version = "0.11"
+
+[dependencies.sha2]
+version = "0.11"
 
 [dependencies.smallvec]
 version = "1.15"
@@ -353,6 +362,9 @@ features = [
     "v5",
 ]
 
+[dependencies.walkdir]
+version = "2.5"
+
 [dependencies.webpki-roots]
 version = "1.0"
 
@@ -365,6 +377,11 @@ version = "1.1"
 
 [dev-dependencies.flate2]
 version = "1.1"
+
+[dev-dependencies.fonts]
+version = "=0.9.0"
+features = ["harfrust"]
+package = "servo-fonts"
 
 [dev-dependencies.fst]
 version = "0.4"
@@ -394,7 +411,7 @@ features = [
 default-features = false
 
 [dev-dependencies.servo-default-resources]
-version = "=0.8.0"
+version = "=0.9.0"
 
 [lints.clippy]
 manual_string_new = "warn"

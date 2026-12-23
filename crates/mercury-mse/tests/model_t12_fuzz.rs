@@ -430,9 +430,9 @@ fn check_events(f: &Fuzz) {
             let completions = |log: &[Recorded]| {
                 log.iter()
                     .filter(|r| {
-                        matches!(r.event, MseEvent::AppendDone { id: i }
+                        matches!(r.event, MseEvent::AppendDone { id: i, .. }
                             | MseEvent::AppendError { id: i, .. }
-                            | MseEvent::RemoveDone { id: i } if i == *id)
+                            | MseEvent::RemoveDone { id: i, .. } if i == *id)
                     })
                     .count()
             };

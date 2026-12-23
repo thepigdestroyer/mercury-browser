@@ -14,7 +14,6 @@ use std::thread;
 use log::warn;
 use malloc_size_of::MallocSizeOf;
 use malloc_size_of_derive::MallocSizeOf;
-use net_traits::pub_domains::registered_domain_name;
 use profile_traits::mem::{
     ProcessReports, ProfilerChan as MemProfilerChan, Report, ReportKind, perform_memory_report,
 };
@@ -25,7 +24,7 @@ use servo_base::generic_channel::{self, GenericReceiver, GenericSender};
 use servo_base::id::WebViewId;
 use servo_base::threadpool::ThreadPool;
 use servo_base::{read_json_from_file, write_json_to_file};
-use servo_url::{ImmutableOrigin, ServoUrl};
+use servo_url::ImmutableOrigin;
 use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageThreadMsg, WebStorageType};
 use uuid::Uuid;
 
@@ -66,7 +65,7 @@ impl WebStorageThreadFactory for GenericSender<WebStorageThreadMsg> {
     }
 }
 
-#[derive(Deserialize, MallocSizeOf, Serialize)]
+#[derive(Default, Deserialize, MallocSizeOf, Serialize)]
 pub struct StorageOrigins {
     // TODO: Consider grouping by eTLD+1
     // TODO: Consider ImmutableOrigin instead of String for tracking origins
@@ -105,17 +104,12 @@ impl StorageOrigins {
         let mut result = Vec::new();
 
         self.origin_descriptors.retain(|_, descriptor| {
-            let url =
-                ServoUrl::parse(&descriptor.name).expect("Should always be able to parse origins.");
-
-            let Some(domain) = registered_domain_name(&url) else {
-                warn!("Failed to get a registered domain name for: {url}");
-                return true;
-            };
-            let domain = domain.to_string();
-
-            if sites.contains(&domain) {
-                result.push(url.origin());
+            // Mercury: match by site and by partition key, and skip (never panic on) a corrupt descriptor (EC8/EC11).
+            if crate::mercury_clear::descriptor_belongs_to_sites(&descriptor.name, sites) {
+                match crate::mercury_clear::origin_of_descriptor(&descriptor.name) {
+                    Some(origin) => result.push(origin),
+                    None => return true,
+                }
                 false
             } else {
                 true
@@ -221,10 +215,11 @@ impl WebStorageManager {
         port: GenericReceiver<WebStorageThreadMsg>,
         config_dir: Option<PathBuf>,
     ) -> WebStorageManager {
-        let mut local_storage_origins = StorageOrigins::new();
-        if let Some(ref config_dir) = config_dir {
-            read_json_from_file(&mut local_storage_origins, config_dir, "localstorage.json");
-        }
+        let local_storage_origins = config_dir
+            .as_ref()
+            .and_then(|config_dir| read_json_from_file(config_dir, "localstorage.json").ok())
+            .unwrap_or_default();
+
         WebStorageManager {
             port,
             session_storage_origins: StorageOrigins::new(),

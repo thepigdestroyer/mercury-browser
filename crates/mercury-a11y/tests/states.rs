@@ -1506,7 +1506,7 @@ fn states_text_nodes_and_unknown_elements_are_left_alone() {
         .next()
         .expect("the paragraph has a text child");
     let semantics = compute(&dom, text, &ids);
-    assert_eq!(semantics.node.role(), Role::TextRun);
+    assert_eq!(semantics.node.role(), Role::Label);
     assert!(!semantics.hidden);
     assert_eq!(semantics.node.toggled(), None);
     assert_eq!(semantics.node.is_expanded(), None);
@@ -1554,6 +1554,7 @@ fn actions_supported_list_is_pinned() {
             Action::Expand,
             Action::Collapse,
             Action::ShowContextMenu,
+            Action::SetTextSelection,
         ]
     );
     // No duplicates.

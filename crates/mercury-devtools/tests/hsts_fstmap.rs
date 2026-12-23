@@ -380,10 +380,11 @@ fn is_secure_answers_the_cases_it_is_meant_for() {
 
 #[test]
 fn servo_never_looks_at_a_listed_public_suffix_and_is_secure_does() {
-    // `servo_rule` above starts at the last label, as the contract says. Real Servo starts at the
-    // registrable domain, so the listed public suffix `dev` covers only the bare host there.
-    // This documents the one difference (see the doc comment of `Preload::is_secure`): it is
-    // what happens to the TLD entries of the shipped list (`dev`, `app`, ...) in Servo 0.8.0.
+    // `servo_rule` above starts at the last label, as the contract says. Upstream Servo 0.8.0
+    // starts at the registrable domain, so the listed public suffix `dev` covers only the bare
+    // host there. This pins the difference `Preload::is_secure` documents: it is what happens to
+    // the TLD entries of the shipped list (`dev`, `app`, ...) in Servo 0.8.0. Mercury's servo-net
+    // patch (FU-5) closes it in the browser, which now agrees with `is_secure` here.
     let bytes = build(&small_list()).expect("build");
     let preload = Preload::open(bytes.clone()).expect("open");
     let map = plain_map(&bytes);
@@ -775,9 +776,10 @@ fn paypal_com_is_listed_without_include_subdomains_in_the_shipped_file() {
 
 #[test]
 fn the_shipped_file_has_51_one_label_entries_and_24_other_public_suffix_entries() {
-    // Why `is_secure` differs from Servo's walk (see its doc comment): Servo starts at the
-    // registrable domain of the host, so an entry that is itself a public suffix covers only the
-    // bare host in Servo 0.8.0. In the shipped file these are all the one-label entries (`dev`,
+    // Why `is_secure` differs from upstream Servo 0.8.0's walk (see its doc comment; Mercury's
+    // servo-net patch, FU-5, closes the gap in the browser): Servo starts at the registrable
+    // domain of the host, so an entry that is itself a public suffix covers only the bare host
+    // there. In the shipped file these are all the one-label entries (`dev`,
     // `app`, `google`, ...) and 24 more (`appspot.com`, `blogspot.com`, `now.sh`, ...), counted
     // with the public suffix list Servo ships (`public_domains.txt`, rules, wildcards, exceptions,
     // read as `third_party/servo-net-traits/pub_domains.rs` reads them).

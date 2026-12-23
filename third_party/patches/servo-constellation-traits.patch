@@ -1,18 +1,18 @@
-# Mercury's changes to servo-constellation-traits 0.8.0, against the crate as published on crates.io
-# (SHA-256 a877d7852a4d254dc250fc6e9883b5c01db639012660aab65050be2f53835ec8). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-constellation-traits 0.9.0, against the crate as published on crates.io
+# (SHA-256 cba3350c51ef6ad4a11556194dd0f51b9386c2d5699d02c6dde061344d512bd4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-constellation-traits.
 diff --git a/from_script_message.rs b/from_script_message.rs
 --- a/from_script_message.rs
 +++ b/from_script_message.rs
-@@ -21,6 +21,7 @@
+@@ -22,6 +22,7 @@
  use http::{HeaderMap, Method};
  use malloc_size_of_derive::MallocSizeOf;
  use net_traits::policy_container::PolicyContainer;
 +use net_traits::pub_domains::Site;
- use net_traits::request::{Destination, InsecureRequestsPolicy, Referrer, RequestBody};
- use net_traits::{ReferrerPolicy, ResourceThreads};
- use paint_api::CrossProcessPaintApi;
-@@ -47,8 +48,8 @@
+ use net_traits::request::{
+     Destination, InsecureRequestsPolicy, Referrer, RequestBody, UpgradeInsecureNavigations,
+ };
+@@ -50,8 +51,8 @@
 
  use crate::structured_data::{BroadcastChannelMsg, StructuredSerializedData};
  use crate::{
@@ -23,7 +23,35 @@ diff --git a/from_script_message.rs b/from_script_message.rs
  };
 
  pub type ScriptToConstellationSender =
-@@ -583,6 +584,11 @@
+@@ -152,6 +153,10 @@
+     /// <https://fetch.spec.whatwg.org/#concept-request-history-navigation-flag>
+     /// A request has an associated history-navigation flag. Unless stated otherwise, it is unset.
+     pub history_navigation: bool,
++    /// Mercury: PERM-1 (EC19): this navigation is a form submission, so the
++    /// Content Security Policy pre-navigation check is a form-submission check
++    /// (`form-action`).
++    pub is_form_submission: bool,
+     /// The result of evaluating a javascript scheme url.
+     pub js_eval_result: Option<String>,
+     /// The referrer.
+@@ -213,6 +218,7 @@
+             data: None,
+             reload_navigation: false,
+             history_navigation: false,
++            is_form_submission: false,
+             js_eval_result: None,
+             referrer,
+             referrer_policy,
+@@ -505,6 +511,8 @@
+     pub opener_pipeline_id: PipelineId,
+     /// Sender for the constellation’s response to our request.
+     pub response_sender: GenericSender<Option<AuxiliaryWebViewCreationResponse>>,
++    // Mercury: how the window was opened (H11, page lane).
++    pub page_hints: embedder_traits::OpenHints,
+ }
+
+ /// Constellation’s response to auxiliary browsing context creation requests.
+@@ -596,6 +604,11 @@
      pub webgl_chan: Option<WebGLChan>,
      /// Whether or not Servo is online.
      pub online: bool,
@@ -35,7 +63,7 @@ diff --git a/from_script_message.rs b/from_script_message.rs
  }
 
  /// Message delivered to a worker event loop to run animation frame callbacks.
-@@ -873,6 +879,11 @@
+@@ -888,6 +901,11 @@
      /// aggregate lock count and notify the provider only when the count transitions from N to 0.
      /// <https://w3c.github.io/screen-wake-lock/#dfn-release-wake-lock>
      ReleaseWakeLock(WakeLockType),
@@ -44,9 +72,9 @@ diff --git a/from_script_message.rs b/from_script_message.rs
 +    /// A message from script to the constellation for one of Mercury's lanes. See
 +    /// [`MercuryScriptToConstellation`].
 +    Mercury(MercuryScriptToConstellation),
+     /// Add tuple to upgrade insecure navigations set to keep in sync with global scope.
+     AddTupleToUpgradeInsecureNavigationsSet(UpgradeInsecureNavigations),
  }
-
- impl fmt::Debug for ScriptToConstellationMessage {
 diff --git a/lib.rs b/lib.rs
 --- a/lib.rs
 +++ b/lib.rs
@@ -68,7 +96,18 @@ diff --git a/lib.rs b/lib.rs
  use paint_api::PinchZoomInfos;
  use paint_api::display_list::PaintTimingInfo;
  use profile_traits::mem::MemoryReportResult;
-@@ -126,6 +130,11 @@
+@@ -88,8 +92,8 @@
+     RefreshCursor(PipelineId),
+     /// Request to exit from fullscreen mode
+     ExitFullScreen(WebViewId),
+-    /// Media session action.
+-    MediaSessionAction(MediaSessionActionType),
++    /// Media session action, addressed to the web view that sent it (Mercury: MED-7).
++    MediaSessionAction(WebViewId, MediaSessionActionType),
+     /// Notify the Constellation that a WebView has been hidden. Hidden `WebView`s are throttled,
+     /// which means they use less resources, by stopping animations and running timers at a
+     /// heavily limited rate.
+@@ -127,6 +131,11 @@
      /// Inform the `Constellation` that the embedder has changed the network
      /// online state.
      SetNetworkOnlineState(bool),
@@ -77,9 +116,9 @@ diff --git a/lib.rs b/lib.rs
 +    /// A message from Mercury to the constellation, grouped by lane. See
 +    /// [`MercuryEmbedderToConstellation`].
 +    Mercury(MercuryEmbedderToConstellation),
+     /// Stores the http cache to disk and sends a message back when it is done.
+     StoreCacheToDisk(GenericSender<()>),
  }
-
- pub enum UserContentManagerAction {
 diff --git a/mercury/a11y.rs b/mercury/a11y.rs
 new file mode 100644
 --- /dev/null
@@ -183,11 +222,138 @@ new file mode 100644
 +        write!(formatter, "{variant}")
 +    }
 +}
+diff --git a/mercury/ext.rs b/mercury/ext.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext.rs
+@@ -0,0 +1,122 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EXT-1/EXT-3, EE24 and EE31). Add variants here
++// only, never in another lane's file or in a shared enum.
++
++use std::fmt;
++
++use embedder_traits::{
++    ContextWorld, EvalWorld, ExtensionApiResult, FrameTarget, JavaScriptEvaluationId,
++};
++use serde::{Deserialize, Serialize};
++use servo_base::id::{PipelineId, WebViewId};
++use strum::IntoStaticStr;
++
++/// Messages from a script thread to the constellation for the `ext` lane (EE24).
++///
++/// It crosses a process boundary, so it is `Serialize + Deserialize`; `Debug` prints only the
++/// variant name, never a payload.
++#[derive(Deserialize, IntoStaticStr, Serialize)]
++pub enum ExtScriptMsg {
++    /// A call from the extension bridge of a document: the constellation fills in who made it
++    /// from its own records (spec D11) and asks the embedder.
++    ApiCall {
++        world: ContextWorld,
++        extension_id: Option<String>,
++        call_id: u64,
++        namespace: String,
++        function: String,
++        /// The arguments as a JSON string; the engine never parses them.
++        args_json: String,
++    },
++}
++
++impl fmt::Debug for ExtScriptMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        match self {
++            Self::ApiCall { .. } => write!(formatter, "ApiCall"),
++        }
++    }
++}
++
++/// Messages from the embedding layer to the constellation for the `ext` lane (EE24, EE31):
++/// the answers to bridge calls, events for the bridge, frame-tree requests and targeted
++/// evaluations. It stays in one process and is not serialised; `Debug` prints only the
++/// variant name.
++#[derive(IntoStaticStr)]
++pub enum ExtEmbedderMsg {
++    /// The embedder's answer to an `ExtScriptMsg::ApiCall`.
++    ApiResponse {
++        webview_id: WebViewId,
++        pipeline_id: PipelineId,
++        world: ContextWorld,
++        extension_id: Option<String>,
++        call_id: u64,
++        result: ExtensionApiResult,
++    },
++    /// An extension event to deliver to the bridge of every matching context.
++    DispatchEvent {
++        webview_id: WebViewId,
++        target: FrameTarget,
++        world: ContextWorld,
++        extension_id: Option<String>,
++        name: String,
++        payload_json: String,
++    },
++    /// Ask for the frame tree of a web view; answered with `ExtMsg::Frames`.
++    GetFrames {
++        webview_id: WebViewId,
++        request_id: u64,
++    },
++    /// Evaluate a script in one frame and world of a web view.
++    EvaluateInFrame {
++        webview_id: WebViewId,
++        target: FrameTarget,
++        world: EvalWorld,
++        evaluation_id: JavaScriptEvaluationId,
++        script: String,
++    },
++}
++
++impl fmt::Debug for ExtEmbedderMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        let variant: &'static str = self.into();
++        write!(formatter, "{variant}")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn debug_prints_only_the_variant_path() {
++        // A pipeline namespace is per thread and installs once; this test is alone in needing ids.
++        servo_base::id::PipelineNamespace::install(servo_base::id::PipelineNamespaceId(9));
++        let message = ExtScriptMsg::ApiCall {
++            world: ContextWorld::ContentScript,
++            extension_id: Some("example".to_owned()),
++            call_id: 1,
++            namespace: "storage".to_owned(),
++            function: "local.get".to_owned(),
++            args_json: "[\"secret page data\"]".to_owned(),
++        };
++        assert_eq!(format!("{message:?}"), "ApiCall");
++        let message = ExtEmbedderMsg::GetFrames {
++            webview_id: servo_base::id::WebViewId::new(servo_base::id::PainterId::next()),
++            request_id: 0,
++        };
++        assert!(!format!("{message:?}").contains("WebViewId"));
++        assert_eq!(format!("{message:?}"), "GetFrames");
++    }
++
++    #[test]
++    fn the_script_message_crosses_the_process_boundary() {
++        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static>() {}
++        assert_serde::<ExtScriptMsg>();
++        fn assert_send<T: Send + 'static>() {}
++        assert_send::<ExtEmbedderMsg>();
++    }
++}
 diff --git a/mercury/media.rs b/mercury/media.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/media.rs
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,204 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -195,8 +361,11 @@ new file mode 100644
 +// Mercury: this file belongs to the media lane. Add variants (and the payload types they need) here
 +// only, never in another lane's file or in a shared enum.
 +
++use std::collections::HashMap;
 +use std::fmt;
++use std::hash::Hash;
 +
++use embedder_traits::{MediaSessionEvent, MediaSessionPlaybackState};
 +use serde::{Deserialize, Serialize};
 +use strum::IntoStaticStr;
 +
@@ -227,11 +396,173 @@ new file mode 100644
 +        write!(formatter, "{variant}")
 +    }
 +}
++
++/// The active media session of each web view, keyed by web view.
++///
++/// Upstream `servo-constellation` keeps one active session for all web views: the pipeline that
++/// last sent a forwarded event. That makes an action from one web view reach another web view's
++/// page. This map keeps the same last-sender state per web view instead.
++pub struct MediaSessions<View, Pipeline> {
++    active: HashMap<View, Pipeline>,
++}
++
++impl<View, Pipeline> Default for MediaSessions<View, Pipeline> {
++    fn default() -> Self {
++        Self {
++            active: HashMap::new(),
++        }
++    }
++}
++
++impl<View: Copy + Eq + Hash, Pipeline: Copy + Eq> MediaSessions<View, Pipeline> {
++    /// Record `event` from `pipeline` in `view`; returns whether the embedder should receive it.
++    ///
++    /// The filter is upstream's, applied to one web view at a time: a playback-state change other
++    /// than `Playing` or `Paused` is dropped only when that web view already has a session. Every
++    /// other event is forwarded and makes its sender the web view's session.
++    pub fn note_event(
++        &mut self,
++        view: View,
++        pipeline: Pipeline,
++        event: &MediaSessionEvent,
++    ) -> bool {
++        let has_session = self.active.contains_key(&view);
++        let dropped = has_session
++            && matches!(
++                event,
++                MediaSessionEvent::PlaybackStateChange(state)
++                    if !matches!(
++                        state,
++                        MediaSessionPlaybackState::Playing | MediaSessionPlaybackState::Paused
++                    )
++            );
++        if dropped {
++            return false;
++        }
++        self.active.insert(view, pipeline);
++        true
++    }
++
++    /// The pipeline an action for `view` goes to, if the web view has a session.
++    pub fn action_target(&self, view: View) -> Option<Pipeline> {
++        self.active.get(&view).copied()
++    }
++
++    /// Forget a pipeline that closed, leaving every other web view's session.
++    pub fn forget_pipeline(&mut self, pipeline: Pipeline) {
++        self.active.retain(|_, active| *active != pipeline);
++    }
++}
++
++#[cfg(test)]
++mod media_session_tests {
++    use embedder_traits::{MediaMetadata, MediaPositionState};
++
++    use super::*;
++
++    fn playback(state: MediaSessionPlaybackState) -> MediaSessionEvent {
++        MediaSessionEvent::PlaybackStateChange(state)
++    }
++
++    fn playing() -> MediaSessionEvent {
++        playback(MediaSessionPlaybackState::Playing)
++    }
++
++    fn paused() -> MediaSessionEvent {
++        playback(MediaSessionPlaybackState::Paused)
++    }
++
++    fn none() -> MediaSessionEvent {
++        playback(MediaSessionPlaybackState::None_)
++    }
++
++    fn metadata() -> MediaSessionEvent {
++        MediaSessionEvent::SetMetadata(MediaMetadata::new("a title".to_owned()))
++    }
++
++    #[test]
++    fn each_web_view_routes_actions_to_its_own_session() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(sessions.note_event(2u32, 20u64, &playing()));
++        assert_eq!(sessions.action_target(1), Some(10));
++        assert_eq!(sessions.action_target(2), Some(20));
++    }
++
++    #[test]
++    fn another_web_views_session_does_not_hide_this_views_first_event() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        // Upstream has one session for all web views and would drop this event.
++        assert!(sessions.note_event(2u32, 20u64, &none()));
++        assert_eq!(sessions.action_target(2), Some(20));
++    }
++
++    #[test]
++    fn a_non_playback_state_is_dropped_only_in_the_web_view_that_has_a_session() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(!sessions.note_event(1u32, 10u64, &none()));
++        assert!(sessions.note_event(2u32, 20u64, &none()));
++        assert_eq!(sessions.action_target(1), Some(10));
++        assert_eq!(sessions.action_target(2), Some(20));
++    }
++
++    #[test]
++    fn paused_and_playing_are_never_dropped() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(sessions.note_event(1u32, 10u64, &paused()));
++    }
++
++    #[test]
++    fn metadata_and_position_make_their_sender_active() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &metadata()));
++        assert_eq!(sessions.action_target(1), Some(10));
++        let position = MediaSessionEvent::SetPositionState(MediaPositionState::new(4.0, 1.0, 2.5));
++        assert!(sessions.note_event(1u32, 11u64, &position));
++        assert_eq!(sessions.action_target(1), Some(11));
++    }
++
++    #[test]
++    fn a_new_document_replaces_the_web_views_previous_session() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(sessions.note_event(1u32, 11u64, &metadata()));
++        assert_eq!(sessions.action_target(1), Some(11));
++    }
++
++    #[test]
++    fn forgetting_a_closed_pipeline_leaves_other_views_alone() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(sessions.note_event(2u32, 20u64, &playing()));
++        sessions.forget_pipeline(10);
++        assert_eq!(sessions.action_target(1), None);
++        assert_eq!(sessions.action_target(2), Some(20));
++    }
++
++    #[test]
++    fn forgetting_an_old_pipeline_keeps_the_newer_one() {
++        let mut sessions = MediaSessions::default();
++        assert!(sessions.note_event(1u32, 10u64, &playing()));
++        assert!(sessions.note_event(1u32, 11u64, &metadata()));
++        sessions.forget_pipeline(10);
++        assert_eq!(sessions.action_target(1), Some(11));
++    }
++
++    #[test]
++    fn an_action_for_a_web_view_with_no_session_has_no_target() {
++        let sessions = MediaSessions::<u32, u64>::default();
++        assert_eq!(sessions.action_target(7), None);
++    }
++}
 diff --git a/mercury/mod.rs b/mercury/mod.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/mod.rs
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,162 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -262,6 +593,7 @@ new file mode 100644
 +
 +mod a11y;
 +mod core;
++mod ext;
 +mod media;
 +mod page;
 +mod text;
@@ -273,6 +605,7 @@ new file mode 100644
 +
 +pub use self::a11y::*;
 +pub use self::core::*;
++pub use self::ext::*;
 +pub use self::media::*;
 +pub use self::page::*;
 +pub use self::text::*;
@@ -292,6 +625,8 @@ new file mode 100644
 +    Page(PageScriptMsg),
 +    /// Text input and editing: IME, composition, spelling (the `text` lane).
 +    Text(TextScriptMsg),
++    /// The ext lane (ext-engine-a): extension bridge calls from script.
++    Ext(ExtScriptMsg),
 +}
 +
 +impl fmt::Debug for MercuryScriptToConstellation {
@@ -303,6 +638,7 @@ new file mode 100644
 +            Self::Media(message) => message.into(),
 +            Self::Page(message) => message.into(),
 +            Self::Text(message) => message.into(),
++            Self::Ext(message) => message.into(),
 +        };
 +        write!(formatter, "{lane}::{variant}")
 +    }
@@ -324,6 +660,8 @@ new file mode 100644
 +    Page(PageEmbedderMsg),
 +    /// Text input and editing: IME, composition, spelling (the `text` lane).
 +    Text(TextEmbedderMsg),
++    /// The ext lane (ext-engine-a): bridge answers, events, frames, targeted evaluation.
++    Ext(ExtEmbedderMsg),
 +}
 +
 +impl fmt::Debug for MercuryEmbedderToConstellation {
@@ -335,6 +673,7 @@ new file mode 100644
 +            Self::Media(message) => message.into(),
 +            Self::Page(message) => message.into(),
 +            Self::Text(message) => message.into(),
++            Self::Ext(message) => message.into(),
 +        };
 +        write!(formatter, "{lane}::{variant}")
 +    }
@@ -360,6 +699,8 @@ new file mode 100644
 +        assert_send_static::<PageEmbedderMsg>();
 +        assert_send_static::<TextScriptMsg>();
 +        assert_send_static::<TextEmbedderMsg>();
++        assert_send_static::<ExtScriptMsg>();
++        assert_send_static::<ExtEmbedderMsg>();
 +    }
 +
 +    #[test]
@@ -388,7 +729,7 @@ diff --git a/mercury/page.rs b/mercury/page.rs
 new file mode 100644
 --- /dev/null
 +++ b/mercury/page.rs
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,367 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -396,17 +737,32 @@ new file mode 100644
 +// Mercury: this file belongs to the page lane. Add variants (and the payload types they need) here
 +// only, never in another lane's file or in a shared enum.
 +
++use std::collections::HashMap;
 +use std::fmt;
++use std::time::Duration;
 +
++use content_security_policy::sandboxing_directive::SandboxingFlagSet;
++use embedder_traits::{UnloadReason, UrlRequest};
 +use serde::{Deserialize, Serialize};
++use servo_base::id::{PipelineId, WebViewId};
 +use strum::IntoStaticStr;
 +
++/// How long a page may keep an unload question open before Mercury lets it unload.
++pub const UNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
++
 +/// Messages from a script thread to the constellation for the `page` lane.
-+///
-+/// The lane covers storage, locks and viewport. Empty until it adds its variants.
-+/// `Debug` prints only the variant name, never a payload.
 +#[derive(Deserialize, IntoStaticStr, Serialize)]
-+pub enum PageScriptMsg {}
++pub enum PageScriptMsg {
++    UnloadChecked {
++        request_id: u64,
++        allowed: bool,
++    },
++    /// The constellation's timer for `request_id` fired before the page answered; sent by the
++    /// constellation to itself over the script channel.
++    UnloadTimeout {
++        request_id: u64,
++    },
++}
 +
 +impl fmt::Debug for PageScriptMsg {
 +    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -416,16 +772,329 @@ new file mode 100644
 +}
 +
 +/// Messages from the embedding layer to the constellation for the `page` lane.
-+///
-+/// The lane covers storage, locks and viewport. Empty until it adds its variants.
-+/// `Debug` prints only the variant name, never a payload.
 +#[derive(IntoStaticStr)]
-+pub enum PageEmbedderMsg {}
++pub enum PageEmbedderMsg {
++    StopLoading(WebViewId),
++    PermitUnload {
++        webview_id: WebViewId,
++        request_id: u64,
++        reason: UnloadReason,
++    },
++    ReloadBypassingCache(WebViewId),
++    LoadWithPolicy {
++        webview_id: WebViewId,
++        url_request: UrlRequest,
++        scripts_allowed: bool,
++    },
++    AllowNavigationWithPolicy {
++        pipeline_id: PipelineId,
++        scripts_allowed: bool,
++    },
++}
 +
 +impl fmt::Debug for PageEmbedderMsg {
 +    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
 +        let variant: &'static str = self.into();
 +        write!(formatter, "{variant}")
++    }
++}
++
++/// The sandboxing flags of a browsing context, with the scripts flag set when scripts are not
++/// allowed. Unchanged when they are allowed.
++pub fn apply_scripts_policy(flags: SandboxingFlagSet, scripts_allowed: bool) -> SandboxingFlagSet {
++    if scripts_allowed {
++        flags
++    } else {
++        flags | SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG
++    }
++}
++
++/// The screen wake locks held by each pipeline.
++#[derive(Default)]
++pub struct WakeLockLedger {
++    per_pipeline: HashMap<PipelineId, u32>,
++}
++
++impl WakeLockLedger {
++    /// Counts one more lock of `pipeline`. Returns `true` when it is the first lock of all pipelines.
++    pub fn acquire(&mut self, pipeline: PipelineId) -> bool {
++        let was_idle = self.total() == 0;
++        *self.per_pipeline.entry(pipeline).or_insert(0) += 1;
++        was_idle
++    }
++
++    /// Drops one lock of `pipeline`. Returns `true` when it was the last lock of all pipelines.
++    /// A release with no lock held is ignored and returns `false`.
++    pub fn release(&mut self, pipeline: PipelineId) -> bool {
++        let Some(count) = self.per_pipeline.get_mut(&pipeline) else {
++            return false;
++        };
++        *count -= 1;
++        if *count == 0 {
++            self.per_pipeline.remove(&pipeline);
++        }
++        self.total() == 0
++    }
++
++    /// Drops every lock of `pipeline`, which has closed or crashed. Returns `true` when all locks
++    /// are now gone and some were held.
++    pub fn pipeline_gone(&mut self, pipeline: PipelineId) -> bool {
++        let had_locks = self.per_pipeline.remove(&pipeline).is_some();
++        had_locks && self.total() == 0
++    }
++
++    /// The number of locks held by all pipelines.
++    pub fn total(&self) -> u32 {
++        self.per_pipeline.values().sum()
++    }
++}
++
++/// The unload questions asked of pages, by request id (the embedder assigns the ids). The clock is
++/// passed in, so the tracker is testable without sleeping.
++#[derive(Default)]
++pub struct UnloadTracker {
++    /// Keyed by the pipeline asked and the request id: request ids need only be unique per
++    /// webview, and the pipeline is the asker that must also send the answer.
++    pending: HashMap<(PipelineId, u64), (WebViewId, Duration)>,
++}
++
++impl UnloadTracker {
++    /// Records the question `request_id` about `webview`, asked of `pipeline` at time `now`.
++    /// Returns `false` when the pipeline already has that id open, so the first question is kept.
++    pub fn begin(
++        &mut self,
++        webview: WebViewId,
++        request_id: u64,
++        pipeline: PipelineId,
++        now: Duration,
++    ) -> bool {
++        let entry = self.pending.entry((pipeline, request_id));
++        match entry {
++            std::collections::hash_map::Entry::Occupied(_) => false,
++            std::collections::hash_map::Entry::Vacant(vacant) => {
++                vacant.insert((webview, now));
++                true
++            }
++        }
++    }
++
++    /// Answers the question `request_id` if `pipeline` is the one it was asked of, and returns the
++    /// webview it was asked of. An answer from another pipeline, or for an unknown or answered id,
++    /// removes nothing and returns `None`.
++    pub fn finish(&mut self, request_id: u64, pipeline: PipelineId) -> Option<WebViewId> {
++        self.pending
++            .remove(&(pipeline, request_id))
++            .map(|(webview, _)| webview)
++    }
++
++    /// Removes and returns the questions asked more than [`UNLOAD_TIMEOUT`] before `now`, by
++    /// request id.
++    pub fn expired(&mut self, now: Duration) -> Vec<(u64, WebViewId, PipelineId)> {
++        let keys: Vec<(PipelineId, u64)> = self
++            .pending
++            .iter()
++            .filter(|(_, (_, asked))| now.saturating_sub(*asked) > UNLOAD_TIMEOUT)
++            .map(|(key, _)| *key)
++            .collect();
++        let mut expired: Vec<(u64, WebViewId, PipelineId)> = keys
++            .into_iter()
++            .filter_map(|(pipeline, request_id)| {
++                self.pending
++                    .remove(&(pipeline, request_id))
++                    .map(|(webview, _)| (request_id, webview, pipeline))
++            })
++            .collect();
++        expired.sort_unstable_by_key(|(request_id, _, _)| *request_id);
++        expired
++    }
++
++    /// Removes and returns the questions asked of `pipeline`, which has exited, by request id.
++    pub fn pipeline_gone(&mut self, pipeline: PipelineId) -> Vec<(u64, WebViewId)> {
++        let keys: Vec<(PipelineId, u64)> = self
++            .pending
++            .keys()
++            .filter(|(asked_of, _)| *asked_of == pipeline)
++            .copied()
++            .collect();
++        let mut gone: Vec<(u64, WebViewId)> = keys
++            .into_iter()
++            .filter_map(|(pipeline, request_id)| {
++                self.pending
++                    .remove(&(pipeline, request_id))
++                    .map(|(webview, _)| (request_id, webview))
++            })
++            .collect();
++        gone.sort_unstable_by_key(|(request_id, _)| *request_id);
++        gone
++    }
++
++    /// The number of open questions.
++    pub fn len(&self) -> usize {
++        self.pending.len()
++    }
++
++    /// Whether no question is open.
++    pub fn is_empty(&self) -> bool {
++        self.pending.is_empty()
++    }
++
++    /// Drops every open question without answering it (the constellation owning them is gone).
++    pub fn clear(&mut self) {
++        self.pending.clear();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use servo_base::id::{BrowsingContextId, PipelineNamespace, PipelineNamespaceId, WebViewId};
++
++    use super::*;
++
++    thread_local! {
++        static NAMESPACE_INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    }
++
++    /// Installs the test namespace once per test thread: `PipelineNamespace::install` asserts it
++    /// was not installed yet, and every test runs on its own thread.
++    fn install_namespace() {
++        NAMESPACE_INSTALLED.with(|installed| {
++            if installed.get() {
++                return;
++            }
++            PipelineNamespace::install(PipelineNamespaceId(7));
++            installed.set(true);
++        });
++    }
++
++    fn pipeline() -> PipelineId {
++        install_namespace();
++        PipelineId::new()
++    }
++
++    fn webview() -> WebViewId {
++        install_namespace();
++        WebViewId::mock_for_testing(BrowsingContextId::new())
++    }
++
++    #[test]
++    fn apply_scripts_policy_adds_flag_only_when_blocked() {
++        let flags = SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG;
++        assert_eq!(apply_scripts_policy(flags, true), flags);
++        assert!(
++            apply_scripts_policy(flags, false)
++                .contains(SandboxingFlagSet::SANDBOXED_SCRIPTS_BROWSING_CONTEXT_FLAG)
++        );
++        assert!(
++            apply_scripts_policy(flags, false)
++                .contains(SandboxingFlagSet::SANDBOXED_ORIGIN_BROWSING_CONTEXT_FLAG)
++        );
++    }
++
++    #[test]
++    fn ledger_counts_per_pipeline() {
++        let a = pipeline();
++        let b = pipeline();
++        let mut ledger = WakeLockLedger::default();
++
++        assert!(ledger.acquire(a));
++        assert!(!ledger.acquire(b));
++        assert_eq!(ledger.total(), 2);
++        assert!(!ledger.release(a));
++        assert!(ledger.release(b));
++        assert_eq!(ledger.total(), 0);
++        assert!(!ledger.release(b));
++
++        ledger.acquire(a);
++        ledger.acquire(a);
++        assert!(!ledger.pipeline_gone(b));
++        assert!(ledger.pipeline_gone(a));
++        assert_eq!(ledger.total(), 0);
++    }
++
++    #[test]
++    fn tracker_answers_only_the_pipeline_asked() {
++        let webview = webview();
++        let asked = pipeline();
++        let other = pipeline();
++        let mut tracker = UnloadTracker::default();
++
++        assert!(tracker.begin(webview, 1, asked, Duration::from_secs(0)));
++        // The same pipeline cannot open the same id twice.
++        assert!(!tracker.begin(webview, 1, asked, Duration::from_secs(1)));
++        // An answer from another pipeline removes nothing.
++        assert_eq!(tracker.finish(1, other), None);
++        assert_eq!(tracker.len(), 1);
++        assert_eq!(tracker.finish(1, asked), Some(webview));
++        assert_eq!(tracker.finish(1, asked), None);
++        assert!(tracker.is_empty());
++    }
++
++    #[test]
++    fn tracker_keeps_request_ids_of_different_webviews_apart() {
++        // The embedder numbers requests per webview, so id 1 can be open in two of them.
++        let first_webview = webview();
++        let second_webview = webview();
++        let first = pipeline();
++        let second = pipeline();
++        let mut tracker = UnloadTracker::default();
++
++        assert!(tracker.begin(first_webview, 1, first, Duration::from_secs(0)));
++        assert!(tracker.begin(second_webview, 1, second, Duration::from_secs(0)));
++        assert_eq!(tracker.len(), 2);
++        assert_eq!(tracker.finish(1, second), Some(second_webview));
++        assert_eq!(tracker.finish(1, first), Some(first_webview));
++    }
++
++    #[test]
++    fn tracker_expires_after_the_timeout() {
++        let webview = webview();
++        let pipeline = pipeline();
++        let mut tracker = UnloadTracker::default();
++        assert!(tracker.begin(webview, 4, pipeline, Duration::from_secs(10)));
++
++        assert!(tracker.expired(Duration::from_secs(40)).is_empty());
++        let expired = tracker.expired(Duration::from_secs(41));
++        assert_eq!(expired, vec![(4, webview, pipeline)]);
++        assert!(tracker.expired(Duration::from_secs(90)).is_empty());
++    }
++
++    #[test]
++    fn tracker_drops_the_questions_of_an_exited_pipeline() {
++        let webview = webview();
++        let gone = pipeline();
++        let alive = pipeline();
++        let mut tracker = UnloadTracker::default();
++        tracker.begin(webview, 1, gone, Duration::from_secs(0));
++        tracker.begin(webview, 2, alive, Duration::from_secs(0));
++        tracker.begin(webview, 3, gone, Duration::from_secs(0));
++
++        assert_eq!(
++            tracker.pipeline_gone(gone),
++            vec![(1, webview), (3, webview)]
++        );
++        assert_eq!(tracker.len(), 1);
++        assert_eq!(tracker.finish(2, alive), Some(webview));
++
++        tracker.begin(webview, 4, alive, Duration::from_secs(0));
++        tracker.clear();
++        assert!(tracker.is_empty());
++    }
++
++    #[test]
++    fn page_embedder_debug_names_only() {
++        let message = PageEmbedderMsg::PermitUnload {
++            webview_id: webview(),
++            request_id: 3,
++            reason: UnloadReason::Quit,
++        };
++        assert_eq!(format!("{message:?}"), "PermitUnload");
++        let message = PageScriptMsg::UnloadChecked {
++            request_id: 3,
++            allowed: true,
++        };
++        assert_eq!(format!("{message:?}"), "UnloadChecked");
++        let message = PageScriptMsg::UnloadTimeout { request_id: 3 };
++        assert_eq!(format!("{message:?}"), "UnloadTimeout");
 +    }
 +}
 diff --git a/mercury/text.rs b/mercury/text.rs

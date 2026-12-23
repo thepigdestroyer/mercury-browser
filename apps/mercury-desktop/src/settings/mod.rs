@@ -568,6 +568,9 @@ fn net_policy_setup(privacy: &PrivacySettings, protection: &ProtectionSettings) 
             && protection.cross_site_cookies_active(),
         // protections-ui: the protection block's GPC is the one value both outputs read.
         global_privacy_control: protection.gpc,
+        // CHIPS, the sign-in exception list and the 180-day cookie cap are not settings yet: the
+        // net-2 defaults stay on (settings-ui owns any toggle).
+        ..NetPolicySetup::default()
     }
 }
 
@@ -1407,6 +1410,9 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: true,
+                chips: true,
+                signin_exceptions: true,
+                cookie_lifetime_cap_days: Some(180),
             }
         );
 
@@ -1416,6 +1422,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: false,
                 global_privacy_control: true,
+                ..NetPolicySetup::default()
             }
         );
 
@@ -1426,6 +1433,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: true,
                 global_privacy_control: false,
+                ..NetPolicySetup::default()
             }
         );
     }
@@ -1472,6 +1480,7 @@ pub(crate) mod tests {
             NetPolicySetup {
                 block_third_party_cookies: false,
                 global_privacy_control: false,
+                ..NetPolicySetup::default()
             }
         );
     }

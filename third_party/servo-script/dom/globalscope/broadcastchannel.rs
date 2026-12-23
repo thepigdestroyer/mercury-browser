@@ -94,7 +94,8 @@ impl BroadcastChannelMethods<crate::DomTypeHolder> for BroadcastChannel {
         let global = self.global();
 
         let msg = BroadcastChannelMsg {
-            origin: global.origin().immutable().clone(),
+            // Mercury: the storage key (EC8).
+            origin: global.storage_origin(),
             channel_name: String::from(self.Name()),
             data,
         };

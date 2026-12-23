@@ -261,6 +261,40 @@ impl Drop for ServoWebView {
     }
 }
 
+// page-1: the page lane's embedder calls on a tab's web view. The shell lanes (nav-basics, the
+// Stop button, the close prompt, hard reload) call them; they are not part of the
+// `talaria_core::WebView` trait yet.
+impl ServoWebView {
+    /// Stops loading this page: a pending load is aborted, a loading document stopped.
+    pub fn stop_loading(&self) {
+        self.inner.stop_loading();
+    }
+
+    /// Asks the page whether it may unload, for `reason`. The id answers with a
+    /// `PageMsg::UnloadPermission` event, or as allowed after 30 seconds.
+    pub fn permit_unload(&self, reason: servo::UnloadReason) -> u64 {
+        self.inner.permit_unload(reason)
+    }
+
+    /// Reloads this page from the network, bypassing the cache.
+    pub fn reload_bypassing_cache(&self) {
+        self.inner.reload_bypassing_cache();
+    }
+
+    /// Navigates to `url` with page scripts allowed or blocked for the site.
+    pub fn navigate_with_scripts(
+        &mut self,
+        url: &str,
+        scripts_allowed: bool,
+    ) -> Result<(), ServoWebViewError> {
+        let url = Url::parse(url)?;
+        self.arm_document_start(Navigation::Load); // dialogs
+        self.inner
+            .load_with_policy(servo::UrlRequest::new(url), scripts_allowed);
+        Ok(())
+    }
+}
+
 impl TalariaWebView for ServoWebView {
     type Error = ServoWebViewError;
 
@@ -359,6 +393,7 @@ impl TalariaWebView for ServoWebView {
             .notify_input_event(InputEvent::Wheel(WheelEvent::new(
                 delta,
                 self.web_view_point(x, y),
+                Modifiers::empty(),
             )));
         // gestures: the answer says whether the page cancelled the scroll
         self.wheel_ledger.sent(event_id);
@@ -438,6 +473,13 @@ impl TalariaWebView for ServoWebView {
         answer_control_in_tab(&self.clipboard, id, answer, |id, answer| {
             self.controls.answer(id, answer);
         });
+        Ok(())
+    }
+
+    fn fill_input(&mut self, id: ControlId, text: String) -> Result<(), Self::Error> {
+        if let Some(control) = self.controls.take_input_method(id) {
+            self.inner.fill_input(control.id(), text);
+        }
         Ok(())
     }
 

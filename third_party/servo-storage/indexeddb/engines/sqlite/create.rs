@@ -5,6 +5,21 @@
 // Adapted from:
 // https://github.com/mozilla-firefox/firefox/blob/ee102e926521b3e460293b0aea6b54b1a03f6f74/dom/indexedDB/DBSchema.cpp#L78
 
+// Mercury: a lookup by record, so that deleting the rows of one record does not scan the table (a
+// bulk load of N records would be O(N^2)). Created with the tables, and once when a database made
+// before them is opened (`SqliteEngine::init_db`), not on every put (STO-1b review).
+const LOOKUP_BY_RECORD_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS index_data_by_record \
+     ON index_data (object_store_id, object_data_key)";
+const LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA: &str = "CREATE INDEX IF NOT EXISTS \
+     unique_index_data_by_record ON unique_index_data (object_store_id, object_data_key)";
+
+/// Creates the record lookup indexes if they are missing.
+pub(super) fn ensure_record_lookups(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    conn.execute(LOOKUP_BY_RECORD_INDEX_DATA, [])?;
+    conn.execute(LOOKUP_BY_RECORD_UNIQUE_INDEX_DATA, [])?;
+    Ok(())
+}
+
 pub(crate) fn create_tables(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
     const DATABASE: &str = r#"
 create table database (
@@ -78,5 +93,8 @@ CREATE TABLE unique_index_data (
     REFERENCES object_data(object_store_id, key)
 ) WITHOUT ROWID;"#;
     conn.execute(UNIQUE_INDEX_DATA, [])?;
+
+    // Mercury: the lookup by record for the deletes of a record's index rows.
+    ensure_record_lookups(conn)?;
     Ok(())
 }

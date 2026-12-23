@@ -214,7 +214,8 @@ impl CacheMethods<crate::DomTypeHolder> for Cache {
             .send(CacheStorageThreadMessage::Keys {
                 cache_name: self.name.to_string(),
                 callback,
-                origin: global.origin().immutable().clone(),
+                // Mercury: the storage key (EC8).
+                origin: global.storage_origin(),
             })
             .is_err()
         {

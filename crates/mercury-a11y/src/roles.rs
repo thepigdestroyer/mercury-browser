@@ -280,7 +280,9 @@ where
     D: Rendering + HostState,
 {
     if node.kind() == NodeKind::Text {
-        return Role::TextRun;
+        // D-EE6-1: a text node is a Label (its value is the rendered text) with TextRun children;
+        // a bare TextRun is invisible to the platform's common filter (a11y-2 finding F1).
+        return Role::Label;
     }
     refine(doc, node, computed(doc, node))
 }

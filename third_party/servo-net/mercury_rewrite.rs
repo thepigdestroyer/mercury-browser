@@ -367,7 +367,8 @@ mod tests {
             has_trustworthy_ancestor_origin: false,
             network_partition_key: Some(Site::from_origin(&origin_url.origin())),
             browser_initiated_navigation: false,
-        }
+        
+            cross_site_ancestor: false,}
     }
 
     /// A subresource request from `page` to `target` (destination none, no-cors).

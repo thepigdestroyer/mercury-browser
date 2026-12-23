@@ -234,6 +234,8 @@ pub(crate) use self::clipboard::*;
 pub(crate) mod closewatcher;
 pub(crate) use self::closewatcher::*;
 pub(crate) mod console;
+pub(crate) mod contentscriptglobalscope;
+pub(crate) mod mercuryextensionbridge;
 pub(crate) mod cookiestore;
 pub(crate) use self::cookiestore::*;
 pub(crate) mod credentialmanagement;
@@ -265,7 +267,6 @@ pub(crate) mod filesystem;
 pub(crate) use self::filesystem::*;
 pub(crate) mod form;
 pub(crate) use self::form::*;
-pub(crate) mod fullscreen;
 #[cfg(feature = "gamepad")]
 pub(crate) mod gamepad;
 #[cfg(feature = "gamepad")]
@@ -278,6 +279,12 @@ pub(crate) mod globalscope;
 pub(crate) use self::globalscope::*;
 // Mercury: new module (lane txt-1, EB7), the typed highlights of a document.
 pub(crate) mod highlights;
+// Mercury: new module (lane txt-2, EB13), clipboard requests with source, origin and replies.
+pub(crate) mod mercury_clipboard;
+// Mercury: new module (lane txt-2, EB13), the HTML beside a copied selection.
+pub(crate) mod mercury_copy;
+// Mercury: new module (lane txt-2, EB12 and EC47), context-menu details and form hooks.
+pub(crate) mod mercury_forms;
 pub(crate) mod html;
 pub(crate) use self::html::*;
 pub(crate) mod indexeddb;
@@ -303,6 +310,8 @@ pub(crate) mod performance;
 pub(crate) use self::performance::*;
 pub(crate) mod permission;
 pub(crate) use self::permission::*;
+// Mercury: Permissions Policy (PERM-1, EC18).
+pub(crate) mod permissionspolicy;
 pub(crate) mod promise;
 pub(crate) use self::promise::*;
 pub(crate) mod quotaexceedederror;
@@ -359,8 +368,6 @@ pub(crate) use self::webxr::*;
 pub(crate) mod webgpu;
 #[cfg(feature = "webgpu")]
 pub(crate) use self::webgpu::*;
-#[cfg(not(feature = "webgpu"))]
-pub(crate) mod gpucanvascontext;
 pub(crate) mod webcrypto;
 pub(crate) use self::webcrypto::*;
 // Mercury: Web Locks (servo/servo#47981).

@@ -256,7 +256,15 @@ pub(super) fn update_semantics<'update>(
         if !update.is_full_rebuild() {
             update.semantics.note_changed(*dom_node);
         }
-        return node.set_role(Role::TextRun);
+        // Mercury: A11Y-2 EE6-B (D-EE6-1): a text node is a Label with the text as its value, not a
+        // bare TextRun (F1: the platform's common filter drops a bare TextRun). The value and the
+        // TextRun children are set from layout (`accessibility_node.rs`, `text_runs.rs`). A text
+        // node layout renders nothing for (whitespace only, #49870) is no Label at all.
+        return if super::text_runs::text_value(dom_node).is_some_and(|text| !text.is_empty()) {
+            node.set_role(Role::Label)
+        } else {
+            node.set_role(Role::GenericContainer)
+        };
     }
     if !dom_node.is_element() {
         return node.set_role(Role::GenericContainer);

@@ -12,12 +12,13 @@ use accesskit::ActionRequest;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 pub use embedder_traits::*;
 use env_logger::Builder as EnvLoggerBuilder;
-use fonts::SystemFontService;
+use fonts::{SystemFontService, SystemFontServiceProxy};
 #[cfg(all(
     feature = "multiprocess",
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -54,7 +55,9 @@ use script::JSEngineSetup;
 use script::ServiceWorkerManager;
 #[cfg(feature = "multiprocess")]
 use servo_background_hang_monitor::HangMonitorRegister;
-use servo_base::generic_channel::{GenericCallback, GenericSender, RoutedReceiver, SendError};
+#[cfg(feature = "bluetooth")]
+use servo_base::generic_channel::GenericSender;
+use servo_base::generic_channel::{GenericCallback, RoutedReceiver, SendError};
 pub use servo_base::id::WebViewId;
 use servo_base::id::{EMBEDDER_PIPELINE_NAMESPACE_ID, PipelineId, PipelineNamespace};
 #[cfg(feature = "bluetooth")]
@@ -71,6 +74,7 @@ use servo_constellation::UnprivilegedContent;
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -657,7 +661,7 @@ impl ServoInner {
                     webview.set_cursor(cursor);
                 }
             },
-            EmbedderMsg::NewFavicon(webview_id, image) => {
+            EmbedderMsg::SetFavicon(webview_id, image) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     webview.set_favicon(image);
                 }
@@ -682,7 +686,12 @@ impl ServoInner {
                     );
                 }
             },
-            EmbedderMsg::PromptPermission(webview_id, requested_feature, response_sender) => {
+            EmbedderMsg::PromptPermission(
+                webview_id,
+                requested_pipeline,
+                requested_feature,
+                response_sender,
+            ) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     let permission_request = PermissionRequest {
                         requested_feature,
@@ -691,13 +700,19 @@ impl ServoInner {
                             AllowOrDeny::Deny,
                             self.servo_errors.sender(),
                         ),
+                        requested_pipeline,
                     };
                     webview
                         .delegate()
                         .request_permission(webview, permission_request);
                 }
             },
-            EmbedderMsg::RequestPermission(webview_id, requested_feature, callback) => {
+            EmbedderMsg::RequestPermission(
+                webview_id,
+                requested_pipeline,
+                requested_feature,
+                callback,
+            ) => {
                 if let Some(webview) = self.get_webview_handle(webview_id) {
                     let permission_request = PermissionRequest {
                         requested_feature,
@@ -706,6 +721,7 @@ impl ServoInner {
                             AllowOrDeny::Deny,
                             self.servo_errors.sender(),
                         ),
+                        requested_pipeline,
                     };
                     webview
                         .delegate()
@@ -808,9 +824,18 @@ impl ServoInner {
                     None => self.delegate.borrow().show_console_message(level, message),
                 }
             },
-            EmbedderMsg::ShowEmbedderControl(control_id, position, embedder_control_request) => {
+            EmbedderMsg::ShowEmbedderControl(control_id, rect, embedder_control_request) => {
                 if let Some(webview) = self.get_webview_handle(control_id.webview_id) {
-                    webview.show_embedder_control(control_id, position, embedder_control_request);
+                    let device_rect = self
+                        .paint
+                        .borrow()
+                        .map_pipeline_rect_to_device_rect(control_id.webview_id, rect)
+                        .unwrap_or_default();
+                    webview.show_embedder_control(
+                        control_id,
+                        device_rect.to_i32(),
+                        embedder_control_request,
+                    );
                 }
             },
             EmbedderMsg::HideEmbedderControl(control_id) => {
@@ -1141,6 +1166,7 @@ impl Servo {
             async_runtime,
             public_storage_threads.clone(),
             private_storage_threads.clone(),
+            builder.wake_lock_delegate,
         );
 
         net::connector::prewarm_tls();
@@ -1382,6 +1408,7 @@ fn create_constellation(
     async_runtime: Box<dyn net_traits::AsyncRuntime>,
     public_storage_threads: StorageThreads,
     private_storage_threads: StorageThreads,
+    wake_lock_delegate: Box<dyn WakeLockDelegate>,
 ) {
     // Global configuration options, parsed from the command line.
     let opts = opts::get();
@@ -1392,13 +1419,10 @@ fn create_constellation(
 
     let privileged_urls = protocols.privileged_urls();
 
-    let system_font_service = Arc::new(
-        SystemFontService::spawn(
-            paint_proxy.cross_process_paint_api.clone(),
-            mem_profiler_chan.clone(),
-        )
-        .to_proxy(),
-    );
+    let system_font_service = SystemFontServiceProxy::new(&SystemFontService::spawn(
+        paint_proxy.cross_process_paint_api.clone(),
+        mem_profiler_chan.clone(),
+    ));
 
     let initial_state = InitialConstellationState {
         paint_proxy,
@@ -1426,7 +1450,7 @@ fn create_constellation(
         wgpu_image_map: paint.webgpu_image_map(),
         async_runtime,
         privileged_urls,
-        wake_lock_provider: Box::new(DefaultWakeLockDelegate),
+        wake_lock_provider: wake_lock_delegate,
     };
 
     let layout_factory = Arc::new(LayoutFactoryImpl());
@@ -1553,6 +1577,7 @@ pub fn run_content_process(token: String) {
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -1565,15 +1590,44 @@ fn create_sandbox() {
         .expect("Failed to activate sandbox!");
 }
 
-#[cfg(any(
-    target_os = "windows",
-    target_os = "ios",
-    target_os = "android",
-    target_arch = "arm",
-    target_arch = "aarch64",
-    target_arch = "riscv32",
-    target_arch = "riscv64",
-    target_env = "ohos",
+// Mercury: macOS enters the sandbox through the embedder's registered sandbox, not gaol. GStreamer
+// is started first and waited for (a 20 s watchdog exits if it never finishes): its plugin
+// loading and registry work must happen before page code, and the sandbox is per process, so the
+// init thread must not still be running once the sandbox is entered. It fails closed: a content
+// process that cannot be confined exits rather than run unconfined.
+#[cfg(target_os = "macos")]
+fn create_sandbox() {
+    const GSTREAMER_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(20);
+    let (done, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        media_platform::init();
+        let _ = ServoMedia::get();
+        let _ = done.send(());
+    });
+    if ready.recv_timeout(GSTREAMER_WATCHDOG).is_err() {
+        eprintln!("GStreamer did not start within {GSTREAMER_WATCHDOG:?}; the content process exits");
+        std::process::exit(70);
+    }
+    if let Err(error) = embedder_traits::enter_content_sandbox() {
+        eprintln!("content process could not be confined: {error}");
+        std::process::exit(70);
+    }
+}
+
+// Mercury: macOS has its own `create_sandbox` above, so this arm never applies there (aarch64
+// macOS would otherwise match `target_arch = "aarch64"` and define it twice).
+#[cfg(all(
+    not(target_os = "macos"),
+    any(
+        target_os = "windows",
+        target_os = "ios",
+        target_os = "android",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv32",
+        target_arch = "riscv64",
+        target_env = "ohos",
+    )
 ))]
 fn create_sandbox() {
     panic!("Sandboxing is not supported on Windows, iOS, ARM, RISC-V targets and android.");
@@ -1595,6 +1649,8 @@ pub struct ServoBuilder {
     preferences: Option<Box<Preferences>>,
     event_loop_waker: Box<dyn EventLoopWaker>,
     protocol_registry: ProtocolRegistry,
+    // Mercury: the screen wake-lock delegate of the constellation (H9).
+    wake_lock_delegate: Box<dyn WakeLockDelegate>,
 }
 
 impl Default for ServoBuilder {
@@ -1604,6 +1660,7 @@ impl Default for ServoBuilder {
             preferences: Default::default(),
             event_loop_waker: Box::new(DefaultEventLoopWaker),
             protocol_registry: Default::default(),
+            wake_lock_delegate: Box::new(DefaultWakeLockDelegate),
         }
     }
 }
@@ -1630,6 +1687,12 @@ impl ServoBuilder {
 
     pub fn protocol_registry(mut self, protocol_registry: ProtocolRegistry) -> Self {
         self.protocol_registry = protocol_registry;
+        self
+    }
+
+    // Mercury: sets the screen wake-lock delegate (H9).
+    pub fn wake_lock_delegate(mut self, delegate: Box<dyn WakeLockDelegate>) -> Self {
+        self.wake_lock_delegate = delegate;
         self
     }
 }

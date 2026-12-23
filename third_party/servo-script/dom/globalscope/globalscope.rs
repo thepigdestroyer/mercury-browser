@@ -23,7 +23,7 @@ use dom_struct::dom_struct;
 use embedder_traits::{
     ConsoleLogLevel, EmbedderMsg, JavaScriptEvaluationError, ScriptToEmbedderChan,
 };
-use fonts::FontContext;
+use fonts::{FontContext, WebFontDocumentContext};
 use js::context::{JSContext, NoGC};
 use js::jsapi::{GetNonCCWObjectGlobal, HandleObject, Heap, JSObject};
 use js::jsval::UndefinedValue;
@@ -43,6 +43,7 @@ use net_traits::policy_container::PolicyContainer;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
     InsecureRequestsPolicy, Origin as RequestOrigin, Referrer, RequestBuilder, RequestClient,
+    UpgradeInsecureNavigations,
 };
 use net_traits::{CoreResourceMsg, CoreResourceThread, ReferrerPolicy, ResourceThreads};
 use profile_traits::{
@@ -143,7 +144,7 @@ use crate::dom::types::{AbortSignal, MessageEvent};
 use crate::dom::webgpu::gpudevice::GPUDevice;
 #[cfg(feature = "webgpu")]
 use crate::dom::webgpu::identityhub::IdentityHub;
-use crate::dom::window::Window;
+use crate::dom::window::{FontCspHandler, FontNetworkTimingHandler, Window};
 use crate::dom::workerglobalscope::WorkerGlobalScope;
 use crate::dom::workletglobalscope::WorkletGlobalScope;
 use crate::event_loop::script_thread::{ScriptThread, with_script_thread};
@@ -193,7 +194,8 @@ pub(crate) struct GlobalScope {
     /// entries cannot live in the file manager.
     ///
     /// <https://w3c.github.io/media-source/#dfn-media-source-object-url>
-    media_source_url_store: DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
+    media_source_url_store:
+        DomRefCell<HashMapTracedValues<String, Dom<MediaSource>, FxBuildHasher>>,
 
     /// <https://w3c.github.io/ServiceWorker/#environment-settings-object-service-worker-registration-object-map>
     registration_map: DomRefCell<
@@ -304,7 +306,6 @@ pub(crate) struct GlobalScope {
     gpu_devices: DomRefCell<HashMapTracedValues<WebGPUDevice, WeakRef<GPUDevice>, FxBuildHasher>>,
 
     // https://w3c.github.io/performance-timeline/#supportedentrytypes-attribute
-    #[ignore_malloc_size_of = "mozjs"]
     frozen_supported_performance_entry_types: CachedFrozenArray,
 
     /// The stack of active group labels for the Console APIs.
@@ -348,6 +349,10 @@ pub(crate) struct GlobalScope {
 
     /// <https://fetch.spec.whatwg.org/#environment-settings-object-fetch-group>
     fetch_group: DomRefCell<FetchGroup>,
+
+    /// <https://w3c.github.io/webappsec-upgrade-insecure-requests/#upgrade-insecure-navigations-set>
+    #[no_trace]
+    inherited_upgrade_insecure_navigations_set: DomRefCell<HashSet<UpgradeInsecureNavigations>>,
 }
 
 impl GlobalScope {
@@ -355,7 +360,21 @@ impl GlobalScope {
     pub(crate) fn tear_down(&self) {
         self.fetch_group_mut().terminate(self);
         self.close_event_sources();
+        if let Some(window) = self.downcast::<Window>() &&
+            let Some(cookie_store) = window.cookie_store()
+        {
+            cookie_store.clean_up();
+        }
         self.with_module_map(|module_map| std::mem::take(&mut *module_map.borrow_mut()));
+
+        // Dedicated and shared workers have their own font context (service workers share one),
+        // so free the WebRender font resources it created.
+        if (self.is::<DedicatedWorkerGlobalScope>() || self.is::<SharedWorkerGlobalScope>()) &&
+            let Some(webview_id) = self.webview_id()
+        {
+            self.font_context()
+                .remove_all_webrender_resources(webview_id.into());
+        }
     }
 
     /// <https://storage.spec.whatwg.org/#obtain-a-storage-key-for-non-storage-purposes>
@@ -395,6 +414,12 @@ impl GlobalScope {
         if let Some(worker) = self.downcast::<SharedWorkerGlobalScope>() {
             return Some(worker.webview_id());
         }
+        if let Some(content_script) =
+            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
+        {
+            // Mercury: the ext lane's content-script world belongs to its page's web view (EE21).
+            return Some(content_script.webview_id());
+        }
         // TODO: This should only return None for ServiceWorkerGlobalScope.
         None
     }
@@ -414,6 +439,7 @@ impl GlobalScope {
         top_level_creation_url: Option<ServoUrl>,
         #[cfg(feature = "webgpu")] gpu_id_hub: Arc<IdentityHub>,
         inherited_secure_context: Option<bool>,
+        inherited_upgrade_insecure_navigations_set: HashSet<UpgradeInsecureNavigations>,
         unminify_js: bool,
     ) -> Self {
         let resource_threads_sender = resource_threads.sender();
@@ -460,6 +486,9 @@ impl GlobalScope {
             import_map: Default::default(),
             resolved_module_set: Default::default(),
             fetch_group: DomRefCell::new(FetchGroup::new(resource_threads_sender)),
+            inherited_upgrade_insecure_navigations_set: DomRefCell::new(
+                inherited_upgrade_insecure_navigations_set,
+            ),
         }
     }
 
@@ -489,6 +518,23 @@ impl GlobalScope {
             window.with_timers(f)
         } else {
             unreachable!("Unsupported global type retrieving timers")
+        }
+    }
+
+    /// The context used to load web fonts for this global, for both windows and workers.
+    pub(crate) fn web_font_context(&self, no_gc: &NoGC) -> WebFontDocumentContext {
+        let task_source = self
+            .task_manager()
+            .dom_manipulation_task_source()
+            .to_sendable();
+        WebFontDocumentContext {
+            policy_container: self.policy_container(),
+            request_client: self.request_client(Some(no_gc)),
+            document_url: self.api_base_url(),
+            csp_handler: Box::new(FontCspHandler {
+                task_source: task_source.clone(),
+            }),
+            network_timing_handler: Box::new(FontNetworkTimingHandler { task_source }),
         }
     }
 
@@ -547,6 +593,18 @@ impl GlobalScope {
         new_registration
     }
 
+    fn send_service_worker_state_update_done(&self, worker_id: ServiceWorkerId) {
+        let res = self.script_to_constellation_chan().send(
+            ScriptToConstellationMessage::ServiceWorkerStateUpdateDone(
+                worker_id,
+                self.pipeline_id(),
+            ),
+        );
+        if res.is_err() {
+            error!("Sending ServiceWorkerStateUpdateDone failed");
+        }
+    }
+
     /// <https://w3c.github.io/ServiceWorker/#update-state-algorithm>
     pub(crate) fn update_service_worker_state(
         &self,
@@ -560,6 +618,7 @@ impl GlobalScope {
         // Step 4.3: Let workerObj be objectMap[worker].
         let Some(worker) = object_map.get(&worker_id) else {
             // Step 4.2: If objectMap[worker] does not exist, then abort these steps.
+            self.send_service_worker_state_update_done(worker_id);
             return;
         };
 
@@ -568,6 +627,8 @@ impl GlobalScope {
 
         // Step 4.5: Fire an event named statechange at workerObj.
         worker.upcast().fire_event(cx, atom!("statechange"));
+
+        self.send_service_worker_state_update_done(worker_id);
     }
 
     /// <https://w3c.github.io/ServiceWorker/#get-the-service-worker-object>
@@ -615,7 +676,7 @@ impl GlobalScope {
             match message_ports.get_mut(&port_id) {
                 None => {
                     panic!("complete_port_transfer called for an unknown port.");
-                },
+                }
                 Some(managed_port) => {
                     if managed_port.pending {
                         panic!("CompleteTransfer msg received for a pending port.");
@@ -630,7 +691,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             }
         } else {
             panic!("complete_port_transfer called for an unknown port.");
@@ -750,7 +811,7 @@ impl GlobalScope {
                 match message_ports.get_mut(port_id) {
                     None => {
                         continue;
-                    },
+                    }
                     Some(managed_port) => {
                         let port_impl = managed_port
                             .port_impl
@@ -762,7 +823,7 @@ impl GlobalScope {
                         if **port_id == other_port {
                             dom_port = Some(managed_port.dom_port.as_rooted())
                         }
-                    },
+                    }
                 }
             }
             dom_port
@@ -799,7 +860,7 @@ impl GlobalScope {
                 match message_ports.get_mut(port_id) {
                     None => {
                         return warn!("entangled_ports called on a global not managing the port.");
-                    },
+                    }
                     Some(managed_port) => {
                         if let Some(port_impl) = managed_port.port_impl.as_mut() {
                             managed_port.dom_port.entangle(*entangled_id);
@@ -807,7 +868,7 @@ impl GlobalScope {
                         } else {
                             panic!("managed-port has no port-impl.");
                         }
-                    },
+                    }
                 }
             }
         } else {
@@ -856,7 +917,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             };
             (message_buffer, dom_port)
         } else {
@@ -884,19 +945,15 @@ impl GlobalScope {
     /// <https://html.spec.whatwg.org/multipage/#dom-messageport-close>
     pub(crate) fn close_message_port(&self, port_id: &MessagePortId) {
         if let MessagePortState::Managed(_id, message_ports) =
-            &mut *self.message_port_state.borrow_mut()
+            &mut *self.message_port_state.borrow_mut() &&
+            let Some(managed_port) = message_ports.get_mut(port_id)
         {
-            match message_ports.get_mut(port_id) {
-                None => panic!("close_message_port called on an unknown port."),
-                Some(managed_port) => {
-                    if let Some(port_impl) = managed_port.port_impl.as_mut() {
-                        port_impl.close();
-                        managed_port.explicitly_closed = true;
-                    } else {
-                        panic!("managed-port has no port-impl.");
-                    }
-                },
-            };
+            if let Some(port_impl) = managed_port.port_impl.as_mut() {
+                port_impl.close();
+                managed_port.explicitly_closed = true;
+            } else {
+                panic!("managed-port has no port-impl.");
+            }
         } else {
             warn!("close_message_port called on a global not managing any ports.")
         }
@@ -916,7 +973,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             };
             if let Some(entangled_id) = entangled_port {
                 // Step 7
@@ -985,15 +1042,15 @@ impl GlobalScope {
         // Step 7, a few preliminary steps.
 
         // - Check the worker is not closing.
-        if let Some(worker) = self.downcast::<WorkerGlobalScope>() &&
-            worker.is_closing()
+        if let Some(worker) = self.downcast::<WorkerGlobalScope>()
+            && worker.is_closing()
         {
             return;
         }
 
         // - Check the associated document is fully-active.
-        if let Some(window) = self.downcast::<Window>() &&
-            !window.Document().is_fully_active()
+        if let Some(window) = self.downcast::<Window>()
+            && !window.Document().is_fully_active()
         {
             return;
         }
@@ -1149,7 +1206,7 @@ impl GlobalScope {
                     } else {
                         panic!("managed-port has no port-impl.");
                     }
-                },
+                }
             }
         } else {
             self.re_route_port_task(port_id, task);
@@ -1197,12 +1254,12 @@ impl GlobalScope {
                                     &dom_port,
                                     message_clone.handle(),
                                 );
-                            },
+                            }
                             // Add a handler for port’s message event with the following steps:
                             // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
                             CrossRealmTransform::Writable(writable) => {
                                 writable.handle_message(cx, self, message_clone.handle());
-                            },
+                            }
                         }
                     } else {
                         // Fire an event named message at messageEventTarget,
@@ -1225,12 +1282,12 @@ impl GlobalScope {
                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformreadable>
                         CrossRealmTransform::Readable(readable) => {
                             readable.handle_error(cx, self, &dom_port);
-                        },
+                        }
                         // Add a handler for port’s messageerror event with the following steps:
                         // from <https://streams.spec.whatwg.org/#abstract-opdef-setupcrossrealmtransformwritable>
                         CrossRealmTransform::Writable(writable) => {
                             writable.handle_error(cx, self, &dom_port);
-                        },
+                        }
                     }
                 } else {
                     // If this throws an exception, catch it,
@@ -1592,6 +1649,16 @@ impl GlobalScope {
 
     /// Get a slice to the inner data of a Blob,
     /// In the case of a File-backed blob, this might incur synchronous read and caching.
+    // Mercury: whether a blob's bytes are in the file manager, directly or through a slice's
+    // parent, so that reading them here would block the script thread.
+    pub(crate) fn blob_is_file_backed(&self, blob_id: &BlobId) -> bool {
+        match *self.get_blob_data(blob_id) {
+            BlobData::File(_) => true,
+            BlobData::Memory(_) => false,
+            BlobData::Sliced(parent, _) => self.blob_is_file_backed(&parent),
+        }
+    }
+
     pub(crate) fn get_blob_bytes(&self, blob_id: &BlobId) -> Result<Vec<u8>, ()> {
         let parent = {
             match *self.get_blob_data(blob_id) {
@@ -1632,7 +1699,7 @@ impl GlobalScope {
                     None => {
                         let bytes = self.read_file(f.get_id())?;
                         (bytes, true)
-                    },
+                    }
                 };
 
                 // Cache
@@ -1641,7 +1708,7 @@ impl GlobalScope {
                 }
 
                 Ok(buffer)
-            },
+            }
             BlobData::Memory(ref s) => Ok(s.clone()),
             BlobData::Sliced(_, _) => panic!("This blob doesn't have a parent."),
         }
@@ -1667,10 +1734,10 @@ impl GlobalScope {
                     BlobResult::Bytes(bytes) => {
                         let range = rel_pos.to_abs_range(bytes.len());
                         BlobResult::Bytes(bytes.index(range).to_vec())
-                    },
+                    }
                     res => res,
                 }
-            },
+            }
             None => self.get_blob_bytes_non_sliced_or_file_id(blob_id),
         }
     }
@@ -1716,13 +1783,13 @@ impl GlobalScope {
                     BlobData::Sliced(_, _) => panic!("Blob ancestry should be only one level."),
                 };
                 rel_pos.to_abs_range(parent_size as usize).len() as u64
-            },
+            }
             None => match *self.get_blob_data(blob_id) {
                 BlobData::File(ref f) => f.get_size(),
                 BlobData::Memory(ref v) => v.len() as u64,
                 BlobData::Sliced(_, _) => {
                     panic!("It was previously checked that this blob does not have a parent.")
-                },
+                }
             },
         }
     }
@@ -1758,13 +1825,13 @@ impl GlobalScope {
                     .get_mut(blob_id)
                     .expect("Blob whose url is requested is unknown.");
                 self.create_sliced_url_id(blob_info, &parent_file_id, &rel_pos, parent_size)
-            },
+            }
             None => {
                 let blob_info = blob_state
                     .get_mut(blob_id)
                     .expect("Blob whose url is requested is unknown.");
                 self.promote(blob_info, /* set_valid is */ true)
-            },
+            }
         }
     }
 
@@ -1792,11 +1859,11 @@ impl GlobalScope {
 
                 // Return the indirect id reference
                 new_id
-            },
+            }
             Err(_) => {
                 // Return dummy id
                 Uuid::new_v4()
-            },
+            }
         }
     }
 
@@ -1833,7 +1900,7 @@ impl GlobalScope {
         match blob_info.blob_impl.blob_data_mut() {
             BlobData::Sliced(_, _) => {
                 panic!("Sliced blobs should use create_sliced_url_id instead of promote.");
-            },
+            }
             BlobData::File(f) => {
                 if set_valid {
                     // File blobs with cached byte data (converted from Memory)
@@ -1859,7 +1926,7 @@ impl GlobalScope {
                     // no need to activate
                     return f.get_id();
                 }
-            },
+            }
             BlobData::Memory(bytes_in) => mem::swap(bytes_in, &mut bytes),
         };
 
@@ -1901,7 +1968,7 @@ impl GlobalScope {
             BlobResult::Bytes(bytes) => {
                 // If we have all the bytes in memory, queue them and close the stream.
                 return ReadableStream::new_from_bytes_with_byte_reading_support(cx, self, bytes);
-            },
+            }
             BlobResult::File(id, size) => (id, size),
         };
 
@@ -1972,13 +2039,13 @@ impl GlobalScope {
             match receiver.recv().unwrap() {
                 Ok(ReadFileProgress::Meta(mut blob_buf)) => {
                     bytes.append(&mut blob_buf.bytes);
-                },
+                }
                 Ok(ReadFileProgress::Partial(mut bytes_in)) => {
                     bytes.append(&mut bytes_in);
-                },
+                }
                 Ok(ReadFileProgress::EOF) => {
                     return Ok(bytes);
-                },
+                }
                 Err(_) => return Err(()),
             }
         }
@@ -2029,11 +2096,11 @@ impl GlobalScope {
         self.event_source_tracker
             .for_each(
                 |event_source: DomRoot<EventSource>| match event_source.ReadyState() {
-                    2 => {},
+                    2 => {}
                     _ => {
                         event_source.cancel();
                         canceled_any_fetch = true;
-                    },
+                    }
                 },
             );
         canceled_any_fetch
@@ -2136,7 +2203,7 @@ impl GlobalScope {
             Entry::Vacant(entry) => {
                 entry.insert(Instant::now());
                 Ok(())
-            },
+            }
             Entry::Occupied(_) => Err(()),
         }
     }
@@ -2169,6 +2236,18 @@ impl GlobalScope {
     #[cfg(feature = "devtools")]
     pub(crate) fn devtools_chan(&self) -> Option<&GenericCallback<ScriptToDevtoolsControlMsg>> {
         self.devtools_chan.as_ref()
+    }
+
+    /// The debugger global that has this global as a debuggee, if any.
+    #[cfg(feature = "devtools")]
+    pub(crate) fn debugger_global(
+        &self,
+        cx: &mut JSContext,
+    ) -> Option<DomRoot<DebuggerGlobalScope>> {
+        if self.is::<Window>() {
+            return with_script_thread(|script_thread| script_thread.debugger_global());
+        }
+        self.downcast::<WorkerGlobalScope>()?.debugger_global(cx)
     }
 
     /// Get a sender to the memory profiler thread.
@@ -2208,6 +2287,11 @@ impl GlobalScope {
             worklet.pipeline_id()
         } else if let Some(dissimilar) = self.downcast::<DissimilarOriginWindow>() {
             dissimilar.pipeline_id()
+        } else if let Some(content_script) =
+            self.downcast::<crate::dom::contentscriptglobalscope::ContentScriptGlobalScope>()
+        {
+            // Mercury: the ext lane's content-script world shares its page's pipeline (EE21).
+            content_script.pipeline_id()
         } else {
             #[cfg(feature = "devtools")]
             if let Some(debugger) = self.downcast::<DebuggerGlobalScope>() {
@@ -2346,10 +2430,14 @@ impl GlobalScope {
             origin: RequestOrigin::Origin(self.origin().immutable().clone()),
             is_nested_browsing_context: false,
             insecure_requests_policy: self.insecure_requests_policy(),
+            upgrade_insecure_navigations_set: self.upgrade_insecure_navigations_set().clone(),
             has_trustworthy_ancestor_origin: false,
             // Mercury: a worker's key is the one of the document that created it (net-1 review, finding 1).
             network_partition_key: self.network_partition_key(),
             browser_initiated_navigation: false,
+            // Mercury: a worker has no ancestor chain of its own; the creator's document key is used
+            // for partitioning, but the SameSite ancestor flag is not inherited (documented gap, EC6b).
+            cross_site_ancestor: false,
         }
     }
 
@@ -2491,6 +2579,20 @@ impl GlobalScope {
         }
         debug!("unsupported global, defaulting insecure requests policy to DoNotUpgrade");
         InsecureRequestsPolicy::DoNotUpgrade
+    }
+
+    /// <https://w3c.github.io/webappsec-upgrade-insecure-requests/#upgrade-insecure-navigations-set>
+    pub(crate) fn upgrade_insecure_navigations_set(
+        &self,
+    ) -> Ref<'_, HashSet<UpgradeInsecureNavigations>> {
+        self.inherited_upgrade_insecure_navigations_set.borrow()
+    }
+
+    /// <https://w3c.github.io/webappsec-upgrade-insecure-requests/#upgrade-insecure-navigations-set>
+    pub(crate) fn upgrade_insecure_navigations_set_mut(
+        &self,
+    ) -> RefMut<'_, HashSet<UpgradeInsecureNavigations>> {
+        self.inherited_upgrade_insecure_navigations_set.borrow_mut()
     }
 
     /// Whether this document has ancestor navigables that are trustworthy
@@ -2945,29 +3047,29 @@ impl GlobalScope {
                 // Workers and worklets don't have a top-level creation URL
                 assert!(self.is::<WorkerGlobalScope>() || self.is::<WorkletGlobalScope>());
                 true
-            },
+            }
             Some(top_level_creation_url) => {
                 assert!(self.is::<Window>());
                 // Step 2. If the result of Is url potentially trustworthy?
                 // given environment's top-level creation URL is "Potentially Trustworthy", then return true.
                 // Step 3. Return false.
-                if top_level_creation_url.scheme() == "blob" &&
-                    Some(true) == self.inherited_secure_context
+                if top_level_creation_url.scheme() == "blob"
+                    && Some(true) == self.inherited_secure_context
                 {
                     return true;
                 }
                 top_level_creation_url.is_potentially_trustworthy()
-            },
+            }
         }
     }
 
     /// <https://www.w3.org/TR/CSP/#get-csp-of-object>
-    pub(crate) fn get_csp_list(&self) -> Option<CspList> {
+    pub(crate) fn call_on_csp_list<T, F: FnOnce(&Option<CspList>) -> T>(&self, f: F) -> T {
         if self.is::<Window>() || self.is::<WorkerGlobalScope>() {
-            return self.policy_container().csp_list.clone();
+            return f(&self.policy_container().as_ref().csp_list);
         }
         // TODO: Worklet global scopes.
-        None
+        f(&None)
     }
 
     pub(crate) fn status_code(&self) -> Option<u16> {
@@ -3075,7 +3177,7 @@ impl GlobalScope {
             Some(value) => {
                 *value = 0;
                 Ok(())
-            },
+            }
             None => Err(()),
         }
     }
@@ -3111,6 +3213,20 @@ impl GlobalScope {
             request_builder,
             NetworkListener::new(context, task_source),
             None, /* state */
+        );
+    }
+
+    pub(crate) fn fetch_favicon<Listener: FetchResponseListener>(
+        &self,
+        request_builder: RequestBuilder,
+        context: Listener,
+        task_source: SendableTaskSource,
+    ) {
+        self.fetch_group_mut().fetch_with_options(
+            request_builder,
+            NetworkListener::new(context, task_source),
+            None, /* state */
+            false,
         );
     }
 

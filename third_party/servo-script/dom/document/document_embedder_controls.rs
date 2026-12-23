@@ -6,10 +6,11 @@
 
 use std::cell::Cell;
 
+use app_units::Au;
 use embedder_traits::{
     ClipboardAction, ContextMenuAction, ContextMenuElementInformation,
     ContextMenuElementInformationFlags, ContextMenuItem, ContextMenuRequest, EmbedderControlId,
-    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg,
+    EmbedderControlRequest, EmbedderControlResponse, EmbedderMsg, MediaContextAction, PipelineRect, TooltipRequest,
 };
 use euclid::{Point2D, Rect, Size2D};
 use js::context::JSContext;
@@ -19,6 +20,7 @@ use rustc_hash::FxHashMap;
 use script_bindings::cell::DomRefCell;
 use script_bindings::codegen::GenericBindings::HTMLAnchorElementBinding::HTMLAnchorElementMethods;
 use script_bindings::codegen::GenericBindings::HTMLImageElementBinding::HTMLImageElementMethods;
+use script_bindings::codegen::GenericBindings::HTMLMediaElementBinding::HTMLMediaElementMethods;
 use script_bindings::codegen::GenericBindings::HistoryBinding::HistoryMethods;
 use script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use script_bindings::inheritance::Castable;
@@ -26,7 +28,7 @@ use script_bindings::root::{Dom, DomRoot};
 use servo_base::Epoch;
 use servo_base::generic_channel::GenericSend;
 use servo_url::ServoUrl;
-use webrender_api::units::{DeviceIntRect, DevicePoint};
+use style_traits::CSSPixel;
 
 use crate::dom::activation::Activatable;
 use crate::dom::bindings::trace::NoTrace;
@@ -35,8 +37,8 @@ use crate::dom::iterators::ShadowIncluding;
 use crate::dom::links::htmlhyperlinkelementutils::HyperlinkElementTraits;
 use crate::dom::node::{Node, NodeTraits};
 use crate::dom::types::{
-    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement,
-    Window,
+    Element, HTMLAnchorElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLMediaElement,
+    HTMLSelectElement, Window,
 };
 use crate::messaging::MainThreadScriptMsg;
 
@@ -48,6 +50,10 @@ pub(crate) enum ControlElement {
     FileInput(Dom<HTMLInputElement>),
     Ime(Dom<HTMLElement>),
     ContextMenu(ContextMenuNodes),
+    // Mercury: the picker of a date/time input and the validation bubble of an invalid control.
+    DateTimeInput(Dom<HTMLInputElement>),
+    ValidationMessage(Dom<HTMLElement>),
+    Tooltip(Dom<HTMLElement>),
 }
 
 impl ControlElement {
@@ -58,6 +64,9 @@ impl ControlElement {
             ControlElement::FileInput(element) => element.upcast::<Node>(),
             ControlElement::Ime(element) => element.upcast::<Node>(),
             ControlElement::ContextMenu(context_menu_nodes) => &context_menu_nodes.node,
+            ControlElement::DateTimeInput(element) => element.upcast::<Node>(),
+            ControlElement::ValidationMessage(element) => element.upcast::<Node>(),
+            ControlElement::Tooltip(element) => element.upcast::<Node>(),
         }
     }
 }
@@ -75,6 +84,9 @@ pub(crate) struct DocumentEmbedderControls {
     user_interface_element_index: Cell<Epoch>,
     /// A map of visible user interface elements.
     visible_elements: DomRefCell<FxHashMap<NoTrace<Epoch>, ControlElement>>,
+    /// The document origin recorded when each control got focus (Mercury, EC47): a fill must
+    /// not put a credential into a document that changed since.
+    focus_origins: DomRefCell<FxHashMap<NoTrace<Epoch>, String>>,
 }
 
 impl DocumentEmbedderControls {
@@ -83,6 +95,7 @@ impl DocumentEmbedderControls {
             window: Dom::from_ref(window),
             user_interface_element_index: Default::default(),
             visible_elements: Default::default(),
+            focus_origins: Default::default(),
         }
     }
 
@@ -104,32 +117,31 @@ impl DocumentEmbedderControls {
         cx: &mut JSContext,
         element: ControlElement,
         request: EmbedderControlRequest,
-        point: Option<DevicePoint>,
+        point: Option<Point2D<Au, CSSPixel>>,
     ) -> EmbedderControlId {
+        if !matches!(element, ControlElement::Tooltip(..)) {
+            self.hide_tooltip();
+        }
+
         let id = self.next_control_id();
         let rect = point
-            .map(|point| DeviceIntRect::from_origin_and_size(point.to_i32(), Size2D::zero()))
+            .map(|point| Rect::new(point, Size2D::zero()))
             .unwrap_or_else(|| {
-                let rect = element
+                element
                     .node()
                     .upcast::<Node>()
                     .border_box(cx)
-                    .unwrap_or_default();
-
-                let rect = Rect::new(
-                    Point2D::new(rect.origin.x.to_px(), rect.origin.y.to_px()),
-                    Size2D::new(rect.size.width.to_px(), rect.size.height.to_px()),
-                );
-
-                // FIXME: This is a CSS pixel rect relative to this frame, we need a DevicePixel rectangle
-                // relative to the entire WebView!
-                DeviceIntRect::from_untyped(&rect.to_box2d())
+                    .unwrap_or_default()
             });
 
         self.visible_elements
             .borrow_mut()
             .insert(id.index.into(), element);
 
+        let rect = PipelineRect {
+            rect,
+            pipeline_id: self.window.pipeline_id(),
+        };
         self.send_embedder_control_request(request, id, rect);
         id
     }
@@ -138,13 +150,17 @@ impl DocumentEmbedderControls {
         &self,
         request: EmbedderControlRequest,
         id: EmbedderControlId,
-        rect: DeviceIntRect,
+        rect: PipelineRect,
     ) {
         match request {
             EmbedderControlRequest::SelectElement(..) |
             EmbedderControlRequest::ColorPicker(..) |
             EmbedderControlRequest::InputMethod(..) |
-            EmbedderControlRequest::ContextMenu(..) => self
+            EmbedderControlRequest::Tooltip(..) |
+            EmbedderControlRequest::ContextMenu(..) |
+            // Mercury: the picker and the validation bubble are shown by the browser (ED15).
+            EmbedderControlRequest::DateTimePicker(..) |
+            EmbedderControlRequest::ValidationMessage(..) => self
                 .window
                 .send_to_embedder(EmbedderMsg::ShowEmbedderControl(id, rect, request)),
             EmbedderControlRequest::FilePicker(file_picker_request) => {
@@ -176,11 +192,54 @@ impl DocumentEmbedderControls {
         }
     }
 
-    pub(crate) fn hide_embedder_control(&self, element: &Element) {
+    /// Records the document origin of a focused control, for its fill answer (Mercury, EC47).
+    pub(crate) fn remember_focus_origin(&self, id: EmbedderControlId, origin: &str) {
+        self.focus_origins
+            .borrow_mut()
+            .insert(id.index.into(), origin.to_owned());
+    }
+
+    /// Shows the validation bubble of `element` with `message` (Mercury, ED15). The browser
+    /// dismisses it (blur, input, a few seconds); the engine hides it here by the element.
+    pub(crate) fn show_validation_message(
+        &self,
+        cx: &mut JSContext,
+        element: &HTMLElement,
+        message: &str,
+    ) {
+        // One message per control: a second replaces the first.
+        self.hide_embedder_control_for_element(element.upcast());
+        self.show_embedder_control(
+            cx,
+            ControlElement::ValidationMessage(Dom::from_ref(element)),
+            EmbedderControlRequest::ValidationMessage(embedder_traits::ValidationMessage {
+                message: embedder_traits::clamp_chars(
+                    message,
+                    embedder_traits::MAX_VALIDATION_MESSAGE_CHARS,
+                ),
+            }),
+            None,
+        );
+    }
+
+    pub(crate) fn hide_all_embedder_controls(&self) {
+        self.hide_embedder_controls_given(|_| false)
+    }
+
+    pub(crate) fn hide_embedder_control_for_element(&self, element: &Element) {
+        self.hide_embedder_controls_given(|control_element| {
+            control_element.node() != element.upcast()
+        })
+    }
+
+    fn hide_embedder_controls_given<Callback>(&self, callback: Callback)
+    where
+        Callback: Fn(&ControlElement) -> bool,
+    {
         self.visible_elements
             .borrow_mut()
             .retain(|index, control_element| {
-                if control_element.node() != element.upcast() {
+                if callback(control_element) {
                     return true;
                 }
                 let id = EmbedderControlId {
@@ -237,7 +296,41 @@ impl DocumentEmbedderControls {
                 ControlElement::ContextMenu(context_menu_nodes),
                 EmbedderControlResponse::ContextMenu(action),
             ) => {
+                self.hide_tooltip();
                 context_menu_nodes.handle_context_menu_action(action, cx);
+            },
+            // Mercury: the picker's answer is sanitised by the input (ED15).
+            (
+                ControlElement::DateTimeInput(input_element),
+                EmbedderControlResponse::DateTimePicker(value),
+            ) => {
+                input_element.handle_date_time_picker_response(cx, value);
+            },
+            // Mercury: a credential fill, checked against the origin at focus time (EC47).
+            (
+                ControlElement::Ime(element),
+                EmbedderControlResponse::InputMethod(embedder_traits::InputMethodResponse::Fill {
+                    text,
+                }),
+            ) => {
+                let origin = self
+                    .focus_origins
+                    .borrow()
+                    .get(&id.index.into())
+                    .cloned()
+                    .unwrap_or_default();
+                if crate::dom::mercury_forms::fill_credential(
+                    cx,
+                    &**element,
+                    &origin,
+                    text,
+                ) {
+                    // Still the focused field: the control stays pending for the next answer.
+                    self.visible_elements.borrow_mut().insert(
+                        id.index.into(),
+                        ControlElement::Ime(Dom::from_ref(&**element)),
+                    );
+                }
             },
             (_, _) => unreachable!(
                 "The response to a form control should always match it's originating type."
@@ -266,6 +359,7 @@ impl DocumentEmbedderControls {
 
         let mut anchor_element = None;
         let mut image_element = None;
+        let mut media_element = None;
         for node in hit_test_result
             .node
             .inclusive_ancestors(ShadowIncluding::Yes)
@@ -281,6 +375,12 @@ impl DocumentEmbedderControls {
                 let Some(candidate_image_element) = node.downcast::<HTMLImageElement>()
             {
                 image_element = Some(DomRoot::from_ref(candidate_image_element))
+            }
+
+            if media_element.is_none() &&
+                let Some(candidate_media_element) = node.downcast::<HTMLMediaElement>()
+            {
+                media_element = Some(DomRoot::from_ref(candidate_media_element))
             }
         }
 
@@ -324,6 +424,46 @@ impl DocumentEmbedderControls {
                     action: ContextMenuAction::CopyImageLink,
                     enabled: true,
                 },
+                // Mercury: the image itself, as pixels (EB13).
+                ContextMenuItem::Item {
+                    label: "Copy Image".into(),
+                    action: ContextMenuAction::CopyImage,
+                    enabled: true,
+                },
+                ContextMenuItem::Separator,
+            ]);
+        }
+
+        if let Some(media_element) = media_element.as_ref() {
+            items.extend(vec![
+                ContextMenuItem::Item {
+                    label: if media_element.Paused() {
+                        "Play".into()
+                    } else {
+                        "Pause".into()
+                    },
+                    action: ContextMenuAction::Media(MediaContextAction::PlayPause),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: if media_element.Muted() {
+                        "Unmute".into()
+                    } else {
+                        "Mute".into()
+                    },
+                    action: ContextMenuAction::Media(MediaContextAction::Mute),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: "Loop".into(),
+                    action: ContextMenuAction::Media(MediaContextAction::Loop),
+                    enabled: true,
+                },
+                ContextMenuItem::Item {
+                    label: "Show Controls".into(),
+                    action: ContextMenuAction::Media(MediaContextAction::Controls),
+                    enabled: true,
+                },
                 ContextMenuItem::Separator,
             ]);
         }
@@ -331,15 +471,24 @@ impl DocumentEmbedderControls {
         let document = self.window.Document();
         let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
 
+        // Mercury: the page's data for the browser's own menu entries (EB12).
+        info.details = Some(crate::dom::mercury_forms::context_menu_details(
+            cx,
+            &document,
+            hit_test_result,
+            &editing_context,
+            anchor_element.as_deref(),
+        ));
+
         let has_selection = editing_context.has_uncollapsed_selection();
         if has_selection {
             info.flags
                 .insert(ContextMenuElementInformationFlags::Selection);
         }
 
-        let can_cut = has_selection && editing_context.cutting_enabled();
+        let can_cut = has_selection && editing_context.cutting_enabled(cx);
         let can_copy = has_selection && editing_context.copying_enabled();
-        let can_paste = editing_context.pasting_enabled();
+        let can_paste = editing_context.pasting_enabled(cx);
         if can_paste {
             info.flags
                 .insert(ContextMenuElementInformationFlags::EditableText);
@@ -392,12 +541,49 @@ impl DocumentEmbedderControls {
                 node: hit_test_result.node.as_traced(),
                 anchor_element: anchor_element.map(|element| element.as_traced()),
                 image_element: image_element.map(|element| element.as_traced()),
+                media_element: media_element.map(|element| element.as_traced()),
             }),
             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
                 element_info: info,
                 items,
             }),
-            Some(hit_test_result.point_in_frame.cast_unit()),
+            Some(hit_test_result.point_in_frame.map(Au::from_f32_px)),
+        );
+    }
+
+    pub(crate) fn hide_tooltip(&self) {
+        self.visible_elements
+            .borrow_mut()
+            .retain(|index, control_element| {
+                if matches!(control_element, ControlElement::Tooltip(..)) {
+                    let id = EmbedderControlId {
+                        webview_id: self.window.webview_id(),
+                        pipeline_id: self.window.pipeline_id(),
+                        index: index.0,
+                    };
+                    self.window
+                        .send_to_embedder(EmbedderMsg::HideEmbedderControl(id));
+                    false
+                } else {
+                    true
+                }
+            })
+    }
+
+    pub(crate) fn show_tooltip(
+        &self,
+        cx: &mut JSContext,
+        text: String,
+        element: &HTMLElement,
+        point_in_frame: Point2D<f32, CSSPixel>,
+    ) {
+        self.hide_tooltip();
+
+        self.show_embedder_control(
+            cx,
+            ControlElement::Tooltip(Dom::from_ref(element)),
+            EmbedderControlRequest::Tooltip(TooltipRequest { text }),
+            Some(point_in_frame.map(Au::from_f32_px)),
         );
     }
 }
@@ -411,6 +597,8 @@ pub(crate) struct ContextMenuNodes {
     anchor_element: Option<Dom<HTMLAnchorElement>>,
     /// The first inclusive ancestor of this node that is an `<img>` if one exists.
     image_element: Option<Dom<HTMLImageElement>>,
+    /// The first inclusive ancestor of this node that is a media element if one exists.
+    media_element: Option<Dom<HTMLMediaElement>>,
 }
 
 impl ContextMenuNodes {
@@ -492,6 +680,41 @@ impl ContextMenuNodes {
             ContextMenuAction::SelectAll => {
                 let editing_context = document.editing_context(cx.no_gc(), &self.node);
                 editing_context.select_all(cx);
+            },
+            // Mercury: the image's pixels go to the clipboard as a rich write (EB13).
+            ContextMenuAction::CopyImage => {
+                let Some(image_element) = &self.image_element else {
+                    return;
+                };
+                let Some(image) = crate::dom::mercury_copy::image_of(image_element) else {
+                    return;
+                };
+                crate::dom::mercury_clipboard::write_user_content(
+                    &window,
+                    embedder_traits::ClipboardSource::ContextMenu,
+                    Vec::new(),
+                    Some(image),
+                    true,
+                );
+            },
+            // Mercury: the media rows act on the element the menu was opened on (EB12).
+            ContextMenuAction::Media(action) => {
+                let Some(media) = &self.media_element else {
+                    return;
+                };
+                match action {
+                    MediaContextAction::PlayPause => {
+                        if media.Paused() {
+                            let mut realm = js::realm::CurrentRealm::assert(cx);
+                            let _ = media.Play(&mut realm);
+                        } else {
+                            media.Pause(cx);
+                        }
+                    },
+                    MediaContextAction::Mute => media.SetMuted(cx, !media.Muted()),
+                    MediaContextAction::Loop => media.SetLoop(cx, !media.Loop()),
+                    MediaContextAction::Controls => media.SetControls(cx, !media.Controls()),
+                }
             },
         }
     }

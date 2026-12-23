@@ -65,7 +65,8 @@ mod from_embedder {
                 Self::ForwardInputEvent(_webview_id, event, ..) => event.log_target(),
                 Self::RefreshCursor(..) => target!("RefreshCursor"),
                 Self::ExitFullScreen(_) => target!("ExitFullScreen"),
-                Self::MediaSessionAction(_) => target!("MediaSessionAction"),
+                // Mercury: MED-7. The action now carries its web view id as well.
+                Self::MediaSessionAction(..) => target!("MediaSessionAction"),
                 Self::SetWebViewHidden(_, _) => target!("SetWebViewHidden"),
                 Self::SetScrollStates(..) => target!("SetScrollStates"),
                 Self::PaintMetric(..) => target!("PaintMetric"),
@@ -86,6 +87,7 @@ mod from_embedder {
                 Self::SetNetworkOnlineState(..) => target!("SetNetworkOnlineState"),
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
+                Self::StoreCacheToDisk(..) => target!("StoreCacheToDisk"),
             }
         }
     }
@@ -125,6 +127,7 @@ mod from_script {
     impl LogTarget for servo_constellation_traits::ScriptToConstellationMessage {
         fn log_target(&self) -> &'static str {
             match self {
+                Self::ServiceWorkerStateUpdateDone(..) => target!("ServiceWorkerStateUpdateDone"),
                 Self::ServiceWorkerAlgorithm(..) => target!("ServiceWorkerAlgorithm"),
                 Self::CompleteMessagePortTransfer(..) => target!("CompleteMessagePortTransfer"),
                 Self::MessagePortTransferResult(..) => target!("MessagePortTransferResult"),
@@ -209,6 +212,9 @@ mod from_script {
                 Self::ReleaseWakeLock(..) => target!("ReleaseWakeLock"),
                 // Mercury: every lane message shares one target.
                 Self::Mercury(..) => target!("Mercury"),
+                Self::AddTupleToUpgradeInsecureNavigationsSet(..) => {
+                    target!("AddTupleToUpgradeInsecureNavigationsSet")
+                },
             }
         }
     }

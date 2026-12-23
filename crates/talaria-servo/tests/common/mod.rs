@@ -17,6 +17,12 @@
 
 pub mod a11y_harness;
 
+// Mercury: a11y-2 Task 0.1. The patched `servo-default-resources` does not register its reader (the
+// browser registers its own, `talaria-servo/src/resources.rs`). A test binary registers Servo's
+// default one, or the engine panics with "No resource reader registered" and the test hangs (as in
+// `third_party/servo/tests/common/mod.rs`).
+servo::submit_resource_reader!(&servo_default_resources::DefaultResourceReader);
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,9 +32,14 @@ use std::time::Duration;
 use dpi::PhysicalSize;
 use servo::{
     ConsoleLogLevel, EmbedderControl, EventLoopWaker, InputEventId, InputEventResult, JSValue,
-    JavaScriptEvaluationError, LoadStatus, RenderingContext, Servo, ServoBuilder, SimpleDialog,
-    SoftwareRenderingContext, WebView, WebViewDelegate,
+    JavaScriptEvaluationError, LoadStatus, MediaSessionEvent, RenderingContext, Servo,
+    ServoBuilder, SimpleDialog, SoftwareRenderingContext, WebView, WebViewDelegate,
 };
+
+// Mercury: the patched `servo-default-resources` does not register its reader (the browser
+// registers its own, `talaria-servo/src/resources.rs`), so a test binary registers Servo's default
+// one, or the engine panics with "No resource reader registered" (MED-7's data: URL test).
+servo::submit_resource_reader!(&servo_default_resources::DefaultResourceReader);
 
 pub struct ServoTest {
     pub servo: Servo,
@@ -100,6 +111,8 @@ pub struct WebViewDelegateImpl {
     pub fullscreen: Cell<bool>,
     pub crashes: Cell<usize>,
     pub input_event_result: RefCell<Option<InputEventResult>>,
+    /// The media-session events this web view's page sent, in order (MED-7).
+    pub media_session_events: RefCell<Vec<MediaSessionEvent>>,
 }
 
 impl WebViewDelegateImpl {
@@ -117,6 +130,7 @@ impl WebViewDelegateImpl {
         self.fullscreen.set(false);
         self.crashes.set(0);
         *self.input_event_result.borrow_mut() = None;
+        self.media_session_events.borrow_mut().clear();
     }
 }
 
@@ -188,6 +202,10 @@ impl WebViewDelegate for WebViewDelegateImpl {
         result: InputEventResult,
     ) {
         *self.input_event_result.borrow_mut() = Some(result);
+    }
+
+    fn notify_media_session_event(&self, _webview: WebView, event: MediaSessionEvent) {
+        self.media_session_events.borrow_mut().push(event);
     }
 }
 

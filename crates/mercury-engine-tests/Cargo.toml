@@ -22,16 +22,16 @@ autotests = false
 accesskit = "0.24"
 app_units = "0.7"
 dpi.workspace = true
-embedder_traits = { package = "servo-embedder-traits", version = "=0.8.0" }
+embedder_traits = { package = "servo-embedder-traits", version = "=0.9.0" }
 euclid.workspace = true
-layout = { package = "servo-layout", version = "=0.8.0" }
-layout_api = { package = "servo-layout-api", version = "=0.8.0" }
-paint_api = { package = "servo-paint-api", version = "=0.8.0" }
+layout = { package = "servo-layout", version = "=0.9.0" }
+layout_api = { package = "servo-layout-api", version = "=0.9.0" }
+paint_api = { package = "servo-paint-api", version = "=0.9.0" }
 servo = { workspace = true, features = ["media-gstreamer"] }
-servo-default-resources = "=0.8.0"
-servo_base = { package = "servo-base", version = "=0.8.0" }
+servo-default-resources = "=0.9.0"
+servo_base = { package = "servo-base", version = "=0.9.0" }
 smallvec = "1.15"
-style = { package = "stylo", version = "0.23.0" }
+style = { package = "stylo", version = "0.25.0" }
 unicode-segmentation = "1.12"
 url.workspace = true
 webrender_api = "0.70"
@@ -46,12 +46,24 @@ name = "counters"
 path = "../../third_party/servo-layout/tests/counters.rs"
 
 [[test]]
+name = "elision_policy"
+path = "../../third_party/servo-layout/tests/elision_policy.rs"
+
+[[test]]
 name = "ellipsis"
 path = "../../third_party/servo-layout/tests/ellipsis.rs"
 
 [[test]]
+name = "line_clamp"
+path = "../../third_party/servo-layout/tests/line_clamp.rs"
+
+[[test]]
 name = "highlights"
 path = "../../third_party/servo-layout/tests/highlights.rs"
+
+[[test]]
+name = "scroll_anchoring"
+path = "../../third_party/servo-layout/tests/scroll_anchoring.rs"
 
 # The Servo tests: each builds a whole engine on a software rendering context (no window). They
 # are skipped by `cargo test`, `cargo clippy --all-targets` and `make test` (`test = false`) and run
@@ -64,4 +76,49 @@ test = false
 [[test]]
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
+test = false
+
+# Mercury: TXT-1b. A script change of `<ol start|reversed>` or `<li value>` renumbers.
+[[test]]
+name = "mercury_lists"
+path = "../../third_party/servo/tests/mercury_lists.rs"
+test = false
+
+[[test]]
+name = "mercury_clipboard_deliver"
+path = "../../third_party/servo/tests/mercury_clipboard_deliver.rs"
+test = false
+
+[[test]]
+name = "mercury_context_menu"
+path = "../../third_party/servo/tests/mercury_context_menu.rs"
+test = false
+
+# Mercury: the clipboard engine tests of the text lane (TXT-2 T3).
+[[test]]
+name = "mercury_clipboard"
+path = "../../third_party/servo/tests/mercury_clipboard.rs"
+test = false
+
+# Mercury: the form engine tests of the text lane (TXT-2 T7).
+[[test]]
+name = "mercury_forms"
+path = "../../third_party/servo/tests/mercury_forms.rs"
+test = false
+
+[[test]]
+name = "mercury_scrolling"
+path = "../../third_party/servo/tests/mercury_scrolling.rs"
+test = false
+
+# The page lane's engine tests (page-1 T5): one engine per test, one process per test.
+[[test]]
+name = "mercury_page"
+path = "../../third_party/servo/tests/mercury_page.rs"
+test = false
+
+# Mercury: the Permissions Policy and CSP navigation wiring (lane perm-1).
+[[test]]
+name = "mercury_permissions_policy"
+path = "../../third_party/servo/tests/mercury_permissions_policy.rs"
 test = false

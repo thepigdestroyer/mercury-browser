@@ -70,7 +70,7 @@ impl RealSource {
             .events
             .iter()
             .filter(|(_, e)| {
-                matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
+                matches!(e, MseEvent::AppendDone { id: i, .. } | MseEvent::AppendError { id: i, .. } if *i == id)
             })
             .count()
     }
@@ -84,7 +84,7 @@ impl RealSource {
                 .events
                 .iter()
                 .filter(|(_, e)| {
-                    matches!(e, MseEvent::AppendDone { id: i } | MseEvent::AppendError { id: i, .. } if *i == id)
+                    matches!(e, MseEvent::AppendDone { id: i, .. } | MseEvent::AppendError { id: i, .. } if *i == id)
                 })
                 .nth(n)
                 .cloned();
@@ -110,7 +110,7 @@ impl RealSource {
         let deadline = Instant::now() + WAIT;
         loop {
             match self.backend.append(id, bytes.to_vec()) {
-                Ok(()) => break,
+                Ok(_) => break,
                 Err(mercury_mse::MseError::InvalidState(_)) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
                 }

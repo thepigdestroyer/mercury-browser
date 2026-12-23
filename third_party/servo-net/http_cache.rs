@@ -128,6 +128,11 @@ impl CacheKey {
     pub fn from_url(url: ServoUrl) -> CacheKey {
         CacheKey { url }
     }
+
+    // Mercury: the URL of the entry, for per-site clearing (mercury_cache.rs, EC11, net-2).
+    pub(crate) fn url(&self) -> &ServoUrl {
+        &self.url
+    }
 }
 
 /// A complete cached resource.
@@ -290,8 +295,10 @@ pub enum HttpCacheAssignment {
 /// to modify the cached entries. This is ok because `CachedResource` are cheap to clone
 pub struct HttpCache {
     /// cached responses.
-    entries: QuickCache,
-    disk_cache: Option<std::sync::Arc<DiskCache>>,
+    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
+    pub(crate) entries: QuickCache,
+    // Mercury: read by mercury_cache.rs (EF11/EC11, net-2).
+    pub(crate) disk_cache: Option<std::sync::Arc<DiskCache>>,
 }
 
 impl std::fmt::Debug for HttpCache {
@@ -338,6 +345,17 @@ impl HttpCache {
     /// The number of entries in the memory cache. This does not say anything about the disk cache.
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Saves removes all elements from the memory cache and stores them in the disk cache.
+    pub async fn drain_to_disk(&self) {
+        if let Some(disk_cache) = &self.disk_cache {
+            log::info!("Storing http cache to disk");
+            let entries: Vec<_> = self.entries.drain().collect();
+            for (key, entry) in entries {
+                disk_cache.store(key, entry).await;
+            }
+        }
     }
 }
 

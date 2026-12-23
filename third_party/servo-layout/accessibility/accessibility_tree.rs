@@ -30,12 +30,27 @@ use super::{dom_adapter, semantics};
 use crate::ArcRefCell;
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap};
 
+// Mercury: A11Y-2 EE6-B. The one id counter of the process (it was a `static` inside
+// `get_or_create_id_for_opaque`): DOM nodes and synthetic text runs share it, so no two nodes of a
+// tree ever have the same id.
+pub(super) fn next_node_id() -> NodeId {
+    static LAST_ID: AtomicU64 = AtomicU64::new(0);
+    LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into()
+}
+
 #[derive(Debug, Default)]
 pub struct UpdateCounters {
     pub nodes_updated_from_dom: u32,
     pub nodes_updated_from_tree: u32,
     pub nodes_updated_bounds: u32,
     pub nodes_in_tree_update: u32,
+    // Mercury: A11Y-2 EE6-B. Text-run cost (D-EE6-4): graphemes that got positions and widths,
+    // runs whose metrics were dropped past the cap, runs dropped past the per-node cap, and line
+    // fragments whose glyph advances did not line up with their characters.
+    pub text_run_graphemes: usize,
+    pub text_run_metrics_dropped: u32,
+    pub text_runs_dropped: u32,
+    pub text_run_advances_mismatched: u32,
 }
 
 /// A retained, internal representation of the accessibility tree for a document.
@@ -86,6 +101,11 @@ pub struct AccessibilityTree {
     /// (`aria-labelledby`, ...) or been a `<label for>`. Once set it stays set; until it is, the
     /// reverse maps of "whose name depends on this node" are not built (see `semantics.rs`).
     uses_idrefs: bool,
+    // Mercury: A11Y-2 (EE8): the live regions seen so far, the announcement budget and the
+    // transient announcement nodes of the last update (see `live.rs`).
+    pub(super) live: super::live::LiveRegions,
+    // Mercury: A11Y-2 (EE11): the update coalescing state (see `damage.rs`).
+    pub(super) damage: super::damage::DamageGate,
 }
 
 /// Changes which have occurred during the current update, and data required to process the update.
@@ -111,6 +131,12 @@ pub(super) struct AccessibilityUpdate<'update> {
     /// Mercury: a11y-1 item 4: the id index of the document, the nodes whose recomputation may change
     /// other nodes and the like; see `semantics.rs`.
     pub(super) semantics: SemanticsCache<'update>,
+    /// Mercury: A11Y-2 EE6-B: the fragment tree walk of this update, done once when the first text
+    /// run needs it (`accessibility/text_runs.rs`).
+    pub(super) text_fragments: Option<super::text_runs::TextFragments>,
+    // Mercury: A11Y-2 (EE11): whether this update carries only layout damage (so it may be
+    // coalesced; see `damage.rs`).
+    layout_only: bool,
 }
 
 /// Tracks changes to a node's relation to the tree within an update.
@@ -161,7 +187,18 @@ impl AccessibilityTree {
             pending_actions: vec![],
             debug: opts::get().debug.clone(),
             uses_idrefs: false, // Mercury: a11y-1 item 4
+            live: super::live::LiveRegions::new(), // Mercury: A11Y-2 EE8
+            damage: super::damage::DamageGate::new(), // Mercury: A11Y-2 EE11
         }
+    }
+
+    /// Mercury: A11Y-2 (EE11): whether this reflow's focused element differs from the tree's
+    /// focused node (a focus change is urgent for the damage gate).
+    fn focus_is_changing(&self, focused_element: Option<OpaqueNode>) -> bool {
+        let current = self
+            .focused_node_id
+            .and_then(|id| self.id_to_opaque_node.get(&id).copied());
+        current != focused_element
     }
 
     /// Mercury: a11y-1 item 4: see [`Self::uses_idrefs`].
@@ -181,9 +218,16 @@ impl AccessibilityTree {
         root_dom_node: &ServoLayoutNode<'update>,
         damage_from_dom: AccessibilityDamageMap<'update>,
         action_requests: Vec<ActionRequest>,
-        context: AccessibilityContext<'update>,
+        mut context: AccessibilityContext<'update>,
     ) -> (Option<accesskit::TreeUpdate>, UpdateCounters) {
         let mut update = AccessibilityUpdate::new(damage_from_dom, self);
+        // Mercury: A11Y-2 EE11: an action, an announcement or a focus change flushes at once.
+        update.layout_only &= action_requests.is_empty() &&
+            context.announcements.is_empty() &&
+            !self.focus_is_changing(context.focused_element);
+        if super::damage::gate(self, &mut update) {
+            return (None, UpdateCounters::default());
+        }
 
         self.ensure_root_node(root_dom_node, &context, &mut update);
 
@@ -194,13 +238,27 @@ impl AccessibilityTree {
 
         self.update_focused_node(context.focused_element, &mut update);
 
-        self.handle_pending_scroll_updates(&mut update);
+        // Mercury: A11Y-2 EE10: the scroll tree decides which children a scroll translates.
+        self.handle_pending_scroll_updates(&mut update, &context.stacking_context_tree.paint_info.scroll_tree);
+        // Mercury: A11Y-2 EE8: live regions and the ariaNotify announcements of this reflow.
+        super::live::finish(
+            self,
+            &mut update,
+            std::mem::take(&mut context.announcements),
+        );
+        // Mercury: A11Y-2 EE9: stub until A11Y-2 task 13 (no-op now).
+        super::tables::finish(self, &mut update);
 
         update.finalize(
             self,
             context.rooted_nodes_for_integrity_check,
             action_requests,
         )
+    }
+
+    /// Mercury: A11Y-2 EE11: a coalesced update is waiting for its trailing send.
+    pub(crate) fn has_pending_damage(&self) -> bool {
+        self.damage.is_pending()
     }
 
     /// Add all given scroll updates to [`Self::pending_scroll_updates`].
@@ -236,12 +294,12 @@ impl AccessibilityTree {
         if update.is_new(&root_id) {
             // We're going to rebuild the whole tree, so ignore any incoming damage.
             update.clear_damage();
-            update.insert_damage(root_id, AccessibilityDamage::Rebuild);
+            update.insert_damage(root_id, AccessibilityDamage::all());
             update.insert_dom_node(root_id, *root_dom_node);
             self.populate_pending_scroll_updates_from_scroll_tree(context);
-
-            update.accesskit_tree = Some(accesskit::Tree::new(root_id));
         }
+
+        update.accesskit_tree = Some(accesskit::Tree::new(root_id));
 
         self.root_node = Some(root_node);
     }
@@ -297,26 +355,44 @@ impl AccessibilityTree {
     ///
     /// This should be called after the tree has been updated, so that we can be sure not to miss
     /// any newly-added nodes.
-    fn handle_pending_scroll_updates(&mut self, update: &mut AccessibilityUpdate) {
+    fn handle_pending_scroll_updates(
+        &mut self,
+        update: &mut AccessibilityUpdate,
+        scroll_tree: &paint_api::display_list::ScrollTree,
+    ) {
         let pending_scroll_updates = std::mem::take(&mut self.pending_scroll_updates);
-        for (opaque, offset) in
-            pending_scroll_updates
-                .into_iter()
-                .filter_map(|(scroll_id, translate)| {
-                    if scroll_id.is_root() {
-                        let root_node_opaque =
-                            self.root_node.as_ref()?.clone().borrow().opaque_node()?;
-                        return Some((root_node_opaque, translate));
-                    }
-                    let node_id = node_id_from_scroll_id(scroll_id.0 as usize);
-                    let opaque = OpaqueNode(node_id);
-                    Some((opaque, translate))
-                })
-        {
+        for (scroll_id, offset) in pending_scroll_updates {
+            let opaque = if scroll_id.is_root() {
+                let Some(root_node_opaque) =
+                    self.root_node.as_ref().and_then(|root| root.borrow().opaque_node())
+                else {
+                    continue;
+                };
+                root_node_opaque
+            } else {
+                let node_id = node_id_from_scroll_id(scroll_id.0 as usize);
+                OpaqueNode(node_id)
+            };
             let Some(node) = self.node_for_opaque(opaque) else {
                 continue;
             };
-            node.borrow_mut().set_scroll_offset(offset, update);
+            // Mercury: A11Y-2 EE10: the scroll tree node this update scrolls, if the tree has it;
+            // a fixed-position child of the scrolled node is not translated by it.
+            let scrolled = scroll_tree
+                .nodes
+                .iter()
+                .position(|scroll_node| {
+                    matches!(&scroll_node.info,
+                        paint_api::display_list::SpatialTreeNodeInfo::Scroll(info)
+                            if info.external_id == scroll_id)
+                })
+                .map(|index| index as u64);
+            node.borrow_mut()
+                .set_scroll_offset(offset, update, scrolled, |child| match scrolled {
+                    Some(index) =>
+                        super::geometry::scroll_applies_to_child(scroll_tree, child, index),
+                    None => Some(true),
+                });
         }
     }
 
@@ -441,7 +517,7 @@ impl AccessibilityTree {
         if update.is_new(&id) {
             let mut node = node_ref.borrow_mut();
             node.initialize_from_dom_node(dom_node);
-            update.insert_damage(id, AccessibilityDamage::Rebuild);
+            update.insert_damage(id, AccessibilityDamage::all());
             node.add_dirty_state(DirtyState::HasDamage);
         }
 
@@ -472,7 +548,9 @@ impl AccessibilityTree {
         node
     }
 
-    fn node_for_id(&self, id: NodeId) -> Option<ArcRefCell<AccessibilityNode>> {
+    // Mercury: A11Y-2 EE6-C/EE8: `pub(super)`, the text-run action mapping in `text_runs.rs` looks
+    // runs up by id, and the live glue needs it too.
+    pub(super) fn node_for_id(&self, id: NodeId) -> Option<ArcRefCell<AccessibilityNode>> {
         self.nodes.get(&id).cloned()
     }
 
@@ -598,12 +676,42 @@ impl AccessibilityTree {
 
     fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
         let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
-            static LAST_ID: AtomicU64 = AtomicU64::new(0);
-            let id = LAST_ID.fetch_add(1, atomic::Ordering::SeqCst).into();
+            let id = next_node_id();
             self.id_to_opaque_node.insert(id, opaque);
             id
         });
         *id
+    }
+
+    /// Mercury: A11Y-2 (EE8): the DOM node of an id, for the live glue.
+    pub(super) fn opaque_for_id(&self, id: NodeId) -> Option<OpaqueNode> {
+        self.id_to_opaque_node.get(&id).copied()
+    }
+
+    /// Mercury: A11Y-2 (EE8): the root node, for the live glue.
+    pub(super) fn root_node(&self) -> Option<ArcRefCell<AccessibilityNode>> {
+        self.root_node.clone()
+    }
+
+    // Mercury: A11Y-2 EE6-B. A node with no DOM node behind it (a text run): its id comes from the
+    // same process-wide counter, and it is in `nodes` so that the update can carry it and the
+    // integrity check finds it reachable from its owner.
+    pub(super) fn create_synthetic_node(
+        &mut self,
+        update: &mut AccessibilityUpdate,
+    ) -> (NodeId, ArcRefCell<AccessibilityNode>) {
+        let id = next_node_id();
+        let node = ArcRefCell::new(AccessibilityNode::new(id));
+        update.set_tree_state_change(id, TreeChange::New);
+        self.nodes.insert(id, node.clone());
+        (id, node)
+    }
+
+    // Mercury: A11Y-2 EE6-B. A text run that is replaced. It has no opaque node, so it is not a
+    // `TreeChange::Removed` (the removed-node integrity check is about DOM nodes); it is simply gone
+    // from the map, and its owner no longer lists it as a child.
+    pub(super) fn remove_synthetic_node(&mut self, id: NodeId) {
+        self.nodes.remove(&id);
     }
 
     pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
@@ -669,7 +777,7 @@ impl<'update> AccessibilityUpdate<'update> {
     fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
         // Mercury: a11y-1 item 4: the adapter's node ids are only valid within one update.
         dom_adapter::begin_update();
-        let damage_map = dom_damage
+        let damage_map: FxHashMap<NodeId, AccessibilityDamage> = dom_damage
             .iter()
             .filter_map(|(&opaque, &(_dom_node, damage))| {
                 let id = tree.existing_id_for_opaque(opaque)?;
@@ -683,6 +791,10 @@ impl<'update> AccessibilityUpdate<'update> {
                 Some((id, dom_node))
             })
             .collect();
+        // Mercury: A11Y-2 EE11: only layout damage (no DOM change) may be coalesced.
+        let layout_only = damage_map
+            .values()
+            .all(|damage| *damage == AccessibilityDamage::Layout);
         Self {
             changed_nodes: FxHashSet::default(),
             accesskit_tree: None,
@@ -692,6 +804,8 @@ impl<'update> AccessibilityUpdate<'update> {
             damage_map,
             dom_node_map: RefCell::new(dom_node_map),
             semantics: SemanticsCache::default(), // Mercury: a11y-1 item 4
+            text_fragments: None,                // Mercury: A11Y-2 EE6-B
+            layout_only,
         }
     }
 
@@ -699,6 +813,11 @@ impl<'update> AccessibilityUpdate<'update> {
     /// case every node is computed from the final DOM and nothing needs recomputing afterwards.
     pub(super) fn is_full_rebuild(&self) -> bool {
         self.accesskit_tree.is_some()
+    }
+
+    // Mercury: A11Y-2 (EE11): what the damage gate reads.
+    pub(super) fn is_layout_only(&self) -> bool {
+        self.layout_only
     }
 
     pub(super) fn add(&mut self, node: &mut AccessibilityNode) {
@@ -729,6 +848,18 @@ impl<'update> AccessibilityUpdate<'update> {
 
     pub(super) fn is_new(&mut self, node_id: &NodeId) -> bool {
         self.tree_changes.get(node_id) == Some(&TreeChange::New)
+    }
+
+    /// Mercury: A11Y-2 (EE8): the nodes that changed in this update, for the live glue.
+    pub(super) fn changed_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.changed_nodes.iter().copied()
+    }
+
+    /// Mercury: A11Y-2 (EE8): the nodes removed from the tree in this update.
+    pub(super) fn removed_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.tree_changes
+            .iter()
+            .filter_map(|(id, change)| (*change == TreeChange::Removed).then_some(*id))
     }
 
     /// Consume this `AccessibilityUpdate`, producing an [`accesskit::TreeUpdate`] if there have
@@ -786,10 +917,14 @@ impl<'update> AccessibilityUpdate<'update> {
                 // If the action is on a node which has been dropped, silently drop the action.
                 continue;
             };
+            // Mercury: A11Y-2 EE6-C. A selection action names text runs; translate it to DOM
+            // offsets (the target's text) before script reads it.
+            let data = super::text_runs::action_data_in_dom_offsets(tree, &action)
+                .or(action.data);
             let dom_action_request = AccessibilityActionRequest {
                 action: action.action,
                 target: opaque,
-                data: action.data,
+                data,
             };
             tree.pending_actions.push(dom_action_request);
         }
@@ -801,10 +936,9 @@ impl<'update> AccessibilityUpdate<'update> {
         self.damage_map.clear();
     }
 
-    fn insert_damage(&mut self, node_id: NodeId, damage: AccessibilityDamage) {
+    pub(super) fn insert_damage(&mut self, node_id: NodeId, damage: AccessibilityDamage) {
         self.damage_map.insert(node_id, damage);
     }
-
     pub(super) fn insert_dom_node(&self, node_id: NodeId, dom_node: ServoLayoutNode<'update>) {
         self.dom_node_map.borrow_mut().insert(node_id, dom_node);
     }
@@ -834,6 +968,7 @@ impl<'update> AccessibilityUpdate<'update> {
         }
     }
 }
+
 
 #[cfg(test)]
 #[test]

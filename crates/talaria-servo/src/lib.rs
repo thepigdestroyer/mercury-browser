@@ -5,9 +5,11 @@ mod adblocker;
 mod clipboard;
 // console: the page's console lines, shortened before they cross to the browser.
 mod console;
+// the content sandbox (R14 EC1): the engine hook's adapter and the launch setting.
 mod content_process;
 // devtools: remote debugging and its connection prompt (the Develop menu).
 mod devtools;
+mod content_sandbox;
 mod document_starts;
 mod download_offers;
 mod downloads;
@@ -17,6 +19,8 @@ mod engine_prefs;
 mod error;
 mod error_pages;
 mod exit_clearing;
+// ext lane (ext-engine-a): the engine's extension/user-script glue.
+mod ext_user_content;
 // media-capture
 #[cfg(target_os = "macos")]
 mod fake_media_devices;
@@ -42,6 +46,7 @@ mod openurl;
 mod page_defaults;
 mod page_feedback;
 // macos-1: the selection read for Look Up
+mod page_messages;
 mod page_requests;
 mod page_tabs;
 mod panics;
@@ -55,6 +60,9 @@ mod session_data;
 mod site_data;
 // text lane (txt-1): the engine's text input state as a browser event.
 mod text_messages;
+// txt-2: the engine's form messages (focus, password submit, date picker, validation) as core types.
+mod forms_messages;
+mod wake_lock;
 mod web_view;
 mod wheel_ledger; // gestures
 // site security
@@ -76,13 +84,23 @@ pub use accessibility::AccessibilitySink; // a11y-1
 pub use adblocker::FilterEngineSlot;
 pub use clipboard::{ActivationUse, UserActivationCheck};
 pub use console::{MAX_MESSAGE_BYTES, truncate_message};
+// site security: the certificate exceptions the network state holds, and the TLS facts of a page.
+pub use certificate_exceptions::CertificateException;
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
 pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, FAILED_LINE, server_line};
+pub use content_sandbox::{
+    CONTENT_SANDBOX_DEFAULT_ON, SandboxSetting, sandbox_enabled, sandbox_for_run,
+};
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};
+// ext lane (ext-engine-a)
+pub use ext_user_content::{
+    ExtensionEngine, Injection, InjectionRegistration, MAX_REGISTRATIONS, MAX_SOURCE_BYTES,
+    RegistrationError, RegistrationId, engine_options, user_script, user_style_sheet,
+};
 // media-capture
 #[cfg(target_os = "macos")]
 pub use fake_media_devices::{
@@ -96,6 +114,8 @@ pub use http_disk_cache::remove_http_disk_cache;
 pub use mercury_proxy::{ProxyPreferences, ProxyServer, SystemProxySettings};
 // net
 pub use net_policy::{NetPolicyControl, NetPolicySetup};
+// The TLS facts of a page and their summary for the padlock details (EC26).
+pub use mercury_net_policy::{TlsFacts, TlsSummary, summarize_tls};
 pub use opengl_context::ViewportSize;
 pub use page_requests::page_request_clock;
 pub use page_tabs::{
@@ -106,8 +126,10 @@ pub use panics::{hard_fail_in_single_process, should_panic_hook_suppress_termina
 pub use print_requests::{PrintRequest, take as take_print_requests}; // print
 pub use protection::ProtectionsHandle;
 pub use runtime::{EventLoopWaker, NEW_TAB_URL, RuntimeOptions, ServoRuntime};
+// page-1: the screen wake lock's OS side, implemented by the app.
 pub use screen::ScreenMetrics;
 pub use site_data::{SiteDataEntry, SiteDataKinds, origin_covers_site};
+pub use wake_lock::{DisplayAwake, DisplayAwakeHandle, MercuryWakeLock};
 // sh-pages: the sites whose images are refused (the desktop app fills it); the `view-source:`
 // handler's registration, public for the engine test (`tests/view_source_engine.rs`).
 pub use site_images::SiteImagesHandle;

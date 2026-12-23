@@ -5,6 +5,8 @@
 pub(crate) mod csp;
 pub(crate) mod csppolicyviolationreport;
 pub(crate) mod cspviolationreporttask;
+// Mercury: the CSP navigation check kind (PERM-1, EC19).
+pub(crate) mod mercury_csp_navigation;
 pub(crate) mod sanitizer;
 pub(crate) mod securitypolicyviolationevent;
 pub(crate) mod xframeoptions;

@@ -68,15 +68,16 @@ pub use back_list::{
     PopupRow, row_label,
 };
 pub use browser::{
-    BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal,
-    LoadState, PointerButton, PointerButtonAction, display_origin, placeholder_title,
+    BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal, LoadState, PointerButton, PointerButtonAction, display_origin, placeholder_title, FieldFocusInfo, FieldInputType, PasswordSubmittedInfo,
 };
 // media-capture
 pub use capture::CaptureAccess;
 pub use clipboard::{
-    ASYNC_CLIPBOARD_OFFERED, CLIPBOARD_READ_FRAME_GATE, ClipboardGate, ClipboardReadDecision,
-    MemoryPasteboard, Pasteboard, USER_CLIPBOARD_ACTION_WINDOW, clipboard_shortcut,
-    context_menu_clipboard_command,
+    ASYNC_CLIPBOARD_OFFERED, AsyncAccess, CLIPBOARD_READ_FRAME_GATE, ClipboardGate,
+    ClipboardReadDecision, ClipboardRequestOrigin, ClipboardSourceKind, MemoryPasteboard,
+    Pasteboard, PasteboardImage, PasteboardItem, RefusalReason, TEXT_PLAIN_MIME,
+    USER_CLIPBOARD_ACTION_WINDOW, async_read_access, async_write_access, clipboard_shortcut,
+    context_menu_clipboard_command, is_text_plain, mime_essence,
 };
 // w3-2
 pub use command_palette::{
@@ -86,8 +87,9 @@ pub use controller::{BrowserController, CloseTabOutcome};
 // tabs-plus
 pub use controller::{PinnedCloseOutcome, tab_matches_query};
 pub use controls::{
-    ContextMenuAction, ContextMenuEntry, ControlAnswer, ControlId, ControlRect, ControlRequest,
-    Rgb, SelectEntry, SelectOption,
+    ContextMenuAction, ContextMenuEntry, ContextMenuInfo, ControlAnswer, ControlId, ControlRect,
+    ControlRequest, DateTimeKind, MediaAction, Rgb, SelectEntry, SelectOption,
+    context_menu_search_text,
 };
 pub use cursor::{ColorScheme, PointerCursor};
 // energy-2

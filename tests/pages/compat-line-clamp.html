@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mercury line-clamp compatibility</title>
+<style>
+  /* Explicit colours: in dark mode Servo 0.8 gives unstyled text a light colour on a white canvas. */
+  html, body { margin: 0; background: #ffffff; color: #000000; }
+  body { padding: 10px 16px; font: 14px/1.3 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  p.note { margin: 0 0 6px; font-size: 12px; color: #444444; }
+  #summary { font: bold 16px/1.4 Menlo, monospace; margin: 2px 0 8px; }
+  .row { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 7px; }
+  .expect { width: 400px; flex: none; font: 12px/1.3 Menlo, monospace; color: #1a4f8b; }
+  .expect b { color: #000000; }
+  .stage { flex: none; }
+  .result { flex: 1; min-width: 0; font: 12px/1.3 Menlo, monospace; }
+  .pass { color: #006400; }
+  .fail { color: #b00000; font-weight: bold; }
+  .info { color: #1a4f8b; }
+
+  /* The boxes under test: 260px wide, line-height fixed at 20px so a script can count lines. */
+  .box { width: 260px; border: 1px solid #1a4f8b; background: #f4f8fc; color: #000000;
+         font-size: 15px; line-height: 20px; overflow: hidden; }
+  .clamp2 { line-clamp: 2; }
+  .webkit2 { -webkit-line-clamp: 2; }
+  .clamp2-none { line-clamp: 2 none; }
+  .clamp-none { line-clamp: none; }
+  .clamp1 { line-clamp: 1; }
+  .clamp3 { line-clamp: 3; }
+  .unclamped { }
+  .word { word-break: normal; }
+</style>
+</head>
+<body>
+<!--
+  Mercury test page for line-clamp (lane lay-2, ED8). It needs layout.css.line-clamp.enabled=true in
+  talaria-servo's STYLO_PREFS; without it the property is not parsed and every row shows its full
+  height and a FAIL line.
+
+  Open it from a test server or file://, for example
+    mercury-browser --screenshot out.png --window-size 1200x900 file:///path/to/tests/pages/compat-line-clamp.html
+  Every row prints, in blue on the left, what the box must look like. The script adds a line on the
+  right per row that checks what a script can check: the computed line-clamp value and the height of
+  the box, which must be the height of the clamped number of lines (line-height 20px, so 40px for
+  two lines) against an identical box that is not clamped. What only a person can see (the "..."
+  glyph at the end of the last line) is in the blue text.
+-->
+<h1>line-clamp compatibility</h1>
+<p class="note">Every box is 260px wide and 20px per line. The blue text on the left is the expected look.</p>
+<div id="summary">running</div>
+
+<div class="row" id="r-clamp2" data-lines="2">
+  <div class="expect"><b>1 line-clamp: 2.</b> Two lines, the second ends in an ellipsis. The rest is hidden.</div>
+  <div class="stage"><div class="box clamp2" id="t-clamp2">How to build a browser from scratch in Rust: part twelve covers text rendering, layout, painting and the compositor, and it is a long read.</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-webkit2" data-lines="2">
+  <div class="expect"><b>2 -webkit-line-clamp: 2.</b> The same two lines with an ellipsis.</div>
+  <div class="stage"><div class="box webkit2" id="t-webkit2">How to build a browser from scratch in Rust: part twelve covers text rendering, layout, painting and the compositor, and it is a long read.</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-none-marker" data-lines="2">
+  <div class="expect"><b>3 line-clamp: 2 none.</b> Two lines, and NO ellipsis: the second line just stops.</div>
+  <div class="stage"><div class="box clamp2-none" id="t-none-marker">How to build a browser from scratch in Rust: part twelve covers text rendering, layout, painting and the compositor, and it is a long read.</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-none">
+  <div class="expect"><b>4 line-clamp: none.</b> Nothing changes: every line is shown (5 or more).</div>
+  <div class="stage"><div class="box clamp-none" id="t-none">How to build a browser from scratch in Rust: part twelve covers text rendering, layout, painting and the compositor, and it is a long read.</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-fits" data-lines="1">
+  <div class="expect"><b>5 Content that fits.</b> One short line in a clamp of 3: the box is one line high and there is no ellipsis.</div>
+  <div class="stage"><div class="box clamp3" id="t-fits">Short title</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-clamp1" data-lines="1">
+  <div class="expect"><b>6 line-clamp: 1.</b> One line only, with an ellipsis.</div>
+  <div class="stage"><div class="box clamp1" id="t-clamp1">How to build a browser from scratch in Rust: part twelve covers text rendering, layout, painting.</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-long-word" data-lines="1">
+  <div class="expect"><b>7 One huge word, line-clamp: 1.</b> One line, and the page must not hang: the clamp stops before the rest of the word.</div>
+  <div class="stage"><div class="box clamp1 word" id="t-long-word">Supercalifragilisticexpialidociousandthensomemoreletterstomakeitreallylongindeed</div></div>
+  <div class="result"></div>
+</div>
+
+<div class="row" id="r-nested">
+  <div class="expect"><b>8 Documented gap: line-clamp on a block with block children.</b> Only the element's own inline lines are counted, so the nested paragraphs are NOT clamped. INFO only.</div>
+  <div class="stage"><div class="box clamp2" id="t-nested"><p style="margin:0">First paragraph that is long enough to wrap over two lines in this narrow box for sure.</p><p style="margin:0">Second paragraph, also long enough to wrap over two lines in this narrow box.</p></div></div>
+  <div class="result"></div>
+</div>
+
+<script>
+  "use strict";
+
+  const summary = document.getElementById("summary");
+  const LINE_HEIGHT = 20;
+  let passes = 0;
+  let failures = 0;
+
+  function say(row, kind, text) {
+    if (kind === "pass") {
+      passes++;
+    } else if (kind === "fail") {
+      failures++;
+    }
+    const result = row.querySelector(".result");
+    const item = document.createElement("div");
+    item.className = kind;
+    item.textContent = (kind === "pass" ? "PASS " : kind === "fail" ? "FAIL " : "INFO ") + text;
+    result.appendChild(item);
+  }
+
+  // The height of the content of a box, in lines, rounded to the nearest line.
+  function lines(box) {
+    const style = getComputedStyle(box);
+    const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    return Math.round((box.getBoundingClientRect().height - border) / LINE_HEIGHT);
+  }
+
+  for (const row of document.querySelectorAll(".row")) {
+    const box = row.querySelector("[id^='t-']");
+    if (!box) {
+      continue;
+    }
+    const expected = row.dataset.lines === undefined ? null : Number(row.dataset.lines);
+    const computed = getComputedStyle(box).lineClamp;
+    say(row, "info", "computed line-clamp: " + JSON.stringify(computed));
+    const shown = lines(box);
+    if (expected === null) {
+      say(row, "info", "height " + shown + " lines (no height check for this row)");
+    } else if (shown === expected) {
+      say(row, "pass", "height is " + shown + " lines, as expected");
+    } else {
+      say(row, "fail", "height is " + shown + " lines, expected " + expected + " (line-clamp not parsed or not laid out?)");
+    }
+  }
+
+  summary.textContent = failures === 0 ? "PASS " + passes + " checks, compare the boxes with the blue text"
+                                        : "FAIL " + failures + " of " + (passes + failures) + " checks";
+  summary.className = failures === 0 ? "pass" : "fail";
+</script>
+</body>
+</html>

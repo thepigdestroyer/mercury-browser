@@ -180,23 +180,65 @@ pub fn segments_for_fragment(
 /// combining marks) is widened to the whole cluster, so an IME underline or a find match never
 /// stops in the middle of a glyph. (The document selection, which paints beside this, rounds
 /// the other way. That code is unchanged.) Segments with no width are dropped.
+///
+/// This is [`place_segments_with_direction`] for text that runs left to right, which is nearly
+/// all text.
 pub fn place_segments(
     glyphs: impl IntoIterator<Item = GlyphSpan>,
     fragment_characters: Range<Utf32CodeUnits>,
     segments: &[Segment],
 ) -> Vec<PlacedSegment> {
+    place_segments_with_direction(
+        glyphs,
+        fragment_characters,
+        segments,
+        InlineDirection::LeftToRight,
+    )
+}
+
+/// The direction the characters of a text run go in, along the inline axis. It is the parity of
+/// the run's bidi level (`TextFragment::is_rtl`): the glyphs of a right-to-left run are painted
+/// left to right, the reverse of the order of their characters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InlineDirection {
+    LeftToRight,
+    RightToLeft,
+}
+
+/// Put `segments` on the glyphs of a text run that runs in `direction`.
+///
+/// The glyphs are given in painting order, left to right. For a right-to-left run they are walked
+/// in the reverse order (the reading order) to find where each character offset is, and the
+/// offset found is then mirrored within the run, because the run is painted from its right end.
+pub fn place_segments_with_direction(
+    glyphs: impl IntoIterator<Item = GlyphSpan>,
+    fragment_characters: Range<Utf32CodeUnits>,
+    segments: &[Segment],
+    direction: InlineDirection,
+) -> Vec<PlacedSegment> {
     if segments.is_empty() {
         return Vec::new();
     }
 
-    // `(position in the run's text, inline offset)` at every glyph boundary. Where a position
-    // repeats (glyphs that have no character of their own), the later offset is the end of the
-    // whole cluster, so it replaces the earlier one.
+    let glyphs: Vec<GlyphSpan> = glyphs.into_iter().collect();
+    let total_advance = glyphs
+        .iter()
+        .fold(Au(0), |advance, glyph| advance + glyph.advance);
+
+    // `(position in the run's text, inline offset)` at every glyph boundary, in reading order
+    // (the reverse for a right-to-left run). Where a position repeats (glyphs that have no
+    // character of their own), the later offset is the end of the whole cluster, so it replaces
+    // the earlier one.
     let mut boundaries: Vec<(u32, Au)> = Vec::new();
     let mut position = fragment_characters.start.0;
     let mut offset = Au(0);
     boundaries.push((position, offset));
-    for glyph in glyphs {
+    for reading_index in 0..glyphs.len() {
+        let index = match direction {
+            InlineDirection::LeftToRight => reading_index,
+            InlineDirection::RightToLeft => glyphs.len() - 1 - reading_index,
+        };
+        let glyph = glyphs[index];
         position += glyph.characters.0;
         offset += glyph.advance;
         match boundaries.last_mut() {
@@ -224,9 +266,15 @@ pub fn place_segments(
             }
             let x = offset_at_or_before(start);
             let end_x = offset_at_or_after(end);
-            (end_x > x).then_some(PlacedSegment {
+            // A right-to-left run is painted from its right end: the reading offset `x` is at
+            // `total_advance - x` from the left.
+            let (x, width) = match direction {
+                InlineDirection::LeftToRight => (x, end_x - x),
+                InlineDirection::RightToLeft => (total_advance - end_x, end_x - x),
+            };
+            (width > Au(0)).then_some(PlacedSegment {
                 x,
-                width: end_x - x,
+                width,
                 background: segment.background,
                 decorations: segment.decorations,
             })
@@ -244,18 +292,46 @@ pub struct DecorationRect {
     pub height: Au,
 }
 
+/// The orientation of the line a text fragment is on: the physical axis its inline direction runs
+/// along and, for vertical writing modes, the side its block axis goes to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LineOrientation {
+    /// `writing-mode: horizontal-tb`: lines run horizontally, the block axis is vertical.
+    Horizontal,
+    /// `writing-mode: vertical-lr`: lines run vertically, the block axis goes to the right.
+    VerticalLr,
+    /// `writing-mode: vertical-rl`: lines run vertically, the block axis goes to the left.
+    VerticalRl,
+}
+
+impl LineOrientation {
+    /// Whether the inline axis is the vertical one (a vertical writing mode).
+    pub fn is_vertical(self) -> bool {
+        self != Self::Horizontal
+    }
+}
+
 /// The rectangles of the decorations of a placed segment, in painting order.
 ///
-/// `underline_y` is the distance from the top of the fragment to the top of an underline
-/// (`ascent - underline_offset` of the font, as for `text-decoration-line: underline`),
-/// `wave_thickness_css_px` the thickness of spelling and grammar waves (the font's underline
-/// size). The composition underlines are 1 and 2 CSS px thick, rounded down to whole device
-/// pixels but never below one.
+/// `underline_offset` is the distance from the block-start edge of the fragment to the start of
+/// an underline, along the block axis (`ascent - underline_offset` of the font, as for
+/// `text-decoration-line: underline`), `wave_thickness_css_px` the thickness of spelling and
+/// grammar waves (the font's underline size) and `fragment_block_size` the size of the fragment
+/// along the block axis (needed to measure from the block start of a right-to-left block axis).
+/// The composition underlines are 1 and 2 CSS px thick, rounded down to whole device pixels but
+/// never below one.
+///
+/// In a horizontal writing mode the decoration is a horizontal bar under the glyphs. In a
+/// vertical one it is a vertical bar beside them, as long as the segment: the underline is on
+/// the block-end side of the text, which is the left for `vertical-rl` and the right for
+/// `vertical-lr`.
 pub fn decoration_rects(
     placed: &PlacedSegment,
-    underline_y: Au,
+    underline_offset: Au,
     wave_thickness_css_px: f32,
     device_pixel_ratio: f32,
+    orientation: LineOrientation,
+    fragment_block_size: Au,
 ) -> Vec<DecorationRect> {
     placed
         .decorations
@@ -266,12 +342,27 @@ pub fn decoration_rects(
                 Decoration::CompositionSelected => COMPOSITION_SELECTED_UNDERLINE_CSS_PX,
                 Decoration::Spelling | Decoration::Grammar => wave_thickness_css_px,
             };
+            let thickness = snapped_thickness(thickness_css_px, device_pixel_ratio);
+            let (x, y, width, height) = match orientation {
+                LineOrientation::Horizontal => {
+                    (placed.x, underline_offset, placed.width, thickness)
+                },
+                LineOrientation::VerticalLr => {
+                    (underline_offset, placed.x, thickness, placed.width)
+                },
+                LineOrientation::VerticalRl => (
+                    fragment_block_size - underline_offset - thickness,
+                    placed.x,
+                    thickness,
+                    placed.width,
+                ),
+            };
             DecorationRect {
                 decoration,
-                x: placed.x,
-                y: underline_y,
-                width: placed.width,
-                height: snapped_thickness(thickness_css_px, device_pixel_ratio),
+                x,
+                y,
+                width,
+                height,
             }
         })
         .collect()

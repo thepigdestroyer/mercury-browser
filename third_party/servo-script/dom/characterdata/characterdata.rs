@@ -102,7 +102,7 @@ impl CharacterData {
     // Queue a MutationObserver record before changing the content.
     fn queue_mutation_record(&self, cx: &mut JSContext) {
         let mutation = LazyCell::new(|| Mutation::CharacterData {
-            old_value: self.data.borrow().clone(),
+            old_value: self.data.borrow(),
         });
         MutationObserver::queue_a_mutation_record(cx, self.upcast::<Node>(), mutation);
     }
@@ -111,7 +111,6 @@ impl CharacterData {
     pub(crate) fn set_text_run_selection(
         &self,
         new_range: Option<RangeAny<Utf32CodeUnits>>,
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         new_paints_caret: bool,
     ) -> bool {
         self.upcast::<Node>()

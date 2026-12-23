@@ -37,11 +37,18 @@ path = [
   "crates/mercury-mse-testkit/fixtures/README.md",
   "crates/mercury-mse-testkit/fixtures/SHA256SUMS",
   "crates/mercury-mse-testkit/fixtures/fmp4/audio-aac.mp4",
+  "crates/mercury-mse-testkit/fixtures/fmp4/audio-ac3.mp4",
+  "crates/mercury-mse-testkit/fixtures/fmp4/audio-eac3.mp4",
+  "crates/mercury-mse-testkit/fixtures/fmp4/audio-flac.mp4",
+  "crates/mercury-mse-testkit/fixtures/fmp4/audio-mp3.mp4",
   "crates/mercury-mse-testkit/fixtures/fmp4/muxed-h264-aac.mp4",
   "crates/mercury-mse-testkit/fixtures/fmp4/video-h264-bframes.mp4",
   "crates/mercury-mse-testkit/fixtures/fmp4/video-h264-high.mp4",
   "crates/mercury-mse-testkit/fixtures/fmp4/video-h264-low.mp4",
+  "crates/mercury-mse-testkit/fixtures/fmp4/video-hevc-low.mp4",
+  "crates/mercury-mse-testkit/fixtures/webm/audio-flac.webm",
   "crates/mercury-mse-testkit/fixtures/webm/audio-opus.webm",
+  "crates/mercury-mse-testkit/fixtures/webm/audio-vorbis.webm",
   "crates/mercury-mse-testkit/fixtures/webm/video-av1-low-av1c.webm",
   "crates/mercury-mse-testkit/fixtures/webm/video-av1-low.webm",
   "crates/mercury-mse-testkit/fixtures/webm/video-vp9-high.webm",
@@ -58,9 +65,11 @@ path = [
   "docs/developer-guide/licence-compliance.md",
   "docs/developer-guide/media-capture.md",
   "docs/developer-guide/media-source.md",
+  "docs/developer-guide/mse-testing.md",
   "docs/developer-guide/origins.md",
   "docs/developer-guide/passkeys.md",
   "docs/developer-guide/passwords.md",
+  "docs/developer-guide/extensions.md",
   "docs/developer-guide/pdf.md",
   "docs/developer-guide/printing.md",
   "docs/screenshots/mercury-new-tab.png",
@@ -92,11 +101,14 @@ path = [
   "tests/pages/colors.html",
   "tests/pages/colour-partial.html",
   "tests/pages/compat-editing.html",
+  "tests/pages/compat-clipboard.html",
+  "tests/pages/compat-forms.html",
   "tests/pages/compat-ellipsis.html",
   "tests/pages/compat-features.html",
   "tests/pages/compat-lists.html",
   "tests/pages/compat-indexeddb.html",
   "tests/pages/compat-locks.html",
+  "tests/pages/compat-scrolling.html",
   "tests/pages/controls.html",
   "tests/pages/dark-mode.html",
   "tests/pages/dialog-alert.html",
@@ -122,13 +134,17 @@ path = [
   "tests/pages/login-iframe.html",
   "tests/pages/media-session.html",
   "tests/pages/media.html",
+  "tests/pages/mse-abort.html",
   "tests/pages/mse-basic.html",
   "tests/pages/mse-object-url.html",
+  "tests/pages/mse-quality.html",
   "tests/pages/mse-quota.html",
   "tests/pages/mse-remove.html",
   "tests/pages/mse-seek.html",
   "tests/pages/mse-split-av.html",
   "tests/pages/mse-switch.html",
+  "tests/pages/mse-tracks.html",
+  "tests/pages/mse-underrun.html",
   "tests/pages/navigate-then-head-alert.html",
   "tests/pages/net-cookies.html",
   "tests/pages/net-request-path.html",
@@ -205,6 +221,7 @@ path = [
   "docs/developer-guide/contributing.md",
   "docs/developer-guide/index.md",
   "docs/developer-guide/releases.md",
+  "docs/developer-guide/sandbox.md",
   "docs/developer-guide/servo-integration.md",
   "docs/developer-guide/setup.md",
   "docs/developer-guide/testing.md",
@@ -298,3 +315,39 @@ path = [
 ]
 SPDX-FileCopyrightText = "The shiguredo_webrtc authors (https://github.com/shiguredo/webrtc-rs)"
 SPDX-License-Identifier = "Apache-2.0"
+
+# ext-4: Mozilla's add-ons root and intermediates, public certificate data copied unchanged from
+# Firefox's source tree (MPL-2.0); see crates/mercury-extensions/data/README.md and
+# THIRD-PARTY-NOTICES.md, "Extension signature roots".
+[[annotations]]
+path = [
+  "crates/mercury-extensions/data/addons-public-2018-intermediate.pem",
+  "crates/mercury-extensions/data/addons-public-intermediate.pem",
+  "crates/mercury-extensions/data/addons-public.pem",
+]
+SPDX-FileCopyrightText = "Mozilla Corporation"
+SPDX-License-Identifier = "MPL-2.0"
+
+# ext-4: a real Mozilla-signed add-on (code MIT; its icon is CC BY 3.0 US, credited in the package's own
+# README) and its licence text, used by tests only; see crates/mercury-extensions/tests/fixtures/README.md.
+[[annotations]]
+path = [
+  "crates/mercury-extensions/tests/fixtures/video-bg-play-1.8.1.xpi",
+  "crates/mercury-extensions/tests/fixtures/video-bg-play-LICENSE.txt",
+]
+SPDX-FileCopyrightText = "2017 Mozilla Corporation"
+SPDX-License-Identifier = "MIT"
+
+# ext-4: Mercury's own data files and READMEs (no comment syntax).
+[[annotations]]
+path = [
+  "crates/mercury-extensions/data/README.md",
+  "crates/mercury-extensions/tests/fixtures/README.md",
+  "crates/mercury-extensions/tests/fixtures/manifest/chrome_mv2.json",
+  "crates/mercury-extensions/tests/fixtures/manifest/chrome_mv3.json",
+  "crates/mercury-extensions/tests/fixtures/manifest/firefox_mv2.json",
+  "crates/mercury-extensions/tests/fixtures/manifest/firefox_mv3.json",
+  "crates/mercury-extensions/tests/fixtures/manifest/minimal.json",
+]
+SPDX-FileCopyrightText = "2026 Mrinal Joshi and the Mercury Browser contributors"
+SPDX-License-Identifier = "PolyForm-Noncommercial-1.0.0"

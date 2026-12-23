@@ -68,12 +68,12 @@ use crate::fragment_tree::{
     TextFragment,
 };
 use crate::geom::{
-    LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
+    AuOrAuto, LengthPercentageOrAuto, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize,
 };
 // Mercury: lane txt-1 (EB7), the arithmetic of the typed highlights.
 use crate::highlights::{
-    GlyphSpan, PlacedSegment, background_color, decoration_color, decoration_rects, place_segments,
-    segments_for_fragment,
+    GlyphSpan, InlineDirection, LineOrientation, PlacedSegment, background_color,
+    decoration_color, decoration_rects, place_segments_with_direction, segments_for_fragment,
 };
 use crate::replaced::NaturalSizes;
 use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
@@ -535,12 +535,11 @@ impl DisplayListBuilder<'_> {
                 }
 
                 // Create the filter pipeline.
-                let current_color = &style.get_inherited_text().color;
                 filters = effects
                     .filter
                     .0
                     .iter()
-                    .map(|filter| FilterToWebRender::to_webrender(filter, current_color))
+                    .map(|filter| FilterToWebRender::to_webrender(filter, &style))
                     .collect();
                 if effects.opacity != 1.0 {
                     filters.push(wr::FilterOp::Opacity(
@@ -699,17 +698,17 @@ impl DisplayListBuilder<'_> {
             paint_highlight(
                 PADDING_BOX_HIGHLIGHT_COLOR,
                 box_fragment.padding_rect(),
-                box_fragment.padding.to_webrender(),
+                box_fragment.padding().to_webrender(),
             );
             paint_highlight(
                 BORDER_BOX_HIGHLIGHT_COLOR,
                 box_fragment.border_rect(),
-                box_fragment.border.to_webrender(),
+                box_fragment.border().to_webrender(),
             );
             paint_highlight(
                 MARGIN_BOX_HIGHLIGHT_COLOR,
                 box_fragment.margin_rect(),
-                box_fragment.margin.to_webrender(),
+                box_fragment.margin().to_webrender(),
             );
         }
     }
@@ -897,16 +896,37 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
             return;
         }
 
-        let rect = fragment.base.rect().translate(state.origin.to_vector());
-        let common = self.common_properties(state, rect.to_webrender(), &style);
+        let rect = fragment
+            .base
+            .rect()
+            .translate(state.origin.to_vector())
+            .to_webrender();
+        let pipeline_id = fragment.pipeline_id.into();
+
+        // The scroll tree transforms are calculated for query coordinates (relative
+        // to the document origin), but display list coordinates are relative to the
+        // nearest reference frame. We are accounting for that here.
+        let reference_frame_origin = self
+            .paint_info
+            .scroll_tree
+            .reference_frame_offset(state.spatial_id);
+        self.paint_info.iframes.insert(
+            pipeline_id,
+            (
+                state.spatial_id,
+                rect.translate(reference_frame_origin.to_vector()),
+            ),
+        );
+
+        let common = self.common_properties(state, rect, &style);
         self.wr().push_iframe(
-            rect.to_webrender(),
+            rect,
             common.clip_rect,
             &wr::SpaceAndClipInfo {
                 spatial_id: common.spatial_id,
                 clip_chain_id: common.clip_chain_id,
             },
-            fragment.pipeline_id.into(),
+            pipeline_id,
             true,
         );
         // From <https://www.w3.org/TR/paint-timing/#mark-paint-timing>:
@@ -915,7 +935,7 @@ impl PaintTraversalHandler for DisplayListBuilder<'_> {
         // > contains just iframes will have first paint (due to the enclosing
         // > boxes of the paintable iframes) but no first contentful paint.
         self.paint_timing_handler
-            .check_if_paintable(rect.to_webrender(), state.accumulated_opacity);
+            .check_if_paintable(rect, state.accumulated_opacity);
     }
 
     fn visit_image(
@@ -1261,16 +1281,13 @@ impl Fragment {
         }
 
         let parent_style = fragment.style();
-        let color = parent_style.slow_clone_color();
         // Gecko gets the text bounding box based on the ink overflow bounds. Since
         // we don't need to calculate this yet (as we do not implement `contain:
         // paint`), we just need to make sure these boundaries are big enough to
         // contain the inked portion of the glyphs. We assume that the descent and
         // ascent are big enough and then just expand the advance-based boundaries by
         // twice the size of the biggest advance in the advance dimention.
-        let glyph_bounds = rect
-            .inflate(largest_advance.scale_by(2.0), Au::zero())
-            .to_webrender();
+        let glyph_bounds = rect.inflate(largest_advance * 2, Au::zero()).to_webrender();
         let common = builder.common_properties(state, glyph_bounds, &parent_style);
 
         // Shadows. According to CSS-BACKGROUNDS, text shadows render in *reverse* order (front to
@@ -1284,7 +1301,7 @@ impl Fragment {
                 },
                 wr::Shadow {
                     offset: LayoutVector2D::new(shadow.horizontal.px(), shadow.vertical.px()),
-                    color: rgba(shadow.color.resolve_to_absolute(&color)),
+                    color: rgba(parent_style.resolve_color(&shadow.color)),
                     blur_radius: shadow.blur.px(),
                 },
                 true, /* should_inflate */
@@ -1322,12 +1339,17 @@ impl Fragment {
             );
         }
 
+        // For glyphs, we use `-webkit-text-fill-color` resolved against `color`, rather than `color` directly.
+        // See <https://compat.spec.whatwg.org/#the-webkit-text-fill-color>.
+        let glyph_fill_color =
+            parent_style.resolve_color(parent_style.get__webkit_text_fill_color());
+
         builder.webrender_display_list_builder.push_text(
             &common,
             glyph_bounds,
             &builder.glyph_buffer,
             fragment.font_key,
-            rgba(color),
+            rgba(glyph_fill_color),
             None,
         );
 
@@ -1396,9 +1418,8 @@ impl Fragment {
 
     // Mercury: lane txt-1 (EB7). The typed highlights of the text run that fall in this text
     // fragment, placed on its glyphs (see `crate::highlights`). Empty, and free, when the text run
-    // has no highlight, which is nearly always. As for the selection, RTL and vertical text are not
-    // handled properly yet: the glyphs are walked in painting order as if the text were left to
-    // right.
+    // has no highlight, which is nearly always. A right-to-left run is placed from its right end
+    // (TXT-1b); vertical text is still walked as if its inline axis were horizontal.
     fn placed_text_highlights(fragment: &TextFragment) -> Vec<PlacedSegment> {
         let run_data = &fragment.run_data;
         let highlights = run_data.highlights.borrow();
@@ -1433,10 +1454,15 @@ impl Fragment {
                 }
             })
             .collect();
-        place_segments(
+        place_segments_with_direction(
             glyphs,
             fragment.character_range_in_dom_node.clone(),
             &segments,
+            if fragment.is_rtl {
+                InlineDirection::RightToLeft
+            } else {
+                InlineDirection::LeftToRight
+            },
         )
     }
 
@@ -1459,18 +1485,36 @@ impl Fragment {
 
         let rect = fragment.base.rect().translate(state.origin.to_vector());
         let parent_style = fragment.style();
+        // Mercury: TXT-1b. Which physical axis the line runs along, for the geometry of the
+        // backgrounds and of the underlines in vertical writing modes.
+        let writing_mode = parent_style.writing_mode;
+        let orientation = if !writing_mode.is_vertical() {
+            LineOrientation::Horizontal
+        } else if writing_mode.is_vertical_lr() {
+            LineOrientation::VerticalLr
+        } else {
+            LineOrientation::VerticalRl
+        };
 
         if phase == TextHighlightPhase::Backgrounds {
             for segment in placed {
                 let Some(color) = segment.background.and_then(background_color) else {
                     continue;
                 };
-                // The same vertical extent as the selection rectangle.
-                let background_rect = Rect::new(
-                    Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
-                    Size2D::new(segment.width, line_box_rect.height()),
-                )
-                .to_webrender();
+                // The same extent as the selection rectangle: the segment along the inline
+                // axis, the whole line box along the block axis.
+                let (origin, size) = if orientation.is_vertical() {
+                    (
+                        Point2D::new(line_box_rect.min_x(), rect.origin.y + segment.x),
+                        Size2D::new(line_box_rect.width(), segment.width),
+                    )
+                } else {
+                    (
+                        Point2D::new(rect.origin.x + segment.x, line_box_rect.min_y()),
+                        Size2D::new(segment.width, line_box_rect.height()),
+                    )
+                };
+                let background_rect = Rect::new(origin, size).to_webrender();
                 let common = builder.common_properties(state, background_rect, &parent_style);
                 let color = AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0);
                 builder
@@ -1482,14 +1526,20 @@ impl Fragment {
 
         let text_color = parent_style.slow_clone_color();
         let font_metrics = &fragment.font_metrics;
-        // Where an underline goes, as for `text-decoration-line: underline`.
-        let underline_y = font_metrics.ascent - font_metrics.underline_offset;
+        // Where an underline goes: along the block axis, from the block-start edge (as for
+        // `text-decoration-line: underline`).
+        let underline_offset = font_metrics.ascent - font_metrics.underline_offset;
         let wave_thickness = font_metrics.underline_size.to_f32_px();
         let device_pixel_ratio = builder.device_pixel_ratio.get();
         for segment in placed {
-            for decoration in
-                decoration_rects(segment, underline_y, wave_thickness, device_pixel_ratio)
-            {
+            for decoration in decoration_rects(
+                segment,
+                underline_offset,
+                wave_thickness,
+                device_pixel_ratio,
+                orientation,
+                rect.size.width,
+            ) {
                 let color = decoration_color(decoration.decoration)
                     .map(|color| {
                         AbsoluteColor::srgb_legacy(color.red, color.green, color.blue, 1.0)
@@ -1510,16 +1560,32 @@ impl Fragment {
                     Decoration::Spelling | Decoration::Grammar => {
                         // Waves are drawn the way `text-decoration-line: spelling-error` and
                         // `grammar-error` are, in phase from one fragment to the next.
-                        let wavy_line_thickness = decoration_box.height().ceil();
-                        decoration_box = decoration_box.inflate(0.0, wavy_line_thickness);
+                        let (wavy_line_thickness, line_orientation) = if orientation.is_vertical()
+                        {
+                            (decoration_box.width().ceil(), wr::LineOrientation::Vertical)
+                        } else {
+                            (
+                                decoration_box.height().ceil(),
+                                wr::LineOrientation::Horizontal,
+                            )
+                        };
+                        decoration_box = if orientation.is_vertical() {
+                            decoration_box.inflate(wavy_line_thickness, 0.0)
+                        } else {
+                            decoration_box.inflate(0.0, wavy_line_thickness)
+                        };
                         let common =
                             builder.common_properties(state, decoration_box, &parent_style);
-                        decoration_box.min.x = decoration_box.min.x.min(0.0);
+                        if orientation.is_vertical() {
+                            decoration_box.min.y = decoration_box.min.y.min(0.0);
+                        } else {
+                            decoration_box.min.x = decoration_box.min.x.min(0.0);
+                        }
                         builder.wr().push_line(
                             &common,
                             &decoration_box,
                             wavy_line_thickness,
-                            wr::LineOrientation::Horizontal,
+                            line_orientation,
                             &rgba(color),
                             ComputedTextDecorationStyle::Wavy.to_webrender(),
                         );
@@ -1573,7 +1639,7 @@ impl Fragment {
                 TextDecorationLine::UNDERLINE => (
                     text_decoration.color,
                     text_decoration.style,
-                    font_metrics.ascent - font_metrics.underline_offset,
+                    underline_position(font_metrics, text_decoration.underline_offset),
                     resolve_thickness(&text_decoration.thickness),
                 ),
                 // <https://drafts.csswg.org/css-text-decor-4/#valdef-text-decoration-line-spelling-error>
@@ -1807,7 +1873,6 @@ impl Fragment {
             return;
         }
 
-        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
         if !fragment.run_data.paints_caret.load(Ordering::Relaxed) {
             return;
         }
@@ -1827,10 +1892,9 @@ impl Fragment {
         )
         .to_webrender();
 
-        let color = parent_style.get_color();
         let caret_color = match parent_style.get_caret_color().0 {
-            ColorOrAuto::Color(ref caret_color) => caret_color.resolve_to_absolute(color),
-            ColorOrAuto::Auto => *color,
+            ColorOrAuto::Color(ref caret_color) => parent_style.resolve_color(caret_color),
+            ColorOrAuto::Auto => *parent_style.get_color(),
         };
         let insertion_point_common =
             builder.common_properties(state, insertion_point_rect, &parent_style);
@@ -1954,7 +2018,7 @@ impl<'a> BuilderForBoxFragment<'a> {
             return Some(clip);
         }
 
-        let radii = offset_radii(self.border_radius(), -self.fragment.border.to_webrender());
+        let radii = offset_radii(self.border_radius(), -self.fragment.border().to_webrender());
         let maybe_clip =
             builder.maybe_create_clip(state, radii, *self.padding_rect(), force_clip_creation);
         *self.padding_edge_clip_chain_id.borrow_mut() = maybe_clip;
@@ -1973,7 +2037,7 @@ impl<'a> BuilderForBoxFragment<'a> {
 
         let radii = offset_radii(
             self.border_radius(),
-            -(self.fragment.border + self.fragment.padding).to_webrender(),
+            -(self.fragment.border() + self.fragment.padding()).to_webrender(),
         );
         let maybe_clip =
             builder.maybe_create_clip(state, radii, *self.content_rect(), force_clip_creation);
@@ -2036,10 +2100,7 @@ impl<'a> BuilderForBoxFragment<'a> {
             .paint_info
             .external_scroll_id_for_scroll_tree_node(state.spatial_id);
 
-        let mut common = builder.common_properties(state, rect, self.fragment.style());
-        if let Some(clip_chain_id) = self.border_edge_clip(builder, state, false) {
-            common.clip_chain_id = clip_chain_id;
-        }
+        let common = builder.common_properties(state, rect, self.fragment.style());
         builder.wr().push_hit_test(
             common.clip_rect,
             common.clip_chain_id,
@@ -2098,12 +2159,11 @@ impl<'a> BuilderForBoxFragment<'a> {
             return;
         }
 
-        let current_color = style.get_color();
         let filters: Vec<_> = effects
             .backdrop_filter
             .0
             .iter()
-            .map(|filter| FilterToWebRender::to_webrender(filter, current_color))
+            .map(|filter| FilterToWebRender::to_webrender(filter, style))
             .collect();
 
         let mut common = builder.common_properties(state, self.border_rect, style);
@@ -2477,7 +2537,7 @@ impl<'a> BuilderForBoxFragment<'a> {
 
         let style = self.fragment.style();
         let border = style.get_border();
-        let border_widths = self.fragment.border.to_webrender();
+        let border_widths = self.fragment.border().to_webrender();
 
         if border_widths == SideOffsets2D::zero() {
             return;
@@ -2488,8 +2548,7 @@ impl<'a> BuilderForBoxFragment<'a> {
             return;
         }
 
-        let current_color = style.get_inherited_text().get_color();
-        let style_color = BorderStyleColor::from_border(border, current_color);
+        let style_color = BorderStyleColor::from_style(style);
         let details = wr::BorderDetails::Normal(wr::NormalBorder {
             top: self.build_border_side(style_color.top),
             right: self.build_border_side(style_color.right),
@@ -2707,7 +2766,7 @@ impl<'a> BuilderForBoxFragment<'a> {
                     // The `border-radius` value applies to the border box, but inset shadows
                     // use the padding box instead. So we need to shrink the `border-radius`
                     // by the border widths.
-                    offset_radii(self.border_radius(), -self.fragment.border.to_webrender())
+                    offset_radii(self.border_radius(), -self.fragment.border().to_webrender())
                 },
                 BoxShadowClipMode::Outset => self.border_radius(),
             };
@@ -2783,6 +2842,21 @@ fn collect_glyphs(
         }
     }
     (largest_advance, entirely_white_space)
+}
+
+/// The position of an underline relative to the top of the text fragment box.
+/// <https://drafts.csswg.org/css-text-decor-4/#text-underline-position-property>
+/// <https://drafts.csswg.org/css-text-decor-4/#underline-offset>
+fn underline_position(font_metrics: &FontMetrics, underline_offset: AuOrAuto) -> Au {
+    // `text-underline-offset` sets the offset of underlines from their "zero position".
+    // TODO: Now we always set the "zero position" at the baseline, this will need refinement
+    // once we support `text-underline-position`.
+    let zero_position = font_metrics.ascent;
+    zero_position +
+        match underline_offset {
+            AuOrAuto::Auto => -font_metrics.underline_offset,
+            AuOrAuto::LengthPercentage(offset) => offset,
+        }
 }
 
 /// Given a set of corner radii for a rectangle, this function returns the corresponding radii

@@ -27,8 +27,8 @@ use layout_api::{
     LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory, LayoutNode, NodeRenderingType,
     OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest,
     ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult, ReflowStatistics,
-    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
-    with_layout_state,
+    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
+    SegmentGranularity, TrustedNodeAddress, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
@@ -41,7 +41,8 @@ use profile_traits::time::{
     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::{path, time_profile};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use script::HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE;
 use script::layout_dom::{
     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
 };
@@ -67,7 +68,9 @@ use style::invalidation::stylesheets::StylesheetInvalidationSet;
 use style::media_queries::{MediaList, MediaType};
 use style::properties::style_structs::Font;
 use style::properties::{ComputedValues, LonghandId, NonCustomPropertyId, PropertyId, ShorthandId};
-use style::queries::values::PrefersColorScheme;
+use style::queries::values::{
+    PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
+};
 use style::selector_parser::{PseudoElement, SnapshotMap};
 use style::servo::media_features::PointerCapabilities;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
@@ -83,11 +86,13 @@ use style_traits::{CSSPixel, SpeculativePainter};
 use stylo_atoms::Atom;
 use url::Url;
 use webrender_api::ExternalScrollId;
-use webrender_api::units::{DevicePixel, LayoutVector2D};
+use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
 
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
-use crate::display_list::{DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree};
+use crate::display_list::{
+    DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+};
 use crate::dom::NodeExt;
 use crate::counter_walk::CounterState; // Mercury: ED5 (lane txt-1)
 use crate::query::{
@@ -97,8 +102,10 @@ use crate::query::{
     process_current_css_zoom_query, process_effective_overflow_query,
     process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
     process_resolved_font_style_query, process_resolved_style_request,
-    process_scroll_container_query,
+    process_scroll_behavior_query, process_scroll_container_query,
 };
+// Mercury: SCR-1 (ED21), the anchor snapshot around a reflow.
+use crate::scroll_anchor_snapshot::ScrollAnchorSnapshot;
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
 use crate::{BoxTree, FragmentTree};
@@ -204,6 +211,14 @@ pub struct LayoutThread {
     /// The fragment tree.
     fragment_tree: RefCell<Option<Rc<FragmentTree>>>,
 
+    /// Mercury: SCR-1 (ED21). The anchors of the old fragment tree, captured just before it is
+    /// replaced, adjusted after the new stacking context tree (and its scroll tree) is built.
+    scroll_anchor_snapshot: RefCell<Option<ScrollAnchorSnapshot>>,
+
+    /// Mercury: SCR-1 (ED21). The scrollers moved by script or by the renderer since the last
+    /// anchoring pass; anchoring leaves them alone for that reflow.
+    suppressed_scrolls: RefCell<FxHashSet<ExternalScrollId>>,
+
     /// The [`StackingContextTree`] cached from previous layouts.
     stacking_context_tree: RefCell<Option<StackingContextTree>>,
 
@@ -226,6 +241,11 @@ pub struct LayoutThread {
     ///
     /// If this changed, then we need to create a new display list.
     previously_highlighted_dom_node: Cell<Option<OpaqueNode>>,
+
+    /// The nodes in the top layer, in painting order, as of the latest reflow.
+    ///
+    /// If this changed, then we need to create a new stacking context tree and display list.
+    top_layer: RefCell<Vec<OpaqueNode>>,
 
     /// Handler for all Paint Timings
     paint_timing_handler: RefCell<Option<PaintTimingHandler>>,
@@ -511,8 +531,14 @@ impl Layout for LayoutThread {
     ) -> Option<ScrollContainerResponse> {
         with_layout_state(|| {
             let node = unsafe { node.as_ref().map(|node| ServoLayoutNode::new(node)) };
-            let viewport_overflow = self.box_tree.borrow().as_ref()?.viewport_overflow;
-            process_scroll_container_query(node, flags, viewport_overflow)
+            let box_tree = self.box_tree.borrow();
+            let box_tree = box_tree.as_ref()?;
+            process_scroll_container_query(
+                node,
+                flags,
+                box_tree.viewport_overflow,
+                box_tree.writing_mode(),
+            )
         })
     }
 
@@ -608,6 +634,18 @@ impl Layout for LayoutThread {
         with_layout_state(|| {
             let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
             process_node_scroll_area_request(self, node, self.fragment_tree.borrow().clone())
+        })
+    }
+
+    /// Mercury: SCR-1 (ED20).
+    #[servo_tracing::instrument(skip_all)]
+    fn query_scroll_behavior(
+        &self,
+        node: Option<TrustedNodeAddress>,
+    ) -> ScrollBehaviorQueryResponse {
+        with_layout_state(|| {
+            let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
+            process_scroll_behavior_query(node)
         })
     }
 
@@ -764,6 +802,15 @@ impl Layout for LayoutThread {
             return;
         };
 
+        // Mercury: SCR-1 (ED21). The renderer moved these scrollers: the next anchoring pass
+        // must not move them back.
+        {
+            let mut suppressed = self.suppressed_scrolls.borrow_mut();
+            for scroll_id in scroll_states.keys() {
+                suppressed.insert(*scroll_id);
+            }
+        }
+
         let offsets = stacking_context_tree
             .paint_info
             .scroll_tree
@@ -872,6 +919,8 @@ impl LayoutThread {
         let device = Device::new(
             ComputedValues::initial_values_with_font_override(font),
             Box::new(LayoutFontMetricsProvider(config.font_context.clone())),
+            Box::from(HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE),
+            config.document_random_hasher_key,
             MediaData {
                 media_type: MediaType::screen(),
                 quirks_mode: QuirksMode::NoQuirks,
@@ -881,6 +930,10 @@ impl LayoutThread {
                 prefers_color_scheme: config.theme.into(),
                 primary_pointer_capabilities: PointerCapabilities::default(),
                 all_pointer_capabilities: PointerCapabilities::default(),
+                // TODO: Obtain these from the embedder via a delegate or preferences.
+                prefers_contrast: PrefersContrast::NoPreference,
+                prefers_reduced_motion: PrefersReducedMotion::NoPreference,
+                prefers_reduced_transparency: PrefersReducedTransparency::NoPreference,
             },
         );
 
@@ -912,12 +965,15 @@ impl LayoutThread {
             box_tree: Default::default(),
             counters: Default::default(), // Mercury: ED5
             fragment_tree: Default::default(),
+            scroll_anchor_snapshot: Default::default(), // Mercury: SCR-1 (ED21)
+            suppressed_scrolls: Default::default(),      // Mercury: SCR-1 (ED21)
             stacking_context_tree: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
             debug: opts::get().debug.clone(),
             previously_highlighted_dom_node: Cell::new(None),
+            top_layer: Default::default(),
             paint_timing_handler: Default::default(),
             pending_container_timing_records: Default::default(),
             user_stylesheets: config.user_stylesheets,
@@ -1016,6 +1072,11 @@ impl LayoutThread {
     fn handle_update_scroll_node_request(&self, reflow_request: &ReflowRequest) -> bool {
         if let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
         {
+            // Mercury: SCR-1 (ED21). The next anchoring pass leaves this scroller alone (this
+            // reflow may have skipped the adjust entirely, so the suppression outlives it).
+            self.suppressed_scrolls
+                .borrow_mut()
+                .insert(external_scroll_id);
             self.set_scroll_offset_from_script(external_scroll_id, offset)
         } else {
             false
@@ -1058,6 +1119,8 @@ impl LayoutThread {
             stacking_context_tree,
             focused_element: reflow_accessibility.focused_element,
             rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
+            selection: reflow_accessibility.selection, // Mercury: A11Y-2 EE6-C
+            announcements: reflow_accessibility.announcements, // Mercury: A11Y-2 EE8
         };
 
         let action_requests = self.pending_accessibility_actions.take();
@@ -1087,6 +1150,11 @@ impl LayoutThread {
         reflow_statistics.nodes_in_tree_update = counters.nodes_in_tree_update;
 
         self.force_accessibility_update_if_active.set(false);
+        // Mercury: A11Y-2 EE11: a coalesced update is still waiting for its trailing edge; ask
+        // script for another rendering opportunity so it is not lost.
+        if accessibility_tree.has_pending_damage() {
+            self.set_force_accessibility_update_if_active();
+        }
 
         *pending_accessibility_actions = accessibility_tree.take_pending_actions();
 
@@ -1104,6 +1172,15 @@ impl LayoutThread {
     fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
         self.maybe_print_reflow_event(&reflow_request);
 
+        // Mercury: SCR-1 (ED21). A script scroll suppresses anchoring of its scroller for this
+        // reflow: the scroll is applied later in it, and anchoring against the old offset would
+        // only be undone.
+        if let ReflowGoal::UpdateScrollNode(external_scroll_id, _) = reflow_request.reflow_goal {
+            self.suppressed_scrolls
+                .borrow_mut()
+                .insert(external_scroll_id);
+        }
+
         if self.can_skip_reflow_request_entirely(&reflow_request) {
             // We can skip layout, but we might need to update a scroll node.
             return self
@@ -1112,6 +1189,21 @@ impl LayoutThread {
                     reflow_phases_run: ReflowPhasesRun::UpdatedScrollNodeOffset,
                     ..Default::default()
                 });
+        }
+
+        // Mercury: SCR-1 (ED21). The anchors of the old tree, taken before layout runs: layout
+        // reuses and mutates the old fragments in place, so a later capture would already see
+        // the new geometry. They are compared with the new tree after the stacking context tree
+        // (and its scroll tree) is rebuilt.
+        {
+            let fragment_tree = self.fragment_tree.borrow();
+            let stacking_context_tree = self.stacking_context_tree.borrow();
+            *self.scroll_anchor_snapshot.borrow_mut() = Some(ScrollAnchorSnapshot::capture(
+                fragment_tree.as_deref(),
+                stacking_context_tree
+                    .as_ref()
+                    .map(|tree| &tree.paint_info.scroll_tree),
+            ));
         }
 
         let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
@@ -1153,7 +1245,13 @@ impl LayoutThread {
 
         if self.build_stacking_context_tree_for_reflow(&reflow_request) {
             reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
+            // Mercury: SCR-1 (ED21). The scroll tree of the new tree exists: keep each anchor
+            // where it was on screen.
+            self.adjust_scroll_anchors();
         }
+        // Mercury: SCR-1 (ED21). A reflow that did not rebuild the stacking context tree keeps
+        // no anchor snapshot for a later one.
+        let _ = self.scroll_anchor_snapshot.borrow_mut().take();
         if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
             reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
         }
@@ -1337,6 +1435,14 @@ impl LayoutThread {
             self.need_new_display_list.set(true);
         }
 
+        if *self.top_layer.borrow() != reflow_request.new_top_layer {
+            self.need_new_stacking_context_tree.set(true);
+            self.need_new_display_list.set(true);
+            self.top_layer
+                .borrow_mut()
+                .clone_from(&reflow_request.new_top_layer);
+        }
+
         let layout_context = LayoutContext {
             style_context: self.build_shared_style_context(
                 guards,
@@ -1415,6 +1521,10 @@ impl LayoutThread {
         let mut box_tree = self.box_tree.borrow_mut();
         if counters_changed {
             *box_tree = None; // Mercury: ED5
+            // Mercury: TXT-1b. Construction reuses the boxes still in the DOM's box slots, so
+            // they have to be emptied for the rebuild to reach every element: a counter value
+            // can change anywhere, not only where the style damage is.
+            crate::counter_walk::unset_all_boxes(root_node);
         }
         let mut layout_roots = Vec::new();
         let damage = {
@@ -1444,15 +1554,6 @@ impl LayoutThread {
             self.need_new_display_list.set(true);
         }
 
-        let mut insert_accessibility_damage_if_necessary = |node: ServoLayoutNode<'dom>| {
-            if let Some(map) = accessibility_damage.as_mut() {
-                map.entry(node.opaque())
-                    .or_insert((node, AccessibilityDamage::empty()))
-                    .1
-                    .insert(AccessibilityDamage::Layout);
-            }
-        };
-
         if !damage.contains(LayoutDamage::Relayout) {
             if damage.contains(LayoutDamage::RecalculateOverflow) {
                 assert!(self.need_new_display_list.get());
@@ -1475,9 +1576,11 @@ impl LayoutThread {
 
             debug_assert!(!layout_roots.is_empty());
 
-            for layout_root in &layout_roots {
-                insert_accessibility_damage_if_necessary(layout_root.node());
-            }
+            // Mercury: A11Y-2 EE11: the laid-out roots get the damage, not the document root.
+            crate::accessibility::damage::note_layout_roots(
+                layout_roots.iter().map(|layout_root| layout_root.node()),
+                accessibility_damage.as_deref_mut(),
+            );
 
             if layout_roots
                 .iter()
@@ -1499,7 +1602,12 @@ impl LayoutThread {
             }
         }
 
-        insert_accessibility_damage_if_necessary(root_node);
+        if let Some(map) = accessibility_damage.as_mut() {
+            map.entry(root_node.opaque())
+                .or_insert((root_node, AccessibilityDamage::empty()))
+                .1
+                .insert(AccessibilityDamage::Layout);
+        }
 
         let box_tree = &*box_tree;
         let viewport_size = self.stylist.device().au_viewport_size();
@@ -1577,6 +1685,7 @@ impl LayoutThread {
             fragment_tree,
             viewport_details,
             self.id.into(),
+            TopLayerContents::new(&self.top_layer.borrow()),
             !self.have_ever_generated_display_list.get(),
             &self.debug,
         );
@@ -1709,6 +1818,37 @@ impl LayoutThread {
         true
     }
 
+    /// Mercury: SCR-1 (ED21). After the stacking context tree (and its scroll tree) is rebuilt
+    /// from the new fragment tree, move every scroller whose anchor moved so the anchor stays
+    /// where it was on screen, and send the applied absolute offsets to paint.
+    fn adjust_scroll_anchors(&self) {
+        let Some(snapshot) = self.scroll_anchor_snapshot.borrow_mut().take() else {
+            return;
+        };
+        let fragment_tree = self.fragment_tree.borrow();
+        let Some(fragment_tree) = fragment_tree.as_ref() else {
+            return;
+        };
+        let mut stacking_context_tree = self.stacking_context_tree.borrow_mut();
+        let Some(stacking_context_tree) = stacking_context_tree.as_mut() else {
+            return;
+        };
+        let suppressed = std::mem::take(&mut *self.suppressed_scrolls.borrow_mut());
+        let adjusted = snapshot.adjust(
+            fragment_tree,
+            &mut stacking_context_tree.paint_info.scroll_tree,
+            &suppressed,
+        );
+        for (external_scroll_id, offset) in adjusted {
+            self.paint_api.scroll_node_by_delta(
+                self.webview_id,
+                self.id.into(),
+                offset,
+                external_scroll_id,
+            );
+        }
+    }
+
     fn set_scroll_offset_from_script(
         &self,
         external_scroll_id: ExternalScrollId,
@@ -1786,7 +1926,7 @@ impl LayoutThread {
         // Send empty display list.
         let paint_info = PaintDisplayListInfo::new(
             reflow_request.viewport_details,
-            Size2D::zero(),
+            LayoutRect::zero(),
             self.id.into(),
             reflow_request.epoch,
             AxesScrollSensitivity {
@@ -1822,6 +1962,12 @@ impl LayoutThread {
             },
         );
         self.need_containing_block_calculation.set(false)
+    }
+
+    // Mercury: A11Y-2 EE6-B. The fragment tree, for the accessibility text-run walk
+    // (`accessibility/text_runs.rs`): one walk per accessibility update that needs text.
+    pub(crate) fn fragment_tree(&self) -> Option<Rc<crate::fragment_tree::FragmentTree>> {
+        self.fragment_tree.borrow().clone()
     }
 }
 
@@ -2154,6 +2300,7 @@ impl ReflowPhases {
                 QueryMsg::InnerWindowDimensionsQuery |
                 QueryMsg::PaddingQuery |
                 QueryMsg::ResolvedFontStyleQuery |
+                QueryMsg::ScrollBehaviorQuery |
                 QueryMsg::ScrollParentQuery |
                 QueryMsg::StyleQuery => Self::empty(),
             },

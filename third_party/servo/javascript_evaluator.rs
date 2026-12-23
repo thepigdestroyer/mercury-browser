@@ -2,10 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-use embedder_traits::{JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId};
+use embedder_traits::{
+    EvalWorld, FrameTarget, JSValue, JavaScriptEvaluationError, JavaScriptEvaluationId,
+};
 use rustc_hash::FxHashMap;
 use servo_base::id::WebViewId;
-use servo_constellation_traits::EmbedderToConstellationMessage;
+use servo_constellation_traits::{
+    EmbedderToConstellationMessage, ExtEmbedderMsg, MercuryEmbedderToConstellation,
+};
 
 use crate::proxies::ConstellationProxy;
 
@@ -45,6 +49,31 @@ impl JavaScriptEvaluator {
                 webview_id,
                 evaluation_id,
                 script,
+            ));
+        self.pending_evaluations
+            .insert(evaluation_id, PendingEvaluation { callback });
+    }
+
+    // Mercury: evaluate in one frame and world (ext lane, EE31); the reply comes back through
+    // `finish_evaluation` like any other evaluation.
+    pub(crate) fn evaluate_in_frame(
+        &mut self,
+        webview_id: WebViewId,
+        target: FrameTarget,
+        world: EvalWorld,
+        script: String,
+        callback: Box<dyn FnOnce(Result<JSValue, JavaScriptEvaluationError>)>,
+    ) {
+        let evaluation_id = self.generate_id();
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::Mercury(
+                MercuryEmbedderToConstellation::Ext(ExtEmbedderMsg::EvaluateInFrame {
+                    webview_id,
+                    target,
+                    world,
+                    evaluation_id,
+                    script,
+                }),
             ));
         self.pending_evaluations
             .insert(evaluation_id, PendingEvaluation { callback });

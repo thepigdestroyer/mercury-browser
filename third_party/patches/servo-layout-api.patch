@@ -1,13 +1,35 @@
-# Mercury's changes to servo-layout-api 0.8.0, against the crate as published on crates.io
-# (SHA-256 3ba7c3c73cc25b20dbdf2f6b04a886a6dc595dc7d11c8b412200570d04f1555e). Written by `mercury-servo-patches export`; do not edit by hand.
+# Mercury's changes to servo-layout-api 0.9.0, against the crate as published on crates.io
+# (SHA-256 fb0ffcdadcd444f975910031373304f0b1f6185aa9f09ae4079667690b8994b4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-layout-api.
 diff --git a/accessibility.rs b/accessibility.rs
 --- a/accessibility.rs
 +++ b/accessibility.rs
-@@ -25,6 +25,10 @@
+@@ -6,8 +6,11 @@
+
+ use accesskit::Role;
+ use bitflags::bitflags;
++use malloc_size_of_derive::MallocSizeOf;
+ use rustc_hash::{FxHashMap, FxHashSet};
+ use style::Atom;
++// Mercury: A11Y-2 EE6-C.
++use style::dom::OpaqueNode;
+
+ bitflags! {
+     #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+@@ -22,6 +25,20 @@
  }
  malloc_size_of::malloc_size_of_is_0!(AccessibilityDamage);
 
++/// Mercury: A11Y-2 (EE8). One `ariaNotify()` announcement, queued by script and drained into the
++/// reflow request; layout turns it into a transient live node.
++#[derive(Clone, Debug, Default, PartialEq, Eq, MallocSizeOf)]
++pub struct Announcement {
++    /// The text to announce.
++    pub text: String,
++    /// `priority: "high"`: assertive (an alert) instead of polite (a status).
++    pub high: bool,
++}
++
 +// Mercury: a11y-1 item 4: layout no longer consults `SUPPORTED_ARIA_ROLES` (or
 +// `ARIA_ROLE_TO_ACCESSKIT_ROLE`) to decide a node's role: `mercury_a11y::roles` maps the whole ARIA role
 +// set and the HTML element roles, so the safe-list restriction below is gone. The statics stay for
@@ -15,6 +37,37 @@ diff --git a/accessibility.rs b/accessibility.rs
  /// A safe-list of ARIA role attribute values which we map to AccessKit roles.
  ///
  /// This is currently just the roles that don't have any [supported] or [required] properties
+@@ -133,3 +150,30 @@
+     accesskit_to_aria.insert(Role::GenericContainer, Atom::from("none"));
+     accesskit_to_aria
+ });
++
++// Mercury: A11Y-2 EE6-C. What script knows about the selection at a reflow; layout maps it onto
++// the text runs of each Label and text control.
++
++/// The selection of this reflow: the document selection and the focused text control's.
++#[derive(Clone, Debug, Default, PartialEq)]
++pub struct AccessibilitySelection {
++    pub document: Option<DomSelectionEnds>,
++    pub control: Option<ControlSelection>,
++}
++
++/// The document selection's ends: a node and a UTF-32 offset in its text.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct DomSelectionEnds {
++    pub anchor: (OpaqueNode, usize),
++    pub focus: (OpaqueNode, usize),
++}
++
++/// The selection of the focused text control: its node, the start and end of the selected range
++/// (UTF-32 offsets in its value, start <= end) and whether it was made backwards.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ControlSelection {
++    pub node: OpaqueNode,
++    pub start: usize,
++    pub end: usize,
++    pub backward: bool,
++}
 diff --git a/highlights.rs b/highlights.rs
 new file mode 100644
 --- /dev/null
@@ -586,7 +639,7 @@ diff --git a/layout_node.rs b/layout_node.rs
 +++ b/layout_node.rs
 @@ -26,6 +26,8 @@
      GenericLayoutData, HTMLCanvasData, HTMLMediaData, LayoutDataTrait, LayoutDomTypeBundle,
-     LayoutNodeType, SVGElementData,
+     LayoutNodeType, SVGElementData, TextAreaSize,
  };
 +// Mercury: lane txt-1 (EB7).
 +use crate::TextHighlights;
@@ -619,7 +672,15 @@ diff --git a/lib.rs b/lib.rs
  mod largest_contentful_paint_candidate;
  mod layout_damage;
  mod layout_dom;
-@@ -36,6 +38,11 @@
+@@ -27,6 +29,7 @@
+
+ pub use accessibility::{
+     ACCESSKIT_ROLE_TO_ARIA_ROLE, ARIA_ROLE_TO_ACCESSKIT_ROLE, AccessibilityDamage,
++    AccessibilitySelection, Announcement, ControlSelection, DomSelectionEnds,
+     SUPPORTED_ARIA_ROLES,
+ };
+ use accesskit::{Action, ActionData, ActionRequest};
+@@ -37,6 +40,11 @@
  use embedder_traits::{Cursor, ScriptToEmbedderChan, Theme, UntrustedNodeAddress, ViewportDetails};
  use euclid::{Point2D, Rect};
  use fonts::{FontContext, WebFontDocumentContext, WebFontSetDifference};
@@ -631,17 +692,9 @@ diff --git a/lib.rs b/lib.rs
  pub use largest_contentful_paint_candidate::LCPCandidate;
  pub use layout_damage::LayoutDamage;
  pub use layout_dom::{
-@@ -91,8 +98,19 @@
-     fn as_any(&self) -> &dyn Any;
-
-     /// Returns whether `new_range` was successfully set on an existing text run
--    fn set_text_run_selection(&self, new_range: Option<RangeAny<Utf32CodeUnits>>) -> bool;
-+    fn set_text_run_selection(
-+        &self,
-+        new_range: Option<RangeAny<Utf32CodeUnits>>,
-+        // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
-+        new_paints_caret: bool,
-+    ) -> bool;
+@@ -100,6 +108,12 @@
+         new_paints_caret: bool,
+     ) -> bool;
 
 +    // Mercury: new method (lane txt-1, EB7), next to `set_text_run_selection` and independent of it.
 +    /// Returns whether `highlights` was successfully set on an existing text run. The highlights
@@ -652,7 +705,44 @@ diff --git a/lib.rs b/lib.rs
      /// Set whether or not this node is selected when it is an element. Returns `true`
      /// if anything changed that requires a new display list.
      fn set_element_selection(&self, selected: bool) -> bool;
-@@ -655,6 +673,8 @@
+@@ -407,6 +421,12 @@
+         animation_timeline_value: f64,
+     ) -> Option<ServoArc<Font>>;
+     fn query_scrolling_area(&self, node: Option<TrustedNodeAddress>) -> Rect<i32, CSSPixel>;
++    /// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node`, or of the root element
++    /// when `node` is `None` (the viewport's scroller).
++    fn query_scroll_behavior(
++        &self,
++        node: Option<TrustedNodeAddress>,
++    ) -> ScrollBehaviorQueryResponse;
+     /// Find the closest character offset of the point within descendants of the given
+     /// node, if it has text content. This works even if the point is outside of all of
+     /// the layout boxes of the node.
+@@ -570,6 +590,14 @@
+     Element(UntrustedNodeAddress, AxesOverflow, WritingMode),
+ }
+
++/// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of an element, or of the root element
++/// for the viewport: whether a scroll with `behavior: 'auto'` animates.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum ScrollBehaviorQueryResponse {
++    Auto,
++    Smooth,
++}
++
+ #[derive(Debug, PartialEq)]
+ pub enum QueryMsg {
+     BoxArea,
+@@ -583,6 +611,8 @@
+     NodesFromPointQuery,
+     OffsetParentQuery,
+     ScrollParentQuery,
++    // Mercury: SCR-1 (ED20), the computed `scroll-behavior` of a scroller.
++    ScrollBehaviorQuery,
+     ResolvedFontStyleQuery,
+     /// A style query, with an optional [`PropertyId`], used to limit the phases
+     /// of layout run before the query.
+@@ -642,6 +672,8 @@
  }
 
  malloc_size_of_is_0!(RestyleReason);
@@ -661,3 +751,15 @@ diff --git a/lib.rs b/lib.rs
 
  impl RestyleReason {
      pub fn needs_restyle(&self) -> bool {
+@@ -751,6 +783,11 @@
+     /// [`AccessibilityData`]. Only set if [`pref::expensive_accessibility_test_assertions_enabled`]
+     /// is set.
+     pub rooted_nodes_for_integrity_check: Option<FxHashSet<OpaqueNode>>,
++    /// Mercury: A11Y-2 EE6-C. The document selection and the focused text control's selection at
++    /// this reflow (`accessibility_attributes::selection_state`).
++    pub selection: AccessibilitySelection,
++    /// Mercury: A11Y-2 (EE8). The `ariaNotify()` announcements queued since the last reflow.
++    pub announcements: Vec<Announcement>,
+ }
+
+ /// Information needed for a script-initiated reflow.

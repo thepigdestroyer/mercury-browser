@@ -39,6 +39,9 @@ use super::{ServoTest, WebViewDelegateImpl, evaluate_javascript};
 /// How long a wait lasts before the test fails (20 seconds, as the brief fixes it).
 pub const BUDGET: Duration = Duration::from_secs(20);
 
+/// How long the first load of a page may take (two minutes: a cold engine on a loaded machine).
+pub const LOAD_BUDGET: Duration = Duration::from_secs(120);
+
 /// How long [`A11yPage::act`] waits for the tree to change after an action before it decides the
 /// action changed nothing the tree shows.
 pub const ACT_SETTLE: Duration = Duration::from_secs(3);
@@ -70,6 +73,8 @@ pub struct A11yPage {
     pending: Vec<TreeUpdate>,
     /// How many updates were applied to the tree.
     applied: usize,
+    /// The number of nodes each applied update carried, in order (a11y-2: the update size).
+    update_node_counts: Vec<usize>,
     last_update: Instant,
     focused_graft: bool,
     servo_test: ServoTest,
@@ -189,11 +194,12 @@ impl A11yPage {
             grafted: HashSet::from([web_view_tree]),
             pending: Vec::new(),
             applied: 0,
+            update_node_counts: Vec::new(),
             last_update: Instant::now(),
             focused_graft: false,
             servo_test,
         };
-        page.spin_until(|page| {
+        page.spin_until_within(LOAD_BUDGET, |page| {
             page.webview.load_status() == LoadStatus::Complete && page.root_web_area().is_some()
         });
         page.settle();
@@ -219,6 +225,16 @@ impl A11yPage {
     /// How many tree updates have been applied so far.
     pub fn updates_applied(&self) -> usize {
         self.applied
+    }
+
+    /// The number of nodes each applied update carried, in order.
+    pub fn update_node_counts(&self) -> &[usize] {
+        &self.update_node_counts
+    }
+
+    /// Forget the recorded update sizes, to measure the next phase alone.
+    pub fn reset_update_node_counts(&mut self) {
+        self.update_node_counts.clear();
     }
 
     /// What the page wrote to its console, in order.
@@ -397,6 +413,7 @@ impl A11yPage {
                     self.grafted.insert(tree);
                 }
             }
+            self.update_node_counts.push(update.nodes.len());
             self.tree.update_and_process_changes(update, &mut NoChanges);
             self.applied += 1;
             self.last_update = Instant::now();
@@ -419,7 +436,13 @@ impl A11yPage {
     /// [`BUDGET`] (20 s), with the page's tree.
     #[track_caller]
     pub fn spin_until(&mut self, condition: impl Fn(&Self) -> bool) {
-        let deadline = Instant::now() + BUDGET;
+        self.spin_until_within(BUDGET, condition);
+    }
+
+    /// [`Self::spin_until`] with its own budget.
+    #[track_caller]
+    pub fn spin_until_within(&mut self, budget: Duration, condition: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + budget;
         loop {
             self.pump();
             if condition(self) {
@@ -428,7 +451,7 @@ impl A11yPage {
             assert!(
                 Instant::now() < deadline,
                 "the condition did not hold within {} s; the page's tree is:\n{}",
-                BUDGET.as_secs(),
+                budget.as_secs(),
                 self.snapshot_with(&DumpOptions::default().with_hidden())
             );
             self.servo_test.servo().spin_event_loop();

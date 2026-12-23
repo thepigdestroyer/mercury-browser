@@ -11,7 +11,7 @@ use style::values::computed::TextDecorationLine;
 
 use crate::display_list::{
     ClipId, ContainerTimingRootChain, ContainerTimingRoots, FragmentTextDecoration,
-    StackingContext, StackingContextFragments,
+    StackingContext, StackingContextFragments, resolve_underline_offset,
 };
 // Mercury: lane txt-1 (ED7). `ElidedTextFragment` is new here.
 use crate::fragment_tree::{
@@ -647,12 +647,12 @@ impl TraversalState {
             &TextDecorationLine::NONE => propagated_text_decorations,
             line => {
                 let mut new_vector = (*propagated_text_decorations).clone();
-                let color = &style.get_inherited_text().color;
                 new_vector.push(FragmentTextDecoration {
                     line: *line,
-                    color: style.get_text_decoration_color().resolve_to_absolute(color),
+                    color: style.resolve_color(style.get_text_decoration_color()),
                     style: style.slow_clone_text_decoration_style(),
                     thickness: style.slow_clone_text_decoration_thickness(),
+                    underline_offset: resolve_underline_offset(style),
                 });
                 Rc::new(new_vector)
             },

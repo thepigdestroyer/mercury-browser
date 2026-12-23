@@ -17,6 +17,7 @@ use malloc_size_of_derive::MallocSizeOf;
 use net_traits::pub_domains::reg_suffix;
 use net_traits::request::{CredentialsMode, Referrer};
 use script_bindings::reflector::reflect_dom_object_with_proto;
+#[cfg(feature = "devtools")]
 use servo_base::generic_channel;
 use servo_base::id::WorkerId;
 use servo_constellation_traits::{MessagePortImpl, WorkerScriptLoadOrigin};
@@ -120,7 +121,8 @@ impl SharedWorkerStorageKey {
     fn for_window(global: &GlobalScope, window: &Window) -> Self {
         // A storage key is a tuple consisting of an origin (an origin).
         // This is expected to change; see Client-Side Storage Partitioning.
-        let origin = global.obtain_storage_key_for_non_storage_purposes();
+        // Mercury: the storage key (EC8).
+        let origin = global.storage_origin();
 
         let top_level_site = window
             .top_level_document_if_local()
@@ -461,7 +463,8 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
         else {
             return Err(Error::Syntax(None));
         };
-        let constructor_origin = global.origin().immutable().clone();
+        // Mercury: the storage key (EC8).
+        let constructor_origin = global.storage_origin();
         let constructor_url = worker_url.url();
 
         // Step 6. Let outsidePort be a new MessagePort in outsideSettings's realm.
@@ -655,7 +658,7 @@ impl SharedWorkerMethods<crate::DomTypeHolder> for SharedWorker {
             outside_storage_key,
             global.insecure_requests_policy(),
             global.policy_container(),
-            global.font_context(),
+            Arc::new(global.font_context().new_for_worker()),
         ) {
             Ok(join_handle) => join_handle,
             Err(error) => {

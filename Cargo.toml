@@ -13,8 +13,10 @@ members = [
     "crates/mercury-boosts",
     "crates/mercury-credits",
     "crates/mercury-devtools",
+    "crates/mercury-dnr",
     "crates/mercury-downloads",
     "crates/mercury-engine-tests",
+    "crates/mercury-extensions",
     "crates/mercury-filter-lists",
     "crates/mercury-iconset",
     "crates/mercury-import",
@@ -22,6 +24,7 @@ members = [
     "crates/mercury-mse-gst",
     "crates/mercury-mse-testkit",
     "crates/mercury-omnibox",
+    "crates/mercury-net-policy",
     "crates/mercury-option-keys",
     "crates/mercury-page-extras",
     "crates/mercury-panes",
@@ -36,6 +39,7 @@ members = [
     "crates/mercury-proxy",
     "crates/mercury-reader",
     "crates/mercury-release",
+    "crates/mercury-sandbox",
     "crates/mercury-servo-patches",
     "crates/mercury-settings",
     "crates/mercury-site-security",
@@ -46,14 +50,23 @@ members = [
     "crates/mercury-toolbar",
     "crates/mercury-ui",
     "crates/mercury-url-clean",
+    "crates/mercury-userscripts",
     "crates/mercury-view-source",
     "crates/mercury-workspaces",
+    "crates/mercury-webrtc",
     "crates/talaria-core",
     "crates/talaria-servo",
 ]
 # Mercury: servo-net is vendored and its tests need dev-dependencies, so they run on the crate's own
-# manifest (`make test-servo-net`), as gaol's do; servo-storage's too (`make test-servo-storage`).
-exclude = ["third_party/gaol", "third_party/servo-net", "third_party/servo-storage"]
+# manifest (`make test-servo-net`), as gaol's do; servo-storage's and servo-storage-traits' too
+# (`make test-servo-storage`, which also runs the traits crate's unit tests).
+exclude = [
+    "third_party/gaol",
+    "third_party/servo-net",
+    "third_party/servo-net-traits",
+    "third_party/servo-storage",
+    "third_party/servo-storage-traits",
+]
 
 [workspace.package]
 version = "0.2.0"
@@ -120,7 +133,9 @@ percent-encoding = "2.3"
 # mercury-print: the streaming PNG writer for the full-page screenshot (`image` already locks 0.18.1).
 png = "0.18"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "stream"] }
-resvg = { version = "0.48", default-features = false }
+# ext-4 (declarativeNetRequest `regexFilter`): every pattern is compiled with a size limit.
+regex = "1.13"
+resvg = { version = "0.50", default-features = false }
 rusqlite = { version = "0.38", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 security-framework = "3.7"
@@ -132,7 +147,7 @@ sha2 = "0.10"
 # (`vello_backend.rs:756`, `get_mapped_range` returns a `Result`). See its MERCURY.md.
 # The build therefore carries two `wgpu` majors: 29 for Slint's FemtoVG renderer (Slint is held at
 # 1.17, see below) and 30 for vello 0.11, which Servo's GPU canvas requires. They do not share state.
-servo = { version = "=0.8.0", features = [
+servo = { version = "=0.9.0", features = [
     "vello",
     "webgl",
     "subtlecrypto",
@@ -170,6 +185,9 @@ tree-sitter-html = "0.23"
 tree-sitter-javascript = "0.25"
 url = "2.5"
 zeroize = "1.9"
+# ext-4 (mercury-extensions): the .crx / .xpi archive. Only the deflate codec (miniz_oxide through
+# flate2) and stored entries: no bzip2, zstd, xz, ppmd or AES, which a package has no use for.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # The vendored crates (third_party/vendor.toml; `mercury-servo-patches vendor` adds entries here).
 # Never make them workspace members or path dependencies: `cargo fmt --all` formats both, and
@@ -197,6 +215,7 @@ servo-net = { path = "third_party/servo-net" }
 servo-net-traits = { path = "third_party/servo-net-traits" }
 servo-script = { path = "third_party/servo-script" }
 servo-script-bindings = { path = "third_party/servo-script-bindings" }
+servo-script-traits = { path = "third_party/servo-script-traits" }
 servo-script-webcrypto = { path = "third_party/servo-script-webcrypto" }
 servo-storage = { path = "third_party/servo-storage" }
 servo-storage-traits = { path = "third_party/servo-storage-traits" }

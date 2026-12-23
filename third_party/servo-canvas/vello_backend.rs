@@ -913,7 +913,6 @@ impl VelloDrawTarget {
                 self.rendered_buffer.unmap();
                 return f(None);
             }
-            // Mercury: wgpu 30 returns a `Result` here.
             match buf_slice.get_mapped_range() {
                 Ok(data) => f(Some(&data)),
                 Err(error) => {

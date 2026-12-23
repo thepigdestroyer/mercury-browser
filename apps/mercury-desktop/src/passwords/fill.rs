@@ -318,6 +318,7 @@ mod tests {
                     entries: Vec::new(),
                     link_url: None,
                     image_url: None,
+                    details: None,
                 },
             },
             BrowserEvent::PasswordFieldMenu {
@@ -472,6 +473,7 @@ mod worker_tests {
                     entries: Vec::new(),
                     link_url: None,
                     image_url: None,
+                    details: None,
                 },
             },
         ] {

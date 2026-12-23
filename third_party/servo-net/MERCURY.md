@@ -1,9 +1,9 @@
-# Patched servo-net 0.8.0
+# Patched servo-net 0.9.0
 
-This directory vendors `servo-net` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-net` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`e274e25650db0dacd2a290d13f51effd12735c17d5448403c2c77fea530e034d`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/net`,
+`4e4a81cdfd98a2462d0aa61223048c4a33cced3839b14f63034b988c8173456f`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/net`,
 plus Mercury's changes in `third_party/patches/servo-net.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -42,7 +42,7 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
   `user:password@` URLs reached it at `info`, and WebSocket message bodies at `trace`. Not changed: other URL logs outside
   these two files (the `fetch/` and `connector.rs` ones are at `debug`/`trace` and print what the page asked for; a
   follow-up if the log policy wants them redacted too).
-- **Tested by:** the unit tests in `mercury_log.rs` (the log helpers' tests and the SVG ones below), run by `make test-servo-net`: `tests/mercury_unit.rs` includes the two files with `#[path]` into the `main` test target, because the library has `test = false`. They are: redaction of each
+- **Tested by:** the unit tests in `mercury_log.rs` (the log helpers' tests and the SVG ones below), run by `make test-servo-net`: `tests/mercury_unit.rs` includes the files with `#[path]` into the `main` test target, because the library has `test = false`. They are: redaction of each
   name and of mixed case, other headers unchanged, an empty value, a full map with two `Set-Cookie` entries; and
   `include_str!` guards: `the_cookie_files_do_not_log_a_cookie_value` fails if a logging call in `cookie_storage.rs` or
   `cookie.rs` logs anything but the cookie's name, domain, path or the sent count;
@@ -150,6 +150,13 @@ holds the key of a certificate the user once accepted for `nas.local` can presen
   connections that were opened under the exception, because hyper's pool has no per-host eviction
   (`create_http_client`: up to 6 idle connections per host), so Mercury shows no "Remove exception"
   button yet (`EC27b`).
+
+- **the shell reaches the exceptions (net-2 T13).** `CoreResourceMsg` gains `CertificateExceptions`,
+  `RevokeCertificateException` and `RestoreCertificateException` (answered by
+  `HttpState::{certificate_exceptions, revoke_certificate_exception, restore_certificate_exception}` in
+  `resource_thread.rs`), so the browser can list them, revoke one for real and restore a persisted decision.
+  The restore refusal reaches the shell as its stable code string. `servo-net-traits/MERCURY.md` lists the
+  messages and `servo/MERCURY.md` the `NetworkManager` methods.
 
 - **no HSTS from a host that has had an exception.** Servo updates the HSTS list from every response over
   `https` or `wss`, including one over a connection that verified only through the user's exception
@@ -306,6 +313,11 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   `Sec-GPC` on a request, a preflight and a redirect hop and absent when off, and a guard test that fails if
   `set_request_cookies` or `set_cookies_from_headers` is called outside the policy check). The mutation run (hooks forced open)
   and its result are in `.superpowers/sdd/lane-net-1-report.md`.
+- **Sign-in exception pairs (EC5 owner row, NET-2 task 3):** `NetPolicy::allow_third_party_cookies_between(embedded, top_level, allow)`
+  keeps a set of `(embedded site, top-level site)` pairs; `cookie_access` answers `Full` for a request to the embedded site
+  under the paired top-level site. Keys are lower-cased and empty keys are ignored; the pair is one-directional and never
+  matches an unknown or opaque top-level site. The list itself is data in `crates/mercury-net-policy` (task 12), installed by
+  the shell (task 13).
 - **Drop when:** Servo has a cookie policy of its own (the Storage Access / third-party cookie work upstream); then keep only
   what its API cannot express.
 
@@ -369,7 +381,165 @@ only the `Set-Cookie` of responses and adds a global setter message; it is *cons
   exact removal; removing an include-subdomains entry drops its coverage), run by `make test-servo-net`.
 - **Drop when:** Servo offers HSTS-list inspection and mutation in its embedder API.
 
+### 8. Preloaded HSTS entries that are public suffixes cover their subdomains (FU-5) — `hsts.rs`, `lib.rs`, new `mercury_hsts.rs`
+
+- **What:** Mercury's own change, not a backport. `HstsPreloadList::is_host_secure` (0.8.0 line about 123) starts its walk
+  at `reg_suffix(host)` (the public suffix plus one label) and only adds labels from there, so a preloaded entry that is
+  itself a public suffix was matched for the bare host only: `dev` covered `dev` but not `example.dev`, and
+  `appspot.com` covered `appspot.com` but not `foo.appspot.com`. 75 of the 166,958 entries in Servo's list are public
+  suffixes (51 one-label ones such as `dev`, `app`, `google`, and 24 such as `appspot.com`, `blogspot.com`, `now.sh`).
+  Chromium walks every parent down to the last label, as Mercury's `hsts-preload` tool does
+  (`crates/mercury-devtools/src/hsts/fstmap.rs`, `Preload::is_secure`). New `mercury_hsts::is_listed_above(map,
+  base_domain)` checks the proper ancestors of the registrable domain (its parent, grandparent, ... to the last label)
+  with Servo's rule for a parent (an odd FST id, the include-subdomains parity). `hsts.rs` calls it right after
+  `let base_domain = reg_suffix(host);` and returns true when it matches; Servo's own loop below is unchanged and still
+  covers the registrable domain and every subdomain up to the host, so no lookup is done twice.
+- **Why:** a browser must not fetch `http://example.dev/` in the clear when Chromium's list says the whole of `dev` is
+  HTTPS-only. Without the flag an entry still covers its exact host only, as at any other domain.
+- **Tested by:** the unit tests in `mercury_hsts.rs`, run by `make test-servo-net` through `tests/mercury_unit.rs`
+  (`#[path]` into the `main` test target, because the library has `test = false`), all through the public
+  `HstsPreloadList::is_host_secure` with hand-built FST maps: a one-label public suffix with and without the flag
+  (`dev`, `example.dev`, `a.b.dev`), a multi-label one (`appspot.com`, `foo.appspot.com`, `a.b.appspot.com`), an entry
+  above the registrable domain (`com`), ordinary entries keeping Servo's behaviour (a flagged parent, an exact host
+  without the flag that does not cover its subdomains, unrelated hosts), and a source guard that `hsts.rs` still calls
+  `mercury_hsts::is_listed_above` from a walk that still starts at `reg_suffix`.
+- **Drop when:** Servo starts its preload walk at the last label itself.
+
 **`Cargo.lock` of this crate** (listed as `unmarked` in `third_party/vendor.toml`, a lock file takes no comments) now records `servo-net-traits` and `servo-embedder-traits` as path packages without a registry source or checksum, because `make test-servo-net` patches the vendored copies in (see below).
+
+### 8. Partitioned cookies (CHIPS, EC7, storage side) — `cookie_storage.rs`, `lib.rs`, new `mercury_partitions.rs`
+
+Made by lane net-2 (decisions N2-D1 to N2-D3 in `.superpowers/sdd/plans/net-2-spec.md`). `mercury_partitions.rs` is new,
+PolyForm Noncommercial, and copies nothing from another project; the rules come from the CHIPS draft and the spec. Servo 0.8
+has no partitioned jar: a `Partitioned` cookie is an ordinary cookie in the one shared jar.
+
+- **What:** a `Set-Cookie` with `Partitioned` (and `Secure`, and a partition key from the request) is kept in
+  `CookieStorage::partitions`, one `CookieStorage` per top-level site (`SiteKey`), so every rule of the jar applies to it
+  unchanged. `push_scoped` routes a cookie by its `Partitioned` flag; an unpartitioned cookie is stored only in
+  `CookieAccess::Full`. `cookies_for_scope` sends the unpartitioned cookies (Full only) and the cookies of the partition of the
+  top-level site, sorted by `cookie_comparator`, in one cookie string. At most `MAX_PARTITIONS` (2048) partitions: a new
+  one over the cap is refused, with a `warn!` that carries no cookie value. The clearing functions walk the partitions too.
+  `cookie_site_descriptors` lists each partition under its top-level site and under every host it holds (so a
+  partitioned-only site is visible), and `cookies_data_for_url_including_partitions` is the embedder's cookie query over
+  all partitions (`resource_thread.rs`'s `GetCookiesForUrl`); `document.cookie` keeps the first-party-only path.
+  `mercury_cache.rs` matches an IP host as its own site (the PSL alone gives `"0.1"` for `127.0.0.1`).
+  The field is `#[serde(default)]`, so a jar written before this change still loads; `version` becomes 2 once a partition exists.
+- **Deviations from the plan:** `CookieScope`, `CookieAccess`, `MAX_PARTITIONS`, `push_scoped`, `cookies_for_scope` and
+  `partition_count` are `pub` (not `pub(crate)`): the integration tests in `tests/` are a separate crate and cannot reach
+  `pub(crate)` items. `CookieScope` lives in `net` (the crate root) so the tests import it from there, not from `net_policy`.
+  The JSON round-trip test in the plan needs `serde_json`, which servo-net does not declare; the round trip is tested
+  through `servo_base`'s JSON file helpers instead (the path `cookie_jar.json` really takes), and that test also loads an
+  old-format jar without the `partitions` field.
+- **Tested by:** `tests/mercury_partitions.rs`: a partitioned cookie is read only under its own partition; the same name, domain
+  and path in two partitions do not overwrite; an unpartitioned cookie is refused in partitioned-only mode and stored in full
+  mode; full mode sends the unpartitioned cookies and the partition of the top-level site; a partitioned cookie needs `Secure`
+  and a key; the 2049th partition is refused and the first 2048 keep working; clearing a site clears its cookies in every
+  partition; a jar with partitions round-trips through postcard and through `cookie_jar.json` (via `servo_base`), and an
+  old-format JSON jar without the `partitions` field still loads; a partitioned cookie is listed for both sites,
+  counted for its URL and cleared.
+- **Three modes (EC7, NET-2 task 2):** `NetPolicy::cookie_access(&RequestSites)` gives `CookieAccess::Full` (first party, an
+  allowed site, a pair that may use cookies (task 3)), `PartitionedOnly` (a third-party request with CHIPS on and a known
+  top-level site: only its partition is read and written) or `Nothing` (everything else). `cookies_allowed` is now
+  `cookie_access == Full`. `RequestContext::scope` makes the `CookieScope` (access and the top-level site as partition) in one call,
+  and counts a withheld request once. `accept_partitioned` refuses a `Partitioned` cookie without `Secure`. `set_chips_enabled`
+  is off in `NetPolicy::new()`, so Servo's behaviour is unchanged. `pair_allows` is a stub that returns false until task 3.
+- **Hooks that changed for this:** `http_loader.rs` takes the `CookieScope` in `set_request_cookies`, `set_cookie_for_url`
+  and `set_cookies_from_headers`, calling `cookies_for_scope` and `push_scoped`; `websocket_loader.rs` stores accepted
+  `Set-Cookie` with `push_scoped` (`ResponseCookies::scope`); `resource_thread.rs` document arms go through the scope. The
+  guard test accepts `cookie_access(` or `scope.access` above a hook call.
+- **Drop when:** Servo keeps partitioned cookies in a partitioned jar itself (Servo's `CookieStorage` and CHIPS support,
+  when it lands upstream).
+
+### 9. HTTP cache: per-site clearing and persist at exit (EF11, EC11) — `http_cache.rs`, `disk_cache.rs`, `resource_thread.rs`, `lib.rs`, new `mercury_cache.rs`
+
+Made by lane net-2. `mercury_cache.rs` is new, PolyForm Noncommercial, and copies nothing from another project; the
+store-at-exit shape follows Servo PR #49033 as a design reference only. Servo 0.8 writes a cache entry to disk only
+when it is evicted from memory, so a short session leaves an empty disk cache, and there is no way to clear one site.
+
+- **What:** `HttpCache::clear_for_sites(&[String])` removes the memory entries of a site (registrable domain of the
+  entry's URL) and the same entries from the disk cache; `HttpCache::persist_to_disk()` writes every memory entry to the
+  disk cache (no-op without one). `http_cache.rs` makes the `entries` field `pub(crate)` and adds `CacheKey::url()` for
+  the new file; `disk_cache.rs` adds `store_all` and `remove_where`; `resource_thread.rs` has the arms for
+  `CoreResourceMsg::ClearCacheForSites` and `StoreCacheToDisk`; `lib.rs` declares the module.
+- **Why:** EF11 (quit should keep the cache the session actually used) and EC11 (clearing a site must clear its HTTP
+  cache entries, memory and disk).
+- **Tested by:** `tests/http_cache.rs`: persist writes the memory entries so a new cache over the same file reads them;
+  persist with no disk cache is a no-op; an empty cache writes nothing; clearing a site removes its memory and disk
+  entries only (`x.a.test` goes with `a.test`).
+- **Drop when:** upstream can persist entries in a batch without draining the live cache.
+  Servo 0.9 provides the message and public-stack routing; Mercury retains the batch writer and `clear_for_sites`.
+
+### 10. The TLS facts of a main-frame document to the embedder (EC26) — `fetch/methods.rs`, `lib.rs`, new `mercury_security_info.rs`
+
+Made by lane net-2 (decision N2-D7 in `.superpowers/sdd/plans/net-2-spec.md`). `mercury_security_info.rs` is new, PolyForm
+Noncommercial, and copies nothing from another project; the design references Chromium's padlock model and Firefox's
+`nsISSLStatus` (ideas only). Servo 0.8 builds a `TlsSecurityInfo` for every TLS response and sends it to devtools, but the
+browser process cannot read it.
+
+- **What:** `notify_main_frame_security_info(request, context, response)` sends
+  `NetToEmbedderMsg::Mercury(webview, MercuryEmbedderMsg::Net(NetMsg::SecurityInfo { url, info }))` once per top-level
+  document response that has TLS information. It returns early when the request has no web view
+  (`target_webview_id`), when it is not a top-level document (`mercury_rewrite::is_top_level_document`: destination
+  `Document` and not a nested browsing context), when the response is a redirect hop (a 3xx status, from a manual
+  redirect of a navigation), or when it has no TLS information. `MainFrameTlsInfo` (in
+  `mercury-embedder-traits/mercury/net.rs`) carries the protocol version, cipher suite, key-exchange group, ALPN
+  protocol, the HSTS flag and the certificate chain (DER, leaf first); `servo-embedder-traits` does not depend on
+  `servo-net-traits`, so the network thread converts it here (the engine's newtypes print their names, not numbers).
+- **Privacy:** the chain reaches the browser process only. `MainFrameTlsInfo`'s `Debug` prints the certificate
+  lengths, never their bytes, and `NetMsg`'s prints the variant name only; nothing is logged.
+- **Tested by:** `tests/mercury_request_path.rs` against a real TLS loopback server (`make_ssl_server`, its certificate
+  bound to `localhost`): a main-frame HTTPS document reports one message with its web view, URL, a certificate chain and
+  a protocol; a subresource, a nested frame navigation and a manual redirect hop report none; a plain HTTP document
+  reports none. The unit tests of `mercury-embedder-traits/mercury/net.rs` (`make vendored-tests`):
+  `the_security_info_debug_shows_no_certificate_bytes` and `the_net_message_did_not_make_the_wrapper_large`.
+- **Drop when:** Servo sends TLS facts to the embedder itself (an `EmbedderMsg` with the security info).
+### 11. Certificate exceptions can be revoked for real and restored (EC27) — new `mercury_client_slot.rs`; `http_loader.rs`, `resource_thread.rs`, `certificate_exceptions.rs`, `lib.rs`
+
+Made by lane net-2. `mercury_client_slot.rs` is new, PolyForm Noncommercial, copies nothing from another project.
+
+- **What:** `HttpState.client` is a `ClientSlot` (a `ServoClient` behind a lock plus the factory that builds a new one)
+  instead of the client; `obtain_response` takes `&context.state.client.get()`. A revoke that removed an exception calls
+  `ClientSlot::rebuild`, which drops the pooled connections opened under it (a request in flight keeps its clone and
+  finishes). `HttpState::restore_certificate_exception` adds a persisted decision without a prior failure record, refusing
+  an invalid host and an HSTS host. `resource_thread.rs` builds both slots from the same arguments as before.
+- **Why:** EC27: `hyper` has no per-host pool eviction, so a revoke must replace the client; and a persisted exception
+  must be restorable.
+- **Tested by:** `tests/certificate_exceptions.rs` (revoking drops pooled connections; an in-flight request finishes on the
+  old client; restore without a prior failure and its refusals; a revoke with nothing to remove does not rebuild; the list
+  shows restored and accepted entries).
+- **Drop when:** Servo can evict one host from its connection pool and restore exceptions itself.
+
+### 10. Cookie lifetime cap (EF12) and the scope that carries it — `mercury_partitions.rs`, `net_policy.rs`, `mercury_cookies.rs`, `lib.rs`
+
+Made by lane net-2 (decision N2-D10 in `.superpowers/sdd/plans/net-2-spec.md`).
+
+- **What:** `NetPolicy::set_cookie_lifetime_cap(Option<Duration>)` / `cookie_lifetime_cap()` (a `RwLock` in `Inner`,
+  `None` in `new()`: Servo 0.8's behaviour). `RequestContext::scope` puts the cap in `CookieScope::lifetime_cap`, and
+  `CookieStorage::push_scoped` calls `cap_lifetime(&mut cookie, scope.lifetime_cap, SystemTime::now())` before it routes
+  the cookie, so the HTTP header path, `document.cookie` and the WebSocket answer are all covered by that one call.
+  `cap_lifetime` shortens only a persistent cookie whose expiry is in the future: `expiry_time = min(expiry_time, now + cap)`.
+  A session cookie, a cookie with no cap and an expiry in the past (a deletion) are unchanged.
+- **Deviations from the plan:** `cap_lifetime` is `pub` (not `pub(crate)`), like the other items of `mercury_partitions.rs`,
+  because the integration tests cannot reach `pub(crate)` items. The loopback test observes the cap end to end (a zero cap expires a persistent
+  cookie, so it is never sent back, while a session cookie is) because `expiry_time` is not reachable from the tests; the exact arithmetic is covered by the pure tests.
+- **Tested by:** `tests/mercury_partitions.rs` (five pure tests: 500-day Max-Age capped to 180 days, a 10-day expiry
+  unchanged, a session cookie unchanged, no cap unchanged, a past expiry still a deletion) and
+  `tests/cookie_policy.rs::a_capped_cookie_is_not_sent_after_the_cap`.
+- **Drop when:** Servo has its own configurable cookie lifetime limit.
+
+### 11. SameSite looks at the ancestor chain (EC6b) and the lifetime-cap scope note
+
+Made by lane net-2 (2026-12-10, decision N2-D11 in `.superpowers/sdd/plans/net-2-spec.md`).
+
+- **What:** `mercury_cookies::is_same_site_request` returns false when the request's client has
+  `cross_site_ancestor` set (a field of `servo-net-traits`' `RequestClient`, see that crate's `MERCURY.md`), before it
+  compares the initiator and the top-level site. No hook line changes: the function is Mercury's.
+- **Why:** a frame `a.test` in `b.test` in `a.test` was same-site by initiator and top level, so `SameSite=Strict/Lax`
+  cookies went to it.
+- **Tested by:** `tests/cookie_policy.rs`: `a_frame_of_a_in_b_in_a_does_not_get_strict_cookies` (Strict and Lax withheld,
+  `None` sent), `a_same_site_chain_still_gets_strict_cookies`, `a_typed_address_is_unaffected`. Mutation: ignoring the flag
+  turns the first red.
+- **Drop when:** Servo implements the ancestor-chain SameSite rule.
 
 ## Running the tests
 

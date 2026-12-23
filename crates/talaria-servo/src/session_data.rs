@@ -3,11 +3,11 @@
 //! Data that must end with the browsing session even though Servo saves it in the profile:
 //! session cookies (no expiry) and the HTTP-authentication cache.
 //!
-//! The jar clean-up below reads `cookie_jar.json` as Servo 0.8.0 writes it: `CookieStorage`
-//! (`servo-net-0.8.0/cookie_storage.rs`) serialised with `serde_json`, an object whose
+//! The jar clean-up below reads `cookie_jar.json` as Servo 0.9.0 writes it: `CookieStorage`
+//! (`servo-net-0.9.0/cookie_storage.rs`) serialised with `serde_json`, an object whose
 //! `cookies_map` maps each host to a list of `ServoCookie`s (`cookie.rs`), each with a boolean
 //! `persistent`. **This depends on Servo's serialised format and must be re-checked at every
-//! Servo upgrade** (the fixture test `the_fixture_jar_was_written_by_the_servo_in_use` fails
+//! Servo upgrade** (the fixture test `the_current_engine_reads_the_previous_jar_and_writes_a_recognised_format` fails
 //! when the Servo version changes, to force that check). A jar in any other shape is left
 //! exactly as it is.
 
@@ -71,49 +71,90 @@ pub(crate) enum JarCleanup {
     Unchanged,
     /// The jar without its session cookies.
     Cleaned(Value),
-    /// Not the shape Servo 0.8.0 writes; leave the file alone.
+    /// Not the shape Servo 0.9.0 writes; leave the file alone.
     Unrecognised(&'static str),
 }
 
 /// Removes the non-persistent entries from a saved cookie jar, leaving everything else as it is.
+/// The jar's partitions (one nested jar per top-level site, CHIPS) are cleaned the same way, so a
+/// partitioned session cookie does not survive a crash-path restart either.
 pub(crate) fn without_session_cookies(jar: &Value) -> JarCleanup {
-    let Some(hosts) = jar.get("cookies_map").and_then(Value::as_object) else {
-        return JarCleanup::Unrecognised("no `cookies_map` object");
-    };
     // Check the whole jar before changing anything.
+    match jar_has_session_cookies(jar) {
+        Ok(false) => return JarCleanup::Unchanged,
+        Ok(true) => {}
+        Err(reason) => return JarCleanup::Unrecognised(reason),
+    }
+
+    let mut cleaned = jar.clone();
+    strip_session_cookies(&mut cleaned);
+    JarCleanup::Cleaned(cleaned)
+}
+
+/// Whether a cookie store (the jar or one of its partitions) holds a session cookie; an error
+/// names what is not the shape Servo writes.
+fn jar_has_session_cookies(store: &Value) -> Result<bool, &'static str> {
+    let Some(hosts) = store.get("cookies_map").and_then(Value::as_object) else {
+        return Err("no `cookies_map` object");
+    };
     let mut session_cookie_found = false;
     for entries in hosts.values() {
         let Some(entries) = entries.as_array() else {
-            return JarCleanup::Unrecognised("a host's cookies are not a list");
+            return Err("a host's cookies are not a list");
         };
         for entry in entries {
             match entry.get("persistent").and_then(Value::as_bool) {
                 Some(persistent) => session_cookie_found |= !persistent,
-                None => return JarCleanup::Unrecognised("a cookie has no boolean `persistent`"),
+                None => return Err("a cookie has no boolean `persistent`"),
             }
         }
     }
-    if !session_cookie_found {
-        return JarCleanup::Unchanged;
+    if let Some(partitions) = store.get("partitions") {
+        let Some(partitions) = partitions.as_object() else {
+            return Err("`partitions` is not an object");
+        };
+        for partition in partitions.values() {
+            session_cookie_found |= jar_has_session_cookies(partition)?;
+        }
     }
+    Ok(session_cookie_found)
+}
 
-    let mut cleaned = jar.clone();
-    if let Some(hosts) = cleaned
-        .get_mut("cookies_map")
-        .and_then(Value::as_object_mut)
-    {
+/// Drops the session cookies of one cookie store and of its partitions. A host (or partition) is
+/// dropped only when this removed its last cookie, so a name that was already empty stays.
+fn strip_session_cookies(store: &mut Value) {
+    if let Some(hosts) = store.get_mut("cookies_map").and_then(Value::as_object_mut) {
         hosts.retain(|_host, entries| {
             let Some(entries) = entries.as_array_mut() else {
                 return true;
             };
             let before = entries.len();
             entries.retain(|entry| entry.get("persistent").and_then(Value::as_bool) == Some(true));
-            // A host is dropped only when this removed its last cookie, so the jar does not
-            // keep the name of a site visited only for the session.
             !(entries.is_empty() && before > 0)
         });
     }
-    JarCleanup::Cleaned(cleaned)
+    if let Some(partitions) = store.get_mut("partitions").and_then(Value::as_object_mut) {
+        partitions.retain(|_site, partition| {
+            let had_cookies = !store_is_empty(partition);
+            strip_session_cookies(partition);
+            // A partition is dropped only when this removed its last cookie; one that was
+            // already empty stays, as a host that was already empty does.
+            !(had_cookies && store_is_empty(partition))
+        });
+    }
+}
+
+/// Whether a cookie store has no cookies left in it or in any of its partitions.
+fn store_is_empty(store: &Value) -> bool {
+    let no_hosts = store
+        .get("cookies_map")
+        .and_then(Value::as_object)
+        .is_none_or(|hosts| hosts.is_empty());
+    let no_partitions = store
+        .get("partitions")
+        .and_then(Value::as_object)
+        .is_none_or(|partitions| partitions.values().all(store_is_empty));
+    no_hosts && no_partitions
 }
 
 /// Removes the session cookies from the jar Servo saved in `config_dir`, writing the result
@@ -147,7 +188,7 @@ pub(crate) fn strip_session_cookies_from_saved_jar(config_dir: &Path) {
         JarCleanup::Cleaned(cleaned) => cleaned,
         JarCleanup::Unrecognised(reason) => {
             log::warn!(
-                "left {} as it is: not the cookie jar format of Servo 0.8.0 ({reason})",
+                "left {} as it is: not the cookie jar format of Servo 0.9.0 ({reason})",
                 path.display()
             );
             return;
@@ -408,13 +449,20 @@ mod tests {
     /// test fails: write a new jar with the new engine, replace the fixture, and check that
     /// `without_session_cookies` still understands it.
     #[test]
-    fn the_fixture_jar_was_written_by_the_servo_in_use() {
+    fn the_current_engine_reads_the_previous_jar_and_writes_a_recognised_format() {
         let lockfile = include_str!("../../../Cargo.lock");
         assert!(
-            lockfile.contains("name = \"servo\"\nversion = \"0.8.0\"\n"),
-            "Servo is no longer 0.8.0: re-check the cookie jar format and replace the fixture"
+            lockfile.contains("name = \"servo\"\nversion = \"0.9.0\"\n"),
+            "Servo is no longer 0.9.0: re-check the cookie jar format and replace the fixture"
         );
-        let jar = fixture();
+        // Keep a real 0.8 profile as upgrade coverage. Exercise the current engine's own
+        // serializer too: a newly written jar includes partitions, but no live listeners.
+        let previous: net::cookie_storage::CookieStorage =
+            serde_json::from_str(FIXTURE_JAR).expect("Servo can open the previous profile");
+        let jar = serde_json::to_value(previous).expect("serialize Servo's current jar");
+        assert!(jar["partitions"].is_object());
+        assert!(jar.get("listeners").is_none());
+        assert_eq!(jar["cookies_map"].as_object().unwrap().len(), 2);
         let cookies = jar["cookies_map"]
             .as_object()
             .expect("Servo's jar has a cookies_map object");
@@ -481,6 +529,66 @@ mod tests {
             cleaned["cookies_map"]["example.com"],
             Value::Array(Vec::new())
         );
+    }
+
+    #[test]
+    fn a_partitioned_session_cookie_is_removed_and_the_persistent_one_stays_partitioned() {
+        // A jar written after the CHIPS work: a partition per top-level site, each a nested jar.
+        let mut jar = fixture();
+        let persistent = persistent_entry();
+        jar["partitions"] = serde_json::json!({
+            "top.test": {
+                "version": 1,
+                "cookies_map": { "embed.test": [session_entry(), persistent.clone()] },
+                "max_per_host": 150,
+            },
+        });
+
+        let JarCleanup::Cleaned(cleaned) = without_session_cookies(&jar) else {
+            panic!("the jar has session cookies");
+        };
+
+        // The persistent cookie is still under its partition, not moved to the outer map.
+        assert_eq!(
+            cleaned["partitions"]["top.test"]["cookies_map"]["embed.test"],
+            Value::Array(vec![persistent])
+        );
+        assert!(
+            cleaned["cookies_map"].get("embed.test").is_none(),
+            "nothing is hoisted out of a partition"
+        );
+        // The unpartitioned clean-up still happened.
+        assert!(cleaned["cookies_map"].get("httpbin.org").is_none());
+    }
+
+    #[test]
+    fn a_partition_with_only_session_cookies_is_dropped() {
+        let mut jar = fixture();
+        jar["partitions"] = serde_json::json!({
+            "session-only.test": {
+                "version": 1,
+                "cookies_map": { "embed.test": [session_entry()] },
+                "max_per_host": 150,
+            },
+        });
+
+        let JarCleanup::Cleaned(cleaned) = without_session_cookies(&jar) else {
+            panic!("the jar has session cookies");
+        };
+
+        assert!(cleaned["partitions"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_partitioned_jar_in_another_shape_is_not_recognised() {
+        for partitions in [serde_json::json!(5), serde_json::json!({"top.test": []})] {
+            let mut jar = fixture();
+            jar["partitions"] = partitions;
+            assert!(
+                matches!(without_session_cookies(&jar), JarCleanup::Unrecognised(_)),
+                "{jar}"
+            );
+        }
     }
 
     #[test]

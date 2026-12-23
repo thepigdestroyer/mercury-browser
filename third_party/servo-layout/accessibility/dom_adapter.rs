@@ -45,9 +45,10 @@
 //!   are lowercase already, and the camel-case names of SVG elements correctly match nothing.
 
 use std::cell::RefCell;
+use std::ffi::c_void;
 
 use a11y_dom::{ComputedStyle, Document, Node, NodeId, NodeKind, Rect, Rendering};
-use layout_api::{AxesOverflow, LayoutElement, LayoutNode};
+use layout_api::{AxesOverflow, LayoutElement, LayoutNode, TrustedNodeAddress};
 use mercury_a11y::{HostState, NativeFlags, RangeValue};
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
@@ -93,6 +94,7 @@ const KNOWN_ATTRIBUTES: &[&str] = &[
     "aria-checked",
     "aria-colcount",
     "aria-colindex",
+    "aria-colindextext",
     "aria-colspan",
     "aria-controls",
     "aria-current",
@@ -125,6 +127,7 @@ const KNOWN_ATTRIBUTES: &[&str] = &[
     "aria-roledescription",
     "aria-rowcount",
     "aria-rowindex",
+    "aria-rowindextext",
     "aria-rowspan",
     "aria-selected",
     "aria-setsize",
@@ -212,7 +215,7 @@ fn lend<'a>(string: &str) -> &'a str {
 
 /// The flat-tree parent of a node.
 #[expect(unsafe_code)]
-fn flat_tree_parent(node: ServoLayoutNode<'_>) -> Option<ServoLayoutNode<'_>> {
+pub(super) fn flat_tree_parent(node: ServoLayoutNode<'_>) -> Option<ServoLayoutNode<'_>> {
     // SAFETY: `dangerous_flat_tree_parent` must only be called from the script thread while no
     // layout worker threads run. The accessibility update runs on the script thread after layout has
     // finished (`AccessibilityTree::update_tree`), and already walks parents the same way
@@ -249,6 +252,15 @@ pub(super) fn flat_children<'a, 'dom>(
 ) -> impl Iterator<Item = ServoLayoutNode<'dom>> + 'a {
     let none = is_frame_element(node) || is_text_control_widget(node);
     node.flat_tree_children().filter(move |_| !none)
+}
+
+/// The layout node of an opaque node, while an accessibility update runs: the opaque node is the
+/// address of a DOM node that the update keeps alive.
+#[expect(unsafe_code)]
+pub(super) fn layout_node_for_opaque<'dom>(opaque: OpaqueNode) -> ServoLayoutNode<'dom> {
+    let address = TrustedNodeAddress(opaque.0 as *const c_void);
+    // SAFETY: see above.
+    unsafe { ServoLayoutNode::new(&address) }
 }
 
 /// A node of the layout DOM as `mercury-a11y` sees it: an element or a text node.
@@ -549,6 +561,51 @@ fn widget_text(host: ServoLayoutNode<'_>) -> Option<String> {
     editor.is_element().then(|| own_text(&editor))
 }
 
+/// Mercury: A11Y-2 EE6-B. Whether this element is an `<input>` or a `<textarea>`: a text control
+/// (a password too: it must still drop stale runs when it becomes one).
+pub(super) fn is_text_control(node: &ServoLayoutNode<'_>) -> bool {
+    node.as_html_element().is_some_and(|element| {
+        *element.local_name() == local_name!("input") ||
+            *element.local_name() == local_name!("textarea")
+    })
+}
+
+/// Mercury: A11Y-2 EE6-B. The text nodes of a text control's user-agent widget, flattened (the
+/// widget's wrapper elements are not named), or none for a password (D7) or a non-text control.
+/// `widget_text` reads the same nodes for the control's value; the text-run walk builds the
+/// control's `TextRun` children from their fragments.
+pub(super) fn text_control_text_nodes(host: ServoLayoutNode<'_>) -> Vec<ServoLayoutNode<'_>> {
+    let Some(element) = host.as_element() else {
+        return Vec::new();
+    };
+    let name: &str = element.local_name();
+    if name != "input" && name != "textarea" {
+        return Vec::new();
+    }
+    if name == "input" {
+        let type_ = input_type_of(&element);
+        if type_ == "password" || !is_text_entry(name, &type_) {
+            return Vec::new();
+        }
+    }
+    let Some(first) = host.flat_tree_children().next() else {
+        return Vec::new();
+    };
+    if first.is_text_node() {
+        return vec![first];
+    }
+    let Some(editor) = first.flat_tree_children().next() else {
+        return Vec::new();
+    };
+    if !editor.is_element() {
+        return Vec::new();
+    }
+    editor
+        .flat_tree_children()
+        .filter(|child| child.is_text_node())
+        .collect()
+}
+
 /// The label of an `<option>`: its `label` attribute, else its text with whitespace collapsed.
 fn option_label(option: &ServoLayoutNode<'_>) -> String {
     if let Some(element) = option.as_element() &&
@@ -677,6 +734,20 @@ impl Rendering for AccDocument<'_> {
 }
 
 impl HostState for AccDocument<'_> {
+    /// Mercury: A11Y-2 EE9: the marker text of a list item, from its list style and its position
+    /// (the counter pass's number is not reachable from here; `value`/`start` are not applied).
+    fn list_marker_text<'n>(&'n self, node: AccNode<'n>) -> Option<String> {
+        if !node.is_element("li") {
+            return None;
+        }
+        let element = node.dom_node().as_element()?;
+        element.style_data()?;
+        let data = element.element_data();
+        let style = data.styles.get_primary()?;
+        let info = mercury_a11y::lists::list_item_info(self, node)?;
+        crate::lists::marker_string(&style.get_list().list_style_type, info.position as i32)
+    }
+
     fn native_flags<'n>(&'n self, node: AccNode<'n>) -> NativeFlags {
         let Some(element) = node.node.as_element() else {
             return NativeFlags::default();

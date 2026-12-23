@@ -138,6 +138,11 @@ pub trait ServoInternalsHelpers {
     fn is_servo_internal(cx: &mut JSContext, global: HandleObject) -> bool;
 }
 
+// Mercury: the ext lane's extension bridge (ext-engine-a, EE24): its `Func` gate.
+pub trait MercuryExtensionBridgeHelpers {
+    fn is_extension_context(cx: &mut JSContext, global: HandleObject) -> bool;
+}
+
 pub trait TestBindingHelpers {
     fn condition_satisfied(cx: &mut JSContext, global: HandleObject) -> bool;
     fn condition_unsatisfied(cx: &mut JSContext, global: HandleObject) -> bool;

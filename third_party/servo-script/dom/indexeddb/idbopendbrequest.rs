@@ -193,6 +193,19 @@ impl IDBOpenDBRequest {
         // Step 10.4: Set transaction’s state to active.
         transaction.set_active_flag(true);
 
+        // Mercury: fill the rows of the indexes that the existing database has and that have
+        // none (a database written before STO-1b), before the page's upgrade handler runs: a
+        // query on such an index during the upgrade waits for its backfill and then sees its
+        // records (STO-1b review H1). A failure to queue it aborts the upgrade, since carrying
+        // on would let index queries silently return nothing.
+        if let Err(error) = transaction.queue_index_migrations(cx) {
+            warn!("indexeddb: could not queue the migration of existing indexes: {error:?}");
+            transaction.set_active_flag(false);
+            transaction.initiate_abort(cx, error);
+            transaction.request_backend_abort();
+            return;
+        }
+
         // Step 10.5: Let didThrow be the result of firing a version change event
         // named upgradeneeded at request with old version and version.
         let did_throw = IDBVersionChangeEvent::fire_version_change_event(

@@ -26,12 +26,6 @@ pub struct ExitClearing {
     pub cache: bool,
 }
 
-impl ExitClearing {
-    pub(crate) const fn clears_anything(self) -> bool {
-        self.cookies_and_site_data || self.cache
-    }
-}
-
 /// Settings the browser can change while the engine runs. Clones share one state, which the
 /// engine reads when it acts: the content blocker at every load, the clean-up at quit. So a
 /// change never waits for the engine, and the value used at quit is the last one set.
@@ -165,6 +159,31 @@ impl Default for EngineSwitches {
     }
 }
 
+/// The HTTP cache operations the exit clean-up needs, so that its test needs no engine.
+pub(crate) trait CacheStore {
+    /// Writes the in-memory cache entries to the disk cache (EF11).
+    fn store_http_cache_to_disk(&self);
+    /// Empties the HTTP cache, memory and disk.
+    fn clear_cache(&self);
+}
+
+impl CacheStore for servo::Servo {
+    fn store_http_cache_to_disk(&self) {
+        self.network_manager().store_http_cache_to_disk();
+    }
+
+    fn clear_cache(&self) {
+        self.network_manager().clear_cache();
+    }
+}
+
+/// The storage kinds "cookies and site data" covers: web storage and net-2's client storage
+/// (IndexedDB, Cache Storage, service-worker registrations). The HTTP cache has its own flag,
+/// and cookies are cleared through `clear_cookies`.
+fn site_data_storage() -> StorageType {
+    crate::site_data::site_data_storage()
+}
+
 /// Clears what `clearing` names while Servo still runs, so that the files it writes at exit
 /// no longer hold it. A failure is logged (see `run_contained`). Sites covered by `keep` are
 /// left in place (site-data lane).
@@ -174,7 +193,7 @@ pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing, keep: 
             if keep.is_empty() {
                 let site_data = servo.site_data_manager();
                 site_data.clear_cookies(None);
-                let storage = StorageType::Local | StorageType::Session;
+                let storage = site_data_storage();
                 let sites = site_data
                     .site_data(storage)
                     .into_iter()
@@ -195,16 +214,28 @@ pub(crate) fn clear_at_exit(servo: &servo::Servo, clearing: ExitClearing, keep: 
             }
         });
     }
+    store_or_clear_cache(servo, clearing);
+}
+
+/// At quit: the HTTP cache is written to disk (EF11) unless the user asked for it to be
+/// cleared, in which case it is emptied instead (and its files removed after the engine has
+/// gone; see [`remove_site_data_files`]).
+fn store_or_clear_cache(cache: &dyn CacheStore, clearing: ExitClearing) {
     if clearing.cache {
         run_contained("clearing the cache at exit", || {
-            servo.network_manager().clear_cache();
+            cache.clear_cache();
             log::info!("cleared the HTTP cache at exit");
+        });
+    } else {
+        run_contained("writing the HTTP cache at exit", || {
+            cache.store_http_cache_to_disk();
+            log::info!("wrote the HTTP cache to disk at exit");
         });
     }
 }
 
 /// The files and directories in Servo's profile directory that hold cookies and site data
-/// (Servo 0.8.0: `servo-net` `cookie_storage`, `servo-storage` `webstorage`, `client_storage`
+/// (Servo 0.9.0: `servo-net` `cookie_storage`, `servo-storage` `webstorage`, `client_storage`
 /// for IndexedDB and `cache_storage`). The storage roots go whole: Servo recreates them with
 /// `create_dir_all` when it starts. Re-check at every Servo upgrade (a test fails then).
 const SITE_DATA_FILES: [&str; 2] = ["cookie_jar.json", "localstorage.json"];
@@ -320,21 +351,9 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_is_cleared_by_default() {
-        assert!(!ExitClearing::default().clears_anything());
-        assert!(
-            ExitClearing {
-                cache: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
-        );
-        assert!(
-            ExitClearing {
-                cookies_and_site_data: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
-        );
+        let clearing = ExitClearing::default();
+        assert!(!clearing.cookies_and_site_data);
+        assert!(!clearing.cache);
     }
 
     #[test]
@@ -588,6 +607,49 @@ pub(crate) mod tests {
         assert!(remaining(directory.path()).is_empty());
     }
 
+    #[test]
+    fn clear_at_exit_stores_the_http_cache_unless_it_is_being_cleared() {
+        #[derive(Default)]
+        struct RecordingCache(std::cell::RefCell<Vec<&'static str>>);
+
+        impl CacheStore for RecordingCache {
+            fn store_http_cache_to_disk(&self) {
+                self.0.borrow_mut().push("store");
+            }
+            fn clear_cache(&self) {
+                self.0.borrow_mut().push("clear");
+            }
+        }
+
+        for (clearing, expected) in [
+            (
+                ExitClearing {
+                    cookies_and_site_data: true,
+                    cache: false,
+                },
+                &["store"][..],
+            ),
+            (
+                ExitClearing {
+                    cookies_and_site_data: false,
+                    cache: true,
+                },
+                &["clear"][..],
+            ),
+            (
+                ExitClearing {
+                    cookies_and_site_data: true,
+                    cache: true,
+                },
+                &["clear"][..],
+            ),
+        ] {
+            let cache = RecordingCache::default();
+            store_or_clear_cache(&cache, clearing);
+            assert_eq!(*cache.0.borrow(), expected, "{clearing:?}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_symlinked_storage_root_is_unlinked_not_followed() {
@@ -620,15 +682,15 @@ pub(crate) mod tests {
         assert!(std::fs::symlink_metadata(directory.path().join("clientstorage")).is_err());
     }
 
-    /// The store names come from Servo 0.8.0's sources (see `SITE_DATA_DIRECTORIES`). When
+    /// The store names come from Servo 0.9.0's sources (see `SITE_DATA_DIRECTORIES`). When
     /// Servo is upgraded this test fails: check where the new version keeps cookies, web
     /// storage, IndexedDB and Cache Storage, update the lists, then this version number.
     #[test]
     fn the_site_data_layout_was_read_from_the_servo_in_use() {
         let lockfile = include_str!("../../../Cargo.lock");
         assert!(
-            lockfile.contains("name = \"servo\"\nversion = \"0.8.0\"\n"),
-            "Servo is no longer 0.8.0: re-check where it keeps site data"
+            lockfile.contains("name = \"servo\"\nversion = \"0.9.0\"\n"),
+            "Servo is no longer 0.9.0: re-check where it keeps site data"
         );
     }
 }

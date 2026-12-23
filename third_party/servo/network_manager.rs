@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use net_traits::ResourceThreads;
+use servo_base::generic_channel;
 use servo_constellation_traits::EmbedderToConstellationMessage;
 
 use crate::proxies::ConstellationProxy;
@@ -98,11 +99,39 @@ impl NetworkManager {
         self.private_resource_threads.clear_hsts_host(host);
     }
 
-    pub fn revoke_certificate_exception(&self, host: &str) {
+    // Mercury: clears the HTTP cache entries of the given sites (EC11, net-2).
+    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
+        self.public_resource_threads.clear_cache_for_sites(sites);
+        self.private_resource_threads.clear_cache_for_sites(sites);
+    }
+
+    // Mercury: certificate exceptions of both network stacks (EC27, net-2). A revoke replaces the
+    // HTTP client of each, so the connections opened under the exception are dropped in a normal
+    // window and in a private one.
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let mut entries = self.public_resource_threads.certificate_exceptions();
+        entries.extend(self.private_resource_threads.certificate_exceptions());
+        entries.sort();
+        entries.dedup();
+        entries
+    }
+
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
         self.public_resource_threads
-            .revoke_certificate_exception(host);
+            .revoke_certificate_exception(host) +
+            self.private_resource_threads
+                .revoke_certificate_exception(host)
+    }
+
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        self.public_resource_threads
+            .restore_certificate_exception(host, certificate)?;
         self.private_resource_threads
-            .revoke_certificate_exception(host);
+            .restore_certificate_exception(host, certificate)
     }
 
     /// Set the network online state. This controls the value of [`navigator.onLine`]
@@ -114,5 +143,13 @@ impl NetworkManager {
             .send(EmbedderToConstellationMessage::SetNetworkOnlineState(
                 online,
             ));
+    }
+
+    /// Stores the http cache to disk.
+    pub fn store_http_cache_to_disk(&self) {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        self.constellation_proxy
+            .send(EmbedderToConstellationMessage::StoreCacheToDisk(sender));
+        let _ = receiver.recv();
     }
 }

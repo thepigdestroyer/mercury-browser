@@ -11,15 +11,15 @@ use std::rc::Rc;
 
 use content_security_policy::sandboxing_directive::SandboxingFlagSet;
 use crossbeam_channel::Sender;
+use embedder_traits::ViewportDetails;
 use embedder_traits::user_contents::UserContentManagerId;
-use embedder_traits::{ViewportDetails, WebDriverLoadStatus};
 use http::header;
 use js::context::JSContext;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::fetch::fetch_controller::FetchController;
 use net_traits::pub_domains::Site;
 use net_traits::request::{
-    CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode,
+    CacheMode, CredentialsMode, InsecureRequestsPolicy, Origin, PreloadedResources, RedirectMode,
     RequestBuilder, RequestClient, RequestMode,
 };
 use net_traits::response::ResponseInit;
@@ -45,6 +45,7 @@ use crate::dom::document::AbortReason;
 use crate::dom::element::Element;
 use crate::dom::html::htmliframeelement::HTMLIFrameElement;
 use crate::dom::node::node::NodeTraits;
+use crate::dom::security::csp::CspReporting;
 use crate::dom::window::Window;
 use crate::dom::windowproxy::WindowProxy;
 use crate::event_loop::script_thread::ScriptThread;
@@ -228,6 +229,9 @@ impl InProgressLoad {
     pub(crate) fn request_builder(
         &mut self,
         network_partition_key: Option<Site>,
+        // Mercury: whether this load's ancestor chain crosses a site (EC6b, SameSite), from
+        // `ScriptThread::cross_site_ancestor_of_load`.
+        cross_site_ancestor: bool,
     ) -> RequestBuilder {
         let client_origin = match self.load_data.load_origin {
             LoadOrigin::Script(ref initiator_origin) => initiator_origin.immutable().clone(),
@@ -248,11 +252,16 @@ impl InProgressLoad {
             origin: Origin::Origin(client_origin),
             is_nested_browsing_context: self.parent_info.is_some(),
             insecure_requests_policy,
+            upgrade_insecure_navigations_set: self
+                .load_data
+                .inherited_upgrade_insecure_navigations_set
+                .clone(),
             has_trustworthy_ancestor_origin: self.load_data.has_trustworthy_ancestor_origin,
             network_partition_key,
             // Mercury: only a load that did not come from a script is the browser's own (a typed address, a
             // reload, a history traversal, WebDriver); see `RequestClient::browser_initiated_navigation`.
             browser_initiated_navigation: !matches!(self.load_data.load_origin, LoadOrigin::Script(_)),
+            cross_site_ancestor,
         };
 
         let mut request_builder = RequestBuilder::new(
@@ -273,10 +282,15 @@ impl InProgressLoad {
         .redirect_mode(RedirectMode::Manual)
         .crash(self.load_data.crash.clone())
         .client(request_client)
+        .user_activation(self.load_data.has_transient_activation)
         .url_list(self.url_list.clone());
 
         request_builder.reload_navigation = self.load_data.reload_navigation;
         request_builder.history_navigation = self.load_data.history_navigation;
+        // Mercury: a reload that bypasses the cache (H20).
+        if crate::mercury_page::reload::take_bypass() {
+            request_builder.cache_mode = CacheMode::Reload;
+        }
 
         if !request_builder.headers.contains_key(header::ACCEPT) {
             request_builder
@@ -394,6 +408,11 @@ pub(crate) fn navigate(
         load_data.reload_navigation = true;
     }
 
+    // Step 2. Let sourceSnapshotParams be the result of snapshotting source snapshot params given sourceDocument.
+    // TODO: Fully implement 'sourceSnaphotParams'. For now, we only store the parameters that we
+    // care about directly in 'LoadData'.
+    load_data.has_transient_activation = window.has_transient_activation();
+
     // Step 3. Let initiatorOriginSnapshot be sourceDocument's origin.
     let initiator_origin_snapshot = &load_data.load_origin;
 
@@ -457,15 +476,8 @@ pub(crate) fn navigate(
     {
         // Step 14.1. Navigate to a fragment given navigable, url, historyHandling,
         // userInvolvement, sourceElement, navigationAPIState, and navigationId.
-        let webdriver_sender = window.webdriver_load_status_sender();
-        if let Some(ref sender) = webdriver_sender {
-            let _ = sender.send(WebDriverLoadStatus::NavigationStart);
-        }
         navigate_to_fragment(cx, window, &load_data.url, history_handling);
         // Step 14.2. Return.
-        if let Some(sender) = webdriver_sender {
-            let _ = sender.send(WebDriverLoadStatus::NavigationStop);
-        }
         return;
     }
 
@@ -483,9 +495,6 @@ pub(crate) fn navigate(
     // and a new WebDriver BiDi navigation status whose id is navigationId,
     // status is "pending", and url is url.
     // TODO
-    if let Some(sender) = window.webdriver_load_status_sender() {
-        let _ = sender.send(WebDriverLoadStatus::NavigationStart);
-    }
 
     // Step 18. If navigable's ongoing navigation is "traversal", then:
     // TODO
@@ -543,13 +552,31 @@ pub(crate) fn navigate(
     // fetch quota for navigable's container given url's origin.
     // TODO: Implement this.
 
+    // Mercury: PERM-1 (EC19): the CSP pre-navigation check for a form
+    // submission, so that `form-action` applies to http(s) forms too. The
+    // `javascript:` branch above runs the same check when it evaluates the URL.
+    if load_data.is_form_submission {
+        let initiator = load_data.creator_pipeline_id.and_then(ScriptThread::find_window);
+        let initiator_global = match initiator.as_deref() {
+            Some(initiator) => initiator.as_global_scope(),
+            None => window.as_global_scope(),
+        };
+        if initiator_global.call_on_csp_list(|csp_list| {
+            csp_list.should_navigation_request_be_blocked(cx, initiator_global, &mut load_data, None)
+        }) {
+            return;
+        }
+    }
+
     // Step 24. In parallel, run these steps:
     //
     // TODO: in parallel
 
+    // Mercury: a scheme that does not fetch never unloads the document (H19).
+    let unloads = !crate::mercury_page::refused::is_non_fetch_scheme(&load_data.url);
     // Step 24.1. Let unloadPromptCanceled be the result of checking if unloading
     // is canceled for navigable's active document's inclusive descendant navigables.
-    let unload_prompt_canceled = document.check_if_unloading_is_cancelled(cx, false);
+    let unload_prompt_canceled = !unloads || document.check_if_unloading_is_cancelled(cx, false);
     // Step 24.2. If unloadPromptCanceled is not "continue",
     // or navigable's ongoing navigation is no longer navigationId:
     //
@@ -566,13 +593,15 @@ pub(crate) fn navigate(
     // Step 24.4. Queue a global task on the navigation and traversal task source given
     // navigable's active window to abort a document and its descendants given navigable's
     // active document.
-    let trusted_document = Trusted::new(&*document);
-    window
-        .task_manager()
-        .navigation_and_traversal_task_source()
-        .queue(task!(abort_a_document_and_its_descendants: move |cx| {
-            trusted_document.root().abort_a_document_and_its_descendants(cx, AbortReason::Navigate);
-        }));
+    if unloads {
+        let trusted_document = Trusted::new(&*document);
+        window
+            .task_manager()
+            .navigation_and_traversal_task_source()
+            .queue(task!(abort_a_document_and_its_descendants: move |cx| {
+                trusted_document.root().abort_a_document_and_its_descendants(cx, AbortReason::Navigate);
+            }));
+    }
 
     // Step 24.9. Attempt to populate the history entry's document for historyEntry,
     // given navigable, "navigate", sourceSnapshotParams, targetSnapshotParams,

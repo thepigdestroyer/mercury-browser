@@ -22,6 +22,7 @@ use crate::accessibility::AccessibilitySink; // a11y-1
 use crate::adblocker::ContentBlocker;
 use crate::clipboard::{ClipboardRead, TabClipboard, UserActivationCheck};
 // protections-ui
+use crate::content_sandbox::{SandboxSetting, sandbox_for_run};
 use crate::document_starts::DocumentStarts;
 // devtools
 use crate::devtools::DevtoolsHandle;
@@ -138,6 +139,10 @@ pub struct RuntimeOptions {
     /// the engine inside a test binary, which cannot be a content process (the engine tests of
     /// `tests/view_source_engine.rs`); the application never sets it.
     pub single_process: bool,
+    // content sandbox (R14 EC1)
+    /// Whether content processes are confined, from `--sandbox` / `--no-sandbox`; the staged
+    /// default is off (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`).
+    pub sandbox: SandboxSetting,
     // net: third-party cookies and Global Privacy Control (`net_policy.rs`).
     /// The network policy at start: Global Privacy Control is read now (a change applies at the next
     /// start), third-party cookie blocking also live through `ServoRuntime::switches`.
@@ -146,6 +151,10 @@ pub struct RuntimeOptions {
     /// Start Servo's remote-debugging devtools server (the Develop menu), loopback only and
     /// behind a prompt for every client. Read at start only.
     pub remote_debugging: bool,
+    // page-1: the screen wake lock's OS side (`wake_lock.rs`).
+    /// What keeps the display awake while a page holds a screen wake lock. `None` keeps Servo's
+    /// default delegate, which does nothing on this side.
+    pub display_awake: Option<crate::wake_lock::DisplayAwakeHandle>,
 }
 
 impl Default for RuntimeOptions {
@@ -160,11 +169,13 @@ impl Default for RuntimeOptions {
             system_proxy: None,
             http_disk_cache_dir: None,
             geolocation: GeolocationSetup::Off,
-            single_process: false, // sh-pages
+            single_process: false,            // sh-pages
+            sandbox: SandboxSetting::Default, // the staged default is off
             // net: the owner's defaults, third-party cookies blocked and GPC on.
             net_policy: crate::net_policy::NetPolicySetup::default(),
             // devtools: off until the Develop menu turns it on.
             remote_debugging: false,
+            display_awake: None,
         }
     }
 }
@@ -229,10 +240,16 @@ impl ServoRuntime {
             .http_disk_cache_dir
             .as_deref()
             .map(repair_http_disk_cache);
-        let mut options = mercury_options(runtime_options.config_dir.clone());
+        let mut options =
+            mercury_options(runtime_options.config_dir.clone(), runtime_options.sandbox);
         options.multiprocess &= !runtime_options.single_process; // sh-pages
+        // content sandbox: a single-process run never claims one.
+        options.sandbox = sandbox_for_run(runtime_options.sandbox, options.multiprocess);
         let multiprocess_enabled = options.multiprocess;
         let sandbox_enabled = options.sandbox;
+        if runtime_options.sandbox == SandboxSetting::Off {
+            log::warn!("--no-sandbox: the content sandbox is off for this run");
+        }
         let mut preferences = mercury_preferences(&runtime_options);
         // net: the process's network policy and `privacy_gpc_enabled`, from the one setting (net_policy.rs).
         crate::net_policy::install(&runtime_options.net_policy, &mut preferences);
@@ -253,12 +270,17 @@ impl ServoRuntime {
                 https_policy: Arc::clone(&view_source_https),
             },
         );
-        let inner = ServoBuilder::default()
+        let mut builder = ServoBuilder::default()
             .opts(options)
             .preferences(preferences)
             .event_loop_waker(Box::new(event_loop_waker))
-            .protocol_registry(registry)
-            .build();
+            .protocol_registry(registry);
+        // page-1: the screen wake lock's OS side, when the app has one.
+        if let Some(display_awake) = runtime_options.display_awake.clone() {
+            builder = builder
+                .wake_lock_delegate(Box::new(crate::wake_lock::MercuryWakeLock(display_awake.0)));
+        }
+        let inner = builder.build();
         inner.setup_logging();
         log_proxy_settings(runtime_options.system_proxy.as_ref());
         if let Some(CacheCheck::Removed(reason)) = cache_check {
@@ -408,6 +430,69 @@ impl ServoRuntime {
     pub fn protections(&self) -> ProtectionsHandle {
         self.protection.clone()
     }
+    /// The TLS facts of the page `tab` shows at `url`, if the engine reported them for that URL
+    /// (EC26): protocol, cipher, key exchange, ALPN, HSTS and the certificate chain. Only the
+    /// fields, never a certificate byte in a log.
+    pub fn main_frame_security_info(
+        &self,
+        tab: TabId,
+        url: &Url,
+    ) -> Option<mercury_net_policy::TlsFacts> {
+        crate::net_messages::security_info_for_page(tab, url)
+    }
+
+    /// Writes the in-memory HTTP cache to the disk cache (EF11). The browser calls it at quit
+    /// unless the user asked for the cache to be cleared (then it clears it instead).
+    pub fn store_http_cache_to_disk(&self) {
+        crate::site_data::contained("writing the HTTP cache", || {
+            self.servo().network_manager().store_http_cache_to_disk();
+        });
+    }
+
+    /// The certificate exceptions the network state holds (session only): host and the SHA-256
+    /// of the accepted certificate.
+    pub fn certificate_exceptions(
+        &self,
+    ) -> Vec<crate::certificate_exceptions::CertificateException> {
+        crate::site_data::contained("reading the certificate exceptions", || {
+            self.servo()
+                .network_manager()
+                .certificate_exceptions()
+                .into_iter()
+                .map(crate::certificate_exceptions::CertificateException::from)
+                .collect()
+        })
+    }
+
+    /// Revokes every certificate exception of `host`, dropping the connections opened under them;
+    /// returns how many were revoked.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        crate::site_data::contained("revoking a certificate exception", || {
+            self.servo()
+                .network_manager()
+                .revoke_certificate_exception(host)
+        })
+    }
+
+    /// Restores a certificate exception from a persisted decision. The error is the engine's
+    /// stable code (`invalid-host`, `hsts-host`).
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.servo()
+                .network_manager()
+                .restore_certificate_exception(host, certificate)
+        }))
+        .unwrap_or_else(|_| {
+            log::error!(
+                "restoring a certificate exception failed (the engine's resource threads did not answer)"
+            );
+            Err("unavailable".to_owned())
+        })
+    }
 
     // blocklists
     /// Where compiled filter-list engines are handed to the content blocker.
@@ -465,6 +550,27 @@ impl ServoRuntime {
     pub fn spin_event_loop(&self) {
         self.redraw_waker.acknowledge();
         self.inner.spin_event_loop();
+    }
+
+    // page-1: the page lane's state, for the shell.
+    /// Who the document of `pipeline` is, if it announced itself.
+    pub fn requester(&self, pipeline: servo::PipelineId) -> Option<servo::RequesterInfo> {
+        crate::page_messages::requester(pipeline)
+    }
+
+    /// The last main-document response of `tab`.
+    pub fn main_document_response(&self, tab: TabId) -> Option<servo::MainDocumentResponse> {
+        crate::page_messages::main_document_response(tab)
+    }
+
+    /// The answer to unload question `request_id`, taken once.
+    pub fn take_unload_result(&self, request_id: u64) -> Option<bool> {
+        crate::page_messages::take_unload_result(request_id)
+    }
+
+    /// Whether the last stop of `tab` had a pending navigation.
+    pub fn last_load_stopped(&self, tab: TabId) -> Option<bool> {
+        crate::page_messages::last_load_stopped(tab)
     }
 
     // tabs opened by pages
@@ -553,22 +659,21 @@ impl Drop for ServoRuntime {
         // Web views opened by pages and never taken close while Servo still runs.
         drop(self.page_tabs.adopted.take());
         let clearing = self.switches.clear_on_exit();
-        if clearing.clears_anything() {
-            clear_at_exit(&self.inner, clearing, &self.switches.keep_on_exit());
-        }
+        // Persist the HTTP cache even when no data is cleared.
+        clear_at_exit(&self.inner, clearing, &self.switches.keep_on_exit());
         if self.after_engine_cleanup.is_some() {
             end_session_cookies(&self.inner);
         }
     }
 }
 
-fn mercury_options(config_dir: Option<PathBuf>) -> Opts {
+fn mercury_options(config_dir: Option<PathBuf>, sandbox: SandboxSetting) -> Opts {
     Opts {
         // Servo 0.8.0 content-process isolation renders correctly in Mercury.
-        // Keep the operating-system sandbox disabled independently: the
-        // current Linux gaol path is not yet reliable enough for a release.
+        // The content sandbox is macOS-only and staged off by default
+        // (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`); `--sandbox` turns it on.
         multiprocess: true,
-        sandbox: false,
+        sandbox: crate::content_sandbox::sandbox_enabled(sandbox),
         // With `hard_fail`, a page that panics would exit the whole browser; without it,
         // Servo replaces the page with its crash page and reports it through `notify_crashed`.
         hard_fail: false,
@@ -1144,6 +1249,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
                 self.content_blocker
                     .protections()
                     .document_changed(self.tab_id);
+                // page-1: the old page's main-document response and stop flag end with it.
+                crate::page_messages::main_frame_load_started(self.tab_id);
                 // controls: requests of the page being left are dropped.
                 self.drop_controls();
                 self.load_metrics.borrow_mut().start(Instant::now());
@@ -1243,6 +1350,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
     // tabs opened and closed by pages
     /// Must be answered here: the constellation and the opener's script thread wait for it.
     fn request_create_new(&self, parent: servo::WebView, request: servo::CreateNewWebViewRequest) {
+        // page-1: how the opening was asked for (activation, tab or pop-up), recorded by script.
+        let hints = crate::page_messages::take_open_hints(self.tab_id);
         let Some(page_tabs) = self.page_tabs.upgrade() else {
             return;
         };
@@ -1286,9 +1395,14 @@ impl servo::WebViewDelegate for BrowserDelegate {
             let _send_result = browser_event_sender.send(TabEvent::new(tab_id, event));
         }
         info!(
-            "tab {}: page opened tab {}",
+            "tab {}: page opened tab {} ({:?}, activation: {})",
             self.tab_id.value(),
-            tab_id.value()
+            tab_id.value(),
+            hints
+                .as_ref()
+                .map(|hints| hints.disposition)
+                .unwrap_or(servo::OpenDisposition::ForegroundTab),
+            hints.as_ref().is_some_and(|hints| hints.user_activation)
         );
         let web_view = ServoWebView::new(
             HandleThenCleanup::new(inner, page_tabs.after_engine_cleanup.clone()),
@@ -1399,6 +1513,14 @@ impl servo::WebViewDelegate for BrowserDelegate {
         _web_view: servo::WebView,
         message: servo::MercuryEmbedderMsg,
     ) {
+        // The text lane's field focus is resolved here: the control store is shared with the
+        // web view, and the event must name the browser's id for the input.
+        if let servo::MercuryEmbedderMsg::Text(servo::TextMsg::FieldFocus(focus)) = message {
+            if let Some(event) = self.controls.field_focus_event(*focus) {
+                self.send_browser_event(event);
+            }
+            return;
+        }
         crate::mercury_messages::handle(Some(self.tab_id), message, &|event| {
             self.send_browser_event(event);
         });
@@ -1512,6 +1634,58 @@ impl servo::ClipboardDelegate for BrowserDelegate {
                 "tab {}: refused a page's clipboard write without a user gesture",
                 self.tab_id.value()
             );
+        }
+    }
+
+    fn set_items(&self, _web_view: servo::WebView, write: servo::ClipboardWriteRequest) {
+        let items = write
+            .write()
+            .items
+            .iter()
+            .map(|item| talaria_core::PasteboardItem {
+                mime: item.mime.clone(),
+                bytes: item.bytes.clone(),
+            })
+            .collect::<Vec<_>>();
+        let image = write
+            .write()
+            .image
+            .as_ref()
+            .map(|image| talaria_core::PasteboardImage {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba.clone(),
+            });
+        if self.clipboard.write_items(&items, image.as_ref()) {
+            write.accept();
+        } else {
+            log::debug!(
+                "tab {}: refused a page's clipboard write without a user gesture",
+                self.tab_id.value()
+            );
+            write.refuse(servo::ClipboardRefusal::NotAllowed);
+        }
+    }
+
+    fn get_items(&self, _web_view: servo::WebView, read: servo::ClipboardReadRequest) {
+        match self.clipboard.read_items(&read.read().mimes) {
+            Some(items) => {
+                let items = items
+                    .into_iter()
+                    .map(|item| servo::ClipboardItem {
+                        mime: item.mime,
+                        bytes: item.bytes,
+                    })
+                    .collect();
+                read.items(items);
+            }
+            None => {
+                log::debug!(
+                    "tab {}: refused a page's clipboard read (no user gesture, or script reads are off)",
+                    self.tab_id.value()
+                );
+                read.refuse(servo::ClipboardRefusal::NotAllowed);
+            }
         }
     }
 }
@@ -1690,19 +1864,20 @@ mod tests {
 
     #[test]
     fn enables_content_process_isolation() {
-        assert!(mercury_options(None).multiprocess);
-    }
-
-    #[test]
-    fn keeps_the_unreliable_os_sandbox_disabled() {
-        assert!(!mercury_options(None).sandbox);
+        assert!(mercury_options(None, SandboxSetting::Default).multiprocess);
     }
 
     use super::*;
 
     #[test]
+    fn the_content_sandbox_is_off_by_default_until_the_flip() {
+        const { assert!(!crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON) };
+        assert!(!mercury_options(None, SandboxSetting::Default).sandbox);
+    }
+
+    #[test]
     fn hard_fail_is_disabled() {
-        assert!(!mercury_options(None).hard_fail);
+        assert!(!mercury_options(None, SandboxSetting::Default).hard_fail);
     }
 
     #[test]
@@ -1710,10 +1885,13 @@ mod tests {
         let config_dir = PathBuf::from("/profile/servo");
 
         assert_eq!(
-            mercury_options(Some(config_dir.clone())).config_dir,
+            mercury_options(Some(config_dir.clone()), SandboxSetting::Default).config_dir,
             Some(config_dir)
         );
-        assert_eq!(mercury_options(None).config_dir, None);
+        assert_eq!(
+            mercury_options(None, SandboxSetting::Default).config_dir,
+            None
+        );
     }
 
     #[test]
@@ -1882,8 +2060,14 @@ mod tests {
     fn the_first_two_waves_preferences_exist_and_stay_off() {
         for enabled in [true, false] {
             let preferences = preferences_with_experimental_web_features(enabled);
+            // `dom_media_source_enabled` is not pinned: `mse_enabled` always sets it from the
+            // product default (`MSE_ON_BY_DEFAULT`), so the flip is one constant. Checked below.
+            assert_eq!(
+                preferences.dom_media_source_enabled,
+                crate::engine_prefs::MSE_ON_BY_DEFAULT,
+                "dom_media_source_enabled follows the product default (experimental features: {enabled})"
+            );
             for name in [
-                "dom_media_source_enabled",
                 "dom_media_capabilities_enabled",
                 "dom_eme_enabled",
                 "dom_picture_in_picture_enabled",
@@ -1965,7 +2149,7 @@ mod tests {
             assert_eq!(
                 preferences.stylo_prefs,
                 "layout.css.nth-child-of.enabled=true,layout.css.counters.enabled=true,\
-                 layout.css.text-overflow.enabled=true"
+                 layout.css.text-overflow.enabled=true,layout.css.scroll-behavior.enabled=true"
             );
             // Every name is one Stylo has (the engine ignores names it does not know).
             assert!(servo::prefs::apply_stylo_prefs(&preferences.stylo_prefs).is_empty());

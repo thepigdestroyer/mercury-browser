@@ -1,9 +1,9 @@
-# Patched servo-net-traits 0.8.0
+# Patched servo-net-traits 0.9.0
 
-This directory vendors `servo-net-traits` 0.8.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
+This directory vendors `servo-net-traits` 0.9.0 under its own licence (`MPL-2.0` in its `Cargo.toml`).
 It is the crate exactly as published on crates.io (checksum
-`80e6ac24573425319af0ac9dbc3ec7eec925b9da656902a15815506fd5e3e417`), built from https://github.com/servo/servo at commit
-`4e136d8ef31b7c4748fbfac606ca463f3efd7537`, path `components/shared/net`,
+`834bd68f32a2e2e0f1469062b6e9470056309fa0d8ab7b0ee9e92e40d514ebb7`), built from https://github.com/servo/servo at commit
+`d3c09dcb1e33f1106af961a2bb2e9db953b1edf8`, path `components/shared/net`,
 plus Mercury's changes in `third_party/patches/servo-net-traits.patch`.
 `third_party/vendor.toml` records where it came from.
 
@@ -49,6 +49,57 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** the handling in `servo-net/tests/hsts.rs` (`make test-servo-net`) and the
   `talaria-servo` wrappers.
 - **Drop when:** Servo offers HSTS-list inspection and mutation in its embedder API.
+
+## Permissions Policy data (PERM-1, EC18)
+
+### A permissions policy in the policy container — new `permissions_policy.rs`, `policy_container.rs`, `lib.rs`
+
+- **What:** `PolicyContainer` gains `permissions_policy: PermissionsPolicy` (0.8.0 `policy_container.rs` line about 54).
+  The new file holds `PolicyFeature` (the features Mercury can gate, with their tokens and default
+  allowlists), `Allowlist` (all / self-origin / src-origin / source expressions, as strings),
+  `FrameResolution` (the §9.7 inputs a redirect re-resolves against) and `PermissionsPolicy` (the
+  inherited per-feature state, the document's declared allowlists and the frame resolution).
+  `lib.rs` declares the module. `Cargo.toml`'s `[lib] test` is `true` again, and the crate is in
+  `make test-servo-net-traits` (part of `make test`), so the file's unit tests run.
+- **Why:** Permissions Policy (the `Permissions-Policy` header and the iframe `allow` attribute) must follow a
+  document into its process: the policy rides in the policy container, which `LoadData` and `Request` already
+  carry across the constellation's process boundary. The parsing and matching are in
+  `servo-script/dom/permissionspolicy/`, which is why this crate holds data only.
+- **Tested by:** `servo-script`'s unit tests in `dom/permissionspolicy/` (run by `make engine-tests`), which build
+  and match these types.
+- **Drop when:** Servo implements Permissions Policy itself.
+- **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
+### Closing a site's HTTP cache entries and writing the cache to disk — `lib.rs`
+
+- **What:** `CoreResourceMsg` gains `ClearCacheForSites(Vec<String>, GenericSender<()>)` and
+  `ResourceThreads` gains `clear_cache_for_sites(&[&str])`. Cache persistence uses Servo 0.9's
+  `StoreCacheToDisk` through the constellation, which addresses only the public network stack.
+- **Why:** the embedding layer must clear one site's HTTP cache (EC11) and persist the cache at quit (EF11).
+- **Tested by:** the engine side in `servo-net/tests/http_cache.rs`; the shell side in `talaria-servo`.
+- **Drop when:** Servo has the same messages (its #49033 has the store one).
+
+### Certificate exceptions through the network thread (EC27) — `lib.rs`
+
+Made by lane net-2 (2026-12-11, review fix). **What:** `CoreResourceMsg` gains
+`RevokeCertificateException(String, GenericSender<usize>)`,
+`RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>)` and
+`ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>)`, and `ResourceThreads` gains the three matching
+methods. **Why:** the shell can reach neither `HttpState` (one per network stack, public and private); the messages reach
+both, and a revoke rebuilds each stack's `ClientSlot` so pooled connections opened under the exception are dropped.
+**Tested by:** `servo-net/tests/resource_thread.rs` (restore, list, revoke on both stacks). **Drop when:** Servo has
+embedder messages for certificate exceptions.
+
+### The ancestor chain of a document for SameSite (EC6b) — `request.rs`
+
+Made by lane net-2 (2026-12-10). **What:** `RequestClient` gets `cross_site_ancestor: bool`
+(`#[serde(default)]`, 0.8.0 line about 241): true when an ancestor of the document is on another site than it is.
+Set by `servo-script` (`Document::cross_site_ancestor` for a window's requests,
+`ScriptThread::cross_site_ancestor_of_load` for a nested navigation); false in every other client (workers inherit
+nothing). `servo-net/mercury_cookies.rs` refuses `SameSite=Strict/Lax` cookies when it is set.
+**Why:** the initiator-only comparison treated `a.test` framed by `b.test` inside a page of `a.test` as same-site.
+**Tested by:** `servo-net/tests/cookie_policy.rs` (`a_frame_of_a_in_b_in_a_does_not_get_strict_cookies`,
+`a_same_site_chain_still_gets_strict_cookies`, `a_typed_address_is_unaffected`).
+**Drop when:** Servo implements the SameSite ancestor-chain check itself.
 
 ## Removing this directory
 
