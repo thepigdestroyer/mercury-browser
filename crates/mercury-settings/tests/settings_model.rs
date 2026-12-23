@@ -75,6 +75,11 @@ const DEFAULT_FILE: &str = r#"{
     "pdf": "open_in_mercury",
     "swipe_navigation": true
   },
+  "navigation": {
+    "command_click_opens_tab": true,
+    "new_tab_becomes_active": false,
+    "warn_before_quitting": true
+  },
   "language": null
 }
 "#;

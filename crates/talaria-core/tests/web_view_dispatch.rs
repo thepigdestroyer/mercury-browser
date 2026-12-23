@@ -60,7 +60,11 @@ enum FakeCall {
     ReadFindLink(u64),
     // passwords
     FillLogin(LoginFill),
-    // macos-1
+    // nav-basics
+    TraverseHistory(i32),
+    Stop,
+    ReloadBypassingCache,
+    ReadMenuSelection(u64),
     ReadSelection(u64),
 }
 
@@ -226,7 +230,23 @@ impl WebView for FakeWebView {
         self.record(FakeCall::FillLogin(fill))
     }
 
-    // macos-1
+    // nav-basics
+    fn traverse_history(&mut self, steps: i32) -> Result<(), Self::Error> {
+        self.record(FakeCall::TraverseHistory(steps))
+    }
+
+    fn stop(&mut self) -> Result<(), Self::Error> {
+        self.record(FakeCall::Stop)
+    }
+
+    fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
+        self.record(FakeCall::ReloadBypassingCache)
+    }
+
+    fn read_menu_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.record(FakeCall::ReadMenuSelection(request_id))
+    }
+
     fn read_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
         self.record(FakeCall::ReadSelection(request_id))
     }

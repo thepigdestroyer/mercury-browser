@@ -71,6 +71,7 @@ mod media_capture;
 mod media_isolation;
 mod media_session;
 mod menus;
+mod nav; // nav-basics
 // openurl
 mod openurl;
 mod orbit; // orbit-view
@@ -369,6 +370,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     // layout-switch: Orbit's glue and the input-hooks seams (slice B)
     layout_switch::orbit_glue::connect(&window, Rc::clone(&controller), &settings);
     quit::quit_when_the_window_is_closed(&window);
+    // nav-basics
+    nav::install(&nav::Context {
+        window: &window,
+        controller: &controller,
+        settings: &settings,
+        automated: options.is_automated(),
+    });
     bookmarks::connect(&window, Rc::clone(&controller), &settings); // bookmarks lane
     // media-session lane: system Now Playing and power assertions only in interactive launches.
     media_session::install(

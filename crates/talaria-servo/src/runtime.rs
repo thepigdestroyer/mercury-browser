@@ -1054,6 +1054,8 @@ impl servo::WebViewDelegate for BrowserDelegate {
         if let Some(event) = crate::history_events::page_committed(&entries, current) {
             self.send_browser_event(event);
         }
+        // nav-basics: the back/forward list
+        self.send_browser_event(crate::history_events::history_entries(&entries, current));
     }
 
     // gestures: only wheel events are reported; the answers to every other input are ignored.

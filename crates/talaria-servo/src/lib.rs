@@ -22,7 +22,9 @@ mod geolocation;
 mod history_events;
 mod http_disk_cache;
 mod load_metrics;
+// nav-basics: stop and hard reload, until the engine's own versions land.
 mod media_session;
+mod nav_interim;
 // engine messages: routes the engine's Mercury message variants to the lanes that own them.
 mod mercury_messages;
 // net: the engine's network policy from the privacy settings, and the net lane's engine messages.

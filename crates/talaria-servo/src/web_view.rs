@@ -30,9 +30,11 @@ use crate::frame_ready::FrameReadySignal;
 use crate::geolocation::WebViewGeolocation;
 use crate::selection;
 // media session
+// nav-basics: the interim stop and hard reload
 use crate::media_session::{
     ActionRoute, agent_key, mute_script, probe_from_js, probe_script, route_action,
 };
+use crate::nav_interim;
 use crate::page_feedback::{DOCUMENT_TITLE_SCRIPT, PageFeedback};
 use crate::page_requests::{ClosesOnDrop, EngineRequest, Navigation, ServoPageRequest};
 use crate::session_data::{AfterEngineCleanup, HandleThenCleanup};
@@ -265,6 +267,41 @@ impl TalariaWebView for ServoWebView {
     fn reload(&mut self) -> Result<(), Self::Error> {
         self.arm_document_start(Navigation::Reload); // dialogs
         self.inner.reload();
+        Ok(())
+    }
+
+    // nav-basics
+    fn traverse_history(&mut self, steps: i32) -> Result<(), Self::Error> {
+        if steps == 0 {
+            return Ok(());
+        }
+        self.arm_document_start(Navigation::Traverse); // dialogs
+        let _traversal_id = if steps < 0 {
+            self.inner.go_back(steps.unsigned_abs() as usize)
+        } else {
+            self.inner.go_forward(steps as usize)
+        };
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), Self::Error> {
+        nav_interim::stop_loading(&self.inner);
+        Ok(())
+    }
+
+    fn reload_bypassing_cache(&mut self) -> Result<(), Self::Error> {
+        self.arm_document_start(Navigation::Reload); // dialogs
+        nav_interim::hard_reload(&self.inner);
+        Ok(())
+    }
+
+    fn read_menu_selection(&mut self, request_id: u64) -> Result<(), Self::Error> {
+        self.evaluate_for_find(find_in_page::begin_script(), move |result| {
+            Some(BrowserEvent::MenuSelectionRead {
+                request_id,
+                text: find_in_page::selection_read(result).map(|selection| selection.text),
+            })
+        });
         Ok(())
     }
 
