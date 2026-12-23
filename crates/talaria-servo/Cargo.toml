@@ -30,6 +30,9 @@ mercury-proxy = { path = "../mercury-proxy" }
 # reading: the reader page the `mercury-reader:` handler serves (`reader_protocol.rs`).
 mercury-reader = { path = "../mercury-reader" }
 mercury-site-security = { path = "../mercury-site-security" }
+# protections-ui: the protections model (levels, exceptions, counters, LNA, geometry) that the
+# content blocker, the screen geometry and the shield panel read (`src/protection.rs`).
+mercury-protection = { path = "../mercury-protection" }
 # sh-pages: the view-source handler (`view_source.rs`) fetches, highlights and renders with this crate.
 futures-util.workspace = true
 mercury-view-source = { path = "../mercury-view-source" }

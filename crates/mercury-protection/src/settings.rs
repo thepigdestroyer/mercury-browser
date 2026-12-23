@@ -37,6 +37,9 @@ pub struct ProtectionSettings {
     /// What happens to a public page's request for the local network.
     #[serde(deserialize_with = "lenient")]
     pub lna: LnaPolicy,
+    /// The old privacy switches were carried into this block (protections-ui). Set once, so a
+    /// later choice - even one that puts the block back at its default - is never migrated over.
+    pub migrated_from_legacy: bool,
 }
 
 impl Default for ProtectionSettings {
@@ -48,11 +51,22 @@ impl Default for ProtectionSettings {
             compat_baseline: true,
             compat_convenience: false,
             lna: LnaPolicy::Block,
+            migrated_from_legacy: false,
         }
     }
 }
 
 impl ProtectionSettings {
+    /// Whether the Cross-site cookies category applies globally: the level's table (or the
+    /// user's own, at the Custom level) says it is on. The per-site exceptions are resolved
+    /// separately, by [`crate::ProtectionSettings::resolve`].
+    pub fn cross_site_cookies_active(&self) -> bool {
+        self.level
+            .table(&self.custom)
+            .get(Category::CrossSiteCookies)
+            .is_on()
+    }
+
     /// The settings a pre-0.3 `mercury-settings` file means: its two blocking switches and GPC. Both blocking
     /// switches on is the default; otherwise the switched-off categories go into a `Custom` table.
     pub fn from_legacy(

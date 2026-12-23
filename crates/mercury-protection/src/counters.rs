@@ -160,6 +160,11 @@ impl TabProtection {
         self.tabs.remove(&t);
     }
 
+    /// Every tab's counts are dropped (the "reset protections" action).
+    pub fn clear(&mut self) {
+        self.tabs.clear();
+    }
+
     fn evict_least_recent(&mut self) {
         if let Some(tab) = self
             .tabs

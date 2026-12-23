@@ -6,7 +6,7 @@ mod omnibox;
 
 use omnibox::modes;
 use talaria_core::{
-    AddressResolutionError, OpenIn, Platform, ReturnKeys, ReturnResolution, ReturnTarget, Scope,
+    AddressResolutionError, OpenIn, OmniboxPlatform as Platform, ReturnKeys, ReturnResolution, ReturnTarget, Scope,
     return_plan,
 };
 use url::Url;

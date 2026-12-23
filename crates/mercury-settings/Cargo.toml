@@ -8,6 +8,10 @@ license.workspace = true
 
 [dependencies]
 log.workspace = true
+# protections-ui: `Settings.protection` is the protection model's own settings type (level, the
+# custom table, GPC, the compatibility switches, the local-network policy), so there is no second
+# definition of them here. The model crate is light (no engine, no window).
+mercury-protection = { path = "../mercury-protection" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true

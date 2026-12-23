@@ -23,6 +23,25 @@ button | Update now | Downloads newer versions of the filter lists. |
 text | Last updated 17 Nov 2026, 09:12. | |
 text | EasyList: version 202611170805, from 17 Nov 2026, 09:12 (updated) | |
 text | EasyPrivacy: version 202611152034, from 15 Nov 2026, 21:46 (included with Mercury Browser) | |
+text | Protections | |
+text | Level | |
+combobox | Protection level | | collapsed, value "Standard"
+text | Standard blocks third-party ads and trackers; Strict also blocks first-party ones and applies each protection's stricter form. | |
+checkbox | Send Global Privacy Control | | checked
+text | Send Global Privacy Control | |
+checkbox | Block third-party cookies | | checked
+text | Block third-party cookies | |
+text | Local network access | |
+combobox | Local network access | | collapsed, value "Block"
+text | Whether a page from the internet may reach this computer or your local network. "Ask" behaves as Block until the permission prompt exists; the shield's panel can allow one site. | |
+checkbox | Use the baseline web-compatibility list | | checked
+text | Use the baseline web-compatibility list | |
+checkbox | Use the convenience web-compatibility list | | unchecked
+text | Use the convenience web-compatibility list | |
+text | Compatibility lists let one request through on a site where a protection breaks it. The convenience list is broader; it is off by default. | |
+text | 0 requests blocked in the last seven days. | |
+button | Reset all protections… | |
+text | Removes every per-site exception and the blocked counts. The level and the switches above stay. | |
 checkbox | Block pop-up windows | | checked
 text | Block pop-up windows | |
 checkbox | Load pages over HTTPS only | | unchecked

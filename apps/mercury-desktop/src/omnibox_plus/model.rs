@@ -8,7 +8,7 @@
 use mercury_omnibox::Context;
 use mercury_store::RecentSearch;
 use talaria_core::{
-    AtCandidate, CompletionMode, OpenTab, Platform, ReturnKeys, SWITCH_TO_TAB_ROWS, Scope,
+    AtCandidate, CompletionMode, OpenTab, OmniboxPlatform as Platform, ReturnKeys, SWITCH_TO_TAB_ROWS, Scope,
     ScopeNames, SearchModes, TabCompletion, Typed, switch_to_tab_matches,
 };
 

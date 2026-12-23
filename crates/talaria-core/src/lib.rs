@@ -125,7 +125,7 @@ pub use media::{
 // omnibox-core
 pub use omnibox::{
     AtCandidate, CompletionMode, EngineEntry, MAX_PASTE_BYTES, MAX_PASTE_URLS, OpenIn, OpenTab,
-    Paste, Platform, REMOTE_SUGGEST_ENGINE_IDS, ReturnKeys, ReturnResolution, ReturnTarget,
+    Paste, Platform as OmniboxPlatform, REMOTE_SUGGEST_ENGINE_IDS, ReturnKeys, ReturnResolution, ReturnTarget,
     SWITCH_TO_TAB_ROWS, Scope, ScopeNames, SearchModes, TabCompletion, TabMatch, Typed,
     paste_and_go, remote_suggestions_allowed, return_plan, switch_to_tab_matches,
 };

@@ -218,6 +218,8 @@ impl EndOfRun for Steps {
     }
 
     fn shut_down_profile_data(&mut self, deadline: Instant) {
+        // protections-ui: the week's tally still in memory, before the database closes.
+        crate::protections::shut_down();
         // import-ui lane: tells a read of another browser's files to stop, without waiting;
         // what it leaves in the copy area is removed at the next start.
         crate::import_ui::shut_down();

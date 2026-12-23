@@ -6343,6 +6343,7 @@ dependencies = [
  "mercury-passwords",
  "mercury-pdf",
  "mercury-pdfium",
+ "mercury-protection",
  "mercury-proxy",
  "mercury-settings",
  "mercury-site-security",
@@ -6659,6 +6660,7 @@ version = "0.2.0"
 dependencies = [
  "libc",
  "log",
+ "mercury-protection",
  "serde",
  "serde_json",
  "tempfile",
@@ -12700,6 +12702,7 @@ dependencies = [
  "libc",
  "log",
  "mercury-a11y",
+ "mercury-protection",
  "mercury-proxy",
  "mercury-reader",
  "mercury-site-security",
