@@ -158,6 +158,18 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
 - **Why:** the padlock details of a main-frame document (EC26); the message is boxed so the wrapper stays small.
 - **Tested by:** the unit tests in `mercury/net.rs` and `servo-net/tests/mercury_request_path.rs`.
 - **Drop when:** never needed upstream; keep with the scaffold.
+Changes made by lane sbx-1 (content sandbox, 26 Nov 2026), R14 EC1.
+
+### The content sandbox hook — `mercury/sandbox.rs` (new), `mercury/mod.rs`
+
+- **What:** `ContentSandboxMethods` (the content process command and `enter`), `ContentSandbox` (the `inventory`
+  registration), `content_sandbox()`, `enter_content_sandbox()` (fails closed with no sandbox registered) and the
+  `submit_content_sandbox!` macro. `mercury/mod.rs` registers the module and re-exports it.
+- **Why:** the engine asks for the sandbox through this trait and never names a platform, so the embedder (`talaria-servo`)
+  supplies the Seatbelt sandbox.
+- **Tested by:** `cargo test --release -p servo-embedder-traits mercury::sandbox` (2 tests: the empty registry fails
+  closed; a registered implementation's result passes through).
+- **Drop when:** never needed upstream; keep until the content sandbox moves out of Mercury's embedder.
 
 ### The wrapper size test's documented bound (train 23 integration, 10 Dec 2026)
 

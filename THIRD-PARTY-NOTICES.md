@@ -201,6 +201,7 @@ which stays unchanged in the vendored `servo-default-resources`.
 ### Behaviour followed from other projects
 
 `crates/mercury-dnr` and `crates/mercury-extensions` copy no code. They follow the documented behaviour of Chrome's `declarativeNetRequest` and manifest reference pages, of MDN's WebExtensions pages, and (read for behaviour only) of Chromium's `extensions/browser/api/declarative_net_request/` (BSD-3-Clause, Copyright 2012 The Chromium Authors) and Firefox's `AppSignatureVerification.cpp` (MPL-2.0). A file that translates code from either would be a separate file under the upstream licence with its own entry here.
+- Chromium renderer sandbox profile — The Chromium Authors, https://www.chromium.org/ (files `sandbox/policy/mac/common.sb` and `renderer.sb` of https://chromium.googlesource.com/chromium/src) — local file `crates/mercury-sandbox/profiles/content.sb`, compiled into the executable by `include_str!` — translated for Mercury's content process; every line adapted from Chromium keeps its origin's comment and every Mercury change is marked `Mercury:` — BSD-3-Clause, Copyright 2017 The Chromium Authors. Text: `LICENSES/BSD-3-Clause-chromium.txt`.
 
 ## Build tools
 

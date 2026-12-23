@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use talaria_servo::SandboxSetting;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LaunchOptions {
     pub urls: Vec<String>,
@@ -12,6 +14,8 @@ pub(crate) struct LaunchOptions {
     pub gpu_canvas: bool,
     pub profile_dir: Option<PathBuf>,
     pub experimental_web_features: bool,
+    /// `--sandbox` / `--no-sandbox`: whether content processes are confined (macOS; staged off).
+    pub sandbox: SandboxSetting,
     // import-ui lane: diagnostics.
     pub import_from: Option<PathBuf>,
     pub import_snapshot: Option<PathBuf>,
@@ -89,6 +93,7 @@ impl Default for LaunchOptions {
             gpu_canvas: true,
             profile_dir: None,
             experimental_web_features: true,
+            sandbox: SandboxSetting::Default,
             import_from: None,
             import_snapshot: None,
             download_url: None,
@@ -163,6 +168,10 @@ Options:
                                    Both --disable options turn the feature off for this
                                    run whatever the setting says; they cannot turn on a
                                    feature the settings turned off
+  --sandbox                        Confine every content process (macOS; off by default
+                                   until the sandbox is verified on a real Mac)
+  --no-sandbox                     Never confine the content processes (diagnostic;
+                                   logged once, and the default on every other platform)
   --profile-dir <directory>        Keep cookies and site data in this directory
                                    (screenshot and background runs otherwise use a temporary one)
   --download <URL>                 Diagnostic: download this address once the browser is up
@@ -295,6 +304,8 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
     let mut answer_permission_prompts = None;
     let mut fake_system_denies_capture = false;
     let mut filter_list_server = None;
+    let mut sandbox = false;
+    let mut no_sandbox = false;
 
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -332,6 +343,8 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
             "--background" => background = true,
             "--disable-gpu-canvas" => gpu_canvas = false,
             "--disable-experimental-web-features" => experimental_web_features = false,
+            "--sandbox" => sandbox = true,
+            "--no-sandbox" => no_sandbox = true,
             // media-capture: a diagnostic, deliberately not in USAGE.
             "--fake-media-devices" => fake_media_devices = true,
             // media-capture: diagnostics, deliberately not in USAGE.
@@ -487,6 +500,16 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
     if fake_system_denies_capture && !fake_media_devices {
         return Err("--fake-system-denies-capture requires --fake-media-devices".to_owned());
     }
+    if sandbox && no_sandbox {
+        return Err("--sandbox and --no-sandbox cannot be used together".to_owned());
+    }
+    let sandbox = if sandbox {
+        SandboxSetting::On
+    } else if no_sandbox {
+        SandboxSetting::Off
+    } else {
+        SandboxSetting::Default
+    };
 
     #[cfg(feature = "diagnostics")]
     let find = match (find_query, find_steps) {
@@ -515,6 +538,7 @@ fn parse_launch_options(mut arguments: impl Iterator<Item = String>) -> Result<C
         gpu_canvas,
         profile_dir,
         experimental_web_features,
+        sandbox,
         import_from,
         import_snapshot,
         download_url,
@@ -614,6 +638,7 @@ mod tests {
                 gpu_canvas: true,
                 profile_dir: None,
                 experimental_web_features: true,
+                sandbox: SandboxSetting::Default,
                 import_from: None,
                 import_snapshot: None,
                 download_url: None,
@@ -644,6 +669,30 @@ mod tests {
                 delay: Duration::from_secs(1),
             })
         );
+    }
+
+    #[test]
+    fn content_sandbox_flags_are_parsed() {
+        let CliOutcome::Run(options) = parse(&["--sandbox"]) else {
+            panic!("--sandbox should be accepted");
+        };
+        assert_eq!(options.sandbox, SandboxSetting::On);
+
+        let CliOutcome::Run(options) = parse(&["--no-sandbox"]) else {
+            panic!("--no-sandbox should be accepted");
+        };
+        assert_eq!(options.sandbox, SandboxSetting::Off);
+
+        let CliOutcome::Run(options) = parse(&[]) else {
+            panic!("no arguments should run");
+        };
+        assert_eq!(options.sandbox, SandboxSetting::Default);
+    }
+
+    #[test]
+    fn content_sandbox_flags_conflict_is_an_error() {
+        assert_eq!(exit_code(&parse(&["--sandbox", "--no-sandbox"])), Some(2));
+        assert_eq!(exit_code(&parse(&["--no-sandbox", "--sandbox"])), Some(2));
     }
 
     #[test]

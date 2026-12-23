@@ -29,4 +29,5 @@ pub mod metadata;
 pub mod mse_run;
 pub mod pixel_diff;
 pub mod png;
+pub mod sandbox_denials;
 pub mod serve;

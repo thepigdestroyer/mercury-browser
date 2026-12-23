@@ -18,6 +18,7 @@ use fonts::SystemFontService;
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -71,6 +72,7 @@ use servo_constellation::UnprivilegedContent;
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -1534,6 +1536,7 @@ pub fn run_content_process(token: String) {
     not(target_os = "windows"),
     not(target_os = "ios"),
     not(target_os = "android"),
+    not(target_os = "macos"),
     not(target_arch = "arm"),
     not(target_arch = "aarch64"),
     not(target_arch = "riscv32"),
@@ -1546,15 +1549,44 @@ fn create_sandbox() {
         .expect("Failed to activate sandbox!");
 }
 
-#[cfg(any(
-    target_os = "windows",
-    target_os = "ios",
-    target_os = "android",
-    target_arch = "arm",
-    target_arch = "aarch64",
-    target_arch = "riscv32",
-    target_arch = "riscv64",
-    target_env = "ohos",
+// Mercury: macOS enters the sandbox through the embedder's registered sandbox, not gaol. GStreamer
+// is started first and waited for (a 20 s watchdog exits if it never finishes): its plugin
+// loading and registry work must happen before page code, and the sandbox is per process, so the
+// init thread must not still be running once the sandbox is entered. It fails closed: a content
+// process that cannot be confined exits rather than run unconfined.
+#[cfg(target_os = "macos")]
+fn create_sandbox() {
+    const GSTREAMER_WATCHDOG: std::time::Duration = std::time::Duration::from_secs(20);
+    let (done, ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        media_platform::init();
+        let _ = ServoMedia::get();
+        let _ = done.send(());
+    });
+    if ready.recv_timeout(GSTREAMER_WATCHDOG).is_err() {
+        eprintln!("GStreamer did not start within {GSTREAMER_WATCHDOG:?}; the content process exits");
+        std::process::exit(70);
+    }
+    if let Err(error) = embedder_traits::enter_content_sandbox() {
+        eprintln!("content process could not be confined: {error}");
+        std::process::exit(70);
+    }
+}
+
+// Mercury: macOS has its own `create_sandbox` above, so this arm never applies there (aarch64
+// macOS would otherwise match `target_arch = "aarch64"` and define it twice).
+#[cfg(all(
+    not(target_os = "macos"),
+    any(
+        target_os = "windows",
+        target_os = "ios",
+        target_os = "android",
+        target_arch = "arm",
+        target_arch = "aarch64",
+        target_arch = "riscv32",
+        target_arch = "riscv64",
+        target_env = "ohos",
+    )
 ))]
 fn create_sandbox() {
     panic!("Sandboxing is not supported on Windows, iOS, ARM, RISC-V targets and android.");
