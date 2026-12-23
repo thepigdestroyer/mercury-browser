@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
+<title>print-call</title>
+<script>
+  // The test reads what happened back through document.title. The page prints itself at load
+  // (the engine test cannot click in a headless web view; the click is hands-on, H4).
+  document.title = 'print:' + typeof window.print;
+  window.print();
+</script>
+<p>print-call</p>
+<iframe sandbox="allow-scripts" srcdoc="<script>window.print()</script>"></iframe>

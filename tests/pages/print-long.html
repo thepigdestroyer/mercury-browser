@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
+<title>print-long</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  .band { width: 100%; height: 1000px; }
+</style>
+<script>
+  window.printLog = [];
+  window.addEventListener('beforeprint', () => window.printLog.push('before'));
+  window.addEventListener('afterprint', () => {
+    window.printLog.push('after');
+    // The title reports what the page saw; the test reads it back through the engine.
+    document.title = 'print-long log:' + window.printLog.join(',')
+      + ' w=' + window.innerWidth + '; dpr=' + window.devicePixelRatio;
+  });
+</script>
+<div class="band" style="background: rgb(255, 0, 0)"></div>
+<div class="band" style="background: rgb(0, 255, 0)"></div>
+<div class="band" style="background: rgb(0, 0, 255)"></div>
+<div class="band" style="background: rgb(255, 255, 0)"></div>
+<div class="band" style="background: rgb(255, 0, 255)"></div>
+<div class="band" style="background: rgb(0, 255, 255)"></div>

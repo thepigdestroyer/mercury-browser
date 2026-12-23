@@ -1435,6 +1435,12 @@ impl WindowMethods<crate::DomTypeHolder> for Window {
         }
     }
 
+    /// <https://html.spec.whatwg.org/multipage/#dom-print>
+    fn Print(&self) {
+        // Mercury: the browser prints, so the page only asks (`window/print.rs`).
+        self.mercury_print();
+    }
+
     /// <https://html.spec.whatwg.org/multipage/#dom-window-stop>
     fn Stop(&self, cx: &mut JSContext) {
         // 1. If this's navigable is null, then return.

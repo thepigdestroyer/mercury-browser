@@ -7,6 +7,7 @@ pub(crate) mod dissimilaroriginwindow;
 pub(crate) mod history;
 mod layout_image;
 pub(crate) mod location;
+mod print; // Mercury: the print lane (print-1).
 pub(crate) mod screen;
 pub(crate) mod scrolling_box;
 pub(crate) mod useractivation;

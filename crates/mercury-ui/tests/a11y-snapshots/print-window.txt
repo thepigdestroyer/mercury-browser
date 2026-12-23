@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+# Reading order of the interface, one element per line: role | label | description | flags.
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
+list-item | Page 1 | | selected
+text | Page 1 | |
+list-item | Page 2 | | unselected
+text | Page 2 | |
+list-item | Page 3 | | selected
+text | Page 3 | |
+text | Destination | |
+combobox | Destination | | collapsed, value "Save as PDF"
+text | Pages | |
+text-input | Pages | | value "All"
+text | Copies | |
+spinbox | Copies | | value "1"
+text | Paper size | |
+combobox | Paper size | | collapsed, value "A3"
+text | Orientation | |
+combobox | Orientation | | collapsed, value "Portrait"
+text | Margins | |
+combobox | Margins | | collapsed, value "Default margins"
+text | Scale | |
+slider | Scale | | value "100"
+text | 100% | |
+text | Printed as pictures: text in the PDF cannot be selected or searched. | |
+button | Cancel | |
+button | Save as PDF | |

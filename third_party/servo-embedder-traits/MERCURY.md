@@ -107,6 +107,14 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
   and `InputCleared(u64)` make a lane payload 16 bytes, so the message is 24. Boxing one net field cannot shrink it. The
   channel is `EmbedderMsg`, still within Servo 0.8.0's 248 bytes, and that is asserted in the same test.
 - **Tested by:** `cargo test --release -p servo-embedder-traits mercury`.
+
+### `MercuryEmbedderMsg::Print` — `mercury/print.rs`
+
+- **What:** the print lane's file of the scaffold: `PrintMsg::Requested { initiated_by_script }` (its `Debug` prints the
+  variant name only), and the `Print(PrintMsg)` variant of `MercuryEmbedderMsg`, in `mercury/mod.rs`.
+- **Why:** `window.print()` asks the browser to print; the browser decides what to do (print-1 prints the page).
+- **Tested by:** the unit tests in `mercury/print.rs`, the `Send`/`'static` and `EmbedderMsg` size checks in `mercury/mod.rs`,
+  and `talaria-servo`'s `mercury_messages` tests.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
 ## Removing this directory

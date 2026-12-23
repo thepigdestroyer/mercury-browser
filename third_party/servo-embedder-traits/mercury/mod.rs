@@ -11,7 +11,8 @@
 //!
 //! [`EmbedderMsg::Mercury`](crate::EmbedderMsg::Mercury) carries a [`MercuryEmbedderMsg`]. Each
 //! lane owns exactly one file in this directory (`a11y.rs`, `core.rs`, `media.rs`, `net.rs`,
-//! `page.rs`, `text.rs`) and adds its variants, and the payload types they need, only there. The
+//! `page.rs`, `print.rs`, `text.rs`) and adds its variants, and the payload types they need, only
+//! there. The
 //! public items of every lane file are re-exported from this module and from the crate root, so
 //! they are reachable as `embedder_traits::*` and (through the `servo` crate) as `servo::*`.
 //!
@@ -26,6 +27,7 @@ mod core;
 mod media;
 mod net;
 mod page;
+mod print;
 mod text;
 
 use std::fmt;
@@ -38,6 +40,7 @@ pub use self::core::*;
 pub use self::media::*;
 pub use self::net::*;
 pub use self::page::*;
+pub use self::print::*;
 pub use self::text::*;
 
 /// A message from the engine to Mercury, grouped by the lane that owns it.
@@ -60,6 +63,8 @@ pub enum MercuryEmbedderMsg {
     Page(PageMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
     Text(TextMsg),
+    /// Printing requested by the page or the browser (the `print` lane).
+    Print(PrintMsg),
 }
 
 impl fmt::Debug for MercuryEmbedderMsg {
@@ -72,6 +77,7 @@ impl fmt::Debug for MercuryEmbedderMsg {
             Self::Net(message) => message.into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
+            Self::Print(message) => message.into(),
         };
         write!(formatter, "{lane}::{variant}")
     }
@@ -92,6 +98,7 @@ mod tests {
         assert_send_static::<NetMsg>();
         assert_send_static::<PageMsg>();
         assert_send_static::<TextMsg>();
+        assert_send_static::<PrintMsg>();
     }
 
     #[test]

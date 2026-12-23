@@ -18,6 +18,8 @@ mod exit_clearing;
 mod fake_media_devices;
 mod find_in_page;
 mod frame_ready;
+// print: the full-page capture driver (`full_page.rs`).
+mod full_page;
 mod geolocation;
 mod history_events;
 mod http_disk_cache;
@@ -41,6 +43,7 @@ mod page_tabs;
 mod panics;
 // protections-ui: the protections model in the engine's hands (per-site table, counters, tally, LNA, geometry).
 mod protection;
+mod print_requests;
 mod runtime;
 mod screen;
 pub mod selection;
@@ -77,6 +80,7 @@ pub use exit_clearing::{EngineSwitches, ExitClearing};
 pub use fake_media_devices::{
     FAKE_MEDIA_DEVICES_VARIABLE, executable_lib_dir, fake_media_devices_problem,
 };
+pub use full_page::{CaptureStatus, FullPageCapture, STEP_TIMEOUT}; // print
 pub use geolocation::{
     FakeLocation, FixedPosition, GeolocationDiagnostic, GeolocationSetup, LocationError,
 };
@@ -92,6 +96,7 @@ pub use page_tabs::{
 pub use panics::{hard_fail_in_single_process, should_panic_hook_suppress_termination};
 // protections-ui
 pub use protection::ProtectionsHandle;
+pub use print_requests::{PrintRequest, take as take_print_requests}; // print
 pub use runtime::{EventLoopWaker, NEW_TAB_URL, RuntimeOptions, ServoRuntime};
 pub use screen::ScreenMetrics;
 pub use site_data::{SiteDataEntry, SiteDataKinds, origin_covers_site};
