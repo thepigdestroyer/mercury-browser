@@ -318,6 +318,29 @@ impl Store {
         Ok(removed > 0)
     }
 
+    /// Removes the records that are complete or cancelled and ended before `cutoff_ms`,
+    /// returning them so their partial files go too. Interrupted records stay: they can still
+    /// be resumed.
+    pub fn clear_finished_downloads_before(
+        &mut self,
+        cutoff_ms: i64,
+    ) -> Result<Vec<DownloadRecord>> {
+        let doomed: Vec<DownloadRecord> = self
+            .downloads(u32::MAX)?
+            .into_iter()
+            .filter(|record| {
+                matches!(
+                    record.state,
+                    DownloadState::Complete | DownloadState::Cancelled
+                ) && record.ended_at_ms.is_some_and(|ended| ended < cutoff_ms)
+            })
+            .collect();
+        for record in &doomed {
+            self.remove_download(record.id)?;
+        }
+        Ok(doomed)
+    }
+
     /// Removes every record that is not in progress and returns how many were removed.
     pub fn clear_finished_downloads(&mut self) -> Result<u64> {
         let removed = self

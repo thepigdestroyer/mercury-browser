@@ -467,3 +467,56 @@ fn the_finished_file_can_be_recorded_under_another_name() {
         Err(StoreError::NotFound)
     ));
 }
+
+#[test]
+fn clearing_finished_records_before_a_time_returns_what_it_removed() {
+    const DAY: i64 = 24 * 3_600_000;
+    let mut store = Store::open_in_memory().unwrap();
+    let old = store.insert_download(&new("old", NOW - 2 * DAY)).unwrap();
+    let recent = store.insert_download(&new("recent", NOW)).unwrap();
+    let running = store
+        .insert_download(&new("running", NOW - 2 * DAY))
+        .unwrap();
+    let resumable = store
+        .insert_download(&new("resumable", NOW - 2 * DAY))
+        .unwrap();
+    store
+        .finish_download(
+            resumable,
+            DownloadState::Interrupted,
+            Some("x"),
+            NOW - 2 * DAY,
+        )
+        .unwrap();
+    store
+        .finish_download(old, DownloadState::Complete, None, NOW - 2 * DAY)
+        .unwrap();
+    store
+        .finish_download(recent, DownloadState::Interrupted, Some("x"), NOW)
+        .unwrap();
+
+    let removed = store.clear_finished_downloads_before(NOW - DAY).unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].guid, "old");
+    assert_eq!(removed[0].id, old);
+    let mut guids: Vec<String> = store
+        .downloads(10)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.guid)
+        .collect();
+    guids.sort();
+    assert_eq!(guids, ["recent", "resumable", "running"]);
+    // The interrupted one stays so it can be resumed; the running one is never touched.
+    let left = store.downloads(10).unwrap();
+    assert!(left.iter().any(|record| record.id == resumable));
+    assert!(left.iter().any(|record| record.id == running));
+    // Nothing left to remove.
+    assert!(
+        store
+            .clear_finished_downloads_before(NOW - DAY)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.downloads(10).unwrap().len(), 3);
+}

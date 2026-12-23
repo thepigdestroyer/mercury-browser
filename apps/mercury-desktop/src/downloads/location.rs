@@ -48,10 +48,9 @@ fn automated_folder(profile_root: Option<&Path>) -> PathBuf {
     }
 }
 
-/// The stored download settings. Until the settings work is wired into the application, these
-/// are the defaults: the platform's Downloads folder, without asking.
+/// The stored download settings (the Downloads section of the settings window), read live.
 fn download_settings() -> DownloadSettings {
-    DownloadSettings::default()
+    crate::settings::download_settings()
 }
 
 /// The folder a new download is saved in.
@@ -108,6 +107,7 @@ mod tests {
         let stored = DownloadSettings {
             directory: Some("/Volumes/Data/Incoming".into()),
             ask_where_to_save: false,
+            ..DownloadSettings::default()
         };
         assert_eq!(
             folder_for(&stored, None, None, platform.clone()),

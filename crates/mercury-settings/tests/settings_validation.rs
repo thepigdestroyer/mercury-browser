@@ -3,8 +3,9 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_URL_BYTES,
-    Repair, SearchEngine, Settings, canonical_origin, homepage_url, is_plausible_language_tag,
+    DEFAULT_ENGINE_ID, FileAction, FileActionRule, KeepFinished, MAX_CUSTOM_ENGINES,
+    MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_URL_BYTES, Repair, SearchEngine, Settings,
+    canonical_mime, canonical_origin, homepage_url, is_plausible_language_tag,
 };
 
 fn custom(id: &str, keyword: &str) -> SearchEngine {
@@ -460,4 +461,52 @@ fn repair_messages_quote_only_a_short_piece_of_the_file() {
             repair.reason.len()
         );
     }
+}
+
+fn action(mime: &str, action: FileAction) -> FileActionRule {
+    FileActionRule {
+        mime: mime.to_owned(),
+        action,
+    }
+}
+
+#[test]
+fn a_mime_type_is_type_slash_subtype_lower_case_and_never_a_pdf() {
+    assert_eq!(canonical_mime(" Image/PNG "), Some("image/png".into()));
+    assert_eq!(canonical_mime("text/*"), Some("text/*".into()));
+    assert_eq!(
+        canonical_mime("application/x-msdownload"),
+        Some("application/x-msdownload".into())
+    );
+    assert_eq!(canonical_mime("image/png; q=1"), None);
+    assert_eq!(canonical_mime("image"), None);
+    assert_eq!(canonical_mime("/png"), None);
+    assert_eq!(canonical_mime("image/"), None);
+    assert_eq!(canonical_mime("image/ png"), None);
+    assert_eq!(canonical_mime(&format!("image/{}", "x".repeat(300))), None);
+}
+
+#[test]
+fn the_downloads_table_keeps_canonical_usable_rows_only() {
+    let mut settings = Settings::default();
+    settings.downloads.keep_finished = KeepFinished::AfterADay;
+    settings.downloads.file_actions = vec![
+        action("Image/PNG", FileAction::Save),
+        action("image/png", FileAction::Open), // a duplicate after canonicalising
+        action("application/pdf", FileAction::Open), // the PDF setting owns PDFs
+        action("not a mime", FileAction::Ask),
+        action("text/*", FileAction::Ask),
+    ];
+
+    let (validated, repairs) = settings.validated();
+
+    assert_eq!(
+        validated.downloads.file_actions,
+        vec![
+            action("image/png", FileAction::Save),
+            action("text/*", FileAction::Ask),
+        ]
+    );
+    assert_eq!(validated.downloads.keep_finished, KeepFinished::AfterADay);
+    assert_eq!(fields(&repairs), vec!["downloads.file_actions"]);
 }

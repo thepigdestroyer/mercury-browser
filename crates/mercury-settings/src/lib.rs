@@ -89,6 +89,7 @@ pub use session::{
     WindowBounds, WindowSnapshot,
 };
 pub use settings::{
+    FileAction, FileActionRule, KeepFinished, MAX_FILE_ACTIONS, MAX_MIME_BYTES, canonical_mime,
     AppearanceSettings, ClearOnExit, DownloadSettings, MAX_LANGUAGE_TAG_BYTES,
     MAX_NEVER_SAVE_ORIGINS, MAX_ORIGIN_BYTES, MAX_PATH_BYTES, MAX_QUOTED_BYTES, MAX_STARTUP_PAGES,
     MAX_URL_BYTES, MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, NewTabSettings, PasswordSettings, PdfAction,

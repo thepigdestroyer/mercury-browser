@@ -140,6 +140,8 @@ mod tests {
             started_at_ms: 1,
             suggested_name: None,
             refetched: false,
+            assessment: mercury_downloads::safety::Assessment::default(),
+            open_when_finished: false,
         });
         // Wait until the server has answered and some bytes arrived.
         let waited = Instant::now();

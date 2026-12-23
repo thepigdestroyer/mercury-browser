@@ -169,6 +169,10 @@ fn row(guid: &str, name: &str, status: &str, progress: f32) -> DownloadRow {
         status: status.into(),
         progress,
         failed: false,
+        warning: false,
+        can_drag: false,
+        can_keep: false,
+        can_discard: false,
         can_open: false,
         can_show: false,
         can_cancel: false,
@@ -218,6 +222,10 @@ fn sample_rows() -> Vec<DownloadRow> {
         },
         DownloadRow {
             failed: true,
+            warning: false,
+            can_drag: false,
+            can_keep: false,
+            can_discard: false,
             can_retry: true,
             can_remove: true,
             ..row(
