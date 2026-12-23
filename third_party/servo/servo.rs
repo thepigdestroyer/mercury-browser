@@ -109,6 +109,8 @@ use crate::mercury_delivery as mercury;
 use crate::network_manager::NetworkManager;
 use crate::proxies::ConstellationProxy;
 use crate::responders::ServoErrorChannel;
+// Mercury: the handle that stops the devtools server while the engine runs (devtools-source, M3).
+use crate::mercury_devtools::DevtoolsShutdown;
 use crate::servo_delegate::{DefaultServoDelegate, ServoDelegate, ServoError};
 use crate::site_data_manager::{CookieOperationResponse, SiteDataManager};
 use crate::webview::{MINIMUM_WEBVIEW_SIZE, WebView, WebViewInner};
@@ -288,6 +290,9 @@ struct ServoInner {
     /// Geolocation watches that have been handed to a GeolocationDelegate grouped by the pipeline
     /// that asked for them.
     geolocation_watches: RefCell<FxHashMap<PipelineId, Vec<GeolocationWatchId>>>,
+    // Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
+    #[cfg(feature = "devtools")]
+    devtools_shutdown: Option<DevtoolsShutdown>,
 }
 
 impl ServoInner {
@@ -1055,13 +1060,21 @@ impl Servo {
         let mem_profiler_chan = profile_mem::Profiler::create();
 
         let mut devtools_sender: Option<Sender<DevtoolsMessage>> = None;
+        // Mercury: the handle that stops the devtools server while the engine runs (M3).
+        #[cfg(feature = "devtools")]
+        let mut devtools_server = None;
         #[cfg(feature = "devtools")]
         if pref!(devtools_server_enabled) {
-            devtools_sender = Some(devtools::start_server(
+            let (sender, server) = devtools::start_server(
                 embedder_proxy.clone(),
                 mem_profiler_chan.clone(),
-            ))
+            );
+            devtools_sender = Some(sender);
+            devtools_server = Some(server);
         }
+        // Mercury: keep a handle to stop the devtools server while the engine runs (M3).
+        #[cfg(feature = "devtools")]
+        let devtools_shutdown = devtools_server.map(DevtoolsShutdown::new);
 
         // Important that this call is done in a single-threaded fashion, we
         // can't defer it after `create_constellation` has started.
@@ -1161,6 +1174,9 @@ impl Servo {
             pending_handled_input_events: Default::default(),
             event_loop_waker,
             geolocation_watches: Default::default(),
+            // Mercury: the handle that stops the devtools server while the engine runs (M3).
+            #[cfg(feature = "devtools")]
+            devtools_shutdown,
         }))
     }
 
@@ -1216,6 +1232,19 @@ impl Servo {
         let mut preferences = prefs::get().clone();
         preferences.set_value(name, value);
         prefs::set(preferences);
+    }
+
+    // Mercury: a handle to stop the devtools server while the engine runs (devtools-source, M3).
+    /// Stops the remote-debugging devtools server and disconnects its clients, if it was started.
+    pub fn devtools_shutdown(&self) -> Option<DevtoolsShutdown> {
+        #[cfg(feature = "devtools")]
+        {
+            self.0.devtools_shutdown.clone()
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            None
+        }
     }
 
     pub fn network_manager<'a>(&'a self) -> Ref<'a, NetworkManager> {

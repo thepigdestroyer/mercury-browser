@@ -134,6 +134,8 @@ pub(crate) fn sync(controller: &BrowserController) {
         can_view_source: crate::view_source::can_view_source(controller),
         can_set_site_images: crate::site_images::can_set_site_images(controller),
         active_site_blocks_images: crate::site_images::active_site_blocks_images(controller),
+        // devtools
+        remote_debugging: crate::settings::remote_debugging(),
         ..MenuSnapshot::default()
     }
     // layout-switch: the tab ring, the dock and the dial
@@ -243,6 +245,24 @@ fn run_command(
         MenuCommand::Platform(command) => {
             crate::platform::run_menu_command(command, window, controller);
         }
+        // devtools: the setting applies at the next start, so the pair swaps at once and the
+        // menu says which state it is in.
+        MenuCommand::RemoteDebugging { enable } => {
+            crate::settings::set_remote_debugging(enable);
+            sync_ui(window, &controller.borrow());
+            window.window().request_redraw();
+        }
+        // The browser menu's one row flips the setting (the menu bar has the pair).
+        MenuCommand::ToggleRemoteDebugging => {
+            let enable = !crate::settings::remote_debugging();
+            crate::settings::set_remote_debugging(enable);
+            sync_ui(window, &controller.borrow());
+            window.window().request_redraw();
+        }
+        // The active tab's lines, whether or not the console window was ever opened (m9).
+        MenuCommand::ClearConsole => {
+            crate::console::clear_tab(controller.borrow().active_tab_id());
+        }
     }
 }
 
@@ -330,6 +350,10 @@ const fn browser_menu_item(command: BrowserMenuCommand) -> BrowserMenuItem {
         BrowserMenuCommand::DuplicateTab => BrowserMenuItem::DuplicateTab,
         BrowserMenuCommand::TogglePinTab => BrowserMenuItem::TogglePinTab,
         BrowserMenuCommand::CloseOtherTabs => BrowserMenuItem::CloseOtherTabs,
+        // devtools
+        BrowserMenuCommand::RemoteDebugging => BrowserMenuItem::RemoteDebugging,
+        BrowserMenuCommand::ShowConsole => BrowserMenuItem::ShowConsole,
+        BrowserMenuCommand::ClearConsole => BrowserMenuItem::ClearConsole,
     }
 }
 
@@ -350,6 +374,10 @@ const fn browser_menu_command(item: BrowserMenuItem) -> BrowserMenuCommand {
         BrowserMenuItem::DuplicateTab => BrowserMenuCommand::DuplicateTab,
         BrowserMenuItem::TogglePinTab => BrowserMenuCommand::TogglePinTab,
         BrowserMenuItem::CloseOtherTabs => BrowserMenuCommand::CloseOtherTabs,
+        // devtools
+        BrowserMenuItem::RemoteDebugging => BrowserMenuCommand::RemoteDebugging,
+        BrowserMenuItem::ShowConsole => BrowserMenuCommand::ShowConsole,
+        BrowserMenuItem::ClearConsole => BrowserMenuCommand::ClearConsole,
     }
 }
 

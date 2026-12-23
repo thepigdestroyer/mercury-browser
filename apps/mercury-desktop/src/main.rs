@@ -26,12 +26,16 @@ mod callback_scope;
 mod callbacks;
 mod cli;
 mod clipboard;
+// devtools: the JavaScript console window
+mod console;
 // controls
 mod controls;
 mod crash_handler;
 mod crash_report;
 mod default_browser;
 mod ctrl_tab; // input-hooks
+// devtools: remote debugging's prompt and server notice
+mod devtools;
 #[cfg(target_os = "macos")]
 mod dock_icon; // themes: the Dock icon follows the theme
 mod downloads; // downloads-ui lane

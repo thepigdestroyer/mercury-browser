@@ -1,0 +1,145 @@
+# Mercury's changes to servo-devtools 0.8.0, against the crate as published on crates.io
+# (SHA-256 6ba7f336b4c90414dd61faa71e259a829b11e3135efcdd172f6bc72ab521d6cf). Written by `mercury-servo-patches export`; do not edit by hand.
+# The changed files stay under the licence of servo-devtools.
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -117,12 +117,33 @@
+     pub actor: String,
+ }
+
++/// Mercury: a handle that stops the devtools server while the engine runs: the acceptor stops
++/// listening (the port is freed) and the instance disconnects its clients.
++#[derive(Clone)]
++pub struct DevtoolsServer {
++    stop_acceptor: Sender<()>,
++    control: Sender<DevtoolsControlMsg>,
++}
++
++impl DevtoolsServer {
++    /// Mercury: stops the server. The acceptor thread exits on its next turn, and the control
++    /// loop shuts down every connected client.
++    pub fn stop(&self) {
++        let _ = self.stop_acceptor.send(());
++        let _ = self.control.send(DevtoolsControlMsg::FromChrome(
++            ChromeToDevtoolsControlMsg::ServerExitMsg,
++        ));
++    }
++}
++
+ /// Spin up a devtools server that listens for connections on the specified port.
+ pub fn start_server(
+     embedder: EmbedderProxy,
+     mem_profiler_chan: ProfilerChan,
+-) -> Sender<DevtoolsControlMsg> {
++) -> (Sender<DevtoolsControlMsg>, DevtoolsServer) {
+     let (sender, receiver) = unbounded();
++    // Mercury: the acceptor checks this to stop and free the port.
++    let (stop_acceptor, stop_receiver) = unbounded();
+     {
+         let sender = sender.clone();
+         let sender2 = sender.clone();
+@@ -131,8 +152,12 @@
+             .spawn(move || {
+                 mem_profiler_chan.run_with_memory_reporting(
+                     || {
+-                        if let Some(instance) = DevtoolsInstance::create(sender, receiver, embedder)
+-                        {
++                        if let Some(instance) = DevtoolsInstance::create(
++                            sender,
++                            receiver,
++                            embedder,
++                            stop_receiver,
++                        ) {
+                             instance.run()
+                         }
+                     },
+@@ -147,7 +172,13 @@
+             })
+             .expect("Thread spawning failed");
+     }
+-    sender
++    (
++        sender.clone(),
++        DevtoolsServer {
++            stop_acceptor,
++            control: sender,
++        },
++    )
+ }
+
+ #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, MallocSizeOf)]
+@@ -180,6 +211,8 @@
+         sender: Sender<DevtoolsControlMsg>,
+         receiver: Receiver<DevtoolsControlMsg>,
+         embedder: EmbedderProxy,
++        // Mercury: tells the acceptor to stop, which drops the listener and frees the port.
++        stop_receiver: Receiver<()>,
+     ) -> Option<Self> {
+         let address = if pref!(devtools_server_listen_address).is_empty() {
+             SocketAddr::new(Ipv4Addr::new(127, 0, 0, 1).into(), 7000)
+@@ -235,18 +268,45 @@
+         thread::Builder::new()
+             .name("DevtoolsCliAcceptor".to_owned())
+             .spawn(move || {
++                // Mercury: accept without blocking, so that `DevtoolsServer::stop` ends this
++                // thread and the listener (the port) is dropped.
++                if let Err(error) = listener.set_nonblocking(true) {
++                    warn!("devtools acceptor could not become non-blocking: {error}");
++                    return;
++                }
+                 // accept connections and process them, spawning a new thread for each one
+-                for stream in listener.incoming() {
+-                    let mut stream = stream.expect("Can't retrieve stream");
++                loop {
++                    if stop_receiver.try_recv().is_ok() {
++                        break;
++                    }
++                    let mut stream = match listener.accept() {
++                        Ok((stream, _)) => stream,
++                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
++                            thread::sleep(std::time::Duration::from_millis(50));
++                            continue;
++                        }
++                        Err(error) => {
++                            warn!("devtools acceptor stopped: {error}");
++                            break;
++                        }
++                    };
++                    // The rest of the server expects a blocking client stream.
++                    if let Err(error) = stream.set_nonblocking(false) {
++                        warn!("devtools acceptor could not make the client blocking: {error}");
++                        continue;
++                    }
+                     if !allow_devtools_client(&mut stream, &embedder, &token) {
+                         continue;
+                     };
+-                    // connection succeeded and accepted
+-                    sender
++                    // connection succeeded and accepted; the instance may already be gone.
++                    if sender
+                         .send(DevtoolsControlMsg::FromChrome(
+                             ChromeToDevtoolsControlMsg::AddClient(stream),
+                         ))
+-                        .unwrap();
++                        .is_err()
++                    {
++                        break;
++                    }
+                 }
+             })
+             .expect("Thread spawning failed");
+diff --git a/protocol.rs b/protocol.rs
+--- a/protocol.rs
++++ b/protocol.rs
+@@ -68,7 +68,9 @@
+
+     /// Calls [`TcpStream::shutdown`] on the underlying stream.
+     pub(crate) fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+-        self.receiver.lock().unwrap().shutdown(how)
++        // Mercury: the reader may hold its lock while blocked in `read`, so shut the socket
++        // down through the writer's handle of it (the same socket); that wakes the reader.
++        self.sender.lock().unwrap().shutdown(how)
+     }
+ }
+

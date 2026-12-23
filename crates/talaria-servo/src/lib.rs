@@ -3,7 +3,11 @@
 mod accessibility;
 mod adblocker;
 mod clipboard;
+// console: the page's console lines, shortened before they cross to the browser.
+mod console;
 mod content_process;
+// devtools: remote debugging and its connection prompt (the Develop menu).
+mod devtools;
 mod document_starts;
 mod download_offers;
 mod downloads;
@@ -69,9 +73,11 @@ pub use site_information::SiteDataSummary;
 pub use accessibility::AccessibilitySink; // a11y-1
 pub use adblocker::FilterEngineSlot;
 pub use clipboard::{ActivationUse, UserActivationCheck};
+pub use console::{MAX_MESSAGE_BYTES, truncate_message};
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
+pub use devtools::{DEVTOOLS_LOOPBACK_ADDRESS, DevtoolsHandle, FAILED_LINE, server_line};
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};

@@ -84,6 +84,7 @@ The address bar does more than open addresses and searches:
 | History | Back, Forward, Show All History, Clear Browsing Data…, Restore Previous Session |
 | Bookmarks | Bookmark This Page…, Show Bookmarks Bar, Bookmarks Manager, then one item per bookmark or folder on the bookmarks bar |
 | Window | Minimize, Zoom, Show Next Tab, Show Previous Tab, Search Tabs…, Move Tab Left, Move Tab Right, Pin Tab, Unpin Tab, then one item per open tab |
+| Develop | Enable Remote Debugging, Disable Remote Debugging, Show JavaScript Console, Clear Console |
 | Help | Mercury Browser Help (opens this site in a new tab) |
 
 Some items are greyed out:
@@ -94,12 +95,13 @@ Some items are greyed out:
 - **View Source** unless the tab shows a web page (`http` or `https`) that has loaded: a new tab, a file, one of Mercury's own pages, an error page and the source page itself have no source to view.
 - **Show Tab Ring**, **Orbit**, **Shrink Dock** (**Show Dock**) and **Show Tab Dial** unless the window has what they act on: the hub button, Orbit, the group dock and the corner dial. They stay greyed out while the tab-group interface is not switched on, and in a window whose layout and settings leave that control off (for example, Classic has no dock unless you turn it on). Their keys do nothing then either.
 - **Block Images on This Site** and **Show Images on This Site**: exactly one of them is available at a time, and neither on a page that is not a web page. See [Images on one site](privacy-and-security.md#images-on-one-site).
+- **Enable Remote Debugging** while it is already on, and **Disable Remote Debugging** while it is off.
 
-**About Mercury Browser** shows the version, the engine and media versions, the copyright and licence, and three links: **Licence**, **Third-party notices** (the page packaged with the app, which lists the licence text and copyright of every library built into it and works offline; a build run straight from the source tree has none and opens the notices on GitHub instead) and **Source code** (the repository at the tag of your version, where the source of the MPL-2.0 parts is; a build of a version that is not released yet has no tag, and GitHub says the page is not found).
+**About Mercury Browser** shows the version, the engine, media and GPU versions, the copyright and licence, and three links: **Licence**, **Third-party notices** (the page packaged with the app, which lists the licence text and copyright of every library built into it and works offline; a build run straight from the source tree has none and opens the notices on GitHub instead) and **Source code** (the repository at the tag of your version, where the source of the MPL-2.0 parts is; a build of a version that is not released yet has no tag, and GitHub says the page is not found).
 
 ## The browser menu
 
-The ⋮ button at the end of the toolbar opens the browser menu: New Tab, Search Tabs…, Duplicate Tab, Pin Tab (Unpin Tab while the tab is pinned), Close Other Tabs, a zoom row with the current zoom, Find…, Settings, About Mercury Browser, Help and Quit. The arrow keys move through it, ++return++ chooses and ++escape++ closes it.
+The ⋮ button at the end of the toolbar opens the browser menu: New Tab, Search Tabs…, Duplicate Tab, Pin Tab (Unpin Tab while the tab is pinned), Close Other Tabs, Toggle Remote Debugging, JavaScript Console, Clear Console, a zoom row with the current zoom, Find…, Settings, About Mercury Browser, Help and Quit. The arrow keys move through it, ++return++ chooses and ++escape++ closes it.
 
 ## The right-click menu
 
@@ -127,6 +129,24 @@ What to know:
 - **It follows your proxy.** The fetch goes through the same proxy settings as the pages (see [Proxy servers](privacy-and-security.md#proxy-servers)), and when a proxy applies to the address and cannot fetch it, the source page says "The proxy could not fetch the page." instead of connecting directly.
 - **Limits.** At most 2 MiB of the source is fetched and shown, at most 50,000 lines are shown, and a source over 512 KiB is not coloured; the page says when the text was cut. A file that is not text (an image, a PDF, a font) is not shown: the page gives its size.
 - **Nothing is kept.** A source tab is not recorded in the history and is not restored the next time Mercury starts.
+
+## Developer tools
+
+**Develop → Enable Remote Debugging** lets Firefox's developer tools connect to Mercury. It listens on `127.0.0.1:7000` only: this Mac, never another machine on the network. Turning it on applies at the next start of Mercury (like **Send the Global Privacy Control signal**), so the row that is available changes at once but the server starts with the new run; the two rows, Enable and Disable, are shown one at a time. Turning it off takes effect at once: the running server stops, every client you allowed is disconnected, and new connections are refused.
+
+If another program already uses port 7000 (a second Mercury, say), the server cannot start: the JavaScript console opens with a message saying so, and remote debugging stays off for that run.
+
+Every client that connects is a stranger until you say otherwise: a sheet asks **Allow remote debugging connection?** with **Allow** and **Deny** (Escape denies). A connected client can inspect and change the pages you have open, so only allow one while you are debugging. Nothing is allowed by pressing Return; allowing takes a deliberate click on Allow, and the sheet ignores clicks for half a second after it appears, so a click meant for the page cannot land on Allow.
+
+To connect, open Firefox's developer tools' remote debugging screen (about:debugging, or Tools → Browser Tools → Connect) and point it at `127.0.0.1:7000`.
+
+**Develop → Show JavaScript Console** (++alt+cmd+j++, ++ctrl+shift+j++ on Linux) opens the JavaScript console of the active tab in a window of its own: every line the page writes with `console.log`, `console.warn`, `console.error` and the like, and every uncaught error, oldest first. The window follows the active tab, keeps at most 1,000 lines and 256 KiB of text per tab (the oldest lines go first, and one very long message is shortened), and shows how many of them are errors at the top. Control characters and right-to-left overrides in a page's message are shown as escapes, so one line cannot look like another. **Clear Console** empties the active tab's lines, and closing the window keeps them.
+
+What to know:
+
+- The console shows the page's messages only, not the output of the remote debugging protocol; that one goes to the connected Firefox.
+- A line is plain text: `console.log` of an object is the engine's text for it, not a tree you can expand.
+- The lines of a tab are not kept across runs and are dropped when the tab closes.
 
 ## Dialogs and prompts from pages
 

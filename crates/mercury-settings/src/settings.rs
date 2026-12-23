@@ -79,6 +79,8 @@ pub struct Settings {
     pub web: WebSettings,
     /// Navigation: ⌘-click, new-tab focus and the quit warning.
     pub navigation: NavigationSettings,
+    /// Developer tools (the Develop menu).
+    pub developer: DeveloperSettings,
     /// The user-interface language as a BCP 47 tag; `None` follows the system.
     pub language: Option<String>,
     /// Tab strip behaviour (R13 W2-4).
@@ -324,6 +326,16 @@ impl Default for PasswordSettings {
             never_save_origins: Vec::new(),
         }
     }
+}
+
+/// Features for people working on pages or on the browser itself, from the Develop menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeveloperSettings {
+    /// Run Servo's remote-debugging devtools server, which Firefox's developer tools can
+    /// connect to. It listens on the loopback address only and every client is asked
+    /// before it connects. Read when the engine starts, so a change applies at the next start.
+    pub remote_debugging: bool,
 }
 
 /// Web-platform settings.

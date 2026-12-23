@@ -114,12 +114,16 @@ export component PageRequestSheet inherits Rectangle {
                     return accept;
                 }
                 if event.text == Key.Return {
-                    // On a sign-in, Return only signs in from a field the user chose. On a prompt
-                    // it is OK with the page's own default value.
-                    if root.request.style != PageRequestStyle.sign-in {
+                    // On a sign-in, Return only signs in from a field the user chose. On a
+                    // remote debugging prompt it does nothing: allowing a client takes a
+                    // deliberate click on Allow (Escape denies). On a prompt it is OK with the
+                    // page's own default value.
+                    if root.request.style != PageRequestStyle.sign-in
+                        && root.request.style != PageRequestStyle.devtools {
                         root.answer(true);
+                        return accept;
                     }
-                    return accept;
+                    reject
                 }
                 reject
             }

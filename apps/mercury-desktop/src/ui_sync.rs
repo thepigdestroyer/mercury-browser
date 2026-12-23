@@ -112,6 +112,7 @@ pub(crate) fn sync_ui(window: &MainWindow, controller: &BrowserController) {
     };
     window.set_content_message(content_message.into());
     crate::page_requests::sync_page_request(window, controller); // dialogs
+    crate::console::sync(controller); // devtools: the console window, if open
     crate::media_capture::sync_capture(window, controller); // media-capture
     crate::site_security::sync_window(window, controller); // site-security
     crate::protections::sync_window(window, controller); // protections-ui

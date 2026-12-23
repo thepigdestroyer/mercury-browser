@@ -31,10 +31,35 @@ pub(crate) const THIRD_PARTY_NOTICES_ONLINE_URL: &str =
 
 thread_local! {
     static ABOUT: RefCell<Option<AboutWindow>> = const { RefCell::new(None) };
+    /// The GPU line, from the rendering setup (empty until it ran).
+    static GPU_LINE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub(crate) fn version_line() -> String {
     format!("Version {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The line about the GPU, from the adapter the page is drawn with: its name and back end,
+/// such as "Apple M3 Pro (Metal)". Empty when the name is unknown.
+pub(crate) fn gpu_line(name: &str, backend: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    if backend.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} ({backend})")
+    }
+}
+
+/// Records the GPU line for the About window (set when the rendering context is created).
+pub(crate) fn set_gpu_line(line: String) {
+    GPU_LINE.with(|gpu| gpu.replace(line));
+}
+
+fn current_gpu_line() -> String {
+    GPU_LINE.with(|gpu| gpu.borrow().clone())
 }
 
 /// Shown only when the build recorded the GStreamer version (`MERCURY_GSTREAMER_VERSION`).
@@ -192,6 +217,8 @@ fn create() -> Result<AboutWindow, slint::PlatformError> {
     about.set_version_line(version_line().into());
     about.set_engine_line(ENGINE_LINE.into());
     about.set_media_line(media_line(option_env!("MERCURY_GSTREAMER_VERSION")).into());
+    // MJ06: the GPU, once the rendering context has named it.
+    about.set_gpu_line(current_gpu_line().into());
     about.set_copyright_line(COPYRIGHT_LINE.into());
     about.set_licence_line(LICENCE_LINE.into());
     about.set_credit_line(CREDIT_LINE.into());
@@ -279,6 +306,28 @@ mod tests {
             media_line(Some("1.28.9")),
             "GStreamer 1.28.9 media framework"
         );
+    }
+
+    #[test]
+    fn the_gpu_line_names_the_adapter_and_its_back_end() {
+        assert_eq!(gpu_line("Apple M3 Pro", "Metal"), "Apple M3 Pro (Metal)");
+        assert_eq!(
+            gpu_line("  Apple M3 Pro  ", "Metal"),
+            "Apple M3 Pro (Metal)"
+        );
+        assert_eq!(gpu_line("llvmpipe", ""), "llvmpipe");
+        assert_eq!(gpu_line("", "Metal"), "");
+        assert_eq!(gpu_line("   ", "Metal"), "");
+    }
+
+    #[test]
+    fn the_gpu_line_is_empty_until_the_rendering_setup_names_it() {
+        // Nothing in this test process created a rendering context.
+        assert_eq!(current_gpu_line(), "");
+        set_gpu_line(gpu_line("Apple M3 Pro", "Metal"));
+        assert_eq!(current_gpu_line(), "Apple M3 Pro (Metal)");
+        set_gpu_line(String::new());
+        assert_eq!(current_gpu_line(), "");
     }
 
     /// The disk image's mount point: a path with spaces and a dot, which no machine has.

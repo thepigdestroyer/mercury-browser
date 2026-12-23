@@ -132,6 +132,9 @@ pub(crate) enum ShortcutAction {
     // site-data
     /// Cmd+I on macOS, Ctrl+I elsewhere: what the browser knows about this page.
     PageInfo,
+    // devtools
+    /// Cmd+Option+J on macOS (as Chrome), Ctrl+Shift+J elsewhere: the JavaScript console.
+    ShowConsole,
 }
 
 impl ShortcutAction {
@@ -295,6 +298,16 @@ pub(crate) fn shortcut_action(
     // sh-pages
     if let Some(action) = crate::view_source::shortcut(character, primary, shift, alt, platform) {
         return Some(action);
+    }
+    // devtools: the JavaScript console, Chrome's key on each platform
+    if primary
+        && character == Some("j")
+        && match platform {
+            Platform::MacOs => alt && !shift,
+            Platform::Other => shift && !alt,
+        }
+    {
+        return Some(ShowConsole);
     }
 
     // layout-switch: Orbit's chord holds Alt (Option+Command+E on macOS, Ctrl+Alt+E elsewhere);
@@ -708,6 +721,8 @@ pub(crate) fn run_shortcut(
         ShortcutAction::ShowForwardList => crate::nav::show_history_popup(window, controller, true),
         // site-data
         ShortcutAction::PageInfo => crate::page_info::show(window, controller),
+        // devtools
+        ShortcutAction::ShowConsole => crate::console::show(&controller.borrow()),
     }
 }
 
@@ -1079,6 +1094,7 @@ mod tests {
             (PageInfo, false),   // site-data
             (Print, false),      // print
             (SaveFullPageScreenshot, false),
+            (ShowConsole, false), // devtools
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -1124,6 +1140,7 @@ mod tests {
                 Stop | ReloadBypassingCache | Home | OpenFile | ShowBackList | ShowForwardList => {} // nav-basics
                 PageInfo => {}                 // site-data
                 Print | SaveFullPageScreenshot => {} // print
+                ShowConsole => {}              // devtools
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1499,6 +1516,25 @@ mod tests {
         assert!(!ViewSource.repeats());
     }
 
+    // devtools
+    #[test]
+    fn the_console_is_option_command_j_on_macos_and_control_shift_j_elsewhere() {
+        // Chrome's key on each platform. As with View Source, a Cmd+Option combination is
+        // expected to arrive as its plain lower-case character.
+        assert_eq!(mac(character("j"), CMD | ALT), Some(ShowConsole));
+        assert_eq!(mac(character("J"), CMD | ALT), Some(ShowConsole));
+        assert_eq!(other(character("j"), CTRL | SHIFT), Some(ShowConsole));
+        assert_eq!(other(character("J"), CTRL | SHIFT), Some(ShowConsole));
+        // The downloads list keeps Cmd+Shift+J (Ctrl+J elsewhere).
+        assert_eq!(mac(character("j"), CMD | SHIFT), Some(ShowDownloads));
+        assert_eq!(other(character("j"), CTRL), Some(ShowDownloads));
+        // Without the full combination, the page keeps the key.
+        assert_eq!(mac(character("j"), CMD), None);
+        assert_eq!(mac(character("j"), ALT), None);
+        assert_eq!(other(character("j"), CTRL | ALT | SHIFT), None);
+        assert!(!ShowConsole.repeats());
+    }
+
     // --- the merged table: no two actions share a key ---
     //
     // Several lanes added keys to the one table (tab search, moving tabs and the browser menu,
@@ -1752,6 +1788,8 @@ mod tests {
             row("ShowForwardList", &[], &[]),
             // site-data
             row("PageInfo", &["cmd+i"], &["ctrl+i"]),
+            // devtools: Chrome's keys; Cmd+Shift+J (Ctrl+J) stays the downloads list
+            row("ShowConsole", &["cmd+alt+j"], &["ctrl+shift+j"]),
         ];
         for number in 1..=8_usize {
             table.push(row(

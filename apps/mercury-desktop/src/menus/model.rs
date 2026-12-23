@@ -37,6 +37,16 @@ pub(crate) enum MenuCommand {
     },
     // macos-1: Share and Look Up (`platform/`).
     Platform(crate::platform::PlatformCommand),
+    // devtools
+    /// Develop ▸ "Enable Remote Debugging" (`enable`) or "Disable Remote Debugging": the
+    /// developer setting, which the engine reads at its next start.
+    RemoteDebugging {
+        enable: bool,
+    },
+    /// Develop ▸ "Clear Console": empties the active tab's console lines.
+    ClearConsole,
+    /// The browser menu's "Toggle Remote Debugging" (the macOS menu bar has the pair instead).
+    ToggleRemoteDebugging,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,6 +674,30 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 TabList,
             ],
         },
+        // devtools: remote debugging (one row enabled at a time, like Pin/Unpin Tab) and the
+        // page's JavaScript console.
+        Menu {
+            title: "Develop",
+            items: vec![
+                action(
+                    "Enable Remote Debugging",
+                    None,
+                    RemoteDebugging { enable: true },
+                ),
+                action(
+                    "Disable Remote Debugging",
+                    None,
+                    RemoteDebugging { enable: false },
+                ),
+                Separator,
+                action(
+                    "Show JavaScript Console",
+                    key('j', OPTION_CMD),
+                    Shortcut(A::ShowConsole),
+                ),
+                action("Clear Console", None, ClearConsole),
+            ],
+        },
         Menu {
             title: "Help",
             items: vec![action(
@@ -693,6 +727,8 @@ pub(crate) const fn is_available(command: MenuCommand) -> bool {
         SiteImages { .. } => true,
         // macos-1
         Platform(_) => true,
+        // devtools
+        RemoteDebugging { .. } | ClearConsole | ToggleRemoteDebugging => true,
     }
 }
 
@@ -752,6 +788,10 @@ pub(crate) struct MenuSnapshot {
     pub(crate) can_set_site_images: bool,
     /// Images are off for the active tab's site (`site_images::active_site_blocks_images`).
     pub(crate) active_site_blocks_images: bool,
+    /// The active tab shows a page the share sheet may be given.
+    pub(crate) can_share_page: bool,
+    /// The developer setting is on (it applies at the engine's next start).
+    pub(crate) remote_debugging: bool,
     // layout-switch (`layout_switch::menu_state`)
     /// The hub button is on screen: View ▸ "Show Tab Ring" has a ring to open.
     pub(crate) ring_available: bool,
@@ -794,9 +834,6 @@ pub(crate) fn dynamic_title(command: MenuCommand, snapshot: &MenuSnapshot) -> Op
         }),
         _ => None,
     }
-    // macos-1
-    /// The active tab shows a page the share sheet may be given.
-    pub(crate) can_share_page: bool,
 }
 
 pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: EditTarget) -> bool {
@@ -839,6 +876,9 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
         // macos-1: the page (or a PDF) has the selection; the address bar has its own Look Up.
         Platform(crate::platform::PlatformCommand::SharePage) => snapshot.can_share_page,
         Platform(crate::platform::PlatformCommand::LookUp) => edit == EditTarget::Page,
+        // devtools: one of the pair, by the setting (which applies at the next start)
+        RemoteDebugging { enable: true } => !snapshot.remote_debugging,
+        RemoteDebugging { enable: false } => snapshot.remote_debugging,
         Edit(command) => match edit {
             EditTarget::AddressBar => true,
             EditTarget::Page => {
@@ -871,6 +911,10 @@ pub(crate) enum BrowserMenuItem {
     DuplicateTab,
     TogglePinTab,
     CloseOtherTabs,
+    // devtools: the Develop rows, reachable on every platform (the macOS menu bar has its own)
+    RemoteDebugging,
+    ShowConsole,
+    ClearConsole,
 }
 
 impl BrowserMenuItem {
@@ -895,6 +939,10 @@ impl BrowserMenuItem {
             Self::CloseOtherTabs => {
                 MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::CloseOtherTabs)
             }
+            // devtools
+            Self::RemoteDebugging => MenuCommand::ToggleRemoteDebugging,
+            Self::ShowConsole => MenuCommand::Shortcut(ShortcutAction::ShowConsole),
+            Self::ClearConsole => MenuCommand::ClearConsole,
         }
     }
 }
@@ -932,6 +980,14 @@ pub(crate) fn browser_menu(platform: Platform) -> (Vec<BrowserMenuRow>, Vec<Brow
             // Retitled "Unpin Tab" while the active tab is pinned (`tab_strip::sync`).
             row("Pin Tab", BrowserMenuItem::TogglePinTab, false),
             row("Close Other Tabs", BrowserMenuItem::CloseOtherTabs, false),
+            // devtools: the Develop rows on every platform, not only where the menu bar is.
+            row(
+                "Toggle Remote Debugging",
+                BrowserMenuItem::RemoteDebugging,
+                true,
+            ),
+            row("JavaScript Console", BrowserMenuItem::ShowConsole, false),
+            row("Clear Console", BrowserMenuItem::ClearConsole, false),
         ],
         vec![
             row("Find…", BrowserMenuItem::Find, false),
@@ -971,6 +1027,11 @@ pub(crate) fn shortcut_label(command: MenuCommand, platform: Platform) -> String
             let MenuCommand::Shortcut(action) = command else {
                 return String::new();
             };
+            // The console's key is Chrome's on each platform, and it differs by more than
+            // Cmd→Ctrl: ⌥⌘J here, Ctrl+Shift+J elsewhere (`shortcuts.rs`).
+            if action == ShortcutAction::ShowConsole {
+                return "Ctrl+Shift+J".to_owned();
+            }
             let character = key.key.to_string();
             let modifiers = Modifiers {
                 command: false,
@@ -1184,6 +1245,7 @@ mod tests {
                 "History",
                 "Bookmarks",
                 "Window",
+                "Develop",
                 "Help"
             ]
         );
@@ -1377,6 +1439,11 @@ mod tests {
                     MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::PinTab),
                     MenuCommand::TabStrip(crate::tab_strip::TabStripCommand::UnpinTab),
                 ],
+                // devtools: one browser-menu row toggles; the menu bar has "Enable" and "Disable".
+                MenuCommand::ToggleRemoteDebugging => vec![
+                    MenuCommand::RemoteDebugging { enable: true },
+                    MenuCommand::RemoteDebugging { enable: false },
+                ],
                 command => vec![command],
             };
             assert!(
@@ -1420,6 +1487,9 @@ mod tests {
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),
                 ("Close Other Tabs", "⌥⌘W".to_owned()),
+                ("Toggle Remote Debugging", String::new()),
+                ("JavaScript Console", "⌥⌘J".to_owned()),
+                ("Clear Console", String::new()),
                 ("Find…", "⌘F".to_owned()),
                 ("Settings…", "⌘,".to_owned()),
                 ("About Mercury Browser", String::new()),
@@ -1436,6 +1506,9 @@ mod tests {
                 ("Duplicate Tab", String::new()),
                 ("Pin Tab", String::new()),
                 ("Close Other Tabs", String::new()),
+                ("Toggle Remote Debugging", String::new()),
+                ("JavaScript Console", "Ctrl+Shift+J".to_owned()),
+                ("Clear Console", String::new()),
                 ("Find…", "Ctrl+F".to_owned()),
                 ("Settings…", "Ctrl+,".to_owned()),
                 ("About Mercury Browser", String::new()),
@@ -2098,5 +2171,89 @@ mod tests {
                 assert_eq!(dynamic_title(command, &shrunk), None, "{command:?}");
             }
         }
+    }
+    // devtools
+    fn develop_menu_actions() -> Vec<(&'static str, Option<KeyEquivalent>, MenuCommand)> {
+        let develop = menu_bar()
+            .into_iter()
+            .find(|menu| menu.title == "Develop")
+            .expect("a Develop menu");
+        develop
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Action {
+                    title,
+                    key,
+                    command,
+                } => Some((title, key, command)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // devtools
+    #[test]
+    fn the_develop_menu_has_the_remote_debugging_pair_and_the_console() {
+        let enable = MenuCommand::RemoteDebugging { enable: true };
+        let disable = MenuCommand::RemoteDebugging { enable: false };
+        assert_eq!(
+            develop_menu_actions(),
+            vec![
+                ("Enable Remote Debugging", None, enable),
+                ("Disable Remote Debugging", None, disable),
+                (
+                    "Show JavaScript Console",
+                    Some(KeyEquivalent::new('j', OPTION_CMD)),
+                    MenuCommand::Shortcut(ShortcutAction::ShowConsole),
+                ),
+                ("Clear Console", None, MenuCommand::ClearConsole),
+            ]
+        );
+        // Chrome's key: ⌥⌘J on macOS (the window runs it, the menu shows it).
+        let console = MenuCommand::Shortcut(ShortcutAction::ShowConsole);
+        assert_eq!(KeyEquivalent::new('j', OPTION_CMD).mac_label(), "⌥⌘J");
+        assert_eq!(shortcut_label(console, Platform::MacOs), "⌥⌘J");
+        assert_eq!(
+            item_for_key(&Key::Character("j".into()), OPTION_CMD, 1),
+            Some(console)
+        );
+        assert_eq!(item_for_key(&Key::Character("j".into()), CMD, 1), None);
+    }
+
+    // devtools
+    #[test]
+    fn one_remote_debugging_row_is_enabled_at_a_time() {
+        let enabled = |snapshot: &MenuSnapshot| {
+            (
+                is_enabled(
+                    MenuCommand::RemoteDebugging { enable: true },
+                    snapshot,
+                    EditTarget::None,
+                ),
+                is_enabled(
+                    MenuCommand::RemoteDebugging { enable: false },
+                    snapshot,
+                    EditTarget::None,
+                ),
+            )
+        };
+        // Off: only Enable.
+        assert_eq!(enabled(&MenuSnapshot::default()), (true, false));
+        // On (the setting): only Disable.
+        assert_eq!(
+            enabled(&MenuSnapshot {
+                remote_debugging: true,
+                ..MenuSnapshot::default()
+            }),
+            (false, true)
+        );
+        // Clearing the console is always possible.
+        assert!(is_available(MenuCommand::ClearConsole));
+        assert!(is_enabled(
+            MenuCommand::ClearConsole,
+            &MenuSnapshot::default(),
+            EditTarget::None
+        ));
     }
 }
