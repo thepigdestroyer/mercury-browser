@@ -556,6 +556,23 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
   window: a worker's first-party request carrying its cookie, a nested frame's navigation and a sandboxed script navigation are open items.
 - **Drop when:** Servo fills the partition key of nested navigations and workers itself.
 
+## Changes: network, storage and web-compat (lane net-2, 9 Dec 2026)
+
+### 23. Third-party storage keys at the storage call sites (EC8) — new `dom/globalscope/mercury_storage_key.rs`; `dom/storage/{storage,storagemanager}.rs`, `dom/indexeddb/{idbdatabase,idbfactory,idbobjectstore,idbrequest,idbtransaction}.rs`, `dom/serviceworker/{cache,cachestorage}.rs`, `dom/globalscope/{mod,broadcastchannel}.rs`, `dom/workers/{sharedworker,sharedworkerglobalscope}.rs`
+
+- **What:** `GlobalScope::storage_origin()` (new file) returns `storage_traits::mercury_partition::storage_origin(origin,
+  site of the origin, network partition key)`: the plain origin in a first-party context, a synthetic
+  `<len>.<top-level site>.<host>.partition.invalid` origin in a third-party one. The mechanical rule: every
+  `X.origin().immutable().clone()` handed to a storage thread (web storage, StorageManager, IndexedDB, Cache Storage),
+  and the origins of BroadcastChannel messages and the SharedWorker storage key, becomes `X.storage_origin()`;
+  `SharedWorkerStorageKey::for_window` uses it too. `domain` is added in `dom/globalscope/mod.rs`.
+- **Why:** EC8: a third party's storage is partitioned by top-level site without changing any storage protocol enum
+  (decision N2-D5). The key function and its tests are in `servo-storage-traits/mercury_partition.rs` and
+  `servo-storage/tests`.
+- **Tested by:** compiling this crate (`cargo check -p servo-script --all-targets`); the key function by
+  `servo-storage/tests/{mercury_partition,webstorage}.rs`. No script test target runs these call sites.
+- **Drop when:** Servo partitions storage itself (Client-Side Storage Partitioning).
+
 ## Changes made by lane ext-engine-a (user scripts, 9 Dec 2026)
 
 ### URL-filtered user scripts and styles at their injection points (EE20) — `mercury/ext/` (new), `lib.rs`, `event_loop/script_thread.rs`, `dom/window/window.rs`, `dom/document/document.rs`, `dom/userscripts.rs`, `dom/html/embedded_content/htmliframeelement.rs`
@@ -875,6 +892,21 @@ document and documents same origin with it may use them. The decision is in `mer
 - **Upstream:** `clipboard.rs` `ReadText` and `WriteText` (about lines 137 and 173 in 0.8.0); one block
   in each.
 - **Drop when:** Servo implements the clipboard permission checks and Permissions Policy.
+## Changes made by lane net-2 (10 Dec 2026)
+
+### The ancestor chain for SameSite (EC6b) — new `dom/document/mercury_ancestors.rs`, `dom/document/mod.rs`, `dom/globalscope/globalscope.rs`, `dom/window/window.rs`, `navigation.rs`, `event_loop/script_thread.rs`
+
+- **What:** new file `dom/document/mercury_ancestors.rs` (`mod mercury_ancestors;` in `dom/document/mod.rs`) with
+  `impl Document { pub(crate) fn cross_site_ancestor(&self) -> bool }`: true when any entry of the document's
+  internal ancestor origin objects list is on another site than the document itself, false for a top-level document.
+  `Window::request_client` and the non-window branch of `GlobalScope::request_client` fill
+  `RequestClient::cross_site_ancestor` (the field is `servo-net-traits`'), and `InProgressLoad::request_builder`
+  takes it as a parameter from `ScriptThread::cross_site_ancestor_of_load`, which compares the parent document's site
+  with the URL being loaded (and ORs the parent's own flag).
+- **Why:** SameSite cookies must not go to a document whose ancestor chain crosses a site (EC6b).
+- **Tested by:** compile only (`cargo check -p servo-script`); the rule is tested in `servo-net/tests/cookie_policy.rs`.
+- **Re-port at B1:** the `request_builder` call sites in `event_loop/script_thread.rs` and the `RequestClient` literals.
+- **Drop when:** Servo implements the ancestor-chain SameSite rule.
 
 ## Removing this directory
 

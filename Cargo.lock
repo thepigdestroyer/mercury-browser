@@ -6269,6 +6269,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-net-policy"
+version = "0.2.0"
+
+[[package]]
 name = "mercury-option-keys"
 version = "0.2.0"
 dependencies = [
@@ -12210,6 +12214,7 @@ dependencies = [
  "log",
  "mercury-a11y",
  "mercury-extensions",
+ "mercury-net-policy",
  "mercury-proxy",
  "mercury-site-security",
  "mercury-userscripts",

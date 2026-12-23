@@ -57,6 +57,40 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
   and match these types.
 - **Drop when:** Servo implements Permissions Policy itself.
 - **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
+### Closing a site's HTTP cache entries and writing the cache to disk — `lib.rs`
+
+- **What:** `CoreResourceMsg` gains `ClearCacheForSites(Vec<String>, GenericSender<()>)` and
+  `StoreCacheToDisk(GenericSender<()>)`, and `ResourceThreads` gains `clear_cache_for_sites(&[&str])` and
+  `store_cache_to_disk()` beside `clear_cache`.
+- **Why:** the embedding layer must clear one site's HTTP cache (EC11) and persist the cache at quit (EF11).
+- **Tested by:** the engine side in `servo-net/tests/http_cache.rs`; the shell side in `talaria-servo`.
+- **Drop when:** Servo has the same messages (its #49033 has the store one).
+
+### The certificate exceptions of the network state, for the shell (EC27) — `lib.rs`
+
+Made by lane net-2 (2026-12-10). **What:** `CoreResourceMsg` gains
+`CertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>)`,
+`RevokeCertificateException(String, GenericSender<usize>)` and
+`RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>)`; `ResourceThreads` gains
+`certificate_exceptions()`, `revoke_certificate_exception(host)` and
+`restore_certificate_exception(host, certificate)`. The list is the host and the SHA-256 of the accepted
+certificate DER (never the certificate); a restore refusal is its stable code string.
+**Why:** the browser cannot reach the network thread's `HttpState` any other way, and revoking with effect
+is EC27. **Tested by:** the engine side in `servo-net/tests/certificate_exceptions.rs`; the shell side in
+`talaria-servo`.
+**Drop when:** Servo exposes certificate exceptions to the embedder itself.
+
+### The ancestor chain of a document for SameSite (EC6b) — `request.rs`
+
+Made by lane net-2 (2026-12-10). **What:** `RequestClient` gets `cross_site_ancestor: bool`
+(`#[serde(default)]`, 0.8.0 line about 241): true when an ancestor of the document is on another site than it is.
+Set by `servo-script` (`Document::cross_site_ancestor` for a window's requests,
+`ScriptThread::cross_site_ancestor_of_load` for a nested navigation); false in every other client (workers inherit
+nothing). `servo-net/mercury_cookies.rs` refuses `SameSite=Strict/Lax` cookies when it is set.
+**Why:** the initiator-only comparison treated `a.test` framed by `b.test` inside a page of `a.test` as same-site.
+**Tested by:** `servo-net/tests/cookie_policy.rs` (`a_frame_of_a_in_b_in_a_does_not_get_strict_cookies`,
+`a_same_site_chain_still_gets_strict_cookies`, `a_typed_address_is_unaffected`).
+**Drop when:** Servo implements the SameSite ancestor-chain check itself.
 
 ## Removing this directory
 

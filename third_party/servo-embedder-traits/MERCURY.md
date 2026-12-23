@@ -31,6 +31,17 @@ scaffold is in `servo-constellation-traits`, `servo-constellation` and `servo`.
   only itself, size) and `talaria-servo` `mercury_messages::tests` (serde round trip, wire format, size of `EmbedderMsg`).
 - **Drop when:** never needed upstream; keep until Mercury stops patching Servo's message enums.
 
+### The net lane's message is boxed — `mercury/mod.rs` (made by lane net-2, 10 Dec 2026)
+
+- **What:** `MercuryEmbedderMsg::Net(Box<NetMsg>)` instead of `Net(NetMsg)`. `NetMsg` holds a URL and a boxed TLS record
+  (`SecurityInfo`, EC26), so unboxed it grows the wrapper past the 32-byte bound of the size test. The `Debug` arm prints the
+  variant name of the inner message (`(&**message).into()`), so the output is unchanged (`Net::SecurityInfo`).
+- **Why:** every message in the channel costs the size of the wrapper; the scaffold's size test forbids growth.
+- **Tested by:** `mercury::tests::the_mercury_variant_did_not_grow_the_embedder_message` and
+  `mercury::net::tests::the_net_message_did_not_make_the_wrapper_large` (`make vendored-tests`).
+- **Drop when:** `NetMsg` fits in a pointer again (it will not while `SecurityInfo` carries a URL), or the wrapper's bound
+  is raised by design.
+
 Changes made by lane a11y-1 (21 Nov 2026).
 
 ### The epoch of a child document's accessibility tree — `mercury/a11y.rs`
@@ -136,6 +147,15 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
   prints the variant path only) and `WebResourceRewrite`.
 - **Why:** EC17 reports a blocked mixed-content request to Mercury, which counts them per tab.
 - **Tested by:** the unit tests in `mercury/net.rs`, `servo-net/tests/mercury_request_path.rs` and `talaria-servo`'s `net_messages`.
+- **Drop when:** never needed upstream; keep with the scaffold.
+
+### `NetMsg::SecurityInfo` and `MainFrameTlsInfo` (EC26) — `mercury/net.rs`
+
+- **What:** `NetMsg::SecurityInfo { url, info: Box<MainFrameTlsInfo> }` and the serde type `MainFrameTlsInfo` (protocol
+  version, cipher suite, key exchange group, ALPN, HSTS, certificate chain DER). Its `Debug` prints the negotiation facts and
+  the number of certificates, never the bytes.
+- **Why:** the padlock details of a main-frame document (EC26); the message is boxed so the wrapper stays small.
+- **Tested by:** the unit tests in `mercury/net.rs` and `servo-net/tests/mercury_request_path.rs`.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
 ### The wrapper size test's documented bound (train 23 integration, 10 Dec 2026)

@@ -83,6 +83,55 @@ impl NetworkManager {
         self.private_resource_threads.clear_cache();
     }
 
+    // Mercury: clears the HTTP cache entries of the given sites (EC11, net-2).
+    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
+        self.public_resource_threads.clear_cache_for_sites(sites);
+        self.private_resource_threads.clear_cache_for_sites(sites);
+    }
+
+    // Mercury: writes the HTTP cache to disk, called at quit unless the cache is cleared (EF11, net-2).
+    pub fn store_http_cache_to_disk(&self) {
+        self.public_resource_threads.store_cache_to_disk();
+        self.private_resource_threads.store_cache_to_disk();
+    }
+
+    // Mercury: the certificate exceptions of the network state (EC27, net-2). Both browsing modes
+    // are asked: an exception accepted in a private window must be listable and revocable too.
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let mut entries = self.public_resource_threads.certificate_exceptions();
+        entries.extend(self.private_resource_threads.certificate_exceptions());
+        entries.sort();
+        entries.dedup();
+        entries
+    }
+
+    /// Forgets every exception of `host` in both modes; returns how many were forgotten.
+    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
+        self.public_resource_threads
+            .revoke_certificate_exception(host)
+            + self
+                .private_resource_threads
+                .revoke_certificate_exception(host)
+    }
+
+    /// Restores an exception from a persisted decision; the error is the engine's stable code.
+    pub fn restore_certificate_exception(
+        &self,
+        host: &str,
+        certificate: &[u8],
+    ) -> Result<(), String> {
+        let public = self
+            .public_resource_threads
+            .restore_certificate_exception(host, certificate);
+        let private = self
+            .private_resource_threads
+            .restore_certificate_exception(host, certificate);
+        match (public, private) {
+            (Ok(()), _) | (_, Ok(())) => Ok(()),
+            (Err(public), Err(_)) => Err(public),
+        }
+    }
+
     /// Set the network online state. This controls the value of [`navigator.onLine`]
     /// and may fire `online` and `offline` events in web content.
     ///

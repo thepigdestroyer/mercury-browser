@@ -12,6 +12,8 @@ use net_traits::{CookieOperationId, ResourceThreads, SiteDescriptor};
 use rustc_hash::FxHashMap;
 use servo_url::ServoUrl;
 use storage_traits::StorageThreads;
+// Mercury: the client-side storage kinds to clear (EC11, net-2).
+use storage_traits::client_storage::StorageIdentifier;
 use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageType};
 use url::Url;
 
@@ -38,6 +40,15 @@ bitflags! {
         /// Corresponds to the `sessionStorage` Web API:
         /// <https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage>
         const Session = 1 << 2;
+
+        /// Mercury: IndexedDB databases of the site (EC11, net-2).
+        const IndexedDb = 1 << 3;
+        /// Mercury: Cache Storage (`caches`) buckets of the site (EC11, net-2).
+        const CacheStorage = 1 << 4;
+        /// Mercury: the HTTP cache entries of the site (EC11, net-2).
+        const HttpCache = 1 << 5;
+        /// Mercury: service-worker registrations of the site (EC11, net-2; service workers are off).
+        const ServiceWorkers = 1 << 6;
     }
 }
 
@@ -225,6 +236,29 @@ impl SiteDataManager {
                 .clear_webstorage_for_sites(WebStorageType::Session, sites);
             self.private_storage_threads
                 .clear_webstorage_for_sites(WebStorageType::Session, sites);
+        }
+
+        // Mercury: the client-side storage kinds (EC11, net-2).
+        let mut identifiers = Vec::new();
+        if storage_types.contains(StorageType::IndexedDb) {
+            identifiers.push(StorageIdentifier::IndexedDB);
+        }
+        if storage_types.contains(StorageType::CacheStorage) {
+            identifiers.push(StorageIdentifier::Caches);
+        }
+        if storage_types.contains(StorageType::ServiceWorkers) {
+            identifiers.push(StorageIdentifier::ServiceWorkerRegistrations);
+        }
+        if !identifiers.is_empty() {
+            self.public_storage_threads
+                .clear_client_storage_for_sites(sites, &identifiers);
+            self.private_storage_threads
+                .clear_client_storage_for_sites(sites, &identifiers);
+        }
+
+        if storage_types.contains(StorageType::HttpCache) {
+            self.public_resource_threads.clear_cache_for_sites(sites);
+            self.private_resource_threads.clear_cache_for_sites(sites);
         }
     }
 

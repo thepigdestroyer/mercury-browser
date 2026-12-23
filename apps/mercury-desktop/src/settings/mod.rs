@@ -487,6 +487,9 @@ fn net_policy_setup(privacy: &PrivacySettings) -> NetPolicySetup {
     NetPolicySetup {
         block_third_party_cookies: privacy.block_third_party_cookies,
         global_privacy_control: privacy.global_privacy_control,
+        // CHIPS, the sign-in exception list and the 180-day cookie cap are not settings yet: the
+        // net-2 defaults stay on (settings-ui owns any toggle).
+        ..NetPolicySetup::default()
     }
 }
 

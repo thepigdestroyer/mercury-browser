@@ -935,6 +935,8 @@ pub async fn main_fetch(
     // Send Response to Devtools
     send_response_to_devtools(request, context, &response, None);
     send_security_info_to_devtools(request, context, &response);
+    // Mercury: the TLS facts of a main-frame document go to the embedder (EC26).
+    crate::mercury_security_info::notify_main_frame_security_info(request, context, &response);
 
     // Step 23.
     if !response_loaded {

@@ -365,6 +365,39 @@ impl DiskCache {
         }
     }
 
+    // Mercury: stores many entries at once, for the persist-at-exit path (mercury_cache.rs, EF11, net-2).
+    pub(crate) async fn store_all(&self, entries: Vec<(CacheKey, CacheEntry)>) {
+        for (key, entry) in entries {
+            self.store(key, entry).await;
+        }
+    }
+
+    // Mercury: removes every disk entry a predicate accepts (mercury_cache.rs, EC11, net-2).
+    pub(crate) async fn remove_where(&self, predicate: &dyn Fn(&CacheKey) -> bool) {
+        let mut inner = self.inner.lock().await;
+        let keys: Vec<String> = inner
+            .entries
+            .iter()
+            .filter(|metadata| predicate(&metadata.key))
+            .map(|metadata| metadata.key.as_ref().to_owned())
+            .collect();
+        for key in &keys {
+            let (query, values) = Query::delete()
+                .from_table(DiskCacheTable::Table)
+                .and_where(Expr::col(DiskCacheTable::Key).eq(key.as_str()))
+                .build_rusqlite(SqliteQueryBuilder);
+            if inner
+                .db
+                .execute(query.as_str(), &*values.as_params())
+                .is_err()
+            {
+                error!("Could not delete cached data from disk");
+            }
+        }
+        inner.entries.retain(|metadata| !predicate(&metadata.key));
+        inner.size = inner.entries.iter().map(|metadata| metadata.size).sum();
+    }
+
     /// Clears the disk cache.
     /// Should only be called in sync context and will panic.
     #[servo_tracing::instrument(skip(self))]

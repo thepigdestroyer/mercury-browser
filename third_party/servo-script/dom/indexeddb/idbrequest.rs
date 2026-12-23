@@ -158,7 +158,7 @@ impl RequestListener {
         // the request event, so the backend can reevaluate commit eligibility.
         let send_result = global.storage_threads().send(IndexedDBThreadMsg::Sync(
             SyncOperation::RequestHandled {
-                origin: global.origin().immutable().clone(),
+                origin: global.storage_origin(),
                 db_name: String::from(transaction.get_db_name()),
                 txn: transaction.get_serial_number(),
                 request_id,
@@ -885,7 +885,7 @@ impl IDBRequest {
         if global
             .storage_threads()
             .send(IndexedDBThreadMsg::Async(
-                global.origin().immutable().clone(),
+                global.storage_origin(),
                 String::from(transaction.get_db_name()),
                 String::from(source.get_name()),
                 transaction.get_serial_number(),

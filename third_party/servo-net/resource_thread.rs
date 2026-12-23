@@ -66,6 +66,8 @@ use crate::filemanager_thread::FileManager;
 use crate::hsts::{self, HstsList};
 use crate::http_cache::{HttpCache, HttpCacheAssignment};
 use crate::http_loader::{HttpState, http_redirect_fetch};
+// Mercury: the replaceable HTTP client of both `HttpState`s (EC27, net-2).
+use crate::mercury_client_slot::ClientSlot;
 // Mercury: the cookie rules of the network policy, and the policy handle of both `HttpState`s.
 use crate::mercury_cookies;
 use crate::net_policy::NetPolicy;
@@ -223,11 +225,18 @@ fn create_http_states(
         cors_cache: RwLock::new(CorsCache::default()),
         history_states: RwLock::new(FxHashMap::default()),
         http_cache: HttpCache::new(HttpCacheAssignment::Public),
-        client: create_http_client(create_tls_config(
-            ca_certificates.clone(),
-            ignore_certificate_errors,
-            override_manager.clone(),
-        )),
+        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
+        client: ClientSlot::new(Box::new({
+            let ca_certificates = ca_certificates.clone();
+            let override_manager = override_manager.clone();
+            move || {
+                create_http_client(create_tls_config(
+                    ca_certificates.clone(),
+                    ignore_certificate_errors,
+                    override_manager.clone(),
+                ))
+            }
+        })),
         override_manager,
         embedder_proxy: embedder_proxy.clone(),
         // Mercury: the one policy of this process, which Mercury configures (net_policy.rs).
@@ -242,11 +251,18 @@ fn create_http_states(
         cors_cache: RwLock::new(CorsCache::default()),
         history_states: RwLock::new(FxHashMap::default()),
         http_cache: HttpCache::new(HttpCacheAssignment::Private),
-        client: create_http_client(create_tls_config(
-            ca_certificates,
-            ignore_certificate_errors,
-            override_manager.clone(),
-        )),
+        // Mercury: a replaceable client, so that a revoke drops its pooled connections (EC27, net-2).
+        client: ClientSlot::new(Box::new({
+            let ca_certificates = ca_certificates.clone();
+            let override_manager = override_manager.clone();
+            move || {
+                create_http_client(create_tls_config(
+                    ca_certificates.clone(),
+                    ignore_certificate_errors,
+                    override_manager.clone(),
+                ))
+            }
+        })),
         override_manager,
         embedder_proxy,
         // Mercury: the same policy as the public state: a private window blocks what a normal one does.
@@ -694,6 +710,36 @@ impl ResourceChannelManager {
                 if let Some(sender) = sender {
                     sender.send_or_ignore(());
                 }
+            },
+            // Mercury: clear the HTTP cache entries of sites (EC11, net-2).
+            CoreResourceMsg::ClearCacheForSites(sites, sender) => {
+                crate::async_runtime::spawn_blocking_task(
+                    http_state.http_cache.clear_for_sites(&sites),
+                );
+                sender.send_or_ignore(());
+            },
+            // Mercury: write the HTTP cache to disk at exit (EF11, net-2).
+            CoreResourceMsg::StoreCacheToDisk(sender) => {
+                crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
+                sender.send_or_ignore(());
+            },
+            // Mercury: the certificate exceptions of the network state (EC27, net-2).
+            CoreResourceMsg::CertificateExceptions(sender) => {
+                let entries = http_state
+                    .certificate_exceptions()
+                    .into_iter()
+                    .map(|entry| (entry.host, entry.sha256))
+                    .collect();
+                sender.send_or_ignore(entries);
+            },
+            CoreResourceMsg::RevokeCertificateException(host, sender) => {
+                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
+            },
+            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
+                let result = http_state
+                    .restore_certificate_exception(&host, &certificate)
+                    .map_err(|refusal| refusal.code().to_owned());
+                sender.send_or_ignore(result);
             },
             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {

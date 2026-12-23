@@ -152,6 +152,65 @@ new file mode 100644
 +        assert_eq!(*recording.seen.borrow(), ["Core::Probe"]);
 +    }
 +}
+diff --git a/network_manager.rs b/network_manager.rs
+--- a/network_manager.rs
++++ b/network_manager.rs
+@@ -83,6 +83,55 @@
+         self.private_resource_threads.clear_cache();
+     }
+
++    // Mercury: clears the HTTP cache entries of the given sites (EC11, net-2).
++    pub fn clear_cache_for_sites(&self, sites: &[&str]) {
++        self.public_resource_threads.clear_cache_for_sites(sites);
++        self.private_resource_threads.clear_cache_for_sites(sites);
++    }
++
++    // Mercury: writes the HTTP cache to disk, called at quit unless the cache is cleared (EF11, net-2).
++    pub fn store_http_cache_to_disk(&self) {
++        self.public_resource_threads.store_cache_to_disk();
++        self.private_resource_threads.store_cache_to_disk();
++    }
++
++    // Mercury: the certificate exceptions of the network state (EC27, net-2). Both browsing modes
++    // are asked: an exception accepted in a private window must be listable and revocable too.
++    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
++        let mut entries = self.public_resource_threads.certificate_exceptions();
++        entries.extend(self.private_resource_threads.certificate_exceptions());
++        entries.sort();
++        entries.dedup();
++        entries
++    }
++
++    /// Forgets every exception of `host` in both modes; returns how many were forgotten.
++    pub fn revoke_certificate_exception(&self, host: &str) -> usize {
++        self.public_resource_threads
++            .revoke_certificate_exception(host)
++            + self
++                .private_resource_threads
++                .revoke_certificate_exception(host)
++    }
++
++    /// Restores an exception from a persisted decision; the error is the engine's stable code.
++    pub fn restore_certificate_exception(
++        &self,
++        host: &str,
++        certificate: &[u8],
++    ) -> Result<(), String> {
++        let public = self
++            .public_resource_threads
++            .restore_certificate_exception(host, certificate);
++        let private = self
++            .private_resource_threads
++            .restore_certificate_exception(host, certificate);
++        match (public, private) {
++            (Ok(()), _) | (_, Ok(())) => Ok(()),
++            (Err(public), Err(_)) => Err(public),
++        }
++    }
++
+     /// Set the network online state. This controls the value of [`navigator.onLine`]
+     /// and may fire `online` and `offline` events in web content.
+     ///
 diff --git a/servo.rs b/servo.rs
 --- a/servo.rs
 +++ b/servo.rs
@@ -229,6 +288,64 @@ diff --git a/servo_delegate.rs b/servo_delegate.rs
  }
 
  pub(crate) struct DefaultServoDelegate;
+diff --git a/site_data_manager.rs b/site_data_manager.rs
+--- a/site_data_manager.rs
++++ b/site_data_manager.rs
+@@ -12,6 +12,8 @@
+ use rustc_hash::FxHashMap;
+ use servo_url::ServoUrl;
+ use storage_traits::StorageThreads;
++// Mercury: the client-side storage kinds to clear (EC11, net-2).
++use storage_traits::client_storage::StorageIdentifier;
+ use storage_traits::webstorage_thread::{OriginDescriptor, WebStorageType};
+ use url::Url;
+
+@@ -38,6 +40,15 @@
+         /// Corresponds to the `sessionStorage` Web API:
+         /// <https://developer.mozilla.org/en-US/docs/Web/API/Window/sessionStorage>
+         const Session = 1 << 2;
++
++        /// Mercury: IndexedDB databases of the site (EC11, net-2).
++        const IndexedDb = 1 << 3;
++        /// Mercury: Cache Storage (`caches`) buckets of the site (EC11, net-2).
++        const CacheStorage = 1 << 4;
++        /// Mercury: the HTTP cache entries of the site (EC11, net-2).
++        const HttpCache = 1 << 5;
++        /// Mercury: service-worker registrations of the site (EC11, net-2; service workers are off).
++        const ServiceWorkers = 1 << 6;
+     }
+ }
+
+@@ -226,6 +237,29 @@
+             self.private_storage_threads
+                 .clear_webstorage_for_sites(WebStorageType::Session, sites);
+         }
++
++        // Mercury: the client-side storage kinds (EC11, net-2).
++        let mut identifiers = Vec::new();
++        if storage_types.contains(StorageType::IndexedDb) {
++            identifiers.push(StorageIdentifier::IndexedDB);
++        }
++        if storage_types.contains(StorageType::CacheStorage) {
++            identifiers.push(StorageIdentifier::Caches);
++        }
++        if storage_types.contains(StorageType::ServiceWorkers) {
++            identifiers.push(StorageIdentifier::ServiceWorkerRegistrations);
++        }
++        if !identifiers.is_empty() {
++            self.public_storage_threads
++                .clear_client_storage_for_sites(sites, &identifiers);
++            self.private_storage_threads
++                .clear_client_storage_for_sites(sites, &identifiers);
++        }
++
++        if storage_types.contains(StorageType::HttpCache) {
++            self.public_resource_threads.clear_cache_for_sites(sites);
++            self.private_resource_threads.clear_cache_for_sites(sites);
++        }
+     }
+
+     /// Clears all cookies from both the public and private cookie jars.
 diff --git a/tests/common/mod.rs b/tests/common/mod.rs
 --- a/tests/common/mod.rs
 +++ b/tests/common/mod.rs

@@ -153,7 +153,8 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
 
         if global
             .storage_threads()
-            .persisted(global.origin().immutable().clone(), callback.clone())
+            // Mercury: the storage key (EC8).
+            .persisted(global.storage_origin(), callback.clone())
             .is_err() &&
             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
         {
@@ -206,7 +207,8 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
         if global
             .storage_threads()
             .persist(
-                global.origin().immutable().clone(),
+                // Mercury: the storage key (EC8).
+                global.storage_origin(),
                 permission == PermissionState::Granted,
                 callback.clone(),
             )
@@ -257,7 +259,8 @@ impl StorageManagerMethods<crate::DomTypeHolder> for StorageManager {
 
         if global
             .storage_threads()
-            .estimate(global.origin().immutable().clone(), callback.clone())
+            // Mercury: the storage key (EC8).
+            .estimate(global.storage_origin(), callback.clone())
             .is_err() &&
             let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
         {

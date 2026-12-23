@@ -54,6 +54,20 @@ use crate::resources::error_page_secret;
 #[derive(Clone, Default)]
 pub(crate) struct AcceptedHosts(Arc<Mutex<Vec<String>>>);
 
+/// One certificate exception the network state holds: the host and the SHA-256 of the accepted
+/// certificate DER. Never the certificate itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CertificateException {
+    pub host: String,
+    pub sha256: [u8; 32],
+}
+
+impl From<(String, [u8; 32])> for CertificateException {
+    fn from((host, sha256): (String, [u8; 32])) -> Self {
+        Self { host, sha256 }
+    }
+}
+
 impl AcceptedHosts {
     pub(crate) fn take(&self) -> Vec<String> {
         self.0

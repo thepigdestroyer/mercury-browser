@@ -10,6 +10,8 @@ mod storage_thread;
 // Mercury: Web Locks (servo/servo#47981, see weblocks/mod.rs).
 mod weblocks;
 mod webstorage;
+// Mercury: site matching for the storage clearing paths (mercury_clear.rs).
+pub(crate) mod mercury_clear;
 
 pub use cache_storage::CacheStorageThreadFactory;
 pub use client_storage::ClientStorageThreadFactory;

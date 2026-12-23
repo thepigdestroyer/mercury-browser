@@ -81,6 +81,7 @@ use crate::connector::{
 };
 use crate::cookie::ServoCookie;
 use crate::cookie_storage::CookieStorage;
+use crate::mercury_partitions::{CookieAccess, CookieScope};
 use crate::decoder::Decoder;
 #[cfg(feature = "devtools")]
 use crate::devtools::{
@@ -95,6 +96,7 @@ use crate::fetch::fetch_params::FetchParams;
 use crate::fetch::headers::{SecFetchDest, SecFetchMode, SecFetchSite, SecFetchUser};
 use crate::fetch::methods::{Data, DoneChannel, FetchContext, Target, fetch, main_fetch};
 use crate::hsts::HstsList;
+use crate::mercury_client_slot::ClientSlot;
 use crate::http_cache::{
     CacheKey, CachedResourcesOrGuard, HttpCache, ValidationStatus, construct_response,
     invalidate_cached_resources, refresh,
@@ -132,7 +134,8 @@ pub struct HttpState {
     pub auth_cache: RwLock<AuthCache>,
     pub cors_cache: RwLock<CorsCache>,
     pub history_states: RwLock<FxHashMap<HistoryStateId, Vec<u8>>>,
-    pub client: ServoClient,
+    // Mercury: the client is replaceable, so that a revoke drops its pooled connections (EC27, net-2).
+    pub client: ClientSlot,
     pub override_manager: CertificateErrorOverrideManager,
     pub embedder_proxy: GenericEmbedderProxy<NetToEmbedderMsg>,
     // Mercury: what the network layer allows (third-party cookies, SameSite, GPC, ...); see net_policy.rs.
@@ -376,19 +379,22 @@ pub fn determine_requests_referrer(
     }
 }
 
-// Mercury: only called where the network policy has allowed cookies for the request (`cookies_allowed`), and
-// `may_send` is the SameSite rule, asked for each cookie (mercury_cookies.rs).
+// Mercury: only called where the network policy gives the request cookie access (`cookie_access`), and
+// `may_send` is the SameSite rule, asked for each cookie (mercury_cookies.rs). `scope` routes partitioned
+// cookies to the partition of the top-level site (EC7).
 fn set_request_cookies(
     url: &ServoUrl,
     headers: &mut HeaderMap,
     cookie_jar: &RwLock<CookieStorage>,
+    scope: &CookieScope,
     may_send: &dyn Fn(&cookie::Cookie<'static>) -> bool,
 ) {
     let mut cookie_jar = cookie_jar.write();
     cookie_jar.remove_expired_cookies_for_url(url);
-    // Mercury: `cookies_for_request`, the same as `cookies_for_url` with the rule applied.
-    if let Some(cookie_list) = cookie_jar.cookies_for_request(url, CookieSource::HTTP, may_send) &&
-        let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
+    // Mercury: `cookies_for_scope`, the same as `cookies_for_request` with the scope applied.
+    if let Some(cookie_list) =
+        cookie_jar.cookies_for_scope(url, CookieSource::HTTP, scope, may_send) &&
+            let Ok(cookie_list_header_value) = HeaderValue::from_bytes(cookie_list.as_bytes())
     {
         headers.insert(header::COOKIE, cookie_list_header_value);
     }
@@ -399,6 +405,7 @@ fn set_cookie_for_url(
     cookie_jar: &RwLock<CookieStorage>,
     request: &ServoUrl,
     cookie_val: &str,
+    scope: &CookieScope,
     accept: &dyn Fn(&cookie::Cookie<'static>) -> bool,
 ) {
     let mut cookie_jar = cookie_jar.write();
@@ -407,16 +414,17 @@ fn set_cookie_for_url(
     if let Some(cookie) = ServoCookie::from_cookie_string(cookie_val, request, source) &&
         accept(&cookie.cookie)
     {
-        cookie_jar.push(cookie, request, source);
+        cookie_jar.push_scoped(cookie, request, source, scope);
     }
 }
 
-// Mercury: only called where the network policy has allowed cookies for the request (`cookies_allowed`), and
+// Mercury: only called where the network policy gives the request cookie access (`cookie_access`), and
 // `accept` is the SameSite rule for each cookie (mercury_cookies.rs).
 fn set_cookies_from_headers(
     url: &ServoUrl,
     headers: &HeaderMap,
     cookie_jar: &RwLock<CookieStorage>,
+    scope: &CookieScope,
     accept: &dyn Fn(&cookie::Cookie<'static>) -> bool,
 ) {
     for cookie in headers.get_all(header::SET_COOKIE) {
@@ -425,7 +433,7 @@ fn set_cookies_from_headers(
             continue;
         }
         if let Ok(cookie_str) = std::str::from_utf8(cookie_bytes) {
-            set_cookie_for_url(cookie_jar, url, cookie_str, accept);
+            set_cookie_for_url(cookie_jar, url, cookie_str, scope, accept);
         }
     }
 }
@@ -1604,11 +1612,13 @@ async fn http_network_or_cache_fetch(
         // is asked for each cookie of the others (EC5, EC6; mercury_cookies.rs).
         let net_policy = &context.state.net_policy;
         let cookie_context = RequestContext::of_request(net_policy, http_request);
-        if net_policy.cookies_allowed(&cookie_context.sites) {
+        let scope = cookie_context.scope(net_policy);
+        if scope.access != CookieAccess::Nothing {
             set_request_cookies(
                 &current_url,
                 &mut http_request.headers,
                 &context.state.cookie_jar,
+                &scope,
                 &|cookie| mercury_cookies::cookie_may_be_sent(net_policy, &cookie_context, cookie),
             );
         } else {
@@ -2313,9 +2323,11 @@ async fn http_network_fetch(
         // Let connection be the result of obtaining a connection, given networkPartitionKey,
         // request’s current URL, includeCredentials, and newConnection.
         _ => {
+            // Mercury: one client for the whole request; a revoke replaces the slot's, not this clone (EC27).
+            let client = context.state.client.get();
             let response_future = obtain_response(
                 fetch_params,
-                &context.state.client,
+                &client,
                 &url,
                 body,
                 Some(&request_id),
@@ -2542,11 +2554,13 @@ async fn http_network_fetch(
     if credentials_flag && response.headers.contains_key(header::SET_COOKIE) {
         let net_policy = &context.state.net_policy;
         let cookie_context = RequestContext::of_request(net_policy, request);
-        if net_policy.cookies_allowed(&cookie_context.sites) {
+        let scope = cookie_context.scope(net_policy);
+        if scope.access != CookieAccess::Nothing {
             set_cookies_from_headers(
                 &url,
                 &response.headers,
                 &context.state.cookie_jar,
+                &scope,
                 &|cookie| mercury_cookies::accept_set_cookie(net_policy, &cookie_context, cookie),
             );
         }

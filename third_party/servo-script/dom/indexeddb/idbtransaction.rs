@@ -210,7 +210,7 @@ impl IDBTransaction {
             .storage_threads()
             .send(IndexedDBThreadMsg::Sync(SyncOperation::CreateTransaction {
                 sender,
-                origin: global.origin().immutable().clone(),
+                origin: global.storage_origin(),
                 db_name: String::from(db_name),
                 mode: backend_mode,
                 scope,
@@ -423,7 +423,7 @@ impl IDBTransaction {
 
         let commit_operation = SyncOperation::Commit(
             callback,
-            global.origin().immutable().clone(),
+            global.storage_origin(),
             String::from(self.db.get_name()),
             self.serial_number,
         );
@@ -626,7 +626,7 @@ impl IDBTransaction {
         };
         let operation = SyncOperation::Abort(
             callback,
-            global.origin().immutable().clone(),
+            global.storage_origin(),
             String::from(self.db.get_name()),
             self.serial_number,
         );
@@ -645,7 +645,7 @@ impl IDBTransaction {
         let global = self.global();
         let _ = self.get_idb_thread().send(IndexedDBThreadMsg::Sync(
             SyncOperation::TransactionFinished {
-                origin: global.origin().immutable().clone(),
+                origin: global.storage_origin(),
                 db_name: String::from(self.db.get_name()),
                 txn: self.serial_number,
             },
@@ -688,7 +688,7 @@ impl IDBTransaction {
                     this.global()
                         .ensure_indexeddb_factory(cx)
                         .clear_open_request_transaction_for_txn(&this);
-                    let origin = this.global().origin().immutable().clone();
+                    let origin = this.global().storage_origin();
                     let db_name = String::from(this.db.get_name());
                     let txn = this.serial_number;
                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
@@ -758,7 +758,7 @@ impl IDBTransaction {
                     this.global()
                         .ensure_indexeddb_factory(cx)
                         .clear_open_request_transaction_for_txn(&this);
-                    let origin = this.global().origin().immutable().clone();
+                    let origin = this.global().storage_origin();
                     let db_name = String::from(this.db.get_name());
                     let txn = this.serial_number;
                     let _ = this.get_idb_thread().send(IndexedDBThreadMsg::Sync(
@@ -791,7 +791,7 @@ impl IDBTransaction {
         // Mercury: no panic when the channel cannot be created; the caller handles `None`.
         let (sender, receiver) = channel(global.time_profiler_chan().clone())?;
 
-        let origin = global.origin().immutable().clone();
+        let origin = global.storage_origin();
         let db_name = String::from(self.db.get_name());
         let object_store_name = object_store_name.to_string();
 

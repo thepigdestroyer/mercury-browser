@@ -239,6 +239,12 @@ pub struct RequestClient {
     // `servo-script/navigation.rs`; every other client is false.
     /// Whether the browser itself, and not a script, started this navigation.
     pub browser_initiated_navigation: bool,
+    // Mercury: true when an ancestor of the document is on another site than it is (EC6b, the SameSite
+    // ancestor chain). Set by `servo-script` (`Document::cross_site_ancestor` for a window,
+    // `navigation.rs` for a nested navigation); workers inherit nothing and every other client is false.
+    /// Whether an ancestor of this document is on another site than it is.
+    #[serde(default)]
+    pub cross_site_ancestor: bool,
 }
 
 /// <https://html.spec.whatwg.org/multipage/#system-visibility-state>

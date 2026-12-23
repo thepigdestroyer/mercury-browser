@@ -43,9 +43,19 @@ mod websocket_loader;
 pub mod mercury_auth;
 pub mod mercury_cookies;
 mod mercury_mixed_content;
+// Mercury: the replaceable HTTP client (EC27, net-2), re-exported for the tests and the shell.
+mod mercury_client_slot;
+pub use mercury_client_slot::ClientSlot;
+// Mercury: partitioned cookies (CHIPS, EC7); the cookie access types are re-exported for the tests and the policy.
+mod mercury_partitions;
+// Mercury: the TLS facts of a main-frame document to the embedder (EC26, net-2).
+mod mercury_security_info;
+// Mercury: per-site clearing and persist-at-exit of the HTTP cache (EF11/EC11, net-2).
+mod mercury_cache;
 mod mercury_rewrite;
 pub mod mercury_ws;
 pub mod net_policy;
+pub use mercury_partitions::{CookieAccess, CookieScope, MAX_PARTITIONS, cap_lifetime};
 
 /// An implementation of the [Fetch specification](https://fetch.spec.whatwg.org/)
 pub mod fetch {
