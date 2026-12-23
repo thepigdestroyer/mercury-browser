@@ -48,6 +48,8 @@ pub(crate) enum EditCommand {
     Cut,
     Copy,
     Paste,
+    // omnibox-plus: opens the pasted address, or searches its text.
+    PasteAndGo,
     SelectAll,
 }
 
@@ -489,6 +491,8 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 action("Cut", key('x', CMD), Edit(EditCommand::Cut)),
                 action("Copy", key('c', CMD), Edit(EditCommand::Copy)),
                 action("Paste", key('v', CMD), Edit(EditCommand::Paste)),
+                // omnibox-plus: the address bar's Paste and Go (no context menu of its own).
+                action("Paste and Go", None, Edit(EditCommand::PasteAndGo)),
                 action("Select All", key('a', CMD), Edit(EditCommand::SelectAll)),
                 Separator,
                 // macos-1: the dictionary popover for the selection.
@@ -1295,6 +1299,7 @@ mod tests {
             EditCommand::Cut,
             EditCommand::Copy,
             EditCommand::Paste,
+            EditCommand::PasteAndGo,
             EditCommand::SelectAll,
         ];
         let enabled = |target| {

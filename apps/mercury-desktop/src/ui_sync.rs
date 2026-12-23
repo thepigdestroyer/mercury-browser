@@ -58,7 +58,9 @@ pub(crate) fn sync_ui(window: &MainWindow, controller: &BrowserController) {
     window.set_page_title(state.page_title().into());
     // tabs: keep what the user is typing unless the active tab changed.
     let tab_changed = SYNCED_TAB.with(|synced| synced.tab_changed(controller.active_tab_id()));
-    let shown_address = crate::site_security::display_address(state.url()); // site-security
+    // omnibox-plus: a results page shows its search terms instead of the engine's URL.
+    let shown_address = crate::omnibox_plus::shown_address(state.url())
+        .unwrap_or_else(|| crate::site_security::display_address(state.url())); // site-security
     window.set_committed_address(shown_address.as_str().into());
     // tabs-plus: a draft the user typed survives syncs until Return, Escape or a tab switch
     let (text, synced) = (window.get_address(), window.get_synced_address());

@@ -680,6 +680,35 @@ fn the_suggestions_read_as_a_list_with_the_selected_row() {
 }
 
 #[test]
+fn a_recent_search_row_has_a_labelled_delete_button() {
+    let window = window();
+    window.invoke_focus_address_bar();
+    window.set_address("ru".into());
+    window.set_suggestions(model(vec![SuggestionRow {
+        is_recent_search: true,
+        can_delete: true,
+        title_before: "rust book".into(),
+        url_before: "Recent search".into(),
+        ..SuggestionRow::default()
+    }]));
+    window.set_suggestions_open(true);
+    let deleted: Log = Rc::new(RefCell::new(Vec::new()));
+    record!(window, deleted, on_suggestion_deleted, |index| index
+        .to_string());
+
+    let nodes = nodes_of(&window, Role::List, "Suggestions");
+    check("bars-suggestions-recent", &window, &nodes, &[]);
+
+    let row = node_in(&nodes, Role::ListItem, "rust book");
+    assert_eq!(row.description, "Recent search");
+    // The × is a button of its own with words for a label, inside its row.
+    let button = node_in(&nodes, Role::Button, "Delete recent search rust book");
+    assert!(row.rect().contains(&button.rect()));
+    button.press();
+    assert_eq!(take(&deleted), ["0"]);
+}
+
+#[test]
 fn the_suggestions_exist_only_while_the_address_field_has_focus() {
     let window = suggestion_window();
     assert!(

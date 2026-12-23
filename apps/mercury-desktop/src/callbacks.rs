@@ -36,6 +36,8 @@ pub(crate) fn connect_ui_callbacks(
         // opened stays for the user to fix.
         if result.is_ok() {
             window.invoke_accept_address_draft();
+            // omnibox-plus: a typed search is remembered (no private window exists yet).
+            crate::omnibox_plus::note_typed_search(address.as_str(), false);
         } else {
             window.invoke_keep_address_draft();
         }

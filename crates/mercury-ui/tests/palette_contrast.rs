@@ -549,6 +549,7 @@ fn suggestion(
         url_before: url[0].into(),
         url_match: url[1].into(),
         url_after: url[2].into(),
+        ..SuggestionRow::default()
     }
 }
 

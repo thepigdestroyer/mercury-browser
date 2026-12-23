@@ -7,6 +7,8 @@
 use mercury_store::Suggestion;
 use url::Url;
 
+use crate::omnibox_plus::model::{Extra, ScopeFilter};
+
 /// How long typing must pause before the store is asked.
 pub(crate) const SUGGEST_DEBOUNCE_MS: u64 = 40;
 /// Rows of history and bookmarks under the search row.
@@ -21,11 +23,33 @@ pub(crate) struct SearchRow {
     pub(crate) url: String,
 }
 
+/// What choosing a row does. `Navigate` is the history lane's own; the others come from
+/// omnibox-plus's rows and are run by `crate::omnibox_plus::chosen`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum RowKind {
+    #[default]
+    Navigate,
+    /// Copy `target` (the answer) to the clipboard; navigate nowhere.
+    Answer,
+    /// Activate the tab whose id is `target`.
+    SwitchToTab,
+    /// Search for the recent term in `target`.
+    RecentSearch,
+    /// Put the completion `target` (engine/scope word plus a space) in the field.
+    Completion,
+    /// Run the browser action named by `target`.
+    Action,
+}
+
 /// One row of the list, before it becomes a Slint `SuggestionRow`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     pub(crate) is_search: bool,
     pub(crate) is_bookmark: bool,
+    /// What choosing it does (omnibox-plus); `Navigate` for the history lane's rows.
+    pub(crate) kind: RowKind,
+    /// The row offers a delete button (a recent search).
+    pub(crate) can_delete: bool,
     /// The title, split around the first match of the input.
     pub(crate) title: Emphasis,
     /// The URL as shown, split likewise; empty for the search row.
@@ -44,6 +68,8 @@ pub(crate) struct Choice {
     pub(crate) target: String,
     /// See [`Row::typed`].
     pub(crate) typed: bool,
+    /// See [`Row::kind`].
+    pub(crate) kind: RowKind,
 }
 
 impl Row {
@@ -51,6 +77,7 @@ impl Row {
         Choice {
             target: self.target.clone(),
             typed: self.typed,
+            kind: self.kind,
         }
     }
 }
@@ -113,29 +140,51 @@ pub(crate) fn display_url(url: &str) -> String {
     }
 }
 
-/// The rows for `input`: the search row first (if there is one), then the suggestions, best
-/// first.
+/// The rows for `input`: the smart rows, the search row (if there is one), then the
+/// suggestions, best first, then the rest of the smart rows.
+#[cfg(test)]
 pub(crate) fn rows(
     input: &str,
     search: Option<&SearchRow>,
     suggestions: &[Suggestion],
 ) -> Vec<Row> {
+    rows_with_extra(input, search, suggestions, &Extra::default())
+}
+
+/// [`rows`] with omnibox-plus's smart rows.
+pub(crate) fn rows_with_extra(
+    input: &str,
+    search: Option<&SearchRow>,
+    suggestions: &[Suggestion],
+    extra: &Extra,
+) -> Vec<Row> {
     let input = input.trim();
     if input.is_empty() {
         return Vec::new();
     }
-    let mut rows: Vec<Row> = search
-        .map(|search| Row {
+    let mut rows: Vec<Row> = extra.top.clone();
+    if !extra.replace_suggestions
+        && let Some(search) = search
+    {
+        rows.push(Row {
             is_search: true,
             is_bookmark: false,
+            kind: RowKind::Navigate,
+            can_delete: false,
             title: Emphasis::plain(&format!("Search {} for “{input}”", search.engine)),
             url: Emphasis::default(),
             target: search.url.clone(),
             typed: true,
-        })
-        .into_iter()
-        .collect();
-    rows.extend(suggestions.iter().map(|suggestion| {
+        });
+    }
+    let scoped = suggestions
+        .iter()
+        .filter(|suggestion| match extra.scope_filter {
+            None => true,
+            Some(ScopeFilter::Bookmarks) => suggestion.is_bookmark,
+            Some(ScopeFilter::History) => !suggestion.is_bookmark,
+        });
+    rows.extend(scoped.map(|suggestion| {
         let url = display_url(&suggestion.url);
         let title = suggestion
             .title
@@ -145,12 +194,19 @@ pub(crate) fn rows(
         Row {
             is_search: false,
             is_bookmark: suggestion.is_bookmark,
+            kind: RowKind::Navigate,
+            can_delete: false,
             title: emphasise(title, input),
             url: emphasise(&url, input),
             target: suggestion.url.clone(),
             typed: suggestion.typed || suggestion.is_bookmark,
         }
     }));
+    rows.extend(extra.bottom.iter().cloned());
+    // Recent searches give way to anything better: an answer, a tab, a history match.
+    if extra.top.is_empty() && suggestions.is_empty() {
+        rows.extend(extra.fallback_bottom.iter().cloned());
+    }
     rows
 }
 
@@ -280,6 +336,7 @@ impl Session {
     /// and this is the completion to apply, if any. `field` is what the address field holds
     /// now: a completion is offered only if that is still exactly what was typed. `search` is
     /// the search row for what was typed, if a search URL could be built.
+    #[cfg(test)]
     pub(crate) fn replied(
         &mut self,
         generation: u64,
@@ -287,10 +344,22 @@ impl Session {
         suggestions: &[Suggestion],
         field: &str,
     ) -> Option<Option<Completion>> {
+        self.replied_with_extra(generation, search, suggestions, &Extra::default(), field)
+    }
+
+    /// [`replied`](Self::replied) with omnibox-plus's smart rows.
+    pub(crate) fn replied_with_extra(
+        &mut self,
+        generation: u64,
+        search: Option<SearchRow>,
+        suggestions: &[Suggestion],
+        extra: &Extra,
+        field: &str,
+    ) -> Option<Option<Completion>> {
         if generation != self.generation {
             return None;
         }
-        self.rows = rows(&self.typed, search.as_ref(), suggestions);
+        self.rows = rows_with_extra(&self.typed, search.as_ref(), suggestions, extra);
         self.selected = None;
         self.open = !self.rows.is_empty();
         let completion = (self.typing && field == self.typed)
@@ -307,6 +376,36 @@ impl Session {
     /// What to ask the store for generation `generation`, unless it went stale.
     pub(crate) fn pending_input(&self, generation: u64) -> Option<String> {
         (generation == self.generation).then(|| self.typed.clone())
+    }
+
+    /// Shows rows that were not typed: the recent searches of an empty field. A later edit
+    /// starts afresh.
+    pub(crate) fn show_extra(&mut self, rows: Vec<Row>) {
+        self.generation += 1;
+        self.typed.clear();
+        self.typing = false;
+        self.rows = rows;
+        self.selected = None;
+        self.open = !self.rows.is_empty();
+    }
+
+    /// Drops row `index` (a deleted recent search) and keeps the selection on a row.
+    pub(crate) fn remove(&mut self, index: usize) {
+        if index >= self.rows.len() {
+            return;
+        }
+        self.rows.remove(index);
+        self.selected = match self.selected {
+            Some(selected) if selected > index => Some(selected - 1),
+            Some(selected) if selected == index => {
+                Some(index.min(self.rows.len().saturating_sub(1)))
+            }
+            selected => selected,
+        };
+        self.open = !self.rows.is_empty();
+        if !self.open {
+            self.selected = None;
+        }
     }
 
     /// Closes the list; a reply on its way is dropped.
