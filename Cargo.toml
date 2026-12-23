@@ -39,6 +39,7 @@ members = [
     "crates/mercury-settings",
     "crates/mercury-site-security",
     "crates/mercury-site-settings",
+    "crates/mercury-spotlight-model",
     "crates/mercury-store",
     "crates/mercury-tab-snapshots",
     "crates/mercury-toolbar",
