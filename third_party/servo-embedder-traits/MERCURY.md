@@ -73,6 +73,21 @@ Changes made by lane txt-1 (text, 21 Nov 2026): input methods (EB11).
 - **Tested by:** 14 unit tests in `mercury/text.rs` (windowing, surrogate pairs, password, `Debug`, `same_content_as`).
 - **Drop when:** never needed upstream.
 
+Changes made by lane txt-1b (text follow-ups, 9 Dec 2026): the caret rectangle.
+
+### The caret rectangle in right-to-left and vertical text (TXT-1b) — `mercury/text.rs`
+
+- **What:** `TextWindow::estimate_caret_rect` (the horizontal left-to-right case) now delegates to the new
+  `estimate_caret_rect_in_direction(rects, caret, total, axis, is_rtl)` with `CaretAxis::{Horizontal, Vertical}`: a
+  right-to-left line is measured from the right edge of each line box, and in a vertical writing mode the inline axis
+  is `y` (the caret is a horizontal segment as wide as the column, and `is_rtl` means bottom to top). The caller
+  `measure_caret_rect` (`servo-script`, `dom/document/text_input_state.rs`) reads the writing mode and direction of
+  the editable and passes them.
+- **Why:** the candidate window of an input method should sit at the caret in right-to-left and vertical text too.
+- **Tested by:** the unit tests of `mercury/text.rs` (the existing horizontal ones and two new ones for RTL and
+  vertical; `make vendored-tests`). Not seen in a window.
+- **Drop when:** never needed upstream.
+
 Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-content report).
 
 ### Frame identity and a rewrite message on `WebResourceRequest` (EC38, EC37) — `lib.rs`

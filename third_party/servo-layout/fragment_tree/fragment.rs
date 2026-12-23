@@ -107,6 +107,10 @@ pub(crate) struct TextFragment {
     /// The range of characters this [`TextFragment`] represents within the text of its
     /// original DOM node (modified by text transformation).
     pub character_range_in_dom_node: Range<Utf32CodeUnits>,
+    /// Mercury: TXT-1b. Whether the text run this fragment belongs to is right to left (its bidi
+    /// level is odd): the glyphs are painted left to right but their characters run right to left,
+    /// so an offset in the text has to be mirrored within the run to find its glyphs.
+    pub is_rtl: bool,
     /// Whether or not this [`TextFragment`] is an empty fragment added for the
     /// benefit of placing a text cursor on an otherwise empty editable line.
     pub is_empty_for_text_cursor: bool,

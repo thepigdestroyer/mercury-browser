@@ -25,8 +25,8 @@ use std::cell::Cell;
 use std::ops::Range as UnitRange;
 
 use embedder_traits::{
-    EditingAction, EmbedderMsg, ImeClause, ImeClauseKind, ImeReplacement, InputEventResult,
-    MercuryEmbedderMsg, TextInputState, TextMsg, TextWindow,
+    CaretAxis, EditingAction, EmbedderMsg, ImeClause, ImeClauseKind, ImeReplacement,
+    InputEventResult, MercuryEmbedderMsg, TextInputState, TextMsg, TextWindow,
 };
 use js::context::JSContext;
 use keyboard_types::CompositionState;
@@ -858,6 +858,22 @@ impl ImeState {
                 }),
         };
 
+        // The writing mode and the direction of the editable decide which way the caret moves
+        // along a line (Mercury: TXT-1b). The style is current: the box query above ran layout.
+        let (axis, is_rtl) = element
+            .style_without_reflow()
+            .map_or((CaretAxis::Horizontal, false), |style| {
+                let writing_mode = style.writing_mode;
+                (
+                    if writing_mode.is_vertical() {
+                        CaretAxis::Vertical
+                    } else {
+                        CaretAxis::Horizontal
+                    },
+                    !writing_mode.is_bidi_ltr(),
+                )
+            });
+
         if let Some((node, caret)) = located {
             let rects: Vec<[f32; 4]> = node
                 .border_boxes(cx)
@@ -871,7 +887,13 @@ impl ImeState {
                     ]
                 })
                 .collect();
-            if let Some(rect) = TextWindow::estimate_caret_rect(&rects, caret, node.len()) {
+            if let Some(rect) = TextWindow::estimate_caret_rect_in_direction(
+                &rects,
+                caret,
+                node.len(),
+                axis,
+                is_rtl,
+            ) {
                 return Some(rect);
             }
         }

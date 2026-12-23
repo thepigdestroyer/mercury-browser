@@ -46,6 +46,10 @@ name = "counters"
 path = "../../third_party/servo-layout/tests/counters.rs"
 
 [[test]]
+name = "elision_policy"
+path = "../../third_party/servo-layout/tests/elision_policy.rs"
+
+[[test]]
 name = "ellipsis"
 path = "../../third_party/servo-layout/tests/ellipsis.rs"
 
@@ -64,4 +68,10 @@ test = false
 [[test]]
 name = "mercury_ime"
 path = "../../third_party/servo/tests/mercury_ime.rs"
+test = false
+
+# Mercury: TXT-1b. A script change of `<ol start|reversed>` or `<li value>` renumbers.
+[[test]]
+name = "mercury_lists"
+path = "../../third_party/servo/tests/mercury_lists.rs"
 test = false
