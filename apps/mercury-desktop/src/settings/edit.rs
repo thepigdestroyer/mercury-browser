@@ -71,6 +71,9 @@ pub(crate) fn zoom_choices(current: u16) -> Vec<u16> {
 /// among them: the window shows them switched off and disabled.
 pub(crate) fn apply_toggle(settings: &mut Settings, name: &str, on: bool) -> bool {
     let field = match name {
+        // The row is read-only (the window binds it one way and disables it), so a press
+        // changes nothing even though the id is real.
+        "search-suggestions" => return false,
         "show-home-button" => &mut settings.appearance.show_home_button,
         "show-bookmarks-bar" => &mut settings.appearance.show_bookmarks_bar,
         "block-ads-and-trackers" => &mut settings.privacy.block_ads_and_trackers,

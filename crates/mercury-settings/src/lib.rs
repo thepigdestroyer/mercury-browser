@@ -57,6 +57,8 @@ mod read;
 mod search;
 mod session;
 mod settings;
+// The settings window's own search (not the search engines above).
+pub mod settings_index;
 // sh-pages
 mod site_images;
 mod store;
