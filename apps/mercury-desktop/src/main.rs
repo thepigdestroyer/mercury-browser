@@ -105,6 +105,8 @@ mod tab_close;
 // tabs
 mod signals;
 mod site_images; // sh-pages
+// site-settings-ui
+mod site_settings;
 // site-security
 mod site_security;
 #[cfg(target_os = "macos")]
@@ -259,6 +261,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &settings::start_up_addresses(&settings.settings(), &options.urls),
     );
     profile_data::start(&profile, &mut controller.borrow_mut()); // history lane
+    // site-settings: the per-site rules answer permission prompts from here on.
+    let site_settings = site_settings::start(&settings.settings());
+    controller
+        .borrow_mut()
+        .set_permission_decisions(Box::new(site_settings.decisions()));
     // sh-pages: the sites whose images are off, read once from the profile, before any page loads
     if let Some(paths) = &profile.paths {
         site_images::init(&paths.root);

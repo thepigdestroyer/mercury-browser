@@ -285,6 +285,12 @@ impl BrowserController {
         self.set_active_zoom(self.default_zoom_percent);
     }
 
+    /// Sets the active tab's zoom, as the zoom shortcuts do. A per-site rule (site settings)
+    /// restores it the next time the site is shown.
+    pub fn set_active_zoom_percent(&mut self, percent: u16) {
+        self.set_active_zoom(percent);
+    }
+
     /// The colour scheme pages should see; the engine gives it to every new web view.
     pub const fn color_scheme(&self) -> ColorScheme {
         self.color_scheme
@@ -1008,6 +1014,31 @@ impl BrowserController {
         let muted = !tab.state().is_audio_muted();
         tab.state_mut().set_audio_muted(muted);
         self.queue_command_for(tab_id, BrowserCommand::SetAudioMuted { muted })
+    }
+
+    // site-settings
+    /// Applies a site's Sound rule to a tab: Block mutes it, and anything else unmutes it
+    /// when the rule was what muted it (a mute the user chose stays). Returns whether a
+    /// command was queued.
+    pub fn set_site_audio_muted(&mut self, tab_id: TabId, muted: bool) -> bool {
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return false;
+        };
+        if muted {
+            if tab.state().is_audio_muted() {
+                return false;
+            }
+            tab.state_mut().set_audio_muted_by_site_rule(true);
+            self.queue_command_for(tab_id, BrowserCommand::SetAudioMuted { muted: true });
+            true
+        } else {
+            if !tab.state().is_audio_muted_by_site_rule() {
+                return false;
+            }
+            tab.state_mut().set_audio_muted_by_site_rule(false);
+            self.queue_command_for(tab_id, BrowserCommand::SetAudioMuted { muted: false });
+            true
+        }
     }
 
     // openurl

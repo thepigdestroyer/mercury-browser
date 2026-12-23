@@ -64,3 +64,14 @@ fn every_result_is_a_step() {
         assert!(ZOOM_STEPS.contains(&zoom_out(value)), "zoom_out({value})");
     }
 }
+
+#[test]
+fn a_site_zoom_can_be_set_on_the_active_tab() {
+    let mut controller = talaria_core::BrowserController::default();
+
+    controller.set_active_zoom_percent(125);
+
+    assert_eq!(controller.active_state().zoom_percent(), 125);
+    controller.set_active_zoom_percent(150);
+    assert_eq!(controller.active_state().zoom_percent(), 150);
+}

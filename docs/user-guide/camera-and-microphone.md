@@ -15,7 +15,7 @@ A bubble under the address bar names the site and what it wants: "example.com wa
 
 - **Allow** lets this page use the devices named. Nothing is opened before you answer.
 - **Block** refuses. The site is told that permission was denied.
-- **Remember for this site until you quit**: if you tick it, Mercury gives the same answer to that site's later requests for the same device, until you quit Mercury. "Site" means the exact address scheme, name and port, so `https://example.com` and `https://example.com:8443` are different sites. Without the tick, your answer lasts only as long as the page stays open: after a reload or another page, the site asks again.
+- **Remember for this site**: if you tick it, a list beside it picks how long the answer lasts: **Until I leave this site** (the default), **For 1 hour**, **For 24 hours** or **Always**. Mercury gives the same answer to that site's later requests for the same device for that long; a camera and microphone asked together get the same rule. "Site" means the exact address scheme, name and port, so `https://example.com` and `https://example.com:8443` are different sites. Without the tick, your answer lasts only as long as the page stays open: after a reload or another page, the site asks again.
 
 A frame from another site embedded in a page cannot ask for the camera or microphone. It is refused without a prompt, so every prompt names the site you are actually on.
 

@@ -24,6 +24,8 @@ mod groups;
 // W3-3 tab-organise-2
 mod group_collapse;
 mod input;
+// site-settings-ui
+mod initials;
 mod media;
 mod memory_report; // energy-2
 // new-tab-start
@@ -109,6 +111,8 @@ pub use groups::{
 pub use group_collapse::{
     GroupCollapse, GroupPeek, PEEK_TABS, peek_group, peek_tabs, reveal_on_select,
 };
+// site-settings-ui
+pub use initials::tab_initials;
 pub use input::{
     ClipboardCommand, CompositionState, ImeInput, KeyLocation, KeyState, KeyboardInput,
     KeyboardModifiers,

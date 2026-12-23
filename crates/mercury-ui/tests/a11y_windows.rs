@@ -760,6 +760,7 @@ fn each_section_constant_selects_the_section_of_its_name() {
         (section::PRIVACY, "Privacy and security"),
         (section::DOWNLOADS, "Downloads"),
         (section::PASSWORDS, "Passwords"),
+        (section::SITE_SETTINGS, "Site settings"),
         (section::ADVANCED, "Advanced"),
         (section::TABS, "Tabs"),
     ];

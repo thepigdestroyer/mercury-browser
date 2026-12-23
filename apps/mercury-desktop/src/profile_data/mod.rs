@@ -82,6 +82,8 @@ pub(crate) mod jobs;
 mod omnibox;
 #[cfg(test)]
 mod tests;
+// site-settings-ui
+mod site_settings;
 mod worker;
 
 use std::any::Any;

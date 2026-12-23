@@ -37,6 +37,8 @@ export struct SiteInfo {
     https-exception: bool,
     // The user accepted this site's invalid certificate for the session.
     certificate-exception: bool,
+    // The active tab shows an http(s) page, so its settings can be opened (site-settings).
+    can-open-settings: bool,
 }
 
 component SecurityGlyph inherits Rectangle {
@@ -203,6 +205,8 @@ export component SiteInfoPanel inherits Rectangle {
     callback reset-permission(int);
     callback clear-site-data();
     callback remove-https-exception();
+    // site-settings: open the settings window on this site's settings.
+    callback open-site-settings();
     // --- sh-pages ---
     // Images per site. The row below exists only while `images-available` (the tab shows a web
     // page); it says whether images are shown or blocked on this site and offers the other.
@@ -310,6 +314,15 @@ export component SiteInfoPanel inherits Rectangle {
             }
         }
 
+        // site-settings: the page's settings in the settings window.
+        if root.info.can-open-settings: TextButton {
+            text: "Settings for this website…";
+            accessible-label: "Settings for this website";
+            clicked => {
+                root.open-site-settings();
+            }
+        }
+
         Separator { }
 
         SectionTitle {
@@ -401,6 +414,8 @@ export component SiteInfoPopover inherits PopupWindow {
     callback reset-permission(int);
     callback clear-site-data();
     callback remove-https-exception();
+    // site-settings
+    callback open-site-settings();
     // --- sh-pages ---
     in property <bool> images-available: false;
     in property <bool> images-blocked: false;
@@ -421,6 +436,10 @@ export component SiteInfoPopover inherits PopupWindow {
         }
         remove-https-exception => {
             root.remove-https-exception();
+        }
+        // site-settings
+        open-site-settings => {
+            root.open-site-settings();
         }
         // sh-pages
         images-available: root.images-available;

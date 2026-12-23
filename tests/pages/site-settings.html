@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors -->
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Site settings probe</title>
+    <style>
+      body { font: 14px system-ui; margin: 2rem; }
+      code { background: #eee; padding: 0 .2em; }
+    </style>
+  </head>
+  <body>
+    <h1>Site settings probe</h1>
+    <p>
+      Asks for persistent storage on load, which makes the permission prompt
+      appear with no click: a screenshot run shows it, and with a remembered
+      Allow or Block rule it is answered without one.
+    </p>
+    <p id="persist">storage.persist() has not answered yet</p>
+    <script>
+      navigator.storage.persist().then(
+        (granted) => {
+          document.getElementById("persist").textContent =
+            "persistent storage: " + (granted ? "allowed" : "blocked");
+        },
+        (error) => {
+          document.getElementById("persist").textContent = "persist() failed: " + error;
+        },
+      );
+    </script>
+  </body>
+</html>

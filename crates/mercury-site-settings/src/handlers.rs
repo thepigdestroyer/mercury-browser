@@ -86,12 +86,20 @@ impl HandlerTable {
     pub(crate) fn len(&self) -> usize {
         self.handlers.len()
     }
+
+    /// Adds the handlers of `other` that are not registered here (a load that finished after
+    /// a registration): the ones here win.
+    pub(crate) fn merge(&mut self, other: HandlerTable) {
+        for (key, handler) in other.handlers {
+            self.handlers.entry(key).or_insert(handler);
+        }
+    }
 }
 
 impl SiteSettings {
     /// Registers `origin`'s web app for `scheme`, or updates its template and title when it is
-    /// already registered (keeping its `added_at` and default flag). The first handler for a
-    /// scheme becomes its default.
+    /// already registered (keeping its `added_at` and default flag). Registering never makes a
+    /// handler the default: only the user does, in Settings.
     pub fn register_handler(
         &mut self,
         scheme: &str,
@@ -114,11 +122,6 @@ impl SiteSettings {
         if existing.is_none() && self.handlers.len() >= MAX_HANDLERS {
             return Err(Error::TooManyHandlers);
         }
-        let has_default = self
-            .handlers
-            .handlers
-            .values()
-            .any(|h| h.scheme == scheme && h.is_default);
         let handler = match existing {
             Some(mut kept) => {
                 kept.url_template = url_template.to_owned();
@@ -132,7 +135,7 @@ impl SiteSettings {
                 title: title.to_owned(),
                 added_at: now,
                 last_used_at: None,
-                is_default: !has_default,
+                is_default: false,
             },
         };
         self.journal
@@ -152,6 +155,21 @@ impl SiteSettings {
             .collect();
         found.sort_by_key(|h| (!h.is_default, h.added_at));
         found
+    }
+
+    /// Every registered handler, one scheme group after another (the scheme's default first,
+    /// then by `added_at`), for the settings window's list.
+    pub fn handlers(&self) -> Vec<ProtocolHandler> {
+        let schemes = self
+            .handlers
+            .handlers
+            .keys()
+            .map(|(scheme, _)| scheme.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        schemes
+            .iter()
+            .flat_map(|scheme| self.handlers_for(scheme))
+            .collect()
     }
 
     /// The default handler for `scheme`, if the user has one.

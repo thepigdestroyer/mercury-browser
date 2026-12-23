@@ -118,6 +118,21 @@ impl PagePermission {
         }
     }
 
+    /// Whether the engine guarantees that the asking frame is the top-level document or same
+    /// origin with it, so the top-level page's origin names the requester. Camera and
+    /// microphone are gated (the vendored `servo-script` refuses them to other frames and to
+    /// workers); every other permission can be asked by a cross-origin frame, which Servo 0.8.0
+    /// does not name (R14c B1). An answer to such a permission must not be stored for the
+    /// top-level site.
+    pub const fn names_its_asker(self) -> bool {
+        match self {
+            Self::Camera | Self::Microphone => true,
+            Self::Geolocation => GEOLOCATION_FRAME_GATE,
+            Self::ClipboardRead => crate::CLIPBOARD_READ_FRAME_GATE,
+            _ => false,
+        }
+    }
+
     /// Completes "<site> wants to …".
     pub const fn description(self) -> &'static str {
         match self {
@@ -173,6 +188,14 @@ pub enum PageRequestKind {
         app: Option<String>,
         always_label: Option<String>,
     },
+    // site-settings
+    /// A page asks to handle links of one scheme (`navigator.registerProtocolHandler`), or to
+    /// stop handling them. `url` is the handler's template, with `%s` where the link goes.
+    ProtocolHandler {
+        scheme: String,
+        url: String,
+        register: bool,
+    },
 }
 
 impl PageRequestKind {
@@ -215,6 +238,16 @@ impl PageRequestKind {
                 scheme,
                 app: app.map(|app| sanitize_page_text(&app, false, MAX_APP_NAME_CHARS)),
                 always_label,
+            },
+            // site-settings
+            Self::ProtocolHandler {
+                scheme,
+                url,
+                register,
+            } => Self::ProtocolHandler {
+                scheme,
+                url: sanitize_page_text(&url, false, MAX_EXTERNAL_URL_CHARS),
+                register,
             },
             other => other,
         }
@@ -300,6 +333,13 @@ impl PageRequestReply {
     /// same way, for the rest of the session.
     pub const fn remembering_for_site(mut self) -> Self {
         self.remember_for_site = true;
+        self
+    }
+
+    /// Drops the "remember for the site" choice: the caller has stored the answer itself (a
+    /// rule with the chosen lifetime), so the site's temporary answer must not shadow it.
+    pub const fn without_remembering(mut self) -> Self {
+        self.remember_for_site = false;
         self
     }
 

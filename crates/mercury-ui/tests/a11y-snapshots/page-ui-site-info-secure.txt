@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 # Reading order of the interface, one element per line: role | label | description | flags.
-# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support a11y
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
 groupbox | Site information | |
 text | münchen.example | |
 text | Connection is secure | |
@@ -10,6 +10,7 @@ text | Permissions | |
 text | Store data permanently on this device | |
 text | Allowed | |
 button | Reset permission: Store data permanently on this device | |
+button | Settings for this website | |
 text | Cookies and site data | |
 text | 3 cookies, local storage | |
 button | Clear cookies and site data | |

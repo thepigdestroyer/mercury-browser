@@ -1421,3 +1421,34 @@ fn geolocation_is_asked_about_only_while_it_is_offered() {
     // Until the same-origin frame gate is in the vendored `servo-script`, it is not.
     assert!(!PagePermission::Geolocation.is_promptable());
 }
+
+#[test]
+fn only_a_permission_the_engine_gates_to_the_page_names_its_asker() {
+    // The vendored `servo-script` refuses capture to cross-origin frames and workers, so the
+    // top-level origin is the requester's. Everything else may come from an unnamed frame.
+    for permission in [PagePermission::Camera, PagePermission::Microphone] {
+        assert!(permission.names_its_asker(), "{permission:?}");
+    }
+    for permission in [
+        PagePermission::Notifications,
+        PagePermission::Push,
+        PagePermission::Midi,
+        PagePermission::Speaker,
+        PagePermission::DeviceInfo,
+        PagePermission::BackgroundSync,
+        PagePermission::Bluetooth,
+        PagePermission::PersistentStorage,
+        PagePermission::ScreenWakeLock,
+        PagePermission::Gamepad,
+    ] {
+        assert!(!permission.names_its_asker(), "{permission:?}");
+    }
+    assert_eq!(
+        PagePermission::Geolocation.names_its_asker(),
+        talaria_core::GEOLOCATION_FRAME_GATE
+    );
+    assert_eq!(
+        PagePermission::ClipboardRead.names_its_asker(),
+        CLIPBOARD_READ_FRAME_GATE
+    );
+}

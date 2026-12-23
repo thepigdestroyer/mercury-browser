@@ -34,19 +34,22 @@ pub mod section {
     pub const DOWNLOADS: i32 = 4;
     /// Passwords.
     pub const PASSWORDS: i32 = 5;
+    /// Site settings (per-site permissions, defaults and protocol handlers).
+    pub const SITE_SETTINGS: i32 = 6;
     /// Advanced.
-    pub const ADVANCED: i32 = 6;
+    pub const ADVANCED: i32 = 7;
     /// Tabs (tab-organise-1: appended last so no section moves).
-    pub const TABS: i32 = 7;
+    pub const TABS: i32 = 8;
 
     /// The sidebar's names, indexed by the constants above.
-    pub const NAMES: [&str; 8] = [
+    pub const NAMES: [&str; 9] = [
         "General",
         "Appearance",
         "Tab groups",
         "Privacy and security",
         "Downloads",
         "Passwords",
+        "Site settings",
         "Advanced",
         "Tabs",
     ];
