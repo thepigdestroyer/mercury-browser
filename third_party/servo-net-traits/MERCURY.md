@@ -38,6 +38,26 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** `servo-net/tests/cookie_policy.rs` (`a_script_navigation_from_an_opaque_origin_is_not_a_typed_address`).
 - **Drop when:** Servo distinguishes user-initiated navigations from script ones in the request.
 
+## Permissions Policy data (PERM-1, EC18)
+
+### A permissions policy in the policy container — new `permissions_policy.rs`, `policy_container.rs`, `lib.rs`
+
+- **What:** `PolicyContainer` gains `permissions_policy: PermissionsPolicy` (0.8.0 `policy_container.rs` line about 54).
+  The new file holds `PolicyFeature` (the features Mercury can gate, with their tokens and default
+  allowlists), `Allowlist` (all / self-origin / src-origin / source expressions, as strings),
+  `FrameResolution` (the §9.7 inputs a redirect re-resolves against) and `PermissionsPolicy` (the
+  inherited per-feature state, the document's declared allowlists and the frame resolution).
+  `lib.rs` declares the module. `Cargo.toml`'s `[lib] test` is `true` again, and the crate is in
+  `make test-servo-net-traits` (part of `make test`), so the file's unit tests run.
+- **Why:** Permissions Policy (the `Permissions-Policy` header and the iframe `allow` attribute) must follow a
+  document into its process: the policy rides in the policy container, which `LoadData` and `Request` already
+  carry across the constellation's process boundary. The parsing and matching are in
+  `servo-script/dom/permissionspolicy/`, which is why this crate holds data only.
+- **Tested by:** `servo-script`'s unit tests in `dom/permissionspolicy/` (run by `make engine-tests`), which build
+  and match these types.
+- **Drop when:** Servo implements Permissions Policy itself.
+- **Mercury:** PERM-1 (EC18), lane `lane/perm-1`.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

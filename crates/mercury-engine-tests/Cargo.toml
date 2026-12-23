@@ -116,3 +116,9 @@ test = false
 name = "mercury_page"
 path = "../../third_party/servo/tests/mercury_page.rs"
 test = false
+
+# Mercury: the Permissions Policy and CSP navigation wiring (lane perm-1).
+[[test]]
+name = "mercury_permissions_policy"
+path = "../../third_party/servo/tests/mercury_permissions_policy.rs"
+test = false

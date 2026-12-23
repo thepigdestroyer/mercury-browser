@@ -344,7 +344,12 @@ impl RefreshRedirectDue {
         {
             return;
         }
-        let load_data = window.load_data_for_document(self.url, window.pipeline_id());
+        let mut load_data = window.load_data_for_document(self.url, window.pipeline_id());
+        // Mercury: PERM-1 (EC18): a meta refresh keeps the document's inherited policy.
+        load_data.policy_container =
+            crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                &window.Document().policy_container(),
+            );
         navigate(
             cx,
             window,
@@ -3770,10 +3775,11 @@ impl Document {
         // Step 3. If the result of running is feature enabled in document for origin on
         // feature, document, and document's origin is "Enabled", then return true.
         // Step 4. Return false.
-        // TODO: All features are currently enabled for `Document`s because we do not
-        // implement the Permissions Policy specification.
         //
-        // Mercury: except camera and microphone, which get their default allowlist `'self'`:
+        if !crate::dom::permissionspolicy::allows(self, feature) {
+            return false;
+        }
+        // Mercury: retain the additional frame restrictions for camera and microphone, which get their default allowlist `'self'`:
         // the top-level document and documents same origin with it. `allow=` on an iframe is
         // not honoured. Servo labels every permission request with the top-level origin, so
         // this also keeps a cross-origin frame from asking in its embedder's name.

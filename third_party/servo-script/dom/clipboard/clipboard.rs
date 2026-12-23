@@ -18,6 +18,7 @@ use crate::dom::bindings::codegen::Bindings::ClipboardBinding::ClipboardMethods;
 use crate::dom::bindings::conversions::{
     ConversionResult, FromJSValConvertible, StringificationBehavior,
 };
+use crate::dom::bindings::codegen::Bindings::WindowBinding::WindowMethods;
 use crate::dom::bindings::error::Error;
 use crate::dom::bindings::refcounted::TrustedPromise;
 use crate::dom::bindings::reflector::DomGlobal;
@@ -29,7 +30,6 @@ use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
-use crate::script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use crate::tasks::task_source::SendableTaskSource;
 
 #[dom_struct]
@@ -58,18 +58,12 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
 
-        // Mercury (ENG-FG): a script's clipboard read is 'self' in frames, like geolocation
-        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
-        // document is refused before the embedder is asked, since the permission prompt is
-        // shown in the top-level site's name.
-        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
-        {
-            p.reject_error(
-                realm,
-                Error::NotAllowed(Some(
-                    "The clipboard is not available to this frame.".to_owned(),
-                )),
-            );
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
 
@@ -84,7 +78,8 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Mercury: a read is refused unless the page has transient activation and is same-origin
         // with the top level, and the reply rejects instead of panicking if it is dropped (EB13).
         let window = global.as_window();
-        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
+        if !crate::dom::mercury_clipboard::async_gate_passes(window) ||
+            !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) {
             p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
@@ -135,17 +130,12 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
 
-        // Mercury (ENG-FG): a script's clipboard write is 'self' in frames too
-        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
-        // document does not reach the user's clipboard.
-        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
-        {
-            p.reject_error(
-                realm,
-                Error::NotAllowed(Some(
-                    "The clipboard is not available to this frame.".to_owned(),
-                )),
-            );
+        // Mercury: PERM-1 (EC18): the document's Permissions Policy decides.
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &global.as_window().Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
+        ) {
+            p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
 
@@ -161,7 +151,8 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         // Mercury: a write is refused unless the page has transient activation and is same-origin
         // with the top level; a dropped reply rejects instead of panicking (EB13).
         let window = global.as_window();
-        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
+        if !crate::dom::mercury_clipboard::async_gate_passes(window) ||
+            !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) {
             p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
@@ -204,7 +195,11 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let p = Promise::new_in_realm(realm);
         let window = global.as_window();
         // Mercury: the same gate as readText (EB13, spec D7).
-        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &window.Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardRead,
+        ) || !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) ||
+            !crate::dom::mercury_clipboard::async_gate_passes(window) {
             p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
@@ -277,7 +272,11 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         }
         let window = global.as_window();
         // Mercury: the same gate as writeText (EB13, spec D7).
-        if !crate::dom::mercury_clipboard::async_gate_passes(window) {
+        if !crate::dom::permissionspolicy::allows_policy_feature(
+            &window.Document(),
+            net_traits::permissions_policy::PolicyFeature::ClipboardWrite,
+        ) || !crate::mercury_page::frame::document_permits_self_allowlist(&window.Document()) ||
+            !crate::dom::mercury_clipboard::async_gate_passes(window) {
             p.reject_error(realm, Error::NotAllowed(None));
             return p;
         }
