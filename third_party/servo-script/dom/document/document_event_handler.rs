@@ -2275,6 +2275,8 @@ impl DocumentEventHandler {
     pub(crate) fn handle_embedder_scroll_event(&self, scrolled_node: ExternalScrollId) {
         // If it is a viewport scroll.
         let document = self.window.Document();
+        // Mercury: SCR-1 (ED20). A user scroll interrupts a smooth scroll of the same box.
+        document.cancel_smooth_scroll(scrolled_node);
         if scrolled_node.is_root() {
             document.handle_viewport_scroll_event();
         } else {

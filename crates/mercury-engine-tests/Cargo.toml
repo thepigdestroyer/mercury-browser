@@ -61,6 +61,10 @@ path = "../../third_party/servo-layout/tests/line_clamp.rs"
 name = "highlights"
 path = "../../third_party/servo-layout/tests/highlights.rs"
 
+[[test]]
+name = "scroll_anchoring"
+path = "../../third_party/servo-layout/tests/scroll_anchoring.rs"
+
 # The Servo tests: each builds a whole engine on a software rendering context (no window). They
 # are skipped by `cargo test`, `cargo clippy --all-targets` and `make test` (`test = false`) and run
 # by `make engine-tests`, which names them.
@@ -78,6 +82,8 @@ test = false
 [[test]]
 name = "mercury_lists"
 path = "../../third_party/servo/tests/mercury_lists.rs"
+test = false
+
 [[test]]
 name = "mercury_clipboard_deliver"
 path = "../../third_party/servo/tests/mercury_clipboard_deliver.rs"
@@ -98,4 +104,9 @@ test = false
 [[test]]
 name = "mercury_forms"
 path = "../../third_party/servo/tests/mercury_forms.rs"
+test = false
+
+[[test]]
+name = "mercury_scrolling"
+path = "../../third_party/servo/tests/mercury_scrolling.rs"
 test = false

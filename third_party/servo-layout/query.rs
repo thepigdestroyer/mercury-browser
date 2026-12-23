@@ -15,8 +15,8 @@ use embedder_traits::UntrustedNodeAddress;
 use euclid::{Point2D, Rect, Size2D};
 use layout_api::{
     AxesOverflow, BoxAreaType, CSSPixelRectVec, DangerousStyleElementOf, LayoutElement,
-    LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse, ScrollContainerQueryFlags,
-    ScrollContainerResponse,
+    LayoutElementType, LayoutNode, LayoutNodeType, OffsetParentResponse,
+    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
 };
 use paint_api::display_list::ScrollTree;
 use script::layout_dom::ServoLayoutNode;
@@ -42,7 +42,7 @@ use style::stylesheets::{CssRuleType, Origin, UrlExtraData};
 use style::stylist::RuleInclusion;
 use style::traversal::resolve_style;
 use style::values::computed::transform::Matrix3D;
-use style::values::computed::{Float, Size};
+use style::values::computed::{Float, ScrollBehavior, Size};
 use style::values::generics::font::LineHeight;
 use style::values::generics::position::AspectRatio;
 use style::values::specified::GenericGridTemplateComponent;
@@ -931,6 +931,26 @@ pub(crate) fn process_scroll_container_query(
     match current_position_value {
         Position::Fixed => None,
         _ => Some(ScrollContainerResponse::Viewport(viewport_overflow)),
+    }
+}
+
+/// Mercury: SCR-1 (ED20). The computed `scroll-behavior` of `node`, or `Auto` when the node has
+/// no box (and for the viewport, whose root element the caller passes). The property exists in
+/// Stylo for Servo behind the static preference `layout.css.scroll-behavior.enabled`.
+pub(crate) fn process_scroll_behavior_query(
+    node: Option<ServoLayoutNode<'_>>,
+) -> ScrollBehaviorQueryResponse {
+    let Some(node) = node else {
+        return ScrollBehaviorQueryResponse::Auto;
+    };
+    let Some(scroll_behavior) =
+        node.with_layout_box_base(|base| base.style.get_box().scroll_behavior)
+    else {
+        return ScrollBehaviorQueryResponse::Auto;
+    };
+    match scroll_behavior {
+        ScrollBehavior::Smooth => ScrollBehaviorQueryResponse::Smooth,
+        ScrollBehavior::Auto => ScrollBehaviorQueryResponse::Auto,
     }
 }
 

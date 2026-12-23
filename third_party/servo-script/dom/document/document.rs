@@ -92,6 +92,7 @@ use style::stylist::Stylist;
 use stylo_atoms::Atom;
 use time::Duration as TimeDuration;
 use url::{Host, Position};
+use webrender_api::ExternalScrollId;
 
 use crate::css::stylesheet_loader::StylesheetContextId;
 use crate::css::stylesheet_set::StylesheetSetRef;
@@ -226,6 +227,8 @@ use crate::dom::types::{HTMLCanvasElement, VisibilityStateEntry};
 use crate::dom::uievent::UIEvent;
 use crate::dom::window::Window;
 use crate::dom::window::scrolling_box::{ScrollAxisState, ScrollingBox};
+// Mercury: SCR-1 (ED20), the smooth-scroll state as `Document` keeps it.
+use crate::dom::window::smooth_scroll::{SmoothScroll, SmoothScrollTarget};
 use crate::dom::windowproxy::WindowProxy;
 use crate::dom::xpathevaluator::XPathEvaluator;
 use crate::dom::xpathexpression::XPathExpression;
@@ -527,6 +530,10 @@ pub(crate) struct Document {
     /// Tracking this is not necessary for correctness. Instead, it is an optimization to avoid
     /// sending needless `ChangeRunningAnimationsState` messages to `Paint`.
     running_animation_callbacks: Cell<bool>,
+    /// Mercury: SCR-1 (ED20). The smooth scrolls in progress, at most one per scroll id.
+    smooth_scrolls: DomRefCell<Vec<SmoothScroll>>,
+    /// Mercury: SCR-1 (ED20). Whether a `SmoothScrollTick` animation frame callback is queued.
+    smooth_scroll_tick_pending: Cell<bool>,
     /// Tracks all outstanding loads related to this document.
     loader: DomRefCell<DocumentLoader>,
     /// The current active HTML parser, to allow resuming after interruptions.
@@ -1792,11 +1799,17 @@ impl Document {
             .borrow()
             .iter()
             .filter_map(|pending_event| {
-                if &*pending_event.event == "scroll" {
-                    Some(pending_event.target.as_rooted())
-                } else {
-                    None
+                if &*pending_event.event != "scroll" {
+                    return None;
                 }
+                let target = pending_event.target.as_rooted();
+                // Mercury: SCR-1 (ED20). While a smooth scroll animates the target, its
+                // `scrollend` is appended by the tick that finishes the animation, not on
+                // every intermediate `scroll`.
+                if self.has_active_smooth_scroll(&target) {
+                    return None;
+                }
+                Some(target)
             })
             .collect();
 
@@ -1806,10 +1819,15 @@ impl Document {
             // let doc be the VisualViewport’s associated document and target be the
             // VisualViewport. Otherwise, box belongs to an element and let doc be the
             // element’s node document and target be the element.
-            let Some(element) = target.downcast::<Element>() else {
-                continue;
+            //
+            // Mercury: SCR-1 (ED20). The viewport case is handled: the target is this
+            // Document, and its `scrollend` was never queued before (the event target of a
+            // viewport scroll is the Document, not an Element).
+            let document = match target.downcast::<Element>() {
+                Some(element) => element.owner_document(),
+                None if target.is::<Document>() => DomRoot::from_ref(&*self),
+                None => continue,
             };
-            let document = element.owner_document();
 
             // Step 1.2: If box belongs to a snap container, snapcontainer, run the
             // update scrollsnapchange targets steps for snapcontainer.
@@ -2103,6 +2121,99 @@ impl Document {
                     AnimationState::AnimationCallbacksAbsent,
                 ),
             );
+        }
+    }
+
+    /// Mercury: SCR-1 (ED20). Queues one `SmoothScrollTick` if none is pending.
+    fn request_smooth_scroll_tick(&self) {
+        if self.smooth_scroll_tick_pending.get() {
+            return;
+        }
+        self.smooth_scroll_tick_pending.set(true);
+        self.request_animation_frame(AnimationFrameCallback::SmoothScrollTick);
+    }
+
+    /// Mercury: SCR-1 (ED20). Starts `scroll`, replacing any animation of the same scroll id
+    /// (CSSOM-View's "abort any ongoing smooth scroll for box"): the new animation starts from
+    /// the current position, so an interrupted scroll continues to the new target.
+    pub(crate) fn start_smooth_scroll(&self, scroll: SmoothScroll) {
+        let scroll_id = scroll.scroll_id;
+        {
+            let mut smooth_scrolls = self.smooth_scrolls.borrow_mut();
+            smooth_scrolls.retain(|existing| existing.scroll_id != scroll_id);
+            smooth_scrolls.push(scroll);
+        }
+        self.request_smooth_scroll_tick();
+    }
+
+    /// Mercury: SCR-1 (ED20). Drops the animation of `scroll_id`, if any: a user scroll gives
+    /// up on it.
+    pub(crate) fn cancel_smooth_scroll(&self, scroll_id: ExternalScrollId) {
+        self.smooth_scrolls
+            .borrow_mut()
+            .retain(|scroll| scroll.scroll_id != scroll_id);
+    }
+
+    /// Mercury: SCR-1 (ED20). Whether a smooth scroll animates `target` right now; the scroll
+    /// steps use it to hold back `scrollend` until the animation is over.
+    pub(crate) fn has_active_smooth_scroll(&self, target: &EventTarget) -> bool {
+        self.smooth_scrolls
+            .borrow()
+            .iter()
+            .any(|scroll| std::ptr::eq(scroll.target.event_target(), target))
+    }
+
+    /// Mercury: SCR-1 (ED20). One animation frame of every smooth scroll: advance each one to
+    /// its position at `now` and let the instant scroll path apply it (and queue the `scroll`
+    /// event). A finished one is removed *before* its last scroll, so the scroll steps that
+    /// follow append exactly one `scrollend` for it.
+    pub(crate) fn run_smooth_scrolls(&self, cx: &mut JSContext, now: f64) {
+        self.smooth_scroll_tick_pending.set(false);
+        let window = self.window();
+        let mut index = 0;
+        loop {
+            let step = {
+                let smooth_scrolls = self.smooth_scrolls.borrow();
+                let Some(scroll) = smooth_scrolls.get(index) else {
+                    break;
+                };
+                if !scroll.target.is_connected() {
+                    None
+                } else {
+                    let element = match &scroll.target {
+                        SmoothScrollTarget::Window(_) => None,
+                        SmoothScrollTarget::Element(element) => Some(element.as_rooted()),
+                    };
+                    let (position, finished) = match scroll.position_at(now) {
+                        Some(position) => (position, false),
+                        None => (scroll.to, true),
+                    };
+                    Some((position, finished, scroll.scroll_id, element))
+                }
+            };
+            match step {
+                // A removed element or a destroyed document: drop the animation, no panic.
+                None => {
+                    self.smooth_scrolls.borrow_mut().remove(index);
+                },
+                Some((position, finished, scroll_id, element)) => {
+                    if finished {
+                        self.smooth_scrolls.borrow_mut().remove(index);
+                    } else {
+                        index += 1;
+                    }
+                    window.perform_a_scroll_instant(
+                        cx,
+                        position.x,
+                        position.y,
+                        scroll_id,
+                        element.as_deref(),
+                    );
+                },
+            }
+        }
+        if !self.smooth_scrolls.borrow().is_empty() {
+            self.request_smooth_scroll_tick();
         }
     }
 
@@ -4342,6 +4453,8 @@ impl Document {
             animation_frame_ident: Cell::new(0),
             animation_frame_list: DomRefCell::new(VecDeque::new()),
             running_animation_callbacks: Cell::new(false),
+            smooth_scrolls: DomRefCell::new(Vec::new()),
+            smooth_scroll_tick_pending: Cell::new(false),
             loader: DomRefCell::new(doc_loader),
             current_parser: Default::default(),
             base_element: Default::default(),
@@ -7559,6 +7672,8 @@ pub(crate) enum AnimationFrameCallback {
     FrameRequestCallback {
         callback: TracedCallback<FrameRequestCallback>,
     },
+    // Mercury: SCR-1 (ED20), one animation frame of the smooth scrolls in `Document::smooth_scrolls`.
+    SmoothScrollTick,
 }
 
 impl js::gc::Rootable for AnimationFrameCallback {}
@@ -7576,6 +7691,10 @@ impl AnimationFrameCallback {
                 // TODO(jdm): The spec says that any exceptions should be suppressed:
                 // https://github.com/servo/servo/issues/6928
                 let _ = callback.Call__(cx, Finite::wrap(now), ExceptionHandling::Report);
+            },
+            // Mercury: SCR-1 (ED20).
+            AnimationFrameCallback::SmoothScrollTick => {
+                document.run_smooth_scrolls(cx, now);
             },
         }
     }

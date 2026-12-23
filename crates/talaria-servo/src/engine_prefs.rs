@@ -84,6 +84,10 @@ pub(crate) const STYLO_PREFS: &[(&str, bool)] = &[
     // `appearance` (ED32, lane lay-2), so that author `appearance: none` computes; the select
     // chevron is hidden by `third_party/servo-layout/dom_traversal.rs`.
     ("layout.css.appearance.enabled", true),
+    // `scroll-behavior` (ED20, lane scr-1): without this line Stylo drops the property and
+    // every `scroll-behavior: smooth` reads as `auto`. The animation itself is in
+    // `third_party/servo-script/dom/window/smooth_scroll.rs`.
+    ("layout.css.scroll-behavior.enabled", true),
 ];
 
 /// `STYLO_PREFS` as the comma-separated list `Preferences::stylo_prefs` holds.
@@ -263,7 +267,7 @@ mod tests {
             applied().stylo_prefs,
             "layout.css.nth-child-of.enabled=true,layout.css.counters.enabled=true,\
              layout.css.text-overflow.enabled=true,layout.css.line-clamp.enabled=true,\
-             layout.css.appearance.enabled=true"
+             layout.css.appearance.enabled=true,layout.css.scroll-behavior.enabled=true"
         );
     }
 

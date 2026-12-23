@@ -78,6 +78,21 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
 - **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context) and the
   pure mapping tests in `servo-layout`'s `text_runs.rs`.
 - **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
+## Changes: smooth scrolling (lane scr-1, 10 Dec 2026)
+
+### The `scroll-behavior` query (ED20) — `lib.rs`
+
+- **What:** `ScrollBehaviorQueryResponse { Auto, Smooth }` next to `ScrollContainerResponse`,
+  `QueryMsg::ScrollBehaviorQuery` and the trait method
+  `Layout::query_scroll_behavior(&self, node: Option<TrustedNodeAddress>) -> ScrollBehaviorQueryResponse`
+  next to `query_scrolling_area`. Implemented in `servo-layout` (`layout_impl.rs`, `query.rs`) and called
+  from `servo-script` (`dom/window/window.rs`, `perform_a_scroll`).
+- **Why:** `scrollTo({behavior: 'auto'})` must animate when the scroller's computed `scroll-behavior` is
+  `smooth`. The property is Stylo's (behind `layout.css.scroll-behavior.enabled`), so script asks layout for
+  the computed value instead of duplicating the style system.
+- **Upstream:** nothing (Servo has no smooth scrolling yet).
+- **Tested by:** the engine test `mercury_scrolling` (`scroll_behavior_css_animates`).
+- **Drop when:** Servo implements smooth scrolling and its own version of this query.
 
 ## Removing this directory
 

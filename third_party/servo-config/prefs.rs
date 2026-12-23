@@ -211,6 +211,10 @@ pub struct Preferences {
     pub dom_serviceworker_timeout_seconds: i64,
     // feature: SharedWorker | #7458 | Web/API/SharedWorker
     pub dom_sharedworker_enabled: bool,
+    /// Mercury: SCR-1 (ED20). Whether `behavior: 'smooth'` and CSS `scroll-behavior` animate a
+    /// scroll in servo-script (`dom/window/smooth_scroll.rs`). On by default; off is the switch
+    /// for tests and, until `matchMedia` exists, for reduced motion.
+    pub dom_smooth_scrolling_enabled: bool,
     pub dom_servo_helpers_enabled: bool,
     pub dom_servoparser_async_html_tokenizer_enabled: bool,
     pub dom_testbinding_enabled: bool,
@@ -319,6 +323,9 @@ pub struct Preferences {
     pub largest_contentful_paint_enabled: bool,
     pub layout_animations_test_enabled: bool,
     pub layout_css_backdrop_filter_enabled: bool,
+    /// Mercury: SCR-1 (ED21). Whether scroll anchoring runs in servo-layout
+    /// (`scroll_anchor_snapshot.rs`): content inserted above the viewport does not move it.
+    pub layout_css_scroll_anchoring_enabled: bool,
     // feature: CSS Multicol | #22397 | Web/CSS/Guides/Multicol_layout
     pub layout_css_columns_enabled: bool,
     pub layout_css_container_queries_enabled: bool,
@@ -530,6 +537,7 @@ impl Preferences {
             dom_serviceworker_enabled: false,
             dom_serviceworker_timeout_seconds: 60,
             dom_sharedworker_enabled: true,
+            dom_smooth_scrolling_enabled: true,
             dom_servo_helpers_enabled: false,
             dom_servoparser_async_html_tokenizer_enabled: false,
             dom_testbinding_enabled: false,
@@ -624,6 +632,7 @@ impl Preferences {
             largest_contentful_paint_enabled: false,
             layout_animations_test_enabled: false,
             layout_css_backdrop_filter_enabled: false,
+            layout_css_scroll_anchoring_enabled: true,
             layout_css_columns_enabled: false,
             layout_css_container_queries_enabled: false,
             layout_css_ellipse_corners_enabled: false,

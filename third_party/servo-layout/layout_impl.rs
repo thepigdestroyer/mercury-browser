@@ -27,8 +27,8 @@ use layout_api::{
     LayoutConfig, LayoutDamage, LayoutElement, LayoutFactory, LayoutNode, NodeRenderingType,
     OffsetParentResponse, PhysicalSides, QueryMsg, ReflowGoal, ReflowPhasesRun, ReflowRequest,
     ReflowRequestAccessibility, ReflowRequestRestyle, ReflowResult, ReflowStatistics,
-    ScrollContainerQueryFlags, ScrollContainerResponse, SegmentGranularity, TrustedNodeAddress,
-    with_layout_state,
+    ScrollBehaviorQueryResponse, ScrollContainerQueryFlags, ScrollContainerResponse,
+    SegmentGranularity, TrustedNodeAddress, with_layout_state,
 };
 use log::{debug, warn};
 use malloc_size_of::{MallocConditionalSizeOf, MallocSizeOf, MallocSizeOfOps};
@@ -41,7 +41,7 @@ use profile_traits::time::{
     self as profile_time, TimerMetadata, TimerMetadataFrameType, TimerMetadataReflowType,
 };
 use profile_traits::{path, time_profile};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use script::layout_dom::{
     ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
 };
@@ -97,8 +97,10 @@ use crate::query::{
     process_current_css_zoom_query, process_effective_overflow_query,
     process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
     process_resolved_font_style_query, process_resolved_style_request,
-    process_scroll_container_query,
+    process_scroll_behavior_query, process_scroll_container_query,
 };
+// Mercury: SCR-1 (ED21), the anchor snapshot around a reflow.
+use crate::scroll_anchor_snapshot::ScrollAnchorSnapshot;
 use crate::selection::PositionInInlineFormattingContext;
 use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
 use crate::{BoxTree, FragmentTree};
@@ -203,6 +205,14 @@ pub struct LayoutThread {
 
     /// The fragment tree.
     fragment_tree: RefCell<Option<Rc<FragmentTree>>>,
+
+    /// Mercury: SCR-1 (ED21). The anchors of the old fragment tree, captured just before it is
+    /// replaced, adjusted after the new stacking context tree (and its scroll tree) is built.
+    scroll_anchor_snapshot: RefCell<Option<ScrollAnchorSnapshot>>,
+
+    /// Mercury: SCR-1 (ED21). The scrollers moved by script or by the renderer since the last
+    /// anchoring pass; anchoring leaves them alone for that reflow.
+    suppressed_scrolls: RefCell<FxHashSet<ExternalScrollId>>,
 
     /// The [`StackingContextTree`] cached from previous layouts.
     stacking_context_tree: RefCell<Option<StackingContextTree>>,
@@ -611,6 +621,18 @@ impl Layout for LayoutThread {
         })
     }
 
+    /// Mercury: SCR-1 (ED20).
+    #[servo_tracing::instrument(skip_all)]
+    fn query_scroll_behavior(
+        &self,
+        node: Option<TrustedNodeAddress>,
+    ) -> ScrollBehaviorQueryResponse {
+        with_layout_state(|| {
+            let node = node.map(|node| unsafe { ServoLayoutNode::new(&node) });
+            process_scroll_behavior_query(node)
+        })
+    }
+
     #[servo_tracing::instrument(skip_all)]
     fn query_text_index(
         &self,
@@ -764,6 +786,15 @@ impl Layout for LayoutThread {
             return;
         };
 
+        // Mercury: SCR-1 (ED21). The renderer moved these scrollers: the next anchoring pass
+        // must not move them back.
+        {
+            let mut suppressed = self.suppressed_scrolls.borrow_mut();
+            for scroll_id in scroll_states.keys() {
+                suppressed.insert(*scroll_id);
+            }
+        }
+
         let offsets = stacking_context_tree
             .paint_info
             .scroll_tree
@@ -912,6 +943,8 @@ impl LayoutThread {
             box_tree: Default::default(),
             counters: Default::default(), // Mercury: ED5
             fragment_tree: Default::default(),
+            scroll_anchor_snapshot: Default::default(), // Mercury: SCR-1 (ED21)
+            suppressed_scrolls: Default::default(),      // Mercury: SCR-1 (ED21)
             stacking_context_tree: Default::default(),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
@@ -1016,6 +1049,11 @@ impl LayoutThread {
     fn handle_update_scroll_node_request(&self, reflow_request: &ReflowRequest) -> bool {
         if let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
         {
+            // Mercury: SCR-1 (ED21). The next anchoring pass leaves this scroller alone (this
+            // reflow may have skipped the adjust entirely, so the suppression outlives it).
+            self.suppressed_scrolls
+                .borrow_mut()
+                .insert(external_scroll_id);
             self.set_scroll_offset_from_script(external_scroll_id, offset)
         } else {
             false
@@ -1111,6 +1149,15 @@ impl LayoutThread {
     fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
         self.maybe_print_reflow_event(&reflow_request);
 
+        // Mercury: SCR-1 (ED21). A script scroll suppresses anchoring of its scroller for this
+        // reflow: the scroll is applied later in it, and anchoring against the old offset would
+        // only be undone.
+        if let ReflowGoal::UpdateScrollNode(external_scroll_id, _) = reflow_request.reflow_goal {
+            self.suppressed_scrolls
+                .borrow_mut()
+                .insert(external_scroll_id);
+        }
+
         if self.can_skip_reflow_request_entirely(&reflow_request) {
             // We can skip layout, but we might need to update a scroll node.
             return self
@@ -1119,6 +1166,21 @@ impl LayoutThread {
                     reflow_phases_run: ReflowPhasesRun::UpdatedScrollNodeOffset,
                     ..Default::default()
                 });
+        }
+
+        // Mercury: SCR-1 (ED21). The anchors of the old tree, taken before layout runs: layout
+        // reuses and mutates the old fragments in place, so a later capture would already see
+        // the new geometry. They are compared with the new tree after the stacking context tree
+        // (and its scroll tree) is rebuilt.
+        {
+            let fragment_tree = self.fragment_tree.borrow();
+            let stacking_context_tree = self.stacking_context_tree.borrow();
+            *self.scroll_anchor_snapshot.borrow_mut() = Some(ScrollAnchorSnapshot::capture(
+                fragment_tree.as_deref(),
+                stacking_context_tree
+                    .as_ref()
+                    .map(|tree| &tree.paint_info.scroll_tree),
+            ));
         }
 
         let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
@@ -1160,7 +1222,13 @@ impl LayoutThread {
 
         if self.build_stacking_context_tree_for_reflow(&reflow_request) {
             reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
+            // Mercury: SCR-1 (ED21). The scroll tree of the new tree exists: keep each anchor
+            // where it was on screen.
+            self.adjust_scroll_anchors();
         }
+        // Mercury: SCR-1 (ED21). A reflow that did not rebuild the stacking context tree keeps
+        // no anchor snapshot for a later one.
+        let _ = self.scroll_anchor_snapshot.borrow_mut().take();
         if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
             reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
         }
@@ -1718,6 +1786,37 @@ impl LayoutThread {
         true
     }
 
+    /// Mercury: SCR-1 (ED21). After the stacking context tree (and its scroll tree) is rebuilt
+    /// from the new fragment tree, move every scroller whose anchor moved so the anchor stays
+    /// where it was on screen, and send the applied absolute offsets to paint.
+    fn adjust_scroll_anchors(&self) {
+        let Some(snapshot) = self.scroll_anchor_snapshot.borrow_mut().take() else {
+            return;
+        };
+        let fragment_tree = self.fragment_tree.borrow();
+        let Some(fragment_tree) = fragment_tree.as_ref() else {
+            return;
+        };
+        let mut stacking_context_tree = self.stacking_context_tree.borrow_mut();
+        let Some(stacking_context_tree) = stacking_context_tree.as_mut() else {
+            return;
+        };
+        let suppressed = std::mem::take(&mut *self.suppressed_scrolls.borrow_mut());
+        let adjusted = snapshot.adjust(
+            fragment_tree,
+            &mut stacking_context_tree.paint_info.scroll_tree,
+            &suppressed,
+        );
+        for (external_scroll_id, offset) in adjusted {
+            self.paint_api.scroll_node_by_delta(
+                self.webview_id,
+                self.id.into(),
+                offset,
+                external_scroll_id,
+            );
+        }
+    }
+
     fn set_scroll_offset_from_script(
         &self,
         external_scroll_id: ExternalScrollId,
@@ -2169,6 +2268,7 @@ impl ReflowPhases {
                 QueryMsg::InnerWindowDimensionsQuery |
                 QueryMsg::PaddingQuery |
                 QueryMsg::ResolvedFontStyleQuery |
+                QueryMsg::ScrollBehaviorQuery |
                 QueryMsg::ScrollParentQuery |
                 QueryMsg::StyleQuery => Self::empty(),
             },

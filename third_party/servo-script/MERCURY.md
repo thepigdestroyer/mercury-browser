@@ -658,6 +658,49 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Upstream:** none.
 - **Tested by:** `tests/pages/compat-appearance.html` (the computed value; the chevron is visual).
 - **Drop when:** Servo implements `appearance` for its UA widgets.
+## Changes: smooth scrolling (lane scr-1, 10 Dec 2026)
+
+### The smooth-scroll easing and state (ED20) — new `dom/window/smooth_scroll.rs`, `dom/window/mod.rs`
+
+- **What:** `SmoothScrollTarget` (the viewport of a `Document`, or an `Element`), `SmoothScroll` (scroll id,
+  target, from, to, start time) and the DOM-free core: `bezier_ease` (cubic-bezier(0.25, 0.1, 0.25, 1.0) by
+  Newton iteration on x then evaluation of y, the curve of Gecko's `ScrollAnimationBezierPhysics`),
+  `interpolate` (clamped to the target) and `position_at` (the eased position, `None` at or after 300 ms).
+  `dom/window/mod.rs` gets `pub(crate) mod smooth_scroll;`. The module carries `#![allow(dead_code)]` until
+  the tick that drives it lands (SCR-1 T4).
+- **Why:** `behavior: 'smooth'` and CSS `scroll-behavior` must animate a scroll and `scrollend` must fire
+  when the animation ends; the pure core is what the unit tests can run without a window.
+- **Upstream:** `dom/window/window.rs` `perform_a_scroll` (its "TODO: Implement this when we have smooth
+  scrolling" steps).
+- **Tested by:** the unit tests in the file (`cargo test --release -p servo-script --lib smooth_scroll`):
+  the easing endpoints, monotonicity and front-loading, the interpolation clamp, and the position at the
+  duration.
+- **Drop when:** upstream implements smooth scrolling in `perform_a_scroll`.
+
+### The smooth-scroll driver (ED20) — `dom/window/window.rs`, `dom/document/document.rs`, `dom/document/document_event_handler.rs`
+
+- **What:** `Window::perform_a_scroll` resolves the behaviour (`Instant` never animates, `Smooth` always,
+  `Auto` asks layout for the computed `scroll-behavior` of the element or the root element), checks the
+  `dom_smooth_scrolling_enabled` preference and either starts a `SmoothScroll` on the `Document` or runs the
+  extracted `perform_a_scroll_instant` (the old body: one `ReflowGoal::UpdateScrollNode` reflow, one frame,
+  one `scroll` event when the offset changed). `Document` keeps `smooth_scrolls: Vec<SmoothScroll>` and a
+  `smooth_scroll_tick_pending` flag; `start_smooth_scroll` replaces an animation of the same scroll id,
+  `cancel_smooth_scroll` drops one, `has_active_smooth_scroll(target)` is read by the scroll steps, and
+  `run_smooth_scrolls` is one animation frame of all of them: it walks the list by index, drops a
+  disconnected target, removes a finished animation before its last instant scroll, and re-requests a tick
+  while the list is non-empty. `AnimationFrameCallback::SmoothScrollTick` is the callback.
+  `run_the_scroll_steps` skips the `scrollend` of a target with an active animation (the finishing tick
+  appends it), and `handle_embedder_scroll_event` cancels the animation of the box the user scrolled.
+  `run_the_scroll_steps` also queues `scrollend` for the viewport now: its Step 1.1 used to `continue`
+  when the event target was not an `Element`, so a viewport scroll (whose target is the Document)
+  never got one. That is the specification's viewport case, missing upstream.
+- **Why:** `behavior: 'smooth'` and CSS `scroll-behavior` must animate a scroll, `scrollend` fires once
+  when the animation ends, and an interruption (a second scroll or a user scroll) replaces the animation
+  instead of fighting it.
+- **Upstream:** `dom/window/window.rs` `perform_a_scroll` (Steps 1-7 with their "TODO: Implement this when
+  we have smooth scrolling"), `dom/document/document.rs` `run_the_scroll_steps`.
+- **Tested by:** the engine test `mercury_scrolling` (smooth rows) and `tests/pages/compat-scrolling.html`.
+- **Drop when:** upstream implements smooth scrolling in `perform_a_scroll`.
 
 ## Warnings
 
