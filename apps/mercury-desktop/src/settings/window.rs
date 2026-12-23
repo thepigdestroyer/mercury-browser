@@ -453,7 +453,7 @@ fn to_i32(index: usize) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use i_slint_backend_testing::{AccessibleRole, ElementHandle};
     use mercury_settings::SearchEngine;
     use slint::platform::PointerEventButton;
@@ -474,6 +474,11 @@ mod tests {
             .window()
             .set_size(slint::LogicalSize::new(900.0, 1400.0));
         window
+    }
+
+    /// [`open`] for the other test modules of this crate's settings code.
+    pub(crate) fn open_for_test(handle: &Rc<SettingsHandle>) -> SettingsWindow {
+        open(handle)
     }
 
     /// The control labelled `label`; the text beside a control carries the same label.

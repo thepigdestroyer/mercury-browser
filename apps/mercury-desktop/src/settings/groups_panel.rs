@@ -23,6 +23,7 @@ use mercury_appearance::panels::key_panel::{
 use mercury_appearance::panels::layout_panel::{
     AppearanceAction, layout_panel, set_choice, set_switch,
 };
+use mercury_appearance::panels::palette_panel::palette_panel;
 use mercury_settings::{GroupKeySettings, Settings};
 use mercury_ui::SettingsWindow;
 use mercury_ui::settings_sections::{TAB_GROUP_INTERFACE_LIVE, appearance, tab_groups};
@@ -239,6 +240,7 @@ pub(super) fn fill_appearance(window: &SettingsWindow, settings: &Settings) {
         window,
         &layout_panel(&settings.appearance, TAB_GROUP_INTERFACE_LIVE),
     );
+    appearance::fill_palettes(window, &palette_panel(&settings.appearance));
 }
 
 /// Connects both sections of a settings window to the handle. Call it once per window.

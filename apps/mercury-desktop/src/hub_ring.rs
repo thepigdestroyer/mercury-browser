@@ -25,9 +25,8 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use mercury_appearance::Colour;
-use mercury_appearance::group_colour::{
-    self, GroupColour as PaletteColour, MIN_TEXT_CONTRAST, Swatch, tab_shade,
-};
+use mercury_appearance::Scheme;
+use mercury_appearance::group_colour::{self, GroupColour as PaletteColour, Swatch, tab_shade};
 use mercury_settings::AppearanceSettings;
 use mercury_ui::hub_ring::{HubRing, HubRingHost, HubRingInput, LOOSE_GROUP_ID, TabMedia};
 use mercury_ui::ring_bands::RingColours;
@@ -384,33 +383,35 @@ fn slate() -> PaletteColour {
 }
 
 /// The swatch of a group colour for the ring's group rows: it sits on the popover, so the surface
-/// is the live `popup-background` and the ink the live `text` of the style.
+/// is the live `popup-background` and the ink the live `text` of the style, in the style's scheme.
 ///
-/// `tint` is the appearance crate's. Its `deep` is "the colour darkened until white reads on it":
-/// it has no dark half, and the ring draws the group's name in it on the popover (ring-bands D4),
-/// where in the dark scheme a dark colour would not be read. So for the dark scheme `deep` is the
-/// colour lightened until it reads on the live surface at 4.5:1 (the colour itself when it
-/// already does). A name is not a bead mark: see [`mark_for`] for what white is drawn on.
-pub(crate) fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
-    let surface = style.popup_background;
-    let swatch = colour.swatch(surface, style.text);
-    if !style.dark {
-        return swatch;
+/// In the dark scheme `deep` is the colour lightened until it reads on the surface at 4.5:1, since
+/// the ring draws the group's name in it (ring-bands D4). The appearance crate computes that for
+/// each scheme; a name is not a bead mark (see [`mark_for`]).
+fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
+    let scheme = if style.dark {
+        Scheme::Dark
+    } else {
+        Scheme::Light
+    };
+    colour.swatch_for_scheme(style.popup_background, style.text, scheme)
+}
+
+/// The scheme of the window's live colours, for a test that builds a swatch by hand.
+#[cfg(test)]
+fn test_scheme(style: &RowStyle) -> Scheme {
+    if style.dark {
+        Scheme::Dark
+    } else {
+        Scheme::Light
     }
-    // themes lane: move into mercury-appearance (Swatch::for_scheme(surface, ink, dark)); this loop
-    // is the stop-gap.
-    let deep = (0..=255_u32)
-        .map(|step| swatch.colour.lighter(f64::from(step) / 255.0))
-        .find(|candidate| candidate.contrast_ratio(surface) >= MIN_TEXT_CONTRAST)
-        .unwrap_or(Colour::WHITE);
-    Swatch { deep, ..swatch }
 }
 
 /// A fill that white text reads on at 4.5:1 in either scheme: the appearance crate's own `deep`
 /// of the colour (never the lightened one of [`swatch_for`]). The bead of a pinned tab is drawn
 /// with it, with a white initial.
-pub(crate) fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
-    colour.swatch(style.popup_background, style.text).deep
+fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
+    swatch_for(colour, style).mark
 }
 
 pub(crate) fn slint_colour(colour: Colour) -> Color {
@@ -918,6 +919,7 @@ where
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
+    use mercury_appearance::group_colour::MIN_TEXT_CONTRAST;
     use mercury_ui::RingPopoverPreview;
     use slint::platform::Key;
     use talaria_core::{BrowserEvent, LoadState, MediaProbe, SearchUrlBuilder, TabCommand};
@@ -1114,6 +1116,29 @@ mod tests {
     }
 
     #[test]
+    fn the_swatch_is_the_appearance_crates_for_the_scheme() {
+        // The stop-gap loop that lived here is gone: each scheme's swatch is exactly what
+        // `Swatch::for_scheme` computes, for every preset and both schemes.
+        for dark in [false, true] {
+            let style = RowStyle::for_tests(dark);
+            for preset in &group_colour::PRESETS {
+                let colour = PaletteColour::Preset(preset);
+                assert_eq!(
+                    swatch_for(colour, &style),
+                    Swatch::for_scheme(
+                        colour.base(),
+                        style.popup_background,
+                        style.text,
+                        test_scheme(&style)
+                    ),
+                    "{} dark: {dark}",
+                    preset.id
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_group_name_reads_on_whatever_popover_the_window_has() {
         let purple = RowStyle {
             dark: true,
@@ -1168,6 +1193,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_pinned_bead_letter_is_the_windows_pinned_bead_letter() {
+        // The bead's white initial is the palette role now, not a literal: a window pushed to a
+        // look reads it from `ChromePalette.pinned-bead-letter` (white in every palette).
+        crate::settings::tests::init_slint();
+        let window = RingPopoverPreview::new().expect("the ring preview can be created");
+        let palette = window.global::<mercury_ui::ChromePalette>();
+        assert_eq!(
+            palette.get_pinned_bead_letter(),
+            slint::Color::from_rgb_u8(0xff, 0xff, 0xff)
+        );
+
+        // Both roles are white in every shipped palette, so the value above cannot tell them
+        // apart: pin the binding itself. The bead letter's Text must take its colour from
+        // `pinned-bead-letter`, not from `capture-indicator-glyph` (also white, so reverting
+        // hub-ring.slint's letter would keep every other test green).
+        let source = include_str!("../../../crates/mercury-ui/ui/groups/hub-ring.slint");
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        let letter = lines
+            .iter()
+            .position(|line| *line == "text: root.spec.letter;")
+            .expect("the bead letter's Text");
+        let colour = lines[letter..]
+            .iter()
+            .take_while(|line| **line != "}")
+            .find(|line| line.starts_with("color:"))
+            .expect("the bead letter's colour");
+        assert_eq!(
+            *colour, "color: ChromePalette.pinned-bead-letter;",
+            "the bead letter must not fall back to the capture indicator's glyph colour"
+        );
     }
 
     // --- the move translation -------------------------------------------------------------

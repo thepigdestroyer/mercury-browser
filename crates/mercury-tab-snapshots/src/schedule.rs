@@ -36,6 +36,15 @@ pub const PERIODIC_INTERVAL: Duration = Duration::from_secs(30);
 /// (a user cycling quickly through tabs would otherwise cost a read-back per switch for nothing).
 pub const MIN_REPEAT_GAP: Duration = Duration::from_secs(1);
 
+/// A tab must have been the presented one for this long before it is captured because it is being
+/// left or because Orbit opened over it (not for a periodic capture, which is 30 s on). A page that
+/// was left before it painted is still a blank frame in the context: a white picture in Orbit is
+/// worse than its placeholder, so such a capture is refused ([`Skip::TooYoung`]) and the tab keeps
+/// what it had. Measured from the tab's first presented frame since it became the presented one
+/// (hands-on run 3: a pop-up left after 300 ms was a white picture; the same page a while later was
+/// right).
+pub const MIN_VISIBLE_TIME: Duration = Duration::from_millis(400);
+
 /// A capture that has neither succeeded nor failed after this long is given up (its late result
 /// is discarded) and counts as a failure, so a lost result cannot block captures for good.
 pub const IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -74,6 +83,10 @@ pub enum Skip {
     NoNewFrame,
     /// A periodic capture is not due yet.
     NotDue,
+    /// The tab has been the presented one for less than [`MIN_VISIBLE_TIME`], so its page may not
+    /// have painted yet: it is left without a picture (Orbit shows its placeholder) rather than with
+    /// a white one. Leaving and on-demand captures only.
+    TooYoung,
     /// The tab's last snapshot is younger than [`MIN_REPEAT_GAP`].
     TooSoon,
     /// Another capture is still in flight (at most one at a time: a full frame is large).
@@ -166,13 +179,14 @@ struct InFlight<K> {
 ///   is the better one).
 /// - [`tab_leaving`](Self::tab_leaving) is called before the app lets another tab paint: `Ok`
 ///   ([`CaptureReason::Leaving`]) only if the last presented frame is `key`'s at the same
-///   `surface` size and the tab presented a frame since its last capture and it is not
+///   `surface` size and the tab presented a frame since its last capture and it has been the
+///   presented tab for [`MIN_VISIBLE_TIME`] (else [`Skip::TooYoung`]) and it is not
 ///   [`Skip::TooSoon`].
 /// - [`capture_now`](Self::capture_now) is the same without the `TooSoon` rule
-///   ([`CaptureReason::OnDemand`]).
+///   ([`CaptureReason::OnDemand`]); it keeps the [`MIN_VISIBLE_TIME`] rule.
 /// - Every refusal names its [`Skip`]. The order the reasons are checked in is: `Disabled`,
-///   `NoFrame`, `WrongTab`, `SizeChanged`, `NoNewFrame`, then (leaving only) `TooSoon` or (periodic
-///   only) `NotDue`, then `Busy`, then `Backoff`.
+///   `NoFrame`, `WrongTab`, `SizeChanged`, `NoNewFrame`, then (leaving and on demand) `TooYoung`,
+///   then (leaving only) `TooSoon` or (periodic only) `NotDue`, then `Busy`, then `Backoff`.
 /// - An `Ok` request marks a capture in flight; there is at most one. `capture_succeeded` and
 ///   `capture_failed` end it and return whether the request was still wanted: `false` when the
 ///   tab was forgotten, the request timed out or `rendering_changed` ran meanwhile, in which case
@@ -353,6 +367,9 @@ impl<K: Copy + Eq + Hash> CaptureScheduler<K> {
         }
         match reason {
             CaptureReason::Leaving => {
+                if now.saturating_sub(tab.active_since) < MIN_VISIBLE_TIME {
+                    return Err(Skip::TooYoung);
+                }
                 let too_soon = tab
                     .last_capture
                     .is_some_and(|last| now.saturating_sub(last) < MIN_REPEAT_GAP);
@@ -368,7 +385,11 @@ impl<K: Copy + Eq + Hash> CaptureScheduler<K> {
                     return Err(Skip::NotDue);
                 }
             }
-            CaptureReason::OnDemand => {}
+            CaptureReason::OnDemand => {
+                if now.saturating_sub(tab.active_since) < MIN_VISIBLE_TIME {
+                    return Err(Skip::TooYoung);
+                }
+            }
         }
         if self.in_flight.is_some() {
             return Err(Skip::Busy);
