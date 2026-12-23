@@ -2594,6 +2594,13 @@ impl Document {
                 debug!("About to dispatch load for {:?}", document.url());
                 window.dispatch_event_with_target_override(cx, &load_event);
 
+                // Mercury: ext lane: document-idle injection right after the load event (EE20).
+                crate::mercury::ext::user_content::run(
+                    cx,
+                    window,
+                    embedder_traits::RunAt::DocumentIdle,
+                );
+
                 // Step 9.6. Invoke WebDriver BiDi load complete with the Document's browsing context,
                 // and a new WebDriver BiDi navigation status whose id is the Document object's during-loading navigation ID
                 // for WebDriver BiDi, status is "complete", and url is the Document object's URL.
@@ -2846,6 +2853,12 @@ impl Document {
                 // the current high resolution time given the Document's relevant global object.
                 let document = document.root();
                 update_with_current_instant(&document.navigation_timing.dom_content_loaded_event_start);
+                // Mercury: ext lane: document-end injection before DOMContentLoaded (EE20).
+                crate::mercury::ext::user_content::run(
+                    cx,
+                    document.window(),
+                    embedder_traits::RunAt::DocumentEnd,
+                );
                 // Step 6.2. Fire an event named DOMContentLoaded at the Document object, with its bubbles attribute initialized to true.
                 document.upcast::<EventTarget>().fire_bubbling_event(cx, atom!("DOMContentLoaded"));
                 // Step 6.3. Set the Document's load timing info's DOM content loaded event end time to

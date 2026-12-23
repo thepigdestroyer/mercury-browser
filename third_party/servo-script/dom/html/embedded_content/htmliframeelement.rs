@@ -297,7 +297,12 @@ impl HTMLIFrameElement {
                     opener: None,
                     load_data,
                     viewport_details,
-                    user_content_manager_id: None,
+                    // Mercury: the initial about:blank inherits its web view's manager (ext lane,
+                    // EE20); the record is kept in mercury/ext/user_content.rs.
+                    user_content_manager_id:
+                        crate::mercury::ext::user_content::user_content_manager_for(
+                            window.webview_id(),
+                        ),
                     target_snapshot_params,
                     frame_name: self.frozen_name.borrow().clone(),
                 };

@@ -107,6 +107,20 @@ Changes made by lane net-1 (frame identity, the rewrite hook and the mixed-conte
   and `InputCleared(u64)` make a lane payload 16 bytes, so the message is 24. Boxing one net field cannot shrink it. The
   channel is `EmbedderMsg`, still within Servo 0.8.0's 248 bytes, and that is asserted in the same test.
 - **Tested by:** `cargo test --release -p servo-embedder-traits mercury`.
+## Changes made by lane ext-engine-a (9 Dec 2026)
+
+### The pure user-script injection model and the ext messages (EE20, EE24, EE31) — `mercury/ext/` (new), `mercury/mod.rs`, `user_contents.rs`
+
+- **What:** the new `mercury/ext/` directory holds `InjectionOptions` (with its caps), `RunAt`,
+  `ScriptWorld`, `CssOrigin`, `MatchPatternSet` (Chrome/MDN grammar), `GlobSet` (Greasemonkey globs),
+  `DocumentFacts`, `select_injections`, `is_blocked_surface`, `ISOLATED_WORLD_LEVEL` and the ext bridge and
+  frame message types (`ExtMsg`, `FrameInfo`, `ExtensionSender`, `ExtensionApiRequest`, ...). `UserScript`
+  and `UserStyleSheet` gain an optional `injection: Option<InjectionOptions>` with `with_injection` and
+  `injection()`; `new` leaves it `None`, so legacy behaviour is unchanged.
+- **Why:** R14e EE20/EE24/EE31: one pure, Servo-free model the script thread, the constellation and the
+  shell can share; the engine cannot depend on `mercury-extensions`.
+- **Tested by:** the unit tests in `mercury/ext/` (`cargo test -p servo-embedder-traits --lib`); the parity
+  with `mercury-extensions::match_pattern` is a `talaria-servo` test.
 - **Drop when:** never needed upstream; keep with the scaffold.
 
 ## Removing this directory

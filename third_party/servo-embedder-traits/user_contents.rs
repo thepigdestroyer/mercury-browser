@@ -50,6 +50,9 @@ pub struct UserStyleSheet {
     id: UserStyleSheetId,
     source: String,
     url: Url,
+    // Mercury: what the injection asks for (ext lane, EE20); `None` is the legacy behaviour
+    // (every URL, user origin). See mercury/ext/.
+    injection: Option<crate::InjectionOptions>,
 }
 
 impl UserStyleSheet {
@@ -60,7 +63,21 @@ impl UserStyleSheet {
             id: UserStyleSheetId::next(),
             source,
             url,
+            injection: None,
         }
+    }
+
+    // Mercury: the ext lane's options (EE20); `new` leaves them off, so its behaviour is
+    // unchanged.
+    /// Attach the injection options this sheet was registered with.
+    pub fn with_injection(mut self, options: crate::InjectionOptions) -> Self {
+        self.injection = Some(options);
+        self
+    }
+
+    /// The injection options, if this is a new-style registration.
+    pub fn injection(&self) -> Option<&crate::InjectionOptions> {
+        self.injection.as_ref()
     }
 
     #[doc(hidden)]
@@ -95,6 +112,9 @@ pub struct UserScript {
     id: UserScriptId,
     script: String,
     source_file: Option<PathBuf>,
+    // Mercury: what the injection asks for (ext lane, EE20); `None` is the legacy behaviour
+    // (every URL, at `<head>` insertion). See mercury/ext/.
+    injection: Option<crate::InjectionOptions>,
 }
 
 impl UserScript {
@@ -105,7 +125,21 @@ impl UserScript {
             id: UserScriptId::next(),
             script,
             source_file,
+            injection: None,
         }
+    }
+
+    // Mercury: the ext lane's options (EE20); `new` leaves them off, so its behaviour is
+    // unchanged.
+    /// Attach the injection options this script was registered with.
+    pub fn with_injection(mut self, options: crate::InjectionOptions) -> Self {
+        self.injection = Some(options);
+        self
+    }
+
+    /// The injection options, if this is a new-style registration.
+    pub fn injection(&self) -> Option<&crate::InjectionOptions> {
+        self.injection.as_ref()
     }
 
     #[doc(hidden)]
@@ -132,6 +166,9 @@ impl malloc_size_of::MallocSizeOf for UserScript {
         sum += self.script.size_of(ops);
         if let Some(path) = &self.source_file {
             sum += unsafe { ops.malloc_size_of(path.as_path()) };
+        }
+        if let Some(injection) = &self.injection {
+            sum += injection.size_of(ops);
         }
         sum
     }

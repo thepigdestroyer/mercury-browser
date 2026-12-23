@@ -13,6 +13,8 @@ mod engine_prefs;
 mod error;
 mod error_pages;
 mod exit_clearing;
+// ext lane (ext-engine-a): the engine's extension/user-script glue.
+mod ext_user_content;
 // media-capture
 #[cfg(target_os = "macos")]
 mod fake_media_devices;
@@ -64,6 +66,11 @@ pub use content_process::{
 pub use error::ServoWebViewError;
 pub use error_pages::error_page_titles;
 pub use exit_clearing::{EngineSwitches, ExitClearing};
+// ext lane (ext-engine-a)
+pub use ext_user_content::{
+    ExtensionEngine, Injection, InjectionRegistration, MAX_REGISTRATIONS, MAX_SOURCE_BYTES,
+    RegistrationError, RegistrationId, engine_options, user_script, user_style_sheet,
+};
 // media-capture
 #[cfg(target_os = "macos")]
 pub use fake_media_devices::{

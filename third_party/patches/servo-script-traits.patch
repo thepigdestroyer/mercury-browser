@@ -1,0 +1,195 @@
+# Mercury's changes to servo-script-traits 0.8.0, against the crate as published on crates.io
+# (SHA-256 6b56acb2276ef730d1a71c1e076b3a8003e7442ce92778847422f773c566d00f). Written by `mercury-servo-patches export`; do not edit by hand.
+# The changed files stay under the licence of servo-script-traits.
+diff --git a/lib.rs b/lib.rs
+--- a/lib.rs
++++ b/lib.rs
+@@ -61,6 +61,11 @@
+ use stylo_atoms::Atom;
+ #[cfg(feature = "webgpu")]
+ use webgpu_traits::WebGPUMsg;
++
++// Mercury: the Mercury message scaffold (ext-engine-a); see mercury/mod.rs.
++mod mercury;
++
++pub use mercury::*;
+ use webrender_api::ImageKey;
+ use webrender_api::units::DevicePixel;
+
+@@ -189,6 +194,9 @@
+     ExitPipeline(WebViewId, PipelineId, DiscardBrowsingContext),
+     /// Notifies the script that the whole thread should be closed.
+     ExitScriptThread,
++    /// A Mercury lane's message (see `mercury/`): user scripts, the extension bridge and
++    /// frame evaluation.
++    Mercury(MercuryConstellationToScript),
+     /// Sends a DOM event.
+     SendInputEvent(WebViewId, PipelineId, ConstellationInputEvent),
+     /// Request that the given pipeline refresh the cursor by doing a hit test at the most
+diff --git a/mercury/ext.rs b/mercury/ext.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/ext.rs
+@@ -0,0 +1,79 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this file belongs to the ext lane (EXT-1/EXT-3, EE24 and EE31). Add variants here
++// only, never in another lane's file or in a shared enum.
++
++use std::fmt;
++
++use embedder_traits::{ContextWorld, ExtensionApiResult, JavaScriptEvaluationId};
++use serde::{Deserialize, Serialize};
++use servo_base::id::{PipelineId, WebViewId};
++use strum::IntoStaticStr;
++
++/// Messages from the constellation to a script thread for the `ext` lane (EE24, EE31).
++///
++/// It crosses a process boundary, so it is `Serialize + Deserialize`; `Debug` prints only the
++/// variant name, never a payload.
++#[derive(Deserialize, IntoStaticStr, Serialize)]
++pub enum ExtToScriptMsg {
++    /// The embedder's answer to an API call the bridge sent.
++    ApiResponse {
++        /// The pipeline of the document that made the call.
++        pipeline_id: PipelineId,
++        /// The world it was made from.
++        world: ContextWorld,
++        /// The extension it claimed to be.
++        extension_id: Option<String>,
++        /// The id the bridge gave the call.
++        call_id: u64,
++        /// The answer.
++        result: ExtensionApiResult,
++    },
++    /// An extension event for the bridge's `onevent`.
++    DispatchEvent {
++        /// The pipeline of the document to deliver it to.
++        pipeline_id: PipelineId,
++        /// The world whose bridge gets it.
++        world: ContextWorld,
++        /// The extension the event is for, if any.
++        extension_id: Option<String>,
++        /// The event name (for example `mercury-extension-event`).
++        name: String,
++        /// Its `data`, a JSON string.
++        payload_json: String,
++    },
++    /// Evaluate a script in an isolated world of a document.
++    EvaluateInWorld {
++        /// The web view the document belongs to.
++        webview_id: WebViewId,
++        /// The document's pipeline.
++        pipeline_id: PipelineId,
++        /// The extension whose world it runs in (created if needed).
++        extension_id: String,
++        /// The id the embedder gave the evaluation; the result goes back through
++        /// `ScriptToConstellationMessage::FinishJavaScriptEvaluation`.
++        evaluation_id: JavaScriptEvaluationId,
++        /// The script source.
++        script: String,
++    },
++}
++
++impl ExtToScriptMsg {
++    /// The pipeline the message is for.
++    pub fn pipeline_id(&self) -> Option<PipelineId> {
++        match self {
++            Self::ApiResponse { pipeline_id, .. }
++            | Self::DispatchEvent { pipeline_id, .. }
++            | Self::EvaluateInWorld { pipeline_id, .. } => Some(*pipeline_id),
++        }
++    }
++}
++
++impl fmt::Debug for ExtToScriptMsg {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        let variant: &'static str = self.into();
++        write!(formatter, "{variant}")
++    }
++}
+diff --git a/mercury/mod.rs b/mercury/mod.rs
+new file mode 100644
+--- /dev/null
++++ b/mercury/mod.rs
+@@ -0,0 +1,78 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: this whole directory is Mercury's own (lane ext-engine-a, EXT-1/EXT-3). It holds the
++// one variant, `ScriptThreadMessage::Mercury`, through which Mercury's lanes send their own
++// messages from the constellation to a script thread, so that a lane adds variants in its own
++// file here and never in a shared enum. Nothing in upstream Servo refers to it.
++
++//! Messages from the constellation to a script thread, for Mercury's lanes.
++//!
++//! [`ScriptThreadMessage::Mercury`](crate::ScriptThreadMessage) carries a
++//! [`MercuryConstellationToScript`]. Each lane owns one file in this directory and adds its
++//! variants, and the payload types they need, only there.
++//!
++//! The `Debug` implementations in this directory print only the variant path, for example
++//! `Ext::ApiResponse`, and never a payload: what a page sent must not reach a log.
++
++mod ext;
++
++use std::fmt;
++
++use serde::{Deserialize, Serialize};
++use strum::IntoStaticStr;
++
++pub use self::ext::*;
++
++/// A message from the constellation to a script thread, grouped by the lane that owns it.
++///
++/// Sent as [`ScriptThreadMessage::Mercury`](crate::ScriptThreadMessage).
++#[derive(Deserialize, IntoStaticStr, Serialize)]
++pub enum MercuryConstellationToScript {
++    /// User scripts, content scripts and the extension bridge (the `ext` lane).
++    Ext(ExtToScriptMsg),
++}
++
++impl MercuryConstellationToScript {
++    /// The pipeline the message is for, for the script thread's bookkeeping.
++    pub fn pipeline_id(&self) -> Option<servo_base::id::PipelineId> {
++        match self {
++            Self::Ext(message) => message.pipeline_id(),
++        }
++    }
++}
++
++impl fmt::Debug for MercuryConstellationToScript {
++    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
++        let lane: &'static str = self.into();
++        let variant: &'static str = match self {
++            Self::Ext(message) => message.into(),
++        };
++        write!(formatter, "{lane}::{variant}")
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn debug_prints_only_the_variant_path() {
++        servo_base::id::PipelineNamespace::install(servo_base::id::PipelineNamespaceId(11));
++        let message = MercuryConstellationToScript::Ext(ExtToScriptMsg::ApiResponse {
++            pipeline_id: servo_base::id::PipelineId::new(),
++            world: embedder_traits::ContextWorld::ContentScript,
++            extension_id: Some("example".to_owned()),
++            call_id: 1,
++            result: embedder_traits::ExtensionApiResult::Ok("{\"secret\":true}".to_owned()),
++        });
++        assert_eq!(format!("{message:?}"), "Ext::ApiResponse");
++    }
++
++    #[test]
++    fn the_message_crosses_the_process_boundary() {
++        fn assert_serde<T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static>() {}
++        assert_serde::<MercuryConstellationToScript>();
++    }
++}

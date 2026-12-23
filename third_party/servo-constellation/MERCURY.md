@@ -60,6 +60,21 @@ Changes made by lane MED-7 (direct wave, 10 Dec 2026).
   `servo-constellation-traits` (`cargo test -p servo-constellation-traits media_session`). The
   ignored engine test of the plan is not in this branch (it needs a GL context).
 - **Drop when:** upstream Servo keeps a media session per web view and routes actions by web view.
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+### The ext lane's handlers (EE24, EE31) — `mercury/ext.rs` (new), `mercury/mod.rs`
+
+- **What:** the frame tree of a web view (`GetFrames`, answered with `ExtMsg::Frames`), targeted
+  evaluation (`EvaluateInFrame`: the page world reuses `ScriptThreadMessage::EvaluateJavaScript`, an
+  isolated world answers `InternalError` until the constellation-to-script channel (spec D3,
+  `servo-script-traits`) is in the build), and API calls from script, whose sender is built from the
+  constellation's own pipeline records (never from script or the page, spec D11) before the embedder is
+  asked. Two `Debug`-safe arms in `mercury/mod.rs`.
+- **Why:** R14e EE24/EE31: the engine half of the extension bridge and of frame targeting.
+- **Tested by:** the unit tests of the pure parts (`FrameId` from a browsing context is tested in
+  `servo-embedder-traits`); `crates/talaria-servo/tests/ext_engine.rs` (ignored, needs a GL context) for
+  the frame tree and targeted evaluation.
+- **Drop once:** never upstream; keep with the scaffold.
 
 ## Removing this directory
 

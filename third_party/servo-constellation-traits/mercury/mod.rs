@@ -28,6 +28,7 @@
 
 mod a11y;
 mod core;
+mod ext;
 mod media;
 mod page;
 mod text;
@@ -39,6 +40,7 @@ use strum::IntoStaticStr;
 
 pub use self::a11y::*;
 pub use self::core::*;
+pub use self::ext::*;
 pub use self::media::*;
 pub use self::page::*;
 pub use self::text::*;
@@ -58,6 +60,8 @@ pub enum MercuryScriptToConstellation {
     Page(PageScriptMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
     Text(TextScriptMsg),
+    /// The ext lane (ext-engine-a): extension bridge calls from script.
+    Ext(ExtScriptMsg),
 }
 
 impl fmt::Debug for MercuryScriptToConstellation {
@@ -69,6 +73,7 @@ impl fmt::Debug for MercuryScriptToConstellation {
             Self::Media(message) => message.into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
+            Self::Ext(message) => message.into(),
         };
         write!(formatter, "{lane}::{variant}")
     }
@@ -90,6 +95,8 @@ pub enum MercuryEmbedderToConstellation {
     Page(PageEmbedderMsg),
     /// Text input and editing: IME, composition, spelling (the `text` lane).
     Text(TextEmbedderMsg),
+    /// The ext lane (ext-engine-a): bridge answers, events, frames, targeted evaluation.
+    Ext(ExtEmbedderMsg),
 }
 
 impl fmt::Debug for MercuryEmbedderToConstellation {
@@ -101,6 +108,7 @@ impl fmt::Debug for MercuryEmbedderToConstellation {
             Self::Media(message) => message.into(),
             Self::Page(message) => message.into(),
             Self::Text(message) => message.into(),
+            Self::Ext(message) => message.into(),
         };
         write!(formatter, "{lane}::{variant}")
     }
@@ -126,6 +134,8 @@ mod tests {
         assert_send_static::<PageEmbedderMsg>();
         assert_send_static::<TextScriptMsg>();
         assert_send_static::<TextEmbedderMsg>();
+        assert_send_static::<ExtScriptMsg>();
+        assert_send_static::<ExtEmbedderMsg>();
     }
 
     #[test]

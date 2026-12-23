@@ -62,7 +62,7 @@ impl MixedMessage {
             MixedMessage::FromConstellation(inner_msg) => match inner_msg {
                 ScriptThreadMessage::UpdateServiceWorkerState { pipeline_id, .. } => {
                     Some(*pipeline_id)
-                },
+                }
                 ScriptThreadMessage::StopDelayingLoadEventsMode(id) => Some(*id),
                 ScriptThreadMessage::SpawnPipeline(new_pipeline_info) => new_pipeline_info
                     .parent_info
@@ -117,11 +117,13 @@ impl MixedMessage {
                 ScriptThreadMessage::ForwardAccessibilityAction(id, _) => Some(*id),
                 ScriptThreadMessage::TriggerGarbageCollection => None,
                 ScriptThreadMessage::SetNetworkOnlineState(_) => None,
+                // Mercury: ext lane: the bridge and world messages name their pipeline.
+                ScriptThreadMessage::Mercury(message) => message.pipeline_id(),
             },
             MixedMessage::FromScript(inner_msg) => match inner_msg {
                 MainThreadScriptMsg::Common(CommonScriptMsg::Task(_, _, pipeline_id, _)) => {
                     *pipeline_id
-                },
+                }
                 MainThreadScriptMsg::Common(CommonScriptMsg::CollectReports(_)) => None,
                 MainThreadScriptMsg::Common(CommonScriptMsg::ReportCspViolations(
                     pipeline_id,
@@ -140,10 +142,10 @@ impl MixedMessage {
             MixedMessage::FromImageCache(response) => match response {
                 ImageCacheResponseMessage::NotifyPendingImageLoadStatus(response) => {
                     Some(response.pipeline_id)
-                },
+                }
                 ImageCacheResponseMessage::VectorImageRasterizationComplete(response) => {
                     Some(response.pipeline_id)
-                },
+                }
             },
             #[cfg(feature = "devtools")]
             MixedMessage::FromDevtools(_) => None,
@@ -206,7 +208,7 @@ impl fmt::Debug for CommonScriptMsg {
             CommonScriptMsg::CollectReports(_) => write!(f, "CollectReports(...)"),
             CommonScriptMsg::Task(ref category, ref task, _, _) => {
                 f.debug_tuple("Task").field(category).field(task).finish()
-            },
+            }
             CommonScriptMsg::ReportCspViolations(..) => write!(f, "ReportCspViolations(...)"),
         }
     }
@@ -262,7 +264,7 @@ impl ScriptEventLoopSender {
                         common_message,
                     ))
                     .map_err(|_| SendError(()))
-            },
+            }
             Self::Worklet(executor) => executor.send_common_message(message),
         }
     }
@@ -291,14 +293,14 @@ impl ScriptEventLoopReceiver {
             Self::SharedWorker(receiver) => match receiver.recv() {
                 Ok(SharedWorkerScriptMsg::CommonWorker(WorkerScriptMsg::Common(message))) => {
                     Ok(message)
-                },
+                }
                 Ok(_) => panic!("unexpected shared worker event message!"),
                 Err(_) => Err(()),
             },
             Self::DedicatedWorker(receiver) => match receiver.recv() {
                 Ok(DedicatedWorkerScriptMsg::CommonWorker(_, WorkerScriptMsg::Common(message))) => {
                     Ok(message)
-                },
+                }
                 Ok(_) => panic!("unexpected worker event message!"),
                 Err(_) => Err(()),
             },
@@ -318,13 +320,13 @@ impl ScriptEventLoopReceiver {
             Self::SharedWorker(receiver) => match receiver.recv_deadline(deadline)? {
                 SharedWorkerScriptMsg::CommonWorker(WorkerScriptMsg::Common(message)) => {
                     Ok(message)
-                },
+                }
                 _ => panic!("unexpected shared worker event message!"),
             },
             Self::DedicatedWorker(receiver) => match receiver.recv_deadline(deadline)? {
                 DedicatedWorkerScriptMsg::CommonWorker(_, WorkerScriptMsg::Common(message)) => {
                     Ok(message)
-                },
+                }
                 _ => panic!("unexpected worker event message!"),
             },
         }
@@ -351,7 +353,7 @@ impl QueuedTaskConversion for MainThreadScriptMsg {
         let (event_category, task, pipeline_id, task_source) = match script_msg {
             CommonScriptMsg::Task(category, boxed, pipeline_id, task_source) => {
                 (category, boxed, pipeline_id, task_source)
-            },
+            }
             _ => return None,
         };
         Some(QueuedTask {

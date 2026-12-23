@@ -56,6 +56,19 @@ Changes made by lane MED-7 (direct wave, 10 Dec 2026).
 - **Tested by:** `cargo test -p servo-constellation-traits media_session` (9 unit tests; part of
   `make vendored-tests`). The engine test of the plan is not in this branch: it starts an engine.
 - **Drop when:** upstream Servo keeps a media session per web view and addresses actions to it.
+## Changes made by lane ext-engine-a (9-10 Dec 2026)
+
+### The ext lane's messages (EE24, EE31) — `mercury/ext.rs` (new), `mercury/mod.rs`
+
+- **What:** `ExtScriptMsg` (an API call from a script thread, crossing the process boundary) and
+  `ExtEmbedderMsg` (the answer, an event, a frame-tree request, a targeted evaluation) are the ext lane's
+  file; `MercuryScriptToConstellation` and `MercuryEmbedderToConstellation` each get one `Ext` variant and
+  one `Debug` arm in `mercury/mod.rs`.
+- **Why:** the bridge and the frame tree need a script <-> constellation <-> embedder path of their own,
+  without editing a shared enum.
+- **Tested by:** the unit tests in `mercury/ext.rs` (the variant path only in `Debug`, serde on the
+  script message); the routing is tested in `talaria-servo`.
+- **Drop when:** never needed upstream; keep with the scaffold.
 
 ## Removing this directory
 

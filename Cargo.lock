@@ -6169,6 +6169,9 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "webrender_api",
+]
+
+[[package]]
 name = "mercury-extensions"
 version = "0.2.0"
 dependencies = [
@@ -6401,6 +6404,16 @@ dependencies = [
  "slint",
  "slint-build",
  "talaria-core",
+]
+
+[[package]]
+name = "mercury-userscripts"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
 ]
 
 [[package]]
@@ -11011,8 +11024,6 @@ dependencies = [
 [[package]]
 name = "servo-script-traits"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b56acb2276ef730d1a71c1e076b3a8003e7442ce92778847422f773c566d00f"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -12185,8 +12196,10 @@ dependencies = [
  "libc",
  "log",
  "mercury-a11y",
+ "mercury-extensions",
  "mercury-proxy",
  "mercury-site-security",
+ "mercury-userscripts",
  "mercury-view-source",
  "objc2 0.6.5",
  "objc2-core-location 0.3.2",
