@@ -66,7 +66,8 @@ const DEFAULT_FILE: &str = r#"{
   "web": {
     "experimental_web_features": true,
     "gpu_canvas": true,
-    "pdf": "open_in_mercury"
+    "pdf": "open_in_mercury",
+    "swipe_navigation": true
   },
   "language": null
 }

@@ -10,6 +10,7 @@ import { MercuryMark } from "theme/mercury-mark.slint"; // themes
 export { ChromeMetrics } from "theme/chrome-metrics.slint";
 // ring-geometry: the tab-group rows and arc shapes (Rust fills them: src/ring_geometry)
 export { ArcGlyph, ArcSeg, GroupRow, TabRow } from "groups/models.slint";
+export { KeyChip, KeyMetrics, KeyRingSeg, KeySwitcherPreview, KeyTile } from "groups/key-switcher.slint"; // key-switcher (the KeySwitcher component is imported where it is embedded: only Window components get generated code)
 // ring-bands
 export { RingBandsPreview, RingDropTarget, RingHit, RingHitKind } from "groups/ring-bands.slint";
 export { FlagKind, FlagPin } from "groups/flags.slint";
@@ -19,7 +20,6 @@ export { CornerDialPreview, DialCaption, DialCornerKind, DialPlacement } from "g
 // group-dock
 export { DockChip, DockGeometry, DockHit, DockHitKind, DockPill, DockSliver, DockStateKind } from "groups/dock-models.slint";
 export { DockStateDotPreview, GroupDockPreview } from "groups/dock-preview.slint";
-export { KeyChip, KeyMetrics, KeyRingSeg, KeySwitcherPreview, KeyTile } from "groups/key-switcher.slint"; // key-switcher (the KeySwitcher component is imported where it is embedded: only Window components get generated code)
 // hub-ring
 export { BeadRow, CentreMode, DonutArc, HubRingBridge, SearchRow } from "groups/hub-ring-bridge.slint";
 export { RingPopoverPreview } from "groups/hub-ring.slint";
@@ -62,6 +62,7 @@ export { SiteInfo, SitePermissionRow, SiteSecurityIcon } from "site-security/sit
 // pdf-viewer
 import { PdfViewer } from "pdf/pdf-viewer.slint";
 import { PdfViewerModel } from "pdf/pdf-model.slint";
+import { SwipeIndicator } from "gestures/swipe-indicator.slint";
 export { PdfFitMode, PdfPageRow, PdfPointer, PdfRectRow, PdfScrollKey, PdfTileRow, PdfViewState, PdfViewerModel } from "pdf/pdf-model.slint";
 
 // layout-switch: the two layouts of the main window
@@ -736,6 +737,14 @@ export component MainWindow inherits Window {
         tail-x: root.hub-centre - self.x;
     }
     // --- end layout-switch ---
+    // --- gestures ---
+    // The back/forward chip that follows a trackpad swipe (ui/gestures).
+    in property <bool> swipe-shown: false;
+    in property <bool> swipe-forward: false;
+    in property <float> swipe-progress: 0;
+    in property <bool> swipe-armed: false;
+    in property <bool> swipe-reduce-motion: false;
+    // --- end gestures ---
 
     title: page-title + " — Mercury Browser";
     icon: @image-url("../../../apps/mercury-desktop/resources/mercury-browser.svg");
@@ -1449,6 +1458,17 @@ export component MainWindow inherits Window {
             if root.pdf-viewer-shown: PdfViewer {
                 width: parent.width;
                 height: parent.height;
+            }
+
+            // gestures: the swipe chip, over the page; it takes no pointer input of its own.
+            SwipeIndicator {
+                width: parent.width;
+                height: parent.height;
+                shown: root.swipe-shown;
+                forward: root.swipe-forward;
+                progress: root.swipe-progress;
+                armed: root.swipe-armed;
+                reduce-motion: root.swipe-reduce-motion;
             }
 
             // Drawn above the page; plain Rectangle and Text items do not take pointer input.

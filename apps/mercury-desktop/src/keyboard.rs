@@ -28,6 +28,9 @@ pub(crate) fn connect_native_keyboard_input(
     let mut modifiers = ModifiersState::empty();
     let mut shortcut_keys = ShortcutKeys::default();
     let mut pinch = PinchTracker::default();
+    // gestures: the two-finger swipe, and its settings switch
+    let mut swipe_state = crate::swipe::SwipeState::new();
+    let swipe_enabled = crate::swipe::follow_settings(settings);
     // txt-1: `ime.rs` holds the composition state and queues commands itself (text from the
     // system's emoji picker and dictation arrives outside this handler).
     attach_ime(window, &controller, &web_view_focused);
@@ -178,6 +181,19 @@ pub(crate) fn connect_native_keyboard_input(
                     }
                     return EventResult::PreventDefault;
                 }
+                // gestures: the wheel's phase, for the two-finger swipe. The event is never
+                // consumed: the page and Slint still get it. Pinch (above) is input-hooks'.
+                WindowEvent::MouseWheel { delta, phase, .. } => {
+                    crate::swipe::on_wheel(
+                        &window,
+                        &controller,
+                        &mut swipe_state,
+                        &swipe_enabled,
+                        delta,
+                        *phase,
+                        modifiers,
+                    );
+                }
                 // The user left window fullscreen through the system (for example Ctrl+Cmd+F)
                 // while a page is fullscreen: let the page leave too, so the chrome returns.
                 // winit keeps its fullscreen state until the exit animation has finished, so
@@ -210,6 +226,8 @@ pub(crate) fn connect_native_keyboard_input(
                 // settings-ui: the settings window closes with the browser window, so the
                 // event loop can end; import-ui lane: the import window too.
                 WindowEvent::CloseRequested => {
+                    // gestures: a swipe in progress ends with the window.
+                    crate::swipe::reset(&window, &mut swipe_state);
                     crate::settings::main_window_closing();
                     crate::import_ui::main_window_closing();
                     cancel_orbit_pinch(&mut pinch); // input-hooks
@@ -219,11 +237,14 @@ pub(crate) fn connect_native_keyboard_input(
                     // Key-ups that happen while another window has focus never arrive.
                     shortcut_keys.clear();
                     dismiss_composition(&controller);
+                    // gestures: a lost Ended must not leave the chip up or the swipe armed.
+                    crate::swipe::reset(&window, &mut swipe_state);
                     cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller); // input-hooks
                 }
                 // input-hooks: a hidden window never delivers the key-up of a held ⌥ or ⌃.
                 WindowEvent::Occluded(true) => {
+                    crate::swipe::reset(&window, &mut swipe_state);
                     cancel_orbit_pinch(&mut pinch); // input-hooks
                     crate::hook_chain::reset(&window, &controller);
                 }
