@@ -6,6 +6,7 @@ members = [
     "crates/mercury-a11y",
     "crates/mercury-appearance",
     "crates/mercury-backup",
+    "crates/mercury-autofill",
     "crates/mercury-credits",
     "crates/mercury-devtools",
     "crates/mercury-downloads",
