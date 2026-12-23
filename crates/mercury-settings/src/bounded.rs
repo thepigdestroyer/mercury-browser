@@ -25,7 +25,7 @@ use crate::session::{
     ClosedTab, GroupSnapshot, MAX_CLOSED_TABS, MAX_GROUPS_PER_WINDOW, MAX_RECOVERY_SESSIONS,
     MAX_RESTORED_TABS, MAX_TITLE_BYTES, SessionSnapshot, TabSnapshot, WindowSnapshot,
 };
-use crate::settings::{MAX_NEVER_SAVE_ORIGINS, MAX_STARTUP_PAGES, MAX_URL_BYTES, truncated, FileActionRule, MAX_FILE_ACTIONS};
+use crate::settings::{MAX_NEVER_SAVE_ORIGINS, MAX_STARTUP_PAGES, MAX_URL_BYTES, truncated, FileActionRule, MAX_FILE_ACTIONS, MAX_SITE_DATA_RULES};
 
 /// The most JSON values (objects, arrays, strings, numbers…) the migration tree may hold. A
 /// real settings file has under 2,000 and a real session under 4,000.
@@ -36,6 +36,9 @@ pub(crate) const CUSTOM_ENGINES: &str = "search.custom_engines";
 pub(crate) const NEVER_SAVE_ORIGINS: &str = "passwords.never_save_origins";
 pub(crate) const STARTUP_PAGES: &str = "startup_pages";
 pub(crate) const FILE_ACTIONS: &str = "downloads.file_actions";
+// site-data
+pub(crate) const KEEP_ON_EXIT: &str = "privacy.site_data_keep_on_exit";
+pub(crate) const FORGET_ON_CLOSE: &str = "privacy.site_data_forget_on_close";
 pub(crate) const WINDOWS: &str = "windows";
 pub(crate) const TABS: &str = "windows.tabs";
 pub(crate) const GROUPS: &str = "windows.groups";
@@ -190,6 +193,18 @@ pub(crate) fn file_actions<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<FileActionRule>, D::Error> {
     bounded_vec(deserializer, MAX_FILE_ACTIONS, FILE_ACTIONS)
+}
+// site-data: the two per-site lists
+pub(crate) fn keep_on_exit<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    bounded_vec(deserializer, MAX_SITE_DATA_RULES, KEEP_ON_EXIT)
+}
+
+pub(crate) fn forget_on_close<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    bounded_vec(deserializer, MAX_SITE_DATA_RULES, FORGET_ON_CLOSE)
 }
 
 pub(crate) fn windows<'de, D: Deserializer<'de>>(

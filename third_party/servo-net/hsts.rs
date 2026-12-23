@@ -147,6 +147,35 @@ impl HstsPreloadList {
 }
 
 impl HstsList {
+    /// Mercury: every host with a live entry, sorted and once each, for the
+    /// Site data viewer. Expired entries are left out (they no longer apply anything).
+    pub fn hosts(&self) -> Vec<String> {
+        let mut hosts = self
+            .entries_map
+            .values()
+            .flatten()
+            .filter(|entry| !entry.is_expired())
+            .map(|entry| entry.host.clone())
+            .collect::<Vec<_>>();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
+
+    /// Mercury: removes the exact entry of `host` (not a parent's
+    /// include-subdomains entry that also covers it), returning how many entries went. The
+    /// viewer's "Remove" for one row.
+    pub fn remove_host(&mut self, host: &str) -> usize {
+        let mut removed = 0;
+        for entries in self.entries_map.values_mut() {
+            let before = entries.len();
+            entries.retain(|entry| entry.host != host);
+            removed += before - entries.len();
+        }
+        self.entries_map.retain(|_, entries| !entries.is_empty());
+        removed
+    }
+
     pub fn is_host_secure(&self, host: &str) -> bool {
         if PRELOAD_LIST_ENTRIES.is_host_secure(host) {
             info!("{host} is in the preload list");

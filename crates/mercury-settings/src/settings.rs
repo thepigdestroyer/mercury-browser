@@ -26,6 +26,9 @@ pub const MAX_PATH_BYTES: usize = 4096;
 pub const MAX_DEVICE_NAME_BYTES: usize = 200;
 /// How many origins the "never save passwords" list keeps.
 pub const MAX_NEVER_SAVE_ORIGINS: usize = 1000;
+// site-data
+/// How many entries each per-site data rule list keeps ("keep at exit", "forget on close").
+pub const MAX_SITE_DATA_RULES: usize = 1000;
 /// The longest entry in the "never save passwords" list, in bytes.
 pub const MAX_ORIGIN_BYTES: usize = 300;
 /// The most pages the start-up list keeps.
@@ -262,6 +265,15 @@ pub struct PrivacySettings {
     pub block_third_party_cookies: bool,
     /// What is cleared when the browser quits.
     pub clear_on_exit: ClearOnExit,
+    // site-data
+    /// Origins kept when "Clear cookies and site data" runs at quit (and when the next start
+    /// finds that the last quit did not finish). An origin covers its host, its subdomains and
+    /// the parent domain of its host; applied by `talaria_core::SiteDataRules`.
+    #[serde(deserialize_with = "bounded::keep_on_exit")]
+    pub site_data_keep_on_exit: Vec<String>,
+    /// Origins whose data is forgotten when their last tab closes.
+    #[serde(deserialize_with = "bounded::forget_on_close")]
+    pub site_data_forget_on_close: Vec<String>,
 }
 
 impl Default for PrivacySettings {
@@ -274,6 +286,8 @@ impl Default for PrivacySettings {
             global_privacy_control: true,
             block_third_party_cookies: true,
             clear_on_exit: ClearOnExit::default(),
+            site_data_keep_on_exit: Vec::new(),
+            site_data_forget_on_close: Vec::new(),
         }
     }
 }
@@ -662,6 +676,24 @@ impl Settings {
             }
         }
 
+        // site-data: the same rule for the two per-site lists
+        let (kept, keep_repair) = canonical_origins_for(
+            std::mem::take(&mut self.privacy.site_data_keep_on_exit),
+            unread.get(bounded::KEEP_ON_EXIT),
+            MAX_SITE_DATA_RULES,
+            bounded::KEEP_ON_EXIT,
+        );
+        self.privacy.site_data_keep_on_exit = kept;
+        repairs.extend(keep_repair);
+        let (forgotten, forget_repair) = canonical_origins_for(
+            std::mem::take(&mut self.privacy.site_data_forget_on_close),
+            unread.get(bounded::FORGET_ON_CLOSE),
+            MAX_SITE_DATA_RULES,
+            bounded::FORGET_ON_CLOSE,
+        );
+        self.privacy.site_data_forget_on_close = forgotten;
+        repairs.extend(forget_repair);
+
         if let Some(language) = &self.language
             && !is_plausible_language_tag(language)
         {
@@ -803,6 +835,22 @@ pub fn is_plausible_language_tag(tag: &str) -> bool {
 /// (`https://example.org`, `http://localhost:8080`), duplicates removed and the length capped,
 /// and at most one repair describing what changed.
 fn canonical_origins(entries: Vec<String>, unread: u64) -> (Vec<String>, Option<Repair>) {
+    canonical_origins_for(
+        entries,
+        unread,
+        MAX_NEVER_SAVE_ORIGINS,
+        bounded::NEVER_SAVE_ORIGINS,
+    )
+}
+
+/// [`canonical_origins`] for any list of origins with its own cap and repair field name
+/// (site-data: "keep at exit" and "forget on close").
+fn canonical_origins_for(
+    entries: Vec<String>,
+    unread: u64,
+    cap: usize,
+    field: &'static str,
+) -> (Vec<String>, Option<Repair>) {
     let mut origins: Vec<String> = Vec::new();
     let mut refused = 0_u64;
     let mut first_refused = None;
@@ -820,7 +868,7 @@ fn canonical_origins(entries: Vec<String>, unread: u64) -> (Vec<String>, Option<
             duplicates += 1;
             continue;
         }
-        if origins.len() == MAX_NEVER_SAVE_ORIGINS {
+        if origins.len() == cap {
             over_limit += 1;
             continue;
         }
@@ -844,12 +892,10 @@ fn canonical_origins(entries: Vec<String>, unread: u64) -> (Vec<String>, Option<
         parts.push(format!("wrote {rewritten} in canonical form"));
     }
     if over_limit > 0 {
-        parts.push(format!(
-            "dropped {over_limit} beyond the first {MAX_NEVER_SAVE_ORIGINS}"
-        ));
+        parts.push(format!("dropped {over_limit} beyond the first {cap}"));
     }
     let repair = (!parts.is_empty()).then(|| Repair {
-        field: bounded::NEVER_SAVE_ORIGINS,
+        field,
         reason: parts.join("; "),
     });
     (origins, repair)

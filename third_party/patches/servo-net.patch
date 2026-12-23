@@ -1054,6 +1054,45 @@ diff --git a/fetch/methods.rs b/fetch/methods.rs
              create_blank_reply(url_and_blob_lock.url(), request.timing_type())
          },
 
+diff --git a/hsts.rs b/hsts.rs
+--- a/hsts.rs
++++ b/hsts.rs
+@@ -147,6 +147,35 @@
+ }
+
+ impl HstsList {
++    /// Mercury: every host with a live entry, sorted and once each, for the
++    /// Site data viewer. Expired entries are left out (they no longer apply anything).
++    pub fn hosts(&self) -> Vec<String> {
++        let mut hosts = self
++            .entries_map
++            .values()
++            .flatten()
++            .filter(|entry| !entry.is_expired())
++            .map(|entry| entry.host.clone())
++            .collect::<Vec<_>>();
++        hosts.sort();
++        hosts.dedup();
++        hosts
++    }
++
++    /// Mercury: removes the exact entry of `host` (not a parent's
++    /// include-subdomains entry that also covers it), returning how many entries went. The
++    /// viewer's "Remove" for one row.
++    pub fn remove_host(&mut self, host: &str) -> usize {
++        let mut removed = 0;
++        for entries in self.entries_map.values_mut() {
++            let before = entries.len();
++            entries.retain(|entry| entry.host != host);
++            removed += before - entries.len();
++        }
++        self.entries_map.retain(|_, entries| !entries.is_empty());
++        removed
++    }
++
+     pub fn is_host_secure(&self, host: &str) -> bool {
+         if PRELOAD_LIST_ENTRIES.is_host_secure(host) {
+             info!("{host} is in the preload list");
 diff --git a/http_loader.rs b/http_loader.rs
 --- a/http_loader.rs
 +++ b/http_loader.rs
@@ -5359,6 +5398,26 @@ diff --git a/resource_thread.rs b/resource_thread.rs
                  let mut cookie_jar = http_state.cookie_jar.write();
                  cookie_jar.remove_expired_cookies_for_url(&url);
                  let cookies = cookie_jar
+@@ -646,6 +695,19 @@
+                     sender.send_or_ignore(());
+                 }
+             },
++            // Mercury: the Site data viewer's HSTS and certificate-exception
++            // removal, on the HTTP state that holds them.
++            CoreResourceMsg::ListHstsHosts(sender) => {
++                sender.send_or_ignore(http_state.hsts_list.read().hosts());
++            },
++            CoreResourceMsg::ClearHstsHost(host) => {
++                let removed = http_state.hsts_list.write().remove_host(&host);
++                debug!("removed {removed} HSTS entr(ies) of {host}");
++            },
++            CoreResourceMsg::RevokeCertificateException(host) => {
++                let revoked = http_state.revoke_certificate_exception(&host);
++                debug!("revoked {revoked} certificate exception(s) of {host}");
++            },
+             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
+             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {
+                 let total = self
 diff --git a/tests/certificate_exceptions.rs b/tests/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
@@ -8156,6 +8215,92 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
      }
 
      let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+diff --git a/tests/hsts.rs b/tests/hsts.rs
+--- a/tests/hsts.rs
++++ b/tests/hsts.rs
+@@ -425,3 +425,82 @@
+     let hsts_list = HstsPreloadList::from_servo_preload();
+     assert_ne!(hsts_list.0.len(), 0);
+ }
++
++// Mercury: the Site data viewer lists the HSTS hosts the engine learned and
++// removes them one at a time (or all of them). See MERCURY.md.
++
++fn mercury_list(entries: &[(&str, bool)]) -> HstsList {
++    let mut list = HstsList::default();
++    for (host, include_subdomains) in entries {
++        list.push(
++            HstsEntry::new(
++                (*host).to_owned(),
++                if *include_subdomains {
++                    IncludeSubdomains::Included
++                } else {
++                    IncludeSubdomains::NotIncluded
++                },
++                None,
++            )
++            .expect("a host that can have an entry"),
++        );
++    }
++    list
++}
++
++#[test]
++fn mercury_hosts_lists_each_live_host_once_in_order() {
++    let list = mercury_list(&[
++        ("b.example.com", false),
++        ("a.example.com", false),
++        ("b.example.com", false),
++    ]);
++
++    assert_eq!(
++        list.hosts(),
++        vec!["a.example.com".to_owned(), "b.example.com".to_owned()]
++    );
++}
++
++#[test]
++fn mercury_hosts_skips_expired_entries() {
++    let mut list = HstsList::default();
++    list.entries_map.insert(
++        "example.com".to_owned(),
++        vec![
++            HstsEntry {
++                host: "gone.example.com".to_owned(),
++                include_subdomains: false,
++                expires_at: Some(NonZeroU64::new(1).unwrap()),
++            },
++            HstsEntry {
++                host: "live.example.com".to_owned(),
++                include_subdomains: false,
++                expires_at: None,
++            },
++        ],
++    );
++
++    assert_eq!(list.hosts(), vec!["live.example.com".to_owned()]);
++}
++
++#[test]
++fn mercury_remove_host_is_exact() {
++    let mut list = mercury_list(&[("example.com", false), ("servo.example.com", false)]);
++
++    assert_eq!(list.remove_host("servo.example.com"), 1);
++    assert_eq!(list.remove_host("servo.example.com"), 0);
++    assert_eq!(list.hosts(), vec!["example.com".to_owned()]);
++    assert!(!list.is_host_secure("servo.example.com"));
++}
++
++#[test]
++fn mercury_remove_host_takes_the_include_subdomains_entry_with_it() {
++    let mut list = mercury_list(&[("example.com", true)]);
++    assert!(list.is_host_secure("servo.example.com"));
++
++    assert_eq!(list.remove_host("example.com"), 1);
++
++    assert!(!list.is_host_secure("servo.example.com"));
++    assert!(list.hosts().is_empty());
++}
 diff --git a/tests/http_loader.rs b/tests/http_loader.rs
 --- a/tests/http_loader.rs
 +++ b/tests/http_loader.rs

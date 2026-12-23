@@ -40,9 +40,11 @@ pub mod section {
     pub const ADVANCED: i32 = 7;
     /// Tabs (tab-organise-1: appended last so no section moves).
     pub const TABS: i32 = 8;
+    /// Site data.
+    pub const SITE_DATA: i32 = 9;
 
     /// The sidebar's names, indexed by the constants above.
-    pub const NAMES: [&str; 9] = [
+    pub const NAMES: [&str; 10] = [
         "General",
         "Appearance",
         "Tab groups",
@@ -52,5 +54,6 @@ pub mod section {
         "Site settings",
         "Advanced",
         "Tabs",
+        "Site data",
     ];
 }

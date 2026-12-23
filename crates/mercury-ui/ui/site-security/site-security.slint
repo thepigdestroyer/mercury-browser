@@ -207,6 +207,8 @@ export component SiteInfoPanel inherits Rectangle {
     callback remove-https-exception();
     // site-settings: open the settings window on this site's settings.
     callback open-site-settings();
+    // site-data: opens the Page Info window for the active tab.
+    callback page-info();
     // --- sh-pages ---
     // Images per site. The row below exists only while `images-available` (the tab shows a web
     // page); it says whether images are shown or blocked on this site and offers the other.
@@ -351,6 +353,19 @@ export component SiteInfoPanel inherits Rectangle {
             }
         }
 
+        // site-data: the whole picture, and the per-site rules, in their own window
+        HorizontalLayout {
+            alignment: end;
+
+            TextButton {
+                text: "Page Info…";
+                accessible-label: "Page Info: everything the browser knows about this page";
+                clicked => {
+                    root.page-info();
+                }
+            }
+        }
+
         if root.info.https-exception: Separator { }
 
         if root.info.https-exception: SectionTitle {
@@ -416,6 +431,8 @@ export component SiteInfoPopover inherits PopupWindow {
     callback remove-https-exception();
     // site-settings
     callback open-site-settings();
+    // site-data
+    callback page-info();
     // --- sh-pages ---
     in property <bool> images-available: false;
     in property <bool> images-blocked: false;
@@ -440,6 +457,9 @@ export component SiteInfoPopover inherits PopupWindow {
         // site-settings
         open-site-settings => {
             root.open-site-settings();
+        }
+        page-info => {
+            root.page-info();
         }
         // sh-pages
         images-available: root.images-available;

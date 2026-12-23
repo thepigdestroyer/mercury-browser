@@ -42,6 +42,8 @@ mod page_request;
 mod site_images;
 // macos-1: Look Up's selection read
 mod selection;
+// site-data
+mod site_data;
 mod site_security;
 mod sleep; // energy-2
 mod tab;
@@ -188,6 +190,8 @@ pub use navigation_policy::{
 };
 // sh-pages
 pub use site_images::{MAX_IMAGE_BLOCKED_SITES, SiteImages, SiteImagesError, image_site_key};
+// site-data
+pub use site_data::SiteDataRules;
 pub use view_source::{
     VIEW_SOURCE_SCHEME, is_view_source, view_source_address, view_source_normalised,
     view_source_target,

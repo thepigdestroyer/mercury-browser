@@ -425,3 +425,82 @@ fn test_preload_hsts_domains_well_formed() {
     let hsts_list = HstsPreloadList::from_servo_preload();
     assert_ne!(hsts_list.0.len(), 0);
 }
+
+// Mercury: the Site data viewer lists the HSTS hosts the engine learned and
+// removes them one at a time (or all of them). See MERCURY.md.
+
+fn mercury_list(entries: &[(&str, bool)]) -> HstsList {
+    let mut list = HstsList::default();
+    for (host, include_subdomains) in entries {
+        list.push(
+            HstsEntry::new(
+                (*host).to_owned(),
+                if *include_subdomains {
+                    IncludeSubdomains::Included
+                } else {
+                    IncludeSubdomains::NotIncluded
+                },
+                None,
+            )
+            .expect("a host that can have an entry"),
+        );
+    }
+    list
+}
+
+#[test]
+fn mercury_hosts_lists_each_live_host_once_in_order() {
+    let list = mercury_list(&[
+        ("b.example.com", false),
+        ("a.example.com", false),
+        ("b.example.com", false),
+    ]);
+
+    assert_eq!(
+        list.hosts(),
+        vec!["a.example.com".to_owned(), "b.example.com".to_owned()]
+    );
+}
+
+#[test]
+fn mercury_hosts_skips_expired_entries() {
+    let mut list = HstsList::default();
+    list.entries_map.insert(
+        "example.com".to_owned(),
+        vec![
+            HstsEntry {
+                host: "gone.example.com".to_owned(),
+                include_subdomains: false,
+                expires_at: Some(NonZeroU64::new(1).unwrap()),
+            },
+            HstsEntry {
+                host: "live.example.com".to_owned(),
+                include_subdomains: false,
+                expires_at: None,
+            },
+        ],
+    );
+
+    assert_eq!(list.hosts(), vec!["live.example.com".to_owned()]);
+}
+
+#[test]
+fn mercury_remove_host_is_exact() {
+    let mut list = mercury_list(&[("example.com", false), ("servo.example.com", false)]);
+
+    assert_eq!(list.remove_host("servo.example.com"), 1);
+    assert_eq!(list.remove_host("servo.example.com"), 0);
+    assert_eq!(list.hosts(), vec!["example.com".to_owned()]);
+    assert!(!list.is_host_secure("servo.example.com"));
+}
+
+#[test]
+fn mercury_remove_host_takes_the_include_subdomains_entry_with_it() {
+    let mut list = mercury_list(&[("example.com", true)]);
+    assert!(list.is_host_secure("servo.example.com"));
+
+    assert_eq!(list.remove_host("example.com"), 1);
+
+    assert!(!list.is_host_secure("servo.example.com"));
+    assert!(list.hosts().is_empty());
+}

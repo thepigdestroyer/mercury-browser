@@ -124,6 +124,7 @@ Open the settings window with ++cmd+comma++, from **Mercury Browser → Settings
 | Privacy and security | Blocking ads and trackers, and whether the filter lists update themselves (**Update now** checks at once); blocking pop-up windows; loading pages over HTTPS only; what to clear when Mercury quits (browsing and download history, cookies and site data, cached files), and the **Clear browsing data…** button |
 | Downloads | A folder and a question about where to save; neither does anything yet (see below) |
 | Passwords | Whether Mercury offers to save passwords, the sites it never offers for, and the saved logins themselves |
+| Site data | Every site with stored cookies or web storage (search and remove one, or all), the HSTS hosts, this session's certificate exceptions, and the two per-site rules: keep at exit, forget when the last tab closes |
 | Advanced | Experimental web features and drawing canvases on the GPU; both take effect at the next start; **Reset All Settings…** puts every setting back to its default (tabs, bookmarks, history, passwords and saved sessions are kept) |
 
 When Mercury did not close properly, the bar under the toolbar also offers any crash reports the last run saved (see [Where your data is kept](#where-your-data-is-kept)): **Show Crash Report** opens the newest, **Discard** removes them.

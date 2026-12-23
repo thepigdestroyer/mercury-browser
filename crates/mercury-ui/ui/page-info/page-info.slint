@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// site-data lane: the Page Info window (Cmd+I): what the browser knows about the active tab -
+// its address and title, the security state, the permissions it asked for, and its site data -
+// with the two per-site rule check boxes and one button to clear the site's data.
+
+import { Button, CheckBox, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { SitePermissionRow } from "../site-security/site-security.slint";
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Note inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+export component PageInfoWindow inherits Window {
+    in property <string> address;
+    in property <string> page-title;
+    in property <string> security-heading;
+    in property <string> security-detail;
+    in property <[SitePermissionRow]> permissions;
+    in property <string> site-data;
+    in property <bool> can-clear-site-data;
+    in-out property <bool> forget-on-close;
+    in-out property <bool> keep-on-exit;
+    in property <string> status;
+    callback clear-site-data();
+    callback toggle-forget-on-close(bool);
+    callback toggle-keep-on-exit(bool);
+    callback close-page-info();
+
+    title: "Page Info";
+    preferred-width: 460px;
+    preferred-height: 560px;
+    min-width: 360px;
+    min-height: 320px;
+    background: Palette.background;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        Text {
+            text: root.page-title == "" ? "Untitled page" : root.page-title;
+            font-size: 16px;
+            font-weight: 650;
+            color: Palette.foreground;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.address;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            wrap: char-wrap;
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ChromePalette.separator;
+        }
+
+        SectionTitle {
+            text: root.security-heading;
+        }
+
+        if root.security-detail != "": Note {
+            text: root.security-detail;
+        }
+
+        SectionTitle {
+            text: "Permissions";
+        }
+
+        if root.permissions.length == 0: Note {
+            text: "This site has not asked for any permission.";
+        }
+
+        for permission[index] in root.permissions: HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                text: permission.name;
+                horizontal-stretch: 1;
+                font-size: 12px;
+                color: Palette.foreground;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: permission.state;
+                font-size: 12px;
+                color: ChromePalette.text-secondary;
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: ChromePalette.separator;
+        }
+
+        SectionTitle {
+            text: "Cookies and site data";
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.site-data == "" ? "Looking…" : root.site-data;
+                font-size: 12px;
+                color: ChromePalette.text-secondary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            Button {
+                text: "Clear Site Data";
+                enabled: root.can-clear-site-data;
+                accessible-description: root.can-clear-site-data
+                    ? "Removes the cookies and storage of this site."
+                    : "This site has no stored data.";
+                clicked => {
+                    if root.can-clear-site-data {
+                        root.clear-site-data();
+                    }
+                }
+            }
+        }
+
+        CheckBox {
+            text: "Keep this site when clearing at exit";
+            checked <=> root.keep-on-exit;
+            toggled => {
+                root.toggle-keep-on-exit(self.checked);
+            }
+        }
+
+        CheckBox {
+            text: "Forget this site when its last tab closes";
+            checked <=> root.forget-on-close;
+            toggled => {
+                root.toggle-forget-on-close(self.checked);
+            }
+        }
+
+        if root.status != "": Note {
+            text: root.status;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+
+            Button {
+                text: "Close";
+                clicked => {
+                    root.close-page-info();
+                }
+            }
+        }
+    }
+}

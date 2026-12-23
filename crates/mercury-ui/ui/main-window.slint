@@ -27,6 +27,7 @@ export { OrbitCard, OrbitChip, OrbitDragView, OrbitLevel, OrbitNeighbour, OrbitN
 // settings-ui
 import { SettingsNotice } from "settings/settings-notice.slint";
 export { FileActionRow, ProtectionRow, SavedGroupRow, SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
+export { HostRow, SiteDataRow } from "settings/site-data.slint";
 export { AppearanceUi, PaletteCardUi, PaletteLookUi } from "settings/appearance.slint"; // settings-ui: tab groups
 export { KeyRowUi, TabGroupsUi } from "settings/tab-groups.slint"; // settings-ui: tab groups
 // site-settings
@@ -47,6 +48,7 @@ import { PopUpBlockedIndicator } from "tabs/pop-up-blocked.slint";
 import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } from "menus/browser-menu.slint";
 import { HistoryPopup, HistoryPopupRow } from "menus/history-popup.slint"; // nav-basics
 export { HistoryPopupPreview, HistoryPopupRow } from "menus/history-popup.slint"; // nav-basics
+export { PageInfoWindow } from "page-info/page-info.slint";
 export { AboutLink, AboutWindow } from "about/about-window.slint";
 // tabs-plus
 import { BrowserTab, TabMenuCommand, TabPreview, TabStrip } from "tabs/tab-strip.slint";
@@ -718,6 +720,8 @@ export component MainWindow inherits Window {
     callback open-site-settings();
     // site-settings: how long a remembered permission answer lasts (the prompt's choice).
     in-out property <int> permission-remember-index: 0;
+    // site-data: opens the Page Info window for the active tab
+    callback page-info();
     callback https-only-go-back();
     callback https-only-continue();
     public function show-site-info() {
@@ -1169,6 +1173,9 @@ export component MainWindow inherits Window {
                             // site-settings
                             open-site-settings => {
                                 root.open-site-settings();
+                            }
+                            page-info => {
+                                root.page-info();
                             }
                             // sh-pages: images per site
                             images-available: root.site-images-available;

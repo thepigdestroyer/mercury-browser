@@ -173,6 +173,15 @@ A private window hides what is kept on this computer, not your activity from you
 
 In this preview none of private windows is available yet: the private mode rules and the fixed palette are in the code, and the `--private` option, the second-process launch and the Dock menu entry are still being built.
 
+### Site data, and per-site rules
+
+**Settings → Site data** lists every site the engine holds data for, with what it holds (cookies, local storage, session storage). Search the list, remove one site, or remove a host from the HSTS list or a certificate exception accepted this session. Two rules can be set per site there, or from the **Page Info** window (++cmd+i++, or **Page Info…** in the site-information popover):
+
+- **Keep this site when clearing at exit**: when "Cookies and site data" is cleared at quit (or at the next start after an unclean quit), this site is kept. The HTTP cache has no per-site exception and is still cleared whole.
+- **Forget this site when its last tab closes**: the site's cookies and web storage are removed as soon as no tab shows it any more.
+
+An entry is an origin (`https://example.com`) and covers its host, its subdomains and the parent domain of its host, because the engine stores data per site, not per origin. A kept site survives the file clean-up too: while any site is kept, Mercury does not delete the engine's storage files at quit, so a crash can leave unkept data behind - clearing again removes it.
+
 ## Outside services
 
 Mercury sends nothing to any server of its own: no crash reports, no usage statistics, no update checks for the app, no search suggestions. The requests are the ones you cause (the pages you open, and your search engine when you search from the address bar) and the filter-list updates: with **Update filter lists automatically** on, Mercury asks easylist.to and GitHub (raw.githubusercontent.com) for newer versions of the filter lists, as described under [Content blocking](#content-blocking). Turn that setting off and Mercury contacts them only when you press **Update now**. **Help** opens this documentation site in a tab.

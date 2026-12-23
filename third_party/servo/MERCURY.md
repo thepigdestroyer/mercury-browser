@@ -84,6 +84,16 @@ Changes made by lane net-1 (21 Nov 2026).
   upgrade, not in `make test`) and `talaria-servo`'s `net_messages` tests.
 - **Drop when:** the scaffold is dropped and Servo has equivalents.
 
+### The network manager exposes HSTS and certificate-exception removal (site-data lane) — `network_manager.rs`
+
+- **What:** `NetworkManager::hsts_hosts()` (both browsing contexts, sorted and de-duplicated),
+  `clear_hsts_host(host)` and `revoke_certificate_exception(host)`, each forwarding to the public and private
+  `ResourceThreads`.
+- **Why:** the Site data viewer (W2-17) removes one HSTS host, all of them, or one certificate exception.
+- **Tested by:** `talaria-servo` compiles these wrappers; the behaviour is tested in
+  `third_party/servo-net/tests/hsts.rs` (`make test-servo-net`).
+- **Drop when:** Servo offers HSTS-list inspection and mutation in its embedder API.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

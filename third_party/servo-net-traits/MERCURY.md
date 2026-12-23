@@ -38,6 +38,18 @@ Changes made by lane net-1 (21 Nov 2026; third-party cookies and the request pat
 - **Tested by:** `servo-net/tests/cookie_policy.rs` (`a_script_navigation_from_an_opaque_origin_is_not_a_typed_address`).
 - **Drop when:** Servo distinguishes user-initiated navigations from script ones in the request.
 
+### The Site data viewer's HSTS and certificate-exception messages (site-data lane) — `lib.rs`
+
+- **What:** three `CoreResourceMsg` variants after `SetCookiesForDocument`:
+  `ListHstsHosts(GenericSender<Vec<String>>)`, `ClearHstsHost(String)` and
+  `RevokeCertificateException(String)`, and `ResourceThreads::{hsts_hosts, clear_hsts_host,
+  revoke_certificate_exception}` to send them.
+- **Why:** the Site data viewer (W2-17) lists and removes HSTS hosts and certificate exceptions
+  through the existing resource-thread channel.
+- **Tested by:** the handling in `servo-net/tests/hsts.rs` (`make test-servo-net`) and the
+  `talaria-servo` wrappers.
+- **Drop when:** Servo offers HSTS-list inspection and mutation in its embedder API.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

@@ -619,6 +619,27 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
+    // Mercury: the HSTS list and the certificate exceptions of the HTTP state.
+    pub fn hsts_hosts(&self) -> Vec<String> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ListHstsHosts(sender));
+        receiver.recv().unwrap_or_default()
+    }
+
+    pub fn clear_hsts_host(&self, host: &str) {
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ClearHstsHost(host.to_owned()));
+    }
+
+    pub fn revoke_certificate_exception(&self, host: &str) {
+        let _ = self.core_thread.send(
+            CoreResourceMsg::RevokeCertificateException(host.to_owned()),
+        );
+    }
+
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
         let (sender, receiver) = generic_channel::channel().unwrap();
         let _ = self.core_thread.send(CoreResourceMsg::ListCookies(sender));
@@ -829,6 +850,12 @@ pub enum CoreResourceMsg {
         Vec<Serde<Cookie<'static>>>,
         CookieSource,
     ),
+    // Mercury: the Site data viewer lists the HSTS hosts and removes them, and
+    // revokes one certificate exception. Handled where the HTTP state lives
+    // (servo-net/resource_thread.rs).
+    ListHstsHosts(GenericSender<Vec<String>>),
+    ClearHstsHost(String),
+    RevokeCertificateException(String),
     /// Retrieve the stored cookies as a vector for the given URL.
     /// The response is sent via the provided sender.
     GetCookiesForUrl(

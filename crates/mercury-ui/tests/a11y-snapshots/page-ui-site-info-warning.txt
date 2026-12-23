@@ -12,6 +12,7 @@ button | Settings for this website | |
 text | Cookies and site data | |
 text | None | |
 button | Clear cookies and site data | | disabled
+button | Page Info: everything the browser knows about this page | |
 text | Site settings | |
 text | HTTPS-only mode lets this site load without HTTPS. | |
 button | Remove the HTTPS-only exception | |

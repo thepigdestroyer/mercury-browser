@@ -75,6 +75,7 @@ mod nav; // nav-basics
 // openurl
 mod openurl;
 mod orbit; // orbit-view
+mod page_info; // site-data: the Page Info window
 mod page_requests; // dialogs
 mod panic_hook;
 // private-windows
@@ -106,6 +107,7 @@ mod swipe; // gestures: the trackpad swipe recogniser's desktop side
 mod tab_close;
 // tabs
 mod signals;
+mod site_data; // site-data: forget-on-close rules
 mod site_images; // sh-pages
 // site-settings-ui
 mod site_settings;

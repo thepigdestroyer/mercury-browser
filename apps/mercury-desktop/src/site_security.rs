@@ -30,6 +30,8 @@ pub(crate) fn sync_engine(runtime: &ServoRuntime, controller: &RefCell<BrowserCo
         controller.add_certificate_exception(host);
     }
     runtime.set_https_policy(controller.https_policy());
+    // site-data: a site whose last tab closed and whose rule says forget loses its data now.
+    crate::site_data::forget_closed_sites(runtime, &mut controller);
     !accepted.is_empty()
 }
 
@@ -133,6 +135,17 @@ pub(crate) fn connect_site_security_callbacks(
         };
         let blocked = crate::site_images::active_site_blocks_images(&images_controller.borrow());
         crate::site_images::set_active_site_images(&window, &images_controller, !blocked);
+    });
+
+    // site-data: the popover's "Page Info…" row opens the window for the active tab.
+    let page_info_controller = Rc::clone(&controller);
+    let page_info_window = window.as_weak();
+    window.on_page_info(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let Some(window) = page_info_window.upgrade() else {
+            return;
+        };
+        crate::page_info::show(&window, &page_info_controller);
     });
 
     let back_controller = Rc::clone(&controller);

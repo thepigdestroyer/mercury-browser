@@ -11,6 +11,7 @@ use mercury_ui::{SavedGroupRow, SearchEngineRow, SettingsWindow, FileActionRow};
 use slint::language::ColorScheme as SlintColorScheme;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use talaria_core::BrowserController;
 
 use crate::platform::login_item::{self, LoginItemRow, LoginItemStatus, set_login_item};
 use crate::platform::system_settings::{self, SettingsPane};
@@ -40,7 +41,7 @@ impl SettingsWindowSlot {
 }
 
 /// Opens the settings window, or brings it forward if it is open.
-pub(crate) fn show(handle: &Rc<SettingsHandle>) {
+pub(crate) fn show(handle: &Rc<SettingsHandle>, controller: &Rc<RefCell<BrowserController>>) {
     let slot = &handle.window;
     let visible = slot
         .window
@@ -65,6 +66,10 @@ pub(crate) fn show(handle: &Rc<SettingsHandle>) {
             crate::passwords::connect_settings_window(&window); // passwords-ui
             super::groups_panel::connect(&window, Rc::downgrade(handle)); // settings-ui
             crate::protections::settings::connect(&window, Rc::downgrade(handle)); // protections-ui
+            // site-data: the Site data section
+            let site_data =
+                super::site_data_panel::connect(&window, &Rc::downgrade(handle), controller);
+            super::site_data_panel::fill_engine_data(&window, &site_data, controller);
             fill_text_fields(&window, &handle.settings());
             fill_login_item(&window, &crate::platform::services().login_item.status());
             *slot.window.borrow_mut() = Some(window);
@@ -98,6 +103,7 @@ pub(crate) fn refresh(handle: &SettingsHandle) {
         window.set_system_color_scheme(handle.system_color_scheme());
         fill(window, &handle.settings(), handle.save_problem());
         super::groups_panel::fill_tab_groups(handle, window); // settings-ui
+        super::site_data_panel::fill_rules(window, &handle.settings()); // site-data
     }
 }
 
@@ -663,7 +669,9 @@ pub(super) mod tests {
     use crate::platform::login_item::LoginItemService;
 
     fn open(handle: &Rc<SettingsHandle>) -> SettingsWindow {
-        show(handle);
+        // site-data: the window's Site data section reads the browser's controller.
+        let controller = Rc::new(RefCell::new(BrowserController::default()));
+        show(handle, &controller);
         let window = handle
             .window
             .window

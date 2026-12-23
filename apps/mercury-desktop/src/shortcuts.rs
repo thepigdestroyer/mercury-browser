@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use mercury_ui::MainWindow;
 use slint::ComponentHandle;
@@ -123,6 +124,9 @@ pub(crate) enum ShortcutAction {
     ShowBackList,
     /// No default key: History ▸ "Forward History".
     ShowForwardList,
+    // site-data
+    /// Cmd+I on macOS, Ctrl+I elsewhere: what the browser knows about this page.
+    PageInfo,
 }
 
 impl ShortcutAction {
@@ -329,6 +333,8 @@ pub(crate) fn shortcut_action(
             // layout-switch
             (Some("e"), true) => Some(ToggleDial),
             (Some("e"), false) => Some(FindSelection),
+            // site-data
+            (Some("i"), false) => Some(PageInfo),
             (Some(digit), false) => match digit.parse::<usize>() {
                 Ok(number @ 1..=8) => Some(SelectTab(number - 1)),
                 _ => None,
@@ -473,7 +479,7 @@ pub(crate) fn browser_action(
 /// Returns true if the event belongs to a browser shortcut and must not reach the page.
 pub(crate) fn handle_browser_shortcut(
     window: &MainWindow,
-    controller: &RefCell<BrowserController>,
+    controller: &Rc<RefCell<BrowserController>>,
     web_view_focused: &Cell<bool>,
     shortcut_keys: &mut ShortcutKeys,
     event: &winit::event::KeyEvent,
@@ -528,7 +534,7 @@ pub(crate) fn handle_browser_shortcut(
 
 pub(crate) fn run_shortcut(
     window: &MainWindow,
-    controller: &RefCell<BrowserController>,
+    controller: &Rc<RefCell<BrowserController>>,
     web_view_focused: &Cell<bool>,
     action: ShortcutAction,
 ) {
@@ -682,6 +688,8 @@ pub(crate) fn run_shortcut(
         ShortcutAction::OpenFile => crate::nav::open_file_panel(window, controller),
         ShortcutAction::ShowBackList => crate::nav::show_history_popup(window, controller, false),
         ShortcutAction::ShowForwardList => crate::nav::show_history_popup(window, controller, true),
+        // site-data
+        ShortcutAction::PageInfo => crate::page_info::show(window, controller),
     }
 }
 
@@ -1050,6 +1058,7 @@ mod tests {
             (OpenFile, false),
             (ShowBackList, false),
             (ShowForwardList, false),
+            (PageInfo, false),   // site-data
         ];
         for (action, repeats) in expectations {
             // Exhaustive, so a new variant cannot be added without deciding here.
@@ -1093,6 +1102,7 @@ mod tests {
                 ShowTabRing | ToggleOrbit | ToggleDock | ToggleDial => {} // layout-switch
                 ClearTabSelection => {}        // tab-organise-1
                 Stop | ReloadBypassingCache | Home | OpenFile | ShowBackList | ShowForwardList => {} // nav-basics
+                PageInfo => {}                 // site-data
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }
@@ -1717,6 +1727,8 @@ mod tests {
             row("Stop", &["cmd+."], &[]),
             row("ShowBackList", &[], &[]),
             row("ShowForwardList", &[], &[]),
+            // site-data
+            row("PageInfo", &["cmd+i"], &["ctrl+i"]),
         ];
         for number in 1..=8_usize {
             table.push(row(
