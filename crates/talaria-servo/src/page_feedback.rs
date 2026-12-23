@@ -450,6 +450,21 @@ mod tests {
     }
 
     #[test]
+    fn a_same_document_navigation_is_not_a_new_document() {
+        // Document-start work (cosmetic filtering, scriptlets) runs once per document. The
+        // guard is `!is_same_document_navigation`: a fragment or pushState change reports
+        // Complete and keeps the document, while a committing load does not.
+        assert!(is_same_document_navigation(LoadStatus::Complete));
+        for status in [
+            LoadStatus::Started,
+            LoadStatus::HeadParsed,
+            LoadStatus::Stopped,
+        ] {
+            assert!(!is_same_document_navigation(status), "{status:?}");
+        }
+    }
+
+    #[test]
     fn titles_are_read_when_the_head_is_parsed_and_on_load() {
         assert!(!reads_title_at(LoadStatus::Started));
         assert!(reads_title_at(LoadStatus::HeadParsed));

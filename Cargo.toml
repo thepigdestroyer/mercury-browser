@@ -10,6 +10,7 @@ members = [
     "crates/mercury-autofill",
     "crates/mercury-capture",
     "crates/mercury-containers",
+    "crates/mercury-boosts",
     "crates/mercury-credits",
     "crates/mercury-devtools",
     "crates/mercury-downloads",
