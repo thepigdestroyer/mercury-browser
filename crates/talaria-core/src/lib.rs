@@ -6,6 +6,8 @@ mod certificate_exception;
 // media-capture
 mod capture;
 mod clipboard;
+// w3-2: the command palette's row model and fuzzy ranking
+mod command_palette;
 mod controller;
 mod controls;
 mod cursor;
@@ -45,6 +47,10 @@ pub use clipboard::{
     ASYNC_CLIPBOARD_OFFERED, CLIPBOARD_READ_FRAME_GATE, ClipboardGate, ClipboardReadDecision,
     MemoryPasteboard, Pasteboard, USER_CLIPBOARD_ACTION_WINDOW, clipboard_shortcut,
     context_menu_clipboard_command,
+};
+// w3-2
+pub use command_palette::{
+    FuzzyMatch, MAX_QUERY_CHARS, PaletteItem, PaletteMatch, fuzzy_match, rank_items,
 };
 pub use controller::{BrowserController, CloseTabOutcome};
 // tabs-plus
