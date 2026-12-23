@@ -644,6 +644,20 @@ Drop when upstream completes IndexedDB indexes (servo#47893's gaps).
 - **Why:** the password manager needs the real origin (not a script's claim), the form facts and a checked fill (EC47, R6 §6).
 - **Tested by:** `third_party/servo/tests/mercury_forms.rs` (the focus, submission and fill tests).
 - **Drop when:** Servo (or the password manager lane) provides these hooks.
+## Changes: layout (lane lay-2, 9 Dec 2026)
+
+### 23. The select chevron is a marked UA decoration (ED32) — `dom/html/form_controls/htmlselectelement.rs`
+
+- **What:** the chevron container of the select's UA shadow tree gets a
+  `data-servo-ua-decoration` attribute (`store_for_shadow_tree`, one line). `servo-layout`'s
+  `dom_traversal.rs` builds no box for a marked element when the UA widget host's used
+  `appearance` is `none`, so `select { appearance: none }` shows only the author's own arrow.
+  `layout.css.appearance.enabled` is in Mercury's `STYLO_PREFS`.
+- **Why:** servo/servo#46211: the native arrow and the author's SVG arrow were both shown, because
+  `appearance` was not parsed at all.
+- **Upstream:** none.
+- **Tested by:** `tests/pages/compat-appearance.html` (the computed value; the chevron is visual).
+- **Drop when:** Servo implements `appearance` for its UA widgets.
 
 ## Warnings
 

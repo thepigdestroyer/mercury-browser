@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 use std::ops::Deref;
+use std::sync::LazyLock;
 
 use atomic_refcell::AtomicRef;
 use layout_api::{
@@ -14,8 +15,10 @@ use servo_arc::Arc as ServoArc;
 use style::dom::NodeInfo;
 use style::properties::ComputedValues;
 use style::selector_parser::PseudoElement;
+use style::values::computed::Appearance;
 use style::values::generics::counters::{Content, ContentItem};
 use style::values::specified::Quotes;
+use web_atoms::{LocalName, ns};
 
 use crate::context::LayoutContext;
 use crate::dom::{BoxSlot, LayoutBox, NodeExt};
@@ -148,10 +151,19 @@ fn traverse_children_of<'dom>(
     parent_element_info: &NodeAndStyleInfo<'dom>,
     context: &LayoutContext,
     handler: &mut impl TraversalHandler<'dom>,
+    widget_appearance: Option<Appearance>,
 ) {
     parent_element_info
         .node
         .set_uses_content_attribute_with_attr(false);
+
+    // Mercury: ED32 (lane lay-2). Inside the UA shadow tree of a widget, the widget host's used
+    // appearance decides whether the marked decorations are built.
+    let widget_appearance = if parent_element_info.node.is_root_of_user_agent_widget() {
+        Some(parent_element_info.style.get_box().appearance)
+    } else {
+        widget_appearance
+    };
 
     let is_element = parent_element_info.pseudo_element_chain().is_empty();
     if is_element {
@@ -163,7 +175,7 @@ fn traverse_children_of<'dom>(
             let info = NodeAndStyleInfo::new(child, child.style(&context.style_context));
             handler.handle_text(&info, child.text_content().into());
         } else if child.is_element() {
-            traverse_element(child, context, handler);
+            traverse_element(child, context, handler, widget_appearance);
         }
     }
 
@@ -176,7 +188,14 @@ fn traverse_element<'dom>(
     element: ServoLayoutNode<'dom>,
     context: &LayoutContext,
     handler: &mut impl TraversalHandler<'dom>,
+    widget_appearance: Option<Appearance>,
 ) {
+    // Mercury: ED32 (lane lay-2). A UA widget decoration that the widget's used `appearance`
+    // hides is not built at all, so that only the author's own styling shows.
+    if widget_appearance == Some(Appearance::None) && is_marked_ua_decoration(element) {
+        return;
+    }
+
     let style = element.style(&context.style_context);
     let info = NodeAndStyleInfo::new(element, style);
 
@@ -189,7 +208,7 @@ fn traverse_element<'dom>(
                 .set(LayoutBox::DisplayContents(shared_inline_styles.clone()));
 
             handler.enter_display_contents(shared_inline_styles);
-            traverse_children_of(&info, context, handler);
+            traverse_children_of(&info, context, handler, widget_appearance);
             handler.leave_display_contents();
         },
         Display::GeneratingBox(display) => {
@@ -199,6 +218,20 @@ fn traverse_element<'dom>(
             handler.handle_element(&info, display, contents, box_slot);
         },
     }
+}
+
+/// Mercury: ED32 (lane lay-2). Whether this element carries the marker of a UA widget decoration
+/// (`servo-script` sets it on the select's chevron). The marker alone does nothing: the caller
+/// also needs the widget host's used appearance. A marked element outside a UA widget is kept.
+fn is_marked_ua_decoration(node: ServoLayoutNode<'_>) -> bool {
+    static UA_DECORATION_ATTRIBUTE: LazyLock<LocalName> =
+        LazyLock::new(|| LocalName::from("data-servo-ua-decoration"));
+
+    node.as_element().is_some_and(|element| {
+        element
+            .attribute(&ns!(), &UA_DECORATION_ATTRIBUTE)
+            .is_some()
+    })
 }
 
 fn traverse_eager_pseudo_element<'dom>(
@@ -325,7 +358,7 @@ impl NonReplacedContents {
         handler: &mut impl TraversalHandler<'dom>,
     ) {
         match self {
-            NonReplacedContents::OfElement => traverse_children_of(info, context, handler),
+            NonReplacedContents::OfElement => traverse_children_of(info, context, handler, None),
             NonReplacedContents::OfPseudoElement(items) => {
                 traverse_pseudo_element_contents(info, context, handler, items)
             },
