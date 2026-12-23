@@ -1033,3 +1033,175 @@ fn closing_after_a_caret_was_left_says_so() {
         })]
     );
 }
+
+// find-plus: the link read (Ctrl+Return) and Use Selection for Find (Cmd+E).
+
+#[test]
+fn using_the_selection_replaces_an_edited_query() {
+    let (mut controller, tab_id) = ready_controller();
+    assert!(controller.open_find());
+    let [BrowserCommand::BeginFind { request_id }] = drain(&mut controller)[..] else {
+        panic!("opening reads the selection");
+    };
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindSelectionRead {
+            request_id,
+            selection: None,
+        },
+    );
+    controller.set_find_query("typed");
+
+    controller.use_find_selection();
+    let [BrowserCommand::BeginFind { request_id }] = drain(&mut controller)[..] else {
+        panic!("Cmd+E reads the page's selection again");
+    };
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindSelectionRead {
+            request_id,
+            selection: Some(FindSelection {
+                text: "from the page".to_owned(),
+                saved: None,
+            }),
+        },
+    );
+
+    assert_eq!(controller.active_state().find().query(), "from the page");
+    assert!(
+        matches!(drain(&mut controller)[..], [BrowserCommand::Find(_)]),
+        "the selection read searches the new query"
+    );
+}
+
+#[test]
+fn a_link_read_round_trips_and_is_taken_once() {
+    let (mut controller, tab_id) = ready_controller();
+    assert!(controller.open_find());
+    drain(&mut controller);
+    controller.read_find_link();
+    let [BrowserCommand::ReadFindLink { request_id }] = drain(&mut controller)[..] else {
+        panic!("Ctrl+Return reads the link");
+    };
+
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindLinkRead {
+            request_id,
+            link: Some("/about".to_owned()),
+        },
+    );
+
+    assert_eq!(
+        controller.take_find_link_to_open(),
+        Some("https://a.test/about".to_owned()),
+        "resolved against the page's URL"
+    );
+    assert_eq!(controller.take_find_link_to_open(), None, "taken once");
+}
+
+#[test]
+fn a_second_link_read_waits_for_the_first() {
+    let (mut controller, _) = ready_controller();
+    assert!(controller.open_find());
+    drain(&mut controller);
+
+    controller.read_find_link();
+    assert!(matches!(
+        drain(&mut controller)[..],
+        [BrowserCommand::ReadFindLink { .. }]
+    ));
+    controller.read_find_link();
+    assert_eq!(drain(&mut controller), Vec::new(), "one read at a time");
+}
+
+#[test]
+fn a_stale_link_answer_is_ignored() {
+    let (mut controller, tab_id) = ready_controller();
+    assert!(controller.open_find());
+    drain(&mut controller);
+    controller.read_find_link();
+    let [BrowserCommand::ReadFindLink { request_id }] = drain(&mut controller)[..] else {
+        panic!("Ctrl+Return reads the link");
+    };
+
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindLinkRead {
+            request_id: request_id + 1,
+            link: Some("/stale".to_owned()),
+        },
+    );
+    assert_eq!(controller.take_find_link_to_open(), None);
+
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindLinkRead {
+            request_id,
+            link: Some("/fresh".to_owned()),
+        },
+    );
+    assert_eq!(
+        controller.take_find_link_to_open(),
+        Some("https://a.test/fresh".to_owned())
+    );
+}
+
+#[test]
+fn only_http_and_https_links_are_kept() {
+    for (href, expected) in [
+        ("javascript:alert(1)", None),
+        ("file:///etc/passwd", None),
+        ("mailto:a@b.test", None),
+        ("about:blank", None),
+        ("http://a.test/x", Some("http://a.test/x".to_owned())),
+        ("//b.test/https", Some("https://b.test/https".to_owned())),
+    ] {
+        let (mut controller, tab_id) = ready_controller();
+        assert!(controller.open_find());
+        drain(&mut controller);
+        controller.read_find_link();
+        let [BrowserCommand::ReadFindLink { request_id }] = drain(&mut controller)[..] else {
+            panic!("Ctrl+Return reads the link");
+        };
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::FindLinkRead {
+                request_id,
+                link: Some(href.to_owned()),
+            },
+        );
+        assert_eq!(controller.take_find_link_to_open(), expected, "{href}");
+    }
+}
+
+#[test]
+fn navigating_drops_a_pending_link() {
+    let (mut controller, tab_id) = ready_controller();
+    assert!(controller.open_find());
+    drain(&mut controller);
+    controller.read_find_link();
+    let [BrowserCommand::ReadFindLink { request_id }] = drain(&mut controller)[..] else {
+        panic!("Ctrl+Return reads the link");
+    };
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::FindLinkRead {
+            request_id,
+            link: Some("/about".to_owned()),
+        },
+    );
+
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::AddressChanged {
+            url: "https://b.test/other".to_owned(),
+        },
+    );
+
+    assert_eq!(
+        controller.take_find_link_to_open(),
+        None,
+        "a link from the old page is never opened"
+    );
+}

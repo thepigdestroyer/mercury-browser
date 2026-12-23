@@ -913,6 +913,9 @@ pub(crate) fn apply_pending_browser_events(
         }
     }
 
+    // find: a link read that just answered opens in a background tab.
+    state_changed |= crate::find::open_requested_link(&mut controller);
+
     state_changed
 }
 
@@ -1113,6 +1116,9 @@ mod tests {
             Ok(())
         }
         fn end_find(&mut self, _request: talaria_core::EndFindRequest) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn read_find_link(&mut self, _request_id: u64) -> Result<(), Self::Error> {
             Ok(())
         }
         // passwords-ui

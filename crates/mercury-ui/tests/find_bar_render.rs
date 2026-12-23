@@ -33,6 +33,7 @@ slint::slint! {
         callback previous();
         callback closed();
         callback toggle-match-case();
+        callback open-link();
 
         public function focus-field() {
             bar.focus-field();
@@ -60,6 +61,7 @@ slint::slint! {
                 previous => { root.previous(); }
                 close => { root.closed(); }
                 toggle-match-case => { root.toggle-match-case(); }
+                open-link => { root.open-link(); }
             }
 
             Rectangle {
@@ -155,6 +157,7 @@ impl Fixture {
         harness.on_previous(record("previous"));
         harness.on_closed(record("close"));
         harness.on_toggle_match_case(record("match case"));
+        harness.on_open_link(record("open link"));
         let edited = Rc::clone(&calls);
         harness.on_edited(move |text| edited.borrow_mut().push(format!("edited {text}")));
         Self {
@@ -253,13 +256,19 @@ fn the_find_bar_renders_and_answers_keys_and_clicks() {
     fixture.key("e");
     assert_eq!(fixture.take_calls(), vec!["edited n", "edited ne"]);
 
-    // Return: next; Shift+Return: previous; Escape: close.
+    // Return: next; Shift+Return: previous; Ctrl+Return: open the match's link; Escape: close.
     fixture.key(Key::Return);
     fixture.press(Key::Shift);
     fixture.key(Key::Return);
     fixture.release(Key::Shift);
+    fixture.press(Key::Control);
+    fixture.key(Key::Return);
+    fixture.release(Key::Control);
     fixture.key(Key::Escape);
-    assert_eq!(fixture.take_calls(), vec!["next", "previous", "close"]);
+    assert_eq!(
+        fixture.take_calls(),
+        vec!["next", "previous", "open link", "close"]
+    );
 
     // A count, then match case on.
     harness.set_query("needle".into());

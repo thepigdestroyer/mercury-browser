@@ -16,6 +16,8 @@ const SCRIPT: &str = include_str!("find_in_page.js");
 const MAX_COUNT: usize = 1_000_000;
 /// `MAX_SELECTION_TEXT` in the script, in UTF-16 units; a `char` is at least one.
 const MAX_SELECTION_CHARS: usize = 256;
+/// `MAX_LINK_LENGTH` in the script, in UTF-16 units; a `char` is at least one.
+const MAX_LINK_LENGTH: usize = 2048;
 const MAX_SAVED_SELECTION_LENGTH: usize = 4096;
 
 pub(crate) fn begin_script() -> String {
@@ -64,6 +66,22 @@ pub(crate) fn end_script(request: &EndFindRequest) -> String {
     }))
 }
 
+/// Reads the link around the current match (the page's selection). The answer is a raw href,
+/// resolved against the tab's URL by the caller.
+pub(crate) fn link_script() -> String {
+    call(&serde_json::json!({
+        "mode": "link",
+        "query": "",
+        "matchCase": false,
+        "step": "here",
+        "repeat": 1,
+        "thorough": false,
+        "current": -1,
+        "restore": null,
+        "caretLeft": false,
+    }))
+}
+
 /// The script is one function expression; the request is a JSON object literal, which is also a
 /// JavaScript literal, so nothing in the query can become code.
 fn call(request: &serde_json::Value) -> String {
@@ -99,6 +117,34 @@ pub(crate) fn selection_read(
             None
         }
     }
+}
+
+/// The link around the current match. The raw href is the page's text: never logged, bounded
+/// here, and only ever opened after the core resolves it to an http(s) URL.
+pub(crate) fn link_read(result: Result<JSValue, JavaScriptEvaluationError>) -> Option<String> {
+    match result {
+        Ok(JSValue::String(answer)) => parse_link_answer(&answer),
+        Ok(_) => None,
+        Err(error) => {
+            log::debug!(
+                "the find script could not read the link: {}",
+                evaluation_error_kind(&error)
+            );
+            None
+        }
+    }
+}
+
+/// `link;<raw href>`, or `link;` for no link. The href may itself contain `;`.
+fn parse_link_answer(answer: &str) -> Option<String> {
+    let href = answer.strip_prefix("link;")?;
+    if href.is_empty()
+        || href.chars().count() > MAX_LINK_LENGTH
+        || href.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(href.to_owned())
 }
 
 fn evaluation_error_kind(error: &JavaScriptEvaluationError) -> &'static str {
@@ -292,6 +338,53 @@ mod tests {
     }
 
     #[test]
+    fn a_link_answer_gives_the_raw_href() {
+        assert_eq!(parse_link_answer("link;/about"), Some("/about".to_owned()));
+        assert_eq!(
+            parse_link_answer("link;https://a.test/x?y=1;z=2"),
+            Some("https://a.test/x?y=1;z=2".to_owned()),
+            "the href may contain ;"
+        );
+        assert_eq!(
+            parse_link_answer(&format!("link;{}", "a".repeat(MAX_LINK_LENGTH))),
+            Some("a".repeat(MAX_LINK_LENGTH))
+        );
+    }
+
+    #[test]
+    fn link_answers_that_make_no_sense_are_none() {
+        for answer in [
+            "link;",
+            "link",
+            "",
+            "ok;1;0;0;1",
+            "link;two\nlines",
+            "link;one\u{0}two",
+            &format!("link;{}", "a".repeat(MAX_LINK_LENGTH + 1)),
+        ] {
+            assert_eq!(parse_link_answer(answer), None, "{answer}");
+        }
+    }
+
+    #[test]
+    fn only_string_answers_count_for_links() {
+        assert_eq!(link_read(Ok(JSValue::Number(3.0))), None);
+        assert_eq!(
+            link_read(Err(JavaScriptEvaluationError::WebViewNotReady)),
+            None
+        );
+        assert_eq!(
+            link_read(Ok(JSValue::String("link;/a".to_owned()))),
+            Some("/a".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_link_script_carries_its_mode() {
+        assert!(link_script().contains(r#""mode":"link""#));
+    }
+
+    #[test]
     fn the_query_is_passed_as_a_literal() {
         let script = find_script(&FindRequest {
             id: 1,
@@ -343,5 +436,6 @@ mod tests {
     fn the_limits_here_match_the_script() {
         assert!(SCRIPT.contains(&format!("var MAX_COUNT = {MAX_COUNT};")));
         assert!(SCRIPT.contains(&format!("var MAX_SELECTION_TEXT = {MAX_SELECTION_CHARS};")));
+        assert!(SCRIPT.contains(&format!("var MAX_LINK_LENGTH = {MAX_LINK_LENGTH};")));
     }
 }

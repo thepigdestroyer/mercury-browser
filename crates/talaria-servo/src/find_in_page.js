@@ -42,6 +42,7 @@
     var MAX_MATCHES = 1000;
     var MAX_COUNT = 1000000;
     var MAX_SELECTION_TEXT = 256;
+    var MAX_LINK_LENGTH = 2048;
     var MAX_PATH_DEPTH = 256;
     // Text nodes at least this long are checked for being rendered before they are read.
     var LARGE_TEXT = 65536;
@@ -111,10 +112,11 @@
 
         var root = apply(documentElement, doc, []);
         if (root === null) {
-            return request.mode === "begin" ? "sel;;" : request.mode === "end" ? "end;0" : "ok;0;-1;0;0";
+            return request.mode === "begin" ? "sel;;" : request.mode === "end" ? "end;0" : request.mode === "link" ? "link;" : "ok;0;-1;0;0";
         }
         var localName = required(root, "localName", true);
         var hasAttribute = required(root, "hasAttribute", false);
+        var getAttribute = required(root, "getAttribute", false);
         var getClientRects = required(root, "getClientRects", false);
         var getBoundingClientRect = required(root, "getBoundingClientRect", false);
         var scrollIntoView = required(root, "scrollIntoView", false);
@@ -180,6 +182,9 @@
         if (request.mode === "end") {
             return end();
         }
+        if (request.mode === "link") {
+            return link();
+        }
         return find();
 
         // The selection the page had when the bar opened: its text, if short and on one line, to
@@ -237,6 +242,37 @@
             apply(removeAllRanges, selection, []);
             apply(addRange, selection, [restored]);
             return "end;1";
+        }
+
+        // The link around the current match (the page's selection), if any: its raw `href`,
+        // which Rust resolves against the tab's URL and only opens for http(s). Walking up
+        // crosses shadow roots to their hosts, so a match in a link's shadow content finds it.
+        function link() {
+            var range = currentRange();
+            if (range === null) {
+                return "link;";
+            }
+            var node = apply(startContainer, range, []);
+            for (var depth = 0; node !== null && depth < MAX_PATH_DEPTH; depth++) {
+                var type = apply(nodeType, node, []);
+                if (type === 11) {
+                    node = hostOf(node);
+                    continue;
+                }
+                if (type === 1 && getAttribute !== null) {
+                    var href = apply(getAttribute, node, ["href"]);
+                    if (typeof href === "string" && href.length > 0) {
+                        var cut = href.length > MAX_LINK_LENGTH ? MAX_LINK_LENGTH : href.length;
+                        var bounded = "";
+                        for (var i = 0; i < cut; i++) {
+                            bounded += href.charAt(i);
+                        }
+                        return "link;" + bounded;
+                    }
+                }
+                node = apply(parentNode, node, []);
+            }
+            return "link;";
         }
 
         function overTime() {
