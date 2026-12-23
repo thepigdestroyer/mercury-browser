@@ -468,11 +468,13 @@ async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
     store_test_entry(&cache, "https://a.test/page", b"a").await;
     store_test_entry(&cache, "https://x.a.test/other", b"x").await;
     store_test_entry(&cache, "https://b.test/page", b"b").await;
+    // Mercury: an IP host is its own site; the PSL alone would call it "0.1" (EC11, net-2).
+    store_test_entry(&cache, "http://127.0.0.1/page", b"ip").await;
     cache.persist_to_disk().await;
 
     cache.clear_for_sites(&["a.test".to_owned()]).await;
 
-    // Memory: the x.a.test entry goes with a.test, b.test stays.
+    // Memory: the x.a.test entry goes with a.test, b.test and 127.0.0.1 stay.
     assert!(
         cache
             .construct_response(&request_for("https://a.test/page"), &mut None)
@@ -491,6 +493,13 @@ async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
             .await
             .is_some()
     );
+    assert!(
+        cache
+            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
+            .await
+            .is_some(),
+        "a clear for a.test does not touch an IP site"
+    );
 
     // Disk: the same entries are gone, b.test is still there.
     for url in ["https://a.test/page", "https://x.a.test/other"] {
@@ -506,6 +515,20 @@ async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
             .disk_entry_exists_for_test(ServoUrl::parse("https://b.test/page").unwrap())
             .await,
         "b.test should still be on disk"
+    );
+
+    // Clearing by the IP address itself finds it, on disk and in memory.
+    cache.clear_for_sites(&["127.0.0.1".to_owned()]).await;
+    assert!(
+        cache
+            .construct_response(&request_for("http://127.0.0.1/page"), &mut None)
+            .await
+            .is_none()
+    );
+    assert!(
+        !cache
+            .disk_entry_exists_for_test(ServoUrl::parse("http://127.0.0.1/page").unwrap())
+            .await
     );
     servo_config::prefs::set(Preferences::default());
 }

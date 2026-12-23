@@ -453,4 +453,45 @@ mod tests {
         control.set_mixed_content_allowed_on(&url("https://example.com/"), true);
         control.set_mixed_content_allowed_on(&url("https://example.com/"), false);
     }
+    #[test]
+    fn each_switch_is_installed_on_its_own() {
+        let install_switches = |policy: &NetPolicy, chips, signin_exceptions, cookie_lifetime_cap_days| {
+            install_into(policy, &NetPolicySetup {chips, signin_exceptions, cookie_lifetime_cap_days, ..Default::default()}, &mut mercury_preferences());
+        };
+        // CHIPS alone: a third party gets its partition, and no pair is allowed.
+        let policy = NetPolicy::new();
+        policy.set_block_third_party_cookies(true);
+        install_switches(&policy, true, false, None);
+        assert!(policy.chips_enabled());
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(&policy, "google.com", "youtube.com")),
+            net::net_policy::CookieAccess::PartitionedOnly
+        );
+
+        // The pairs alone: the pair is full, another third party is refused.
+        let policy = NetPolicy::new();
+        policy.set_block_third_party_cookies(true);
+        install_switches(&policy, false, true, None);
+        assert!(!policy.chips_enabled());
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(&policy, "google.com", "youtube.com")),
+            net::net_policy::CookieAccess::Full
+        );
+        assert_eq!(
+            policy.cookie_access(&third_party_sites(&policy, "google.com", "example.com")),
+            net::net_policy::CookieAccess::Nothing
+        );
+
+        // The cap alone.
+        let policy = NetPolicy::new();
+        install_switches(&policy, false, false, Some(7));
+        assert_eq!(
+            policy.cookie_lifetime_cap(),
+            Some(std::time::Duration::from_secs(7 * 24 * 60 * 60))
+        );
+
+        // Installing with a switch off takes its previous setting back.
+        install_switches(&policy, false, false, None);
+        assert_eq!(policy.cookie_lifetime_cap(), None);
+    }
 }

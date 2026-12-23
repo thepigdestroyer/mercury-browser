@@ -594,8 +594,10 @@ impl ResourceChannelManager {
             CoreResourceMsg::GetCookiesForUrl(url, consumer, source) => {
                 let mut cookie_jar = http_state.cookie_jar.write();
                 cookie_jar.remove_expired_cookies_for_url(&url);
+                // Mercury: the partitions' cookies are listed too (the site-information popover).
                 let cookies = cookie_jar
-                    .cookies_data_for_url(&url, source)
+                    .cookies_data_for_url_including_partitions(&url, source)
+                    .into_iter()
                     .map(Serde)
                     .collect();
                 consumer.send_or_ignore(cookies);
@@ -723,23 +725,24 @@ impl ResourceChannelManager {
                 crate::async_runtime::spawn_blocking_task(http_state.http_cache.persist_to_disk());
                 sender.send_or_ignore(());
             },
-            // Mercury: the certificate exceptions of the network state (EC27, net-2).
-            CoreResourceMsg::CertificateExceptions(sender) => {
+            // Mercury: certificate exceptions (EC27, net-2). The revoke replaces this stack's HTTP
+            // client, dropping the connections opened under the exception.
+            CoreResourceMsg::RevokeCertificateException(host, sender) => {
+                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
+            },
+            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
+                let restored = http_state
+                    .restore_certificate_exception(&host, &certificate)
+                    .map_err(|refusal| refusal.code().to_owned());
+                sender.send_or_ignore(restored);
+            },
+            CoreResourceMsg::ListCertificateExceptions(sender) => {
                 let entries = http_state
                     .certificate_exceptions()
                     .into_iter()
                     .map(|entry| (entry.host, entry.sha256))
                     .collect();
                 sender.send_or_ignore(entries);
-            },
-            CoreResourceMsg::RevokeCertificateException(host, sender) => {
-                sender.send_or_ignore(http_state.revoke_certificate_exception(&host));
-            },
-            CoreResourceMsg::RestoreCertificateException(host, certificate, sender) => {
-                let result = http_state
-                    .restore_certificate_exception(&host, &certificate)
-                    .map_err(|refusal| refusal.code().to_owned());
-                sender.send_or_ignore(result);
             },
             CoreResourceMsg::ToFileManager(msg) => self.resource_manager.filemanager.handle(msg),
             CoreResourceMsg::TotalSizeOfInFlightKeepAliveRecords(pipeline_id, sender) => {

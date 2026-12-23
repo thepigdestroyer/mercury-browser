@@ -596,9 +596,8 @@ impl Drop for ServoRuntime {
         // Web views opened by pages and never taken close while Servo still runs.
         drop(self.page_tabs.adopted.take());
         let clearing = self.switches.clear_on_exit();
-        if clearing.clears_anything() {
-            clear_at_exit(&self.inner, clearing);
-        }
+        // Persist the HTTP cache even when no data is cleared.
+        clear_at_exit(&self.inner, clearing);
         if self.after_engine_cleanup.is_some() {
             end_session_cookies(&self.inner);
         }

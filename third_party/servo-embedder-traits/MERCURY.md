@@ -34,8 +34,9 @@ scaffold is in `servo-constellation-traits`, `servo-constellation` and `servo`.
 ### The net lane's message is boxed — `mercury/mod.rs` (made by lane net-2, 10 Dec 2026)
 
 - **What:** `MercuryEmbedderMsg::Net(Box<NetMsg>)` instead of `Net(NetMsg)`. `NetMsg` holds a URL and a boxed TLS record
-  (`SecurityInfo`, EC26), so unboxed it grows the wrapper past the 32-byte bound of the size test. The `Debug` arm prints the
-  variant name of the inner message (`(&**message).into()`), so the output is unchanged (`Net::SecurityInfo`).
+  (`SecurityInfo`, EC26), so unboxed it would grow the wrapper far past the lane payload it carries now. The wrapper's
+  bound is 40 bytes since train 23 (for the text lane's messages); the Box keeps the net lane at 16. The `Debug` arm prints
+  the variant name of the inner message (`(&**message).into()`), so the output is unchanged (`Net::SecurityInfo`).
 - **Why:** every message in the channel costs the size of the wrapper; the scaffold's size test forbids growth.
 - **Tested by:** `mercury::tests::the_mercury_variant_did_not_grow_the_embedder_message` and
   `mercury::net::tests::the_net_message_did_not_make_the_wrapper_large` (`make vendored-tests`).

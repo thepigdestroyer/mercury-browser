@@ -171,3 +171,61 @@ fn test_parse_hostsfile_with_end_of_line_whitespace() {
         *hosts_table.get("servo.test.server").unwrap()
     );
 }
+
+// Mercury: the certificate-exception messages reach both network stacks (EC27, net-2).
+/// The certificate-exception messages go to both network stacks (public and private): a restore is
+/// listed, a revoke forgets it (and rebuilds that stack's HTTP client), on each.
+#[test]
+fn certificate_exceptions_round_trip_on_the_public_and_private_stacks() {
+    let (tx, _rx) = generic_channel::channel().unwrap();
+    let (mtx, _mrx) = generic_channel::channel().unwrap();
+    let (resource_thread, private_resource_thread) = new_core_resource_thread(
+        None,
+        ProfilerChan(Some(tx)),
+        MemProfilerChan(mtx),
+        create_generic_embedder_proxy(),
+        None,
+        CACertificates::Default,
+        false, /* ignore_certificate_errors */
+        std::sync::Arc::new(ProtocolRegistry::default()),
+    );
+    let certificate = vec![1u8, 2, 3];
+    for thread in [&resource_thread, &private_resource_thread] {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        thread
+            .send(CoreResourceMsg::RestoreCertificateException(
+                "nas.local".to_owned(),
+                certificate.clone(),
+                sender,
+            ))
+            .unwrap();
+        receiver.recv().unwrap().unwrap();
+
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        thread
+            .send(CoreResourceMsg::ListCertificateExceptions(sender))
+            .unwrap();
+        let entries = receiver.recv().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "nas.local");
+
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        thread
+            .send(CoreResourceMsg::RevokeCertificateException(
+                "nas.local".to_owned(),
+                sender,
+            ))
+            .unwrap();
+        assert_eq!(receiver.recv().unwrap(), 1);
+
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        thread
+            .send(CoreResourceMsg::ListCertificateExceptions(sender))
+            .unwrap();
+        assert!(receiver.recv().unwrap().is_empty());
+    }
+    drop(private_resource_thread);
+    let (sender, receiver) = generic_channel::oneshot().unwrap();
+    resource_thread.send(CoreResourceMsg::Exit(sender)).unwrap();
+    receiver.recv().unwrap();
+}

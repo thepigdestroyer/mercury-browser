@@ -90,21 +90,57 @@ pub fn partition_of_origin(origin: &ImmutableOrigin) -> Option<PartitionedOrigin
 }
 
 /// Whether `origin` belongs to `site`: its own host's site is `site`, or it is a partition keyed by `site`.
-/// `site_of_host` is the caller's site function (the registrable domain of a host).
+/// `site_fn` is the caller's site function (the registrable domain of a host).
 pub fn origin_belongs_to_site(
     origin: &ImmutableOrigin,
     site: &str,
-    site_of_host: &dyn Fn(&str) -> String,
+    site_fn: &dyn Fn(&str) -> String,
 ) -> bool {
     if let Some(partition) = partition_of_origin(origin) {
-        return partition.top_level_site == site || partition.host == site
-            || site_of_host(&partition.host) == site;
+        return partition.top_level_site == site ||
+            partition.host == site ||
+            site_of_host(&partition.host, site_fn) == site;
     }
     let ImmutableOrigin::Tuple(_, host, _) = origin else {
         return false;
     };
     match host {
-        Host::Domain(domain) => site_of_host(domain) == site,
+        Host::Domain(domain) => site_fn(domain) == site,
         host => host.to_string() == site,
+    }
+}
+
+// Mercury: the listing and site helpers below (EC11, net-2).
+/// The site of a host string: an IP literal is its own site (the HTML site of an IP host is the host
+/// itself), and a domain goes through `site_of_host`, the caller's public suffix list. Without the
+/// IP arm, `reg_suffix("127.0.0.1")` is `"0.1"`, which is not the site the network partition key
+/// holds (`"127.0.0.1"`), so an IP page would look third party to itself.
+pub fn site_of_host(host: &str, site_of_host: &dyn Fn(&str) -> String) -> String {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(host);
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        // Kept as written: an IPv6 literal keeps its brackets, as `Host`'s text does.
+        return host.to_ascii_lowercase();
+    }
+    site_of_host(host)
+}
+
+/// The site a stored origin descriptor is listed under, for the site-data listing: a plain origin
+/// is its own site (an IP literal is itself), and a synthetic partition origin is the site of the
+/// embedded host it holds. A partition keyed by a top-level site is still cleared by that site,
+/// through [`origin_belongs_to_site`].
+pub fn listed_site_of_origin(
+    origin: &ImmutableOrigin,
+    site_fn: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    if let Some(partition) = partition_of_origin(origin) {
+        return Some(site_of_host(&partition.host, site_fn));
+    }
+    match origin {
+        ImmutableOrigin::Tuple(_, Host::Domain(domain), _) => Some(site_fn(domain)),
+        ImmutableOrigin::Tuple(_, host, _) => Some(host.to_string().to_ascii_lowercase()),
+        ImmutableOrigin::Opaque(_) => None,
     }
 }

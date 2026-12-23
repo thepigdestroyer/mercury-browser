@@ -66,7 +66,6 @@ pub use adblocker::FilterEngineSlot;
 pub use clipboard::{ActivationUse, UserActivationCheck};
 // site security: the certificate exceptions the network state holds, and the TLS facts of a page.
 pub use certificate_exceptions::CertificateException;
-pub use mercury_net_policy::TlsFacts;
 pub use content_process::{
     ContentProcessArgumentError, record_browser_process_id, run_content_process_if_requested,
 };
@@ -90,6 +89,8 @@ pub use http_disk_cache::remove_http_disk_cache;
 pub use mercury_proxy::{ProxyPreferences, ProxyServer, SystemProxySettings};
 // net
 pub use net_policy::{NetPolicyControl, NetPolicySetup};
+// The TLS facts of a page and their summary for the padlock details (EC26).
+pub use mercury_net_policy::{TlsFacts, TlsSummary, summarize_tls};
 pub use opengl_context::ViewportSize;
 pub use page_requests::page_request_clock;
 pub use page_tabs::{

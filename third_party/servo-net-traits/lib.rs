@@ -640,17 +640,7 @@ impl ResourceThreads {
         let _ = receiver.recv();
     }
 
-    // Mercury: the certificate exceptions of the network state (EC27, net-2), for the certificate
-    // exception UI and a persisted decision the engine restores.
-    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
-        let (sender, receiver) = generic_channel::channel().unwrap();
-        let _ = self
-            .core_thread
-            .send(CoreResourceMsg::CertificateExceptions(sender));
-        receiver.recv().unwrap_or_default()
-    }
-
-    /// Forgets every exception of `host`; returns how many were forgotten.
+    // Mercury: certificate exceptions (EC27, net-2). A revoke rebuilds this stack's HTTP client.
     pub fn revoke_certificate_exception(&self, host: &str) -> usize {
         let (sender, receiver) = generic_channel::channel().unwrap();
         let _ = self
@@ -662,7 +652,6 @@ impl ResourceThreads {
         receiver.recv().unwrap_or(0)
     }
 
-    /// Restores an exception from a persisted decision; the error is the engine's stable code.
     pub fn restore_certificate_exception(
         &self,
         host: &str,
@@ -679,6 +668,14 @@ impl ResourceThreads {
         receiver
             .recv()
             .unwrap_or_else(|_| Err("the network thread did not answer".to_owned()))
+    }
+
+    pub fn certificate_exceptions(&self) -> Vec<(String, [u8; 32])> {
+        let (sender, receiver) = generic_channel::channel().unwrap();
+        let _ = self
+            .core_thread
+            .send(CoreResourceMsg::ListCertificateExceptions(sender));
+        receiver.recv().unwrap_or_default()
     }
 
     pub fn cookies(&self) -> Vec<SiteDescriptor> {
@@ -944,11 +941,12 @@ pub enum CoreResourceMsg {
     ClearCacheForSites(Vec<String>, GenericSender<()>),
     // Mercury: write the HTTP cache to disk (EF11, net-2).
     StoreCacheToDisk(GenericSender<()>),
-    // Mercury: the certificate exceptions of the network state (EC27, net-2): list them (host and
-    // SHA-256 of the accepted certificate), revoke every one of a host, restore a persisted decision.
-    CertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
+    // Mercury: the certificate exceptions of one network stack (EC27, net-2). A revoke forgets every
+    // exception of the host and replaces the HTTP client, so its pooled connections are dropped; the
+    // browser sends it to the public and the private stack.
     RevokeCertificateException(String, GenericSender<usize>),
     RestoreCertificateException(String, Vec<u8>, GenericSender<Result<(), String>>),
+    ListCertificateExceptions(GenericSender<Vec<(String, [u8; 32])>>),
     /// Send the service worker network mediator for an origin to CoreResourceThread
     NetworkMediator(GenericSender<CustomResponseMediator>, ImmutableOrigin),
     /// Message forwarded to file manager's handler

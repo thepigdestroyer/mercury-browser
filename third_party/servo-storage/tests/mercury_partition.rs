@@ -6,14 +6,16 @@
 use net_traits::pub_domains::reg_suffix;
 use servo_url::{Host, ImmutableOrigin, ServoUrl};
 use storage_traits::mercury_partition::{
-    PARTITION_SUFFIX, PartitionedOrigin, origin_belongs_to_site, partition_of_origin, storage_origin,
+    PARTITION_SUFFIX, PartitionedOrigin, listed_site_of_origin, origin_belongs_to_site,
+    partition_of_origin, site_of_host, storage_origin,
 };
 
 fn origin(url: &str) -> ImmutableOrigin {
     ServoUrl::parse(url).unwrap().origin()
 }
 
-fn site_of_host(host: &str) -> String {
+/// The caller's site function in the engine: the public suffix list.
+fn psl(host: &str) -> String {
     reg_suffix(host).to_owned()
 }
 
@@ -130,15 +132,48 @@ fn a_site_with_a_dot_in_both_parts_is_unambiguous() {
 #[test]
 fn origin_belongs_to_site_matches_the_host_site_and_the_partition_site() {
     let partitioned = storage_origin(&origin("https://b.test"), "b.test", Some("a.test"));
-    assert!(origin_belongs_to_site(&partitioned, "a.test", &site_of_host));
-    assert!(origin_belongs_to_site(&partitioned, "b.test", &site_of_host));
-    assert!(!origin_belongs_to_site(&partitioned, "c.test", &site_of_host));
+    assert!(origin_belongs_to_site(&partitioned, "a.test", &psl));
+    assert!(origin_belongs_to_site(&partitioned, "b.test", &psl));
+    assert!(!origin_belongs_to_site(&partitioned, "c.test", &psl));
 
     let plain = origin("https://x.a.test");
-    assert!(origin_belongs_to_site(&plain, "a.test", &site_of_host));
-    assert!(!origin_belongs_to_site(&plain, "b.test", &site_of_host));
+    assert!(origin_belongs_to_site(&plain, "a.test", &psl));
+    assert!(!origin_belongs_to_site(&plain, "b.test", &psl));
 
     // A corrupt partition name is treated as a plain origin, not a panic.
     let corrupt = origin("https://nonsense.partition.invalid");
     assert_eq!(partition_of_origin(&corrupt), None);
+}
+
+// Mercury: IP hosts and partition listing (EC11, net-2).
+#[test]
+fn an_ip_host_is_its_own_site_not_the_last_two_labels() {
+    // Without an IP arm `reg_suffix("127.0.0.1")` is "0.1" (no PSL rule for a numeric
+    // "TLD"), which is not the site the network partition key holds ("127.0.0.1").
+    assert_eq!(reg_suffix("127.0.0.1"), "0.1", "what the PSL alone gives");
+    assert_eq!(site_of_host("127.0.0.1", &psl), "127.0.0.1");
+    assert_eq!(site_of_host("[::1]", &psl), "[::1]");
+    assert_eq!(site_of_host("www.example.com", &psl), "example.com");
+}
+
+#[test]
+fn a_partition_origin_is_listed_under_the_site_it_holds() {
+    let partitioned = storage_origin(&origin("https://b.test"), "b.test", Some("a.test"));
+    assert_eq!(
+        listed_site_of_origin(&partitioned, &psl),
+        Some("b.test".to_owned())
+    );
+    // A plain origin is its own registrable domain, an IP literal itself, an opaque one nothing.
+    assert_eq!(
+        listed_site_of_origin(&origin("https://x.a.test"), &psl),
+        Some("a.test".to_owned())
+    );
+    assert_eq!(
+        listed_site_of_origin(&origin("http://127.0.0.1"), &psl),
+        Some("127.0.0.1".to_owned())
+    );
+    assert_eq!(
+        listed_site_of_origin(&ImmutableOrigin::new_opaque(), &psl),
+        None
+    );
 }

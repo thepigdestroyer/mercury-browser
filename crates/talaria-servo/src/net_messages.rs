@@ -404,6 +404,7 @@ mod tests {
                 info: Box::new(tls_info("TLSv1.3")),
             },
         );
-        forget_security_info(tab);
+        main_frame_load_started(tab);
+        assert_eq!(security_info_for_page(tab, &page), None);
     }
 }

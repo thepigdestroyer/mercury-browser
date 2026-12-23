@@ -25,11 +25,6 @@ pub struct ExitClearing {
     pub cache: bool,
 }
 
-impl ExitClearing {
-    pub(crate) const fn clears_anything(self) -> bool {
-        self.cookies_and_site_data || self.cache
-    }
-}
 
 /// Settings the browser can change while the engine runs. Clones share one state, which the
 /// engine reads when it acts: the content blocker at every load, the clean-up at quit. So a
@@ -223,21 +218,9 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_is_cleared_by_default() {
-        assert!(!ExitClearing::default().clears_anything());
-        assert!(
-            ExitClearing {
-                cache: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
-        );
-        assert!(
-            ExitClearing {
-                cookies_and_site_data: true,
-                ..ExitClearing::default()
-            }
-            .clears_anything()
-        );
+        let clearing = ExitClearing::default();
+        assert!(!clearing.cookies_and_site_data);
+        assert!(!clearing.cache);
     }
 
     #[test]
