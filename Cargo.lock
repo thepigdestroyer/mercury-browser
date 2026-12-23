@@ -5947,6 +5947,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-backup"
+version = "0.2.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "getrandom 0.4.3",
+ "libc",
+ "mercury-passwords",
+ "mercury-store",
+ "rusqlite",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "mercury-credits"
 version = "0.2.0"
 dependencies = [
