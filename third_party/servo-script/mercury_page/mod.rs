@@ -4,6 +4,7 @@
 
 // Mercury: this directory is the page lane's script half. One file per concern; Mercury-only.
 
+pub(crate) mod frame;
 pub(crate) mod identity;
 pub(crate) mod open;
 pub(crate) mod refused;

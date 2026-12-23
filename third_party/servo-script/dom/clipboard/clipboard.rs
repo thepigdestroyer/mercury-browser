@@ -29,6 +29,7 @@ use crate::dom::eventtarget::EventTarget;
 use crate::dom::globalscope::GlobalScope;
 use crate::dom::promise::{Promise, RootedPromise, TracedPromise};
 use crate::dom::promisenativehandler::{Callback, PromiseNativeHandler};
+use crate::script_bindings::codegen::GenericBindings::WindowBinding::WindowMethods;
 use crate::tasks::task_source::SendableTaskSource;
 
 #[dom_struct]
@@ -56,6 +57,21 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
 
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
+
+        // Mercury (ENG-FG): a script's clipboard read is 'self' in frames, like geolocation
+        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
+        // document is refused before the embedder is asked, since the permission prompt is
+        // shown in the top-level site's name.
+        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
+        {
+            p.reject_error(
+                realm,
+                Error::NotAllowed(Some(
+                    "The clipboard is not available to this frame.".to_owned(),
+                )),
+            );
+            return p;
+        }
 
         // Step 3 Run the following steps in parallel:
 
@@ -118,6 +134,20 @@ impl ClipboardMethods<crate::DomTypeHolder> for Clipboard {
         let global = self.global();
         // Step 2 Let p be a new promise in realm.
         let p = Promise::new_in_realm(realm);
+
+        // Mercury (ENG-FG): a script's clipboard write is 'self' in frames too
+        // (`mercury_page/frame.rs`): a document that is not same origin with its top-level
+        // document does not reach the user's clipboard.
+        if !crate::mercury_page::frame::document_permits_self_allowlist(&global.as_window().Document())
+        {
+            p.reject_error(
+                realm,
+                Error::NotAllowed(Some(
+                    "The clipboard is not available to this frame.".to_owned(),
+                )),
+            );
+            return p;
+        }
 
         // Step 3 Run the following steps in parallel:
 

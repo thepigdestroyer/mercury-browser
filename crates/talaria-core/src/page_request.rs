@@ -77,13 +77,14 @@ pub enum PagePermission {
     ClipboardRead,
 }
 
-/// The switch for geolocation in normal runs. Off until the vendored `servo-script` refuses
+/// The switch for geolocation in normal runs. On since the vendored `servo-script` refuses
 /// geolocation to a document that is not same-origin with its top-level document (the
-/// "geolocation frame gate" engine patch, Chromium's default `'self'` policy). Servo 0.8.0 has no
-/// Permissions Policy (`Document::allowed_to_use_feature` always allows) and its permission
-/// request names no frame, so without the patch a cross-origin frame (an advert) would get the
-/// location under the top-level site's name. Turn on in the change that lands the patch.
-pub const GEOLOCATION_FRAME_GATE: bool = false;
+/// "geolocation frame gate" engine patch, Chromium's default `'self'` policy, lane ENG-FG:
+/// `third_party/servo-script/mercury_page/frame.rs`). Servo 0.8.0 has no Permissions Policy
+/// (`Document::allowed_to_use_feature` always allows) and its permission request names no frame,
+/// so without the patch a cross-origin frame (an advert) would get the location under the
+/// top-level site's name.
+pub const GEOLOCATION_FRAME_GATE: bool = true;
 
 /// Whether normal runs offer pages the location: with the frame gate, and where Mercury has a
 /// location source (macOS; other platforms have none).
