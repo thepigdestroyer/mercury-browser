@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+[package]
+name = "mercury-page-extras"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The pure models of the page-extras lane (W4-3): bookmark tools (bookmark all tabs, sort,
+# bulk edit, tags, keywords, the bar's drop target), bookmarklets and user buttons, notes,
+# UI modes, page watches and the Library hub's row model. No UI, no panel, no engine: the
+# desktop app wires these later, and each model is testable on its own.
+[dependencies]
+mercury-store = { path = "../mercury-store" }
