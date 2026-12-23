@@ -22,6 +22,7 @@ members = [
     "crates/mercury-mse-testkit",
     "crates/mercury-option-keys",
     "crates/mercury-page-extras",
+    "crates/mercury-panes",
     "crates/mercury-password-manager",
     "crates/mercury-passkeys",
     "crates/mercury-passwords",
