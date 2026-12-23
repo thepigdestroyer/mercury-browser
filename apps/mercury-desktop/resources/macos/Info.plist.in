@@ -111,5 +111,45 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Services on selected text in other apps (Mercury Browser ▸ Services, and every app's
+	     context menu). macOS reads this when the bundle is installed (the pasteboard server,
+	     pbs, caches it: a rebuilt bundle needs to be moved or re-registered before the new
+	     entries appear). The NSMessage names are pinned by services.rs (OPEN_URL_MESSAGE,
+	     SEARCH_MESSAGE); the provider methods with those names live in services_macos.rs. -->
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Open in Mercury Browser</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>mercuryOpenURLService</string>
+			<key>NSPortName</key>
+			<string>Mercury Browser</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Search with Mercury Browser</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>mercurySearchService</string>
+			<key>NSPortName</key>
+			<string>Mercury Browser</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

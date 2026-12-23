@@ -57,6 +57,9 @@ pub trait WebView {
     fn end_find(&mut self, request: EndFindRequest) -> Result<(), Self::Error>;
     // passwords
     fn fill_login(&mut self, fill: LoginFill) -> Result<(), Self::Error>;
+    // macos-1
+    /// Reads the page's selection; the answer arrives as `BrowserEvent::SelectionRead`.
+    fn read_selection(&mut self, request_id: u64) -> Result<(), Self::Error>;
 }
 
 pub fn dispatch_command<W>(web_view: &mut W, command: BrowserCommand) -> Result<(), W::Error>
@@ -107,5 +110,7 @@ where
         BrowserCommand::EndFind(request) => web_view.end_find(request),
         // passwords
         BrowserCommand::FillLogin(fill) => web_view.fill_login(fill),
+        // macos-1
+        BrowserCommand::ReadSelection { request_id } => web_view.read_selection(request_id),
     }
 }

@@ -34,6 +34,8 @@ mod page_icon;
 mod page_request;
 // sh-pages
 mod site_images;
+// macos-1: Look Up's selection read
+mod selection;
 mod site_security;
 mod sleep; // energy-2
 mod tab;

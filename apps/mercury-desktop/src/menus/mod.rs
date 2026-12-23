@@ -127,6 +127,7 @@ pub(crate) fn sync(controller: &BrowserController) {
         // session
         can_reopen_closed_tab: crate::session::can_reopen_closed_tab(),
         can_restore_previous_session: crate::session::can_restore_previous_session(),
+        can_share_page: crate::platform::share::share_item(state.url(), state.page_title()).is_some(),
         // sh-pages: View Source, and images on or off for the page's site
         can_view_source: crate::view_source::can_view_source(controller),
         can_set_site_images: crate::site_images::can_set_site_images(controller),
@@ -232,6 +233,10 @@ fn run_command(
                 sync_ui(window, &controller.borrow());
                 window.window().request_redraw();
             }
+        }
+        // macos-1
+        MenuCommand::Platform(command) => {
+            crate::platform::run_menu_command(command, window, controller);
         }
     }
 }

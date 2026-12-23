@@ -954,6 +954,13 @@ fn find_request(controller: &RefCell<BrowserController>) -> (String, FindOptions
     )
 }
 
+/// `menus`: the selected text of the PDF viewer in front, for Look Up. `None` when no PDF is
+/// shown or nothing is selected.
+pub(crate) fn selected_text_for_look_up() -> Option<String> {
+    let pdf = current()?;
+    pdf.shown_document(Session::selected_text).flatten()
+}
+
 /// `menus`: a PDF is in front and the keyboard is not in a text field, so the Edit menu's items
 /// are the viewer's.
 pub(crate) fn keyboard_is_in_viewer() -> bool {

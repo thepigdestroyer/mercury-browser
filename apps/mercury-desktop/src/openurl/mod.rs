@@ -88,6 +88,11 @@ impl IncomingQueue {
     pub(crate) fn take(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending)
     }
+
+    /// Whether the controller exists (`attach` was called).
+    pub(crate) fn is_attached(&self) -> bool {
+        self.attached
+    }
 }
 
 /// Which URLs from other apps are opened: web pages, and local files of the kinds a browser
@@ -154,6 +159,8 @@ type Links = ExternalLinks<Box<dyn ExternalOpener>>;
 
 thread_local! {
     static INCOMING: RefCell<IncomingQueue> = RefCell::default();
+    /// Search texts from the Services provider, opened as new tabs like `INCOMING`.
+    static SEARCHES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static TARGET: RefCell<Option<Target>> = const { RefCell::new(None) };
     static LINKS: RefCell<Option<Links>> = const { RefCell::new(None) };
     static AUTOMATED: Cell<bool> = const { Cell::new(false) };
@@ -192,13 +199,36 @@ pub(crate) fn deliver(urls: Vec<String>, source: &str) {
             }
         })
         .collect::<Vec<_>>();
-    if accepted.is_empty() {
+    deliver_accepted(accepted, source);
+}
+
+/// Opens URLs that were already filtered, in new tabs: queued until the controller exists,
+/// then opened as `deliver` opens them. Used by the Services provider, which has its own rules.
+#[cfg(target_os = "macos")]
+pub(crate) fn deliver_accepted(urls: Vec<String>, source: &str) {
+    if urls.is_empty() {
         return;
     }
-    log::info!("openurl: {} URL(s) from {source}", accepted.len());
-    if INCOMING.with(|incoming| incoming.borrow_mut().push(accepted)) {
+    log::info!("openurl: {} URL(s) from {source}", urls.len());
+    if INCOMING.with(|incoming| incoming.borrow_mut().push(urls)) {
         schedule_opening();
     }
+}
+
+/// Searches `text` with the default search engine, in a new foreground tab. Queued like
+/// `deliver_accepted` until the controller exists.
+#[cfg(target_os = "macos")]
+pub(crate) fn deliver_search(text: String) {
+    SEARCHES.with(|searches| searches.borrow_mut().push(text));
+    if INCOMING.with(|incoming| incoming.borrow().is_attached()) {
+        schedule_opening();
+    }
+}
+
+/// The queued search texts (the tests read the queue; opening takes it).
+#[cfg(all(target_os = "macos", test))]
+pub(crate) fn take_queued_searches() -> Vec<String> {
+    SEARCHES.with(|searches| std::mem::take(&mut *searches.borrow_mut()))
 }
 
 /// The controller exists: URLs that arrived before it open now, later ones as they come.
@@ -227,6 +257,8 @@ pub(crate) fn attach(
             early.len()
         );
         INCOMING.with(|incoming| incoming.borrow_mut().push(early));
+        schedule_opening();
+    } else if SEARCHES.with(|searches| !searches.borrow().is_empty()) {
         schedule_opening();
     }
     let later = RUNNING_OPEN_EVENTS.with(|later| std::mem::take(&mut *later.borrow_mut()));
@@ -293,11 +325,21 @@ fn open_pending() {
             return;
         };
         let urls = INCOMING.with(|incoming| incoming.borrow_mut().take());
-        if urls.is_empty() {
+        let searches = SEARCHES.with(|searches| std::mem::take(&mut *searches.borrow_mut()));
+        if urls.is_empty() && searches.is_empty() {
             return;
         }
         let opened = open_in_tabs(&mut controller, &urls);
         log::info!("openurl: opened {opened} tab(s)");
+        for text in searches {
+            let opened = controller.search_url(&text).and_then(|url| {
+                controller.open_tab_with(Some(url.as_str()), TabActivation::Foreground)
+            });
+            match opened {
+                Ok(_) => log::info!("openurl: searched for a Service's text"),
+                Err(error) => log::warn!("openurl: could not open a search: {error}"),
+            }
+        }
         drop(controller);
         if let Some(window) = target.window.upgrade() {
             crate::ui_sync::sync_ui(&window, &target.controller.borrow());
@@ -777,6 +819,20 @@ mod tests {
         assert_eq!(
             accept_url_from_other_app("HTTPS://Example.COM"),
             Ok("https://example.com/".to_owned())
+        );
+    }
+
+    // A Service's text is queued like another app's URL, and a search is kept apart from URLs
+    // so it can never be opened as one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_services_text_is_queued_for_the_controller() {
+        let _ = take_queued_searches();
+        deliver_search("rust lifetimes".to_owned());
+        deliver_search("https://a.test".to_owned());
+        assert_eq!(
+            take_queued_searches(),
+            vec!["rust lifetimes".to_owned(), "https://a.test".to_owned()]
         );
     }
 }
