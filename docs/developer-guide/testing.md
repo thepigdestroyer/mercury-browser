@@ -199,7 +199,7 @@ The third-party cookie rules, SameSite, `Sec-GPC`, the referrer cap, the mixed-c
 - the screen-geometry rounding (`round_geometry`, spec §5.7), tested with seeded property cases;
 - the bounce tracker, the compatibility list, the per-tab counters, the weekly tally and the panel's view model.
 
-Persistence lives in `mercury-store`: the protection tables are schema version 2 on this lane (see the migration ladder in its `schema.rs`). At the train-24 merge they move to version 4, after site settings (2) and recent searches (3). The store's tests use an in-memory database.
+`mercury-store` adds site settings in schema version 2, recent searches in 3, protection records in 4 and the reading list in 5. Its tests open a saved version 1 database and each development layout that used version 2. Upgrades keep existing records and add missing groups of tables in one transaction. A partially present group stops the upgrade. Restore a backup or use a new profile if the database is incomplete.
 
 The gates for the lane are the mutation checks listed in the lane report: removing a classifier arm, unwrapping an embedded IPv4 address, changing the bounce grace comparison, inverting `blocks_ads_for`, or moving the tally day boundary by one. Each must make a test fail.
 

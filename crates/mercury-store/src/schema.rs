@@ -174,6 +174,69 @@ pub(crate) fn user_version(conn: &Connection) -> Result<u32> {
     Ok(conn.pragma_query_value(None, "user_version", |row| row.get(0))?)
 }
 
+// The four features after v1 each shipped in development builds as "version 2".
+// Some intermediate builds combined subsets of them. Identify whole migrations
+// by their objects; never overwrite a table, guess at a partial group, or repeat
+// the v1 root inserts. From v5 onward the number identifies a single layout.
+const OBJECTS: [&[&str]; MIGRATIONS.len()] = [
+    &[
+        "places",
+        "visits",
+        "bookmarks",
+        "downloads",
+        "places_fts",
+        "bookmarks_fts",
+    ],
+    &[
+        "site_settings",
+        "protocol_handlers",
+        "site_settings_meta",
+        "site_settings_by_expiry",
+    ],
+    &["searches", "searches_by_last"],
+    &[
+        "protection_exceptions",
+        "protection_tally",
+        "protection_bounce",
+    ],
+    &[
+        "reading_list",
+        "reading_list_by_url",
+        "reading_list_by_added",
+    ],
+];
+
+fn migration_plan(conn: &Connection, found: u32) -> Result<[bool; MIGRATIONS.len()]> {
+    let mut needed = [false; MIGRATIONS.len()];
+    if found == 0 {
+        return Ok([true; MIGRATIONS.len()]);
+    }
+    let mut exists =
+        conn.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type IN ('table', 'index')")?;
+    for (index, objects) in OBJECTS.iter().enumerate() {
+        let mut present = 0;
+        let mut missing = None;
+        for &name in *objects {
+            if exists.exists([name])? {
+                present += 1;
+            } else {
+                missing.get_or_insert(name);
+            }
+        }
+        if let Some(missing) = missing {
+            let development_group = (2..=4).contains(&found) && (1..=4).contains(&index);
+            if present != 0 || (index < found as usize && !development_group) {
+                return Err(StoreError::IncompleteProfile {
+                    version: found,
+                    missing,
+                });
+            }
+            needed[index] = true;
+        }
+    }
+    Ok(needed)
+}
+
 /// Configures the connection and migrates the schema to the newest version.
 ///
 /// The version is checked before anything is written, so a file from a newer build is left
@@ -186,6 +249,7 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
             supported: CURRENT_VERSION,
         });
     }
+    let needed = migration_plan(conn, found)?;
     let journal_mode: String =
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))?;
     if !journal_mode.eq_ignore_ascii_case("wal") && !journal_mode.eq_ignore_ascii_case("memory") {
@@ -199,13 +263,18 @@ pub(crate) fn prepare(conn: &mut Connection) -> Result<()> {
     // history cannot be read back from the file.
     conn.pragma_update(None, "secure_delete", true)?;
 
-    for (index, migration) in MIGRATIONS.iter().enumerate().skip(found as usize) {
-        let version = index as u32 + 1;
+    if found < CURRENT_VERSION {
+        // Publish the new version only after every missing group is in place.
+        // An error leaves the old layout intact, including development records.
         let tx = conn.transaction()?;
-        tx.execute_batch(migration)?;
-        tx.pragma_update(None, "user_version", version)?;
+        for (migration, apply) in MIGRATIONS.iter().zip(needed) {
+            if apply {
+                tx.execute_batch(migration)?;
+            }
+        }
+        tx.pragma_update(None, "user_version", CURRENT_VERSION)?;
         tx.commit()?;
-        log::info!("profile database migrated to schema version {version}");
+        log::info!("profile database migrated from version {found} to {CURRENT_VERSION}");
     }
     Ok(())
 }

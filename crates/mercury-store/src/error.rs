@@ -19,6 +19,16 @@ pub enum StoreError {
         /// The newest schema version this build understands.
         supported: u32,
     },
+    /// The profile is missing part of a migration. Do not advance its version.
+    #[error(
+        "incomplete profile database at version {version}: missing {missing}; restore a backup or use a new profile"
+    )]
+    IncompleteProfile {
+        /// The version recorded by SQLite.
+        version: u32,
+        /// The first missing table or index in the incomplete migration.
+        missing: &'static str,
+    },
     /// A folder cannot be moved into itself or one of its descendants.
     #[error("a folder cannot be moved into itself or one of its descendants")]
     InvalidMove,

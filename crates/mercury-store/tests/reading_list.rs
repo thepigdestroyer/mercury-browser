@@ -27,13 +27,13 @@ fn an_old_file_migrates_and_keeps_its_history() {
             .unwrap();
     }
     {
-        // An old file: schema version 1, no reading list.
+        // Version 4 has protection records but no reading list.
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
-        conn.execute_batch("DROP TABLE reading_list; PRAGMA user_version = 1;")
+        conn.execute_batch("DROP TABLE reading_list; PRAGMA user_version = 4;")
             .unwrap();
     }
     let mut store = Store::open(&dir.db()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(store.history(None, None, 10).unwrap().len(), 1);
     store
         .add_reading_list_entry(&new_entry(A, "Alpha"), NOW)

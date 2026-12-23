@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::Store;
 use crate::error::Result;
 
-/// Schema version 2: the protection tables (spec §6).
+/// Schema version 4: the protection tables (spec §6).
 pub(crate) const MIGRATION_PROTECTION: &str = "
     CREATE TABLE protection_exceptions (
         site          TEXT PRIMARY KEY,

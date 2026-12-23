@@ -50,7 +50,7 @@ fn a_v1_profile_file_is_migrated_in_place_and_keeps_its_data() {
     }
 
     let mut store = Store::open(&dir.db()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(store.history(None, None, 10).unwrap().len(), 3);
     let toolbar = store.bookmark_root(BookmarkRoot::Toolbar).unwrap();
     let menu = store.bookmark_root(BookmarkRoot::Other).unwrap();
@@ -75,10 +75,19 @@ fn a_v1_profile_file_is_migrated_in_place_and_keeps_its_data() {
     drop(store);
 
     let conn = rusqlite::Connection::open(dir.db()).unwrap();
-    for table in ["site_settings", "protocol_handlers", "site_settings_meta"] {
+    for table in [
+        "site_settings",
+        "protocol_handlers",
+        "site_settings_meta",
+        "searches",
+        "protection_exceptions",
+        "protection_tally",
+        "protection_bounce",
+        "reading_list",
+    ] {
         assert!(table_exists(&conn, table), "missing table {table}");
     }
-    assert_eq!(count(&conn, "PRAGMA user_version"), 2);
+    assert_eq!(count(&conn, "PRAGMA user_version"), 5);
     assert_eq!(count(&conn, "SELECT count(*) FROM places"), 3);
     assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 3);
     assert_eq!(count(&conn, "SELECT count(*) FROM downloads"), 1);
@@ -89,18 +98,18 @@ fn a_v1_profile_file_is_migrated_in_place_and_keeps_its_data() {
 }
 
 #[test]
-fn a_v3_file_is_refused_and_left_unmodified() {
-    let dir = TempDir::new("migrate-v3");
+fn a_v6_file_is_refused_and_left_unmodified() {
+    let dir = TempDir::new("migrate-v6");
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
-        conn.execute_batch("CREATE TABLE future (x INTEGER); PRAGMA user_version = 3;")
+        conn.execute_batch("CREATE TABLE future (x INTEGER); PRAGMA user_version = 6;")
             .unwrap();
     }
     let before = std::fs::read(dir.db()).unwrap();
 
     match Store::open(&dir.db()) {
         Err(StoreError::UnsupportedSchemaVersion { found, supported }) => {
-            assert_eq!((found, supported), (3, 2));
+            assert_eq!((found, supported), (6, 5));
         }
         Err(other) => panic!("unexpected error {other}"),
         Ok(_) => panic!("a newer schema must be refused"),
@@ -110,7 +119,7 @@ fn a_v3_file_is_refused_and_left_unmodified() {
 }
 
 #[test]
-fn opening_twice_does_not_rerun_migration_2() {
+fn opening_twice_keeps_site_settings_metadata() {
     let dir = TempDir::new("migrate-twice");
     v1_file(&dir);
     {
@@ -122,11 +131,97 @@ fn opening_twice_does_not_rerun_migration_2() {
             }])
             .unwrap();
     }
-    // A second run of migration 2 would fail on "table already exists" or lose the row.
     let store = Store::open(&dir.db()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(
         store.site_settings_snapshot().unwrap().meta,
         [("k".to_string(), "v".to_string())]
     );
+}
+
+#[test]
+fn all_four_development_v2_layouts_converge_without_losing_records() {
+    // Four features independently extended the same v1 database. Recreate each
+    // layout with its real schema, a record unique to it and the original v1 data.
+    let layouts = [
+        (
+            "site_settings_meta",
+            "INSERT INTO site_settings_meta VALUES ('key', 'value')",
+            "DROP TABLE site_settings; DROP TABLE protocol_handlers; DROP TABLE site_settings_meta;",
+        ),
+        (
+            "searches",
+            "INSERT INTO searches (term_key, term, first_at, last_at) VALUES ('example', 'Example', 1, 1)",
+            "DROP TABLE searches;",
+        ),
+        (
+            "protection_bounce",
+            "INSERT INTO protection_bounce VALUES ('example.org', 1, 2)",
+            "DROP TABLE protection_exceptions; DROP TABLE protection_tally; DROP TABLE protection_bounce;",
+        ),
+        (
+            "reading_list",
+            "INSERT INTO reading_list (url, added_at) VALUES ('https://example.org/', 1)",
+            "DROP TABLE reading_list;",
+        ),
+    ];
+    for (kept, insert, _) in layouts {
+        let dir = TempDir::new(kept);
+        v1_file(&dir);
+        drop(Store::open(&dir.db()).unwrap());
+        {
+            let conn = rusqlite::Connection::open(dir.db()).unwrap();
+            for (table, _, remove) in layouts {
+                if table != kept {
+                    conn.execute_batch(remove).unwrap();
+                }
+            }
+            conn.execute_batch(insert).unwrap();
+            conn.execute_batch("PRAGMA user_version = 2;").unwrap();
+        }
+        let store = Store::open(&dir.db()).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.history(None, None, 10).unwrap().len(), 3);
+        drop(store);
+        let conn = rusqlite::Connection::open(dir.db()).unwrap();
+        for (table, _, _) in layouts {
+            assert!(
+                table_exists(&conn, table),
+                "missing {table} after upgrading {kept}"
+            );
+        }
+        assert_eq!(count(&conn, &format!("SELECT count(*) FROM {kept}")), 1);
+    }
+}
+
+#[test]
+fn a_partially_missing_group_is_refused_before_advancing_the_version() {
+    let dir = TempDir::new("incomplete");
+    v1_file(&dir);
+    drop(Store::open(&dir.db()).unwrap());
+    {
+        let conn = rusqlite::Connection::open(dir.db()).unwrap();
+        conn.execute_batch(
+            "DROP TABLE protocol_handlers; DROP TABLE reading_list; PRAGMA user_version = 4;",
+        )
+        .unwrap();
+    }
+    let error = Store::open(&dir.db()).unwrap_err().to_string();
+    assert!(error.contains("protocol_handlers"), "{error}");
+    let conn = rusqlite::Connection::open(dir.db()).unwrap();
+    assert_eq!(count(&conn, "PRAGMA user_version"), 4);
+    assert_eq!(count(&conn, "SELECT count(*) FROM visits"), 3);
+    assert!(!table_exists(&conn, "reading_list"));
+}
+
+#[test]
+fn a_current_profile_missing_a_whole_table_is_refused() {
+    let dir = TempDir::new("missing-table");
+    drop(Store::open(&dir.db()).unwrap());
+    {
+        let conn = rusqlite::Connection::open(dir.db()).unwrap();
+        conn.execute_batch("DROP TABLE searches;").unwrap();
+    }
+    let error = Store::open(&dir.db()).unwrap_err().to_string();
+    assert!(error.contains("searches"), "{error}");
 }

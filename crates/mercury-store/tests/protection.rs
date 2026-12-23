@@ -394,8 +394,8 @@ fn a_removed_exception_leaves_no_bytes_in_the_file() {
 }
 
 #[test]
-fn a_version_1_file_migrates_to_2_and_keeps_its_data() {
-    let dir = TempDir::new("migrate-v1");
+fn a_version_3_file_gains_protection_tables_and_keeps_its_data() {
+    let dir = TempDir::new("migrate-v3");
     {
         let mut store = Store::open(&dir.db()).unwrap();
         store
@@ -418,21 +418,21 @@ fn a_version_1_file_migrates_to_2_and_keeps_its_data() {
             )
             .unwrap();
     }
-    // Turn the file into a version-1 one: the only difference from version 2 is the three
-    // protection tables.
+    // Version 3 predates protection and the reading list.
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE protection_bounce;
+            "DROP TABLE reading_list;
+             DROP TABLE protection_bounce;
              DROP TABLE protection_tally;
              DROP TABLE protection_exceptions;
-             PRAGMA user_version = 1;",
+             PRAGMA user_version = 3;",
         )
         .unwrap();
     }
 
     let store = Store::open(&dir.db()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), 5);
     assert_eq!(store.history(None, None, 10).unwrap().len(), 1);
     let toolbar = store.bookmark_root(BookmarkRoot::Toolbar).unwrap();
     assert_eq!(store.bookmark_children(toolbar).unwrap().len(), 1);
