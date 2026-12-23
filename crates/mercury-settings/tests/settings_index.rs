@@ -54,9 +54,26 @@ fn every_id_is_unique_and_every_section_has_a_row() {
 
 #[test]
 fn the_sections_are_in_the_windows_order() {
+    let source = include_str!("../../mercury-ui/ui/settings/settings-window.slint");
+    let mut remaining = source
+        .split_once("sections: [")
+        .expect("sidebar names")
+        .1
+        .split_once("];")
+        .expect("sidebar end")
+        .0;
     for (index, section) in SettingsSection::ALL.iter().enumerate() {
         assert_eq!(section.index(), index, "{section:?}");
+        let (before, after) = remaining
+            .split_once(&format!("\"{}\"", section.title()))
+            .expect("section title");
+        assert!(
+            !before.contains('"'),
+            "unindexed section before {section:?}"
+        );
+        remaining = after;
     }
+    assert!(!remaining.contains('"'), "unindexed final section");
     assert_eq!(SettingsSection::General.title(), "General");
     assert_eq!(SettingsSection::Privacy.title(), "Privacy and security");
 }
@@ -101,7 +118,7 @@ fn the_catalog_ids_are_the_windows_ids_in_the_windows_order() {
 
     // Every catalog row in these sections is one the window sends, except the appearance
     // rows settings-window.slint dispatches itself.
-    const ELSEWHERE: [&str; 3] = ["theme", "show-home-button", "show-bookmarks-bar"];
+    let elsewhere = window_ids("settings-window.slint");
     for entry in settings_index::entries().iter().filter(|entry| {
         matches!(
             entry.section,
@@ -109,7 +126,7 @@ fn the_catalog_ids_are_the_windows_ids_in_the_windows_order() {
         )
     }) {
         assert!(
-            dispatched().any(|id| id == entry.id) || ELSEWHERE.contains(&entry.id),
+            dispatched().any(|id| id == entry.id) || elsewhere.iter().any(|id| id == entry.id),
             "catalog id {:?} names no control in the window",
             entry.id
         );

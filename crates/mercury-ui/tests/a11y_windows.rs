@@ -850,7 +850,7 @@ fn each_section_constant_selects_the_section_of_its_name() {
 }
 
 #[test]
-fn the_settings_sidebar_is_a_tab_list_of_eight_tabs_with_the_chosen_one_selected() {
+fn the_settings_sidebar_lists_every_tab_with_the_chosen_one_selected() {
     let window = settings_window(section::GENERAL);
 
     let nodes = freeze(&window, "windows-settings-general");

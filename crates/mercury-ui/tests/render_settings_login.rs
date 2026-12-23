@@ -151,7 +151,9 @@ fn the_login_row_renders_in_every_state_in_the_check_box_column() {
     // The same column: the login box sits where the check boxes of the other sections do. The
     // privacy section's boxes are not inside a `LabelledRow`, the login one is, so the row's
     // label column (170 px + 12 px spacing) is added to them.
-    fixture.settings.set_section(2);
+    fixture
+        .settings
+        .set_section(mercury_ui::settings_sections::section::PRIVACY);
     fixture.settings.set_block_ads_and_trackers(true);
     let privacy = fixture.save("settings-login-privacy");
     assert!(is_a_picture(&privacy));

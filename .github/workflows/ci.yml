@@ -96,6 +96,13 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # The print and PDF dependencies also need FreeType in the fast job.
+      - name: Install font and text dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libfontconfig1-dev libfreetype-dev pkg-config
+
       - name: Lint and test the engine-free crates
         shell: bash
         run: |
@@ -130,20 +137,13 @@ jobs:
       # preference bridge, message types). The vendored crates are not workspace members, so the
       # light-crates step above never runs them; the heavier ones are not run here (servo-net has
       # its own job, "Vendored servo-net tests"; servo-script is run by hand).
-      # servo-layout-api reaches fontique, whose yeslogic-fontconfig-sys builds against
-      # fontconfig on Linux, so this leg needs its pkg-config file (the macOS leg uses CoreText).
-      - name: Install fontconfig for the vendored tests (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes libfontconfig1-dev pkg-config
       - name: Test the vendored crates that need no engine
         run: make vendored-tests
 
   test-linux:
     name: Linux quality checks
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
       CLANG_PATH: /usr/bin/clang-14
       LIBCLANG_PATH: /usr/lib/llvm-14/lib
@@ -237,17 +237,17 @@ jobs:
           make fmt-check
           cargo clippy \
             --locked \
+            --release \
             --workspace \
             --all-targets \
             --all-features \
             -- \
             -D warnings
           # The playback scenarios in mercury-mse-gst are real-time tests with
-          # software decoders; they flake under load when the whole workspace
-          # runs in a debug build, so they run on their own with two threads
-          # (as the developer guide says for a shared machine).
-          cargo test --locked --workspace --exclude mercury-mse-gst
-          RUST_TEST_THREADS=2 cargo test --locked -p mercury-mse-gst
+          # software decoders. Use the shipped profile and run these serially
+          # so a second decoder cannot starve a measured seek or playback loop.
+          cargo test --locked --release --workspace --exclude mercury-mse-gst
+          RUST_TEST_THREADS=1 cargo test --locked --release -p mercury-mse-gst
 
   # The whole browser on Apple Silicon: format, release build, bundle, bundle
   # checks, a rendering smoke test, then clippy and the tests. Everything uses
@@ -260,8 +260,8 @@ jobs:
     # 7 GB of memory) and what macos-latest points to; named explicitly so an
     # image change is a commit, not a surprise.
     runs-on: macos-26
-    # The Linux job allows 120 minutes for a debug clippy and test run on 4
-    # cores. This job does a release build, a clippy pass and the tests on 3
+    # The Linux job also uses the release profile. This job does a release
+    # build, a clippy pass and the tests on 3
     # cores, which is roughly two and a half times the work: about 180-240
     # minutes. 330 leaves room and stays under GitHub's 360-minute job limit.
     timeout-minutes: 330

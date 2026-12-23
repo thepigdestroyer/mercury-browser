@@ -53,10 +53,10 @@ pub struct InjectionSpec {
 /// Whether a download or a link is a user script or style: the path ends in `.user.js` or
 /// `.user.css`, and the content type (when known) is `text/*` (spec section 3.5).
 pub fn looks_like_userscript(url: &Url, content_type: Option<&str>) -> Option<UserContentKind> {
-    if let Some(content_type) = content_type {
-        if !content_type.starts_with("text/") {
-            return None;
-        }
+    if let Some(content_type) = content_type
+        && !content_type.starts_with("text/")
+    {
+        return None;
     }
     let path = url.path();
     if path.ends_with(".user.js") {

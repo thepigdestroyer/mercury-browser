@@ -3,14 +3,16 @@
 # Reading order of the interface, one element per line: role | label | description | flags.
 # Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
 tab-list | Settings sections | |
-tab | General | | unselected, item 0 of 8
-tab | Appearance | | selected, item 1 of 8
-tab | Tab groups | | unselected, item 2 of 8
-tab | Privacy and security | | unselected, item 3 of 8
-tab | Downloads | | unselected, item 4 of 8
-tab | Passwords | | unselected, item 5 of 8
-tab | Advanced | | unselected, item 6 of 8
-tab | Tabs | | unselected, item 7 of 8
+tab | General | | unselected, item 0 of 10
+tab | Appearance | | selected, item 1 of 10
+tab | Tab groups | | unselected, item 2 of 10
+tab | Privacy and security | | unselected, item 3 of 10
+tab | Downloads | | unselected, item 4 of 10
+tab | Passwords | | unselected, item 5 of 10
+tab | Site settings | | unselected, item 6 of 10
+tab | Advanced | | unselected, item 7 of 10
+tab | Tabs | | unselected, item 8 of 10
+tab | Site data | | unselected, item 9 of 10
 text | Appearance | |
 combobox | Theme | | collapsed, value "Follow the system"
 text | Changes the browser's own colours and the colour scheme pages are told to use. | |
@@ -18,6 +20,12 @@ checkbox | Show the home button | | unchecked
 text | Show the home button | |
 checkbox | Show the bookmarks bar | | checked
 text | Show the bookmarks bar | |
+checkbox | Open links in a new tab with ⌘-click | | unchecked
+text | Open links in a new tab with ⌘-click | |
+checkbox | Make a new tab active when it opens | | unchecked
+text | Make a new tab active when it opens | |
+checkbox | Warn before quitting with several tabs | | unchecked
+text | Warn before quitting with several tabs | |
 text | Layout | |
 radio-button | Mercury (default) | Toolbar on top, group dock at the bottom | checked, item 0 of 2
 radio-button | Classic | Tabs in the title strip, group labels | unchecked, item 1 of 2

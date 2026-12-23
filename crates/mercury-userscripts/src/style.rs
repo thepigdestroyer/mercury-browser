@@ -24,7 +24,7 @@ pub struct StyleMetadata {
 }
 
 /// The lines of a metadata block, or all of `source` when the block is absent.
-fn block_or_source<'a>(source: &'a str) -> Vec<&'a str> {
+fn block_or_source(source: &str) -> Vec<&str> {
     source.lines().map(str::trim).collect()
 }
 

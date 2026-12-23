@@ -2379,8 +2379,7 @@ fn the_rows_of_the_lists_are_where_they_are_drawn() {
         "the gap between buttons",
     );
 
-    // The tab menu: rows 188 px wide and 30 px high, 6 px from the edges; the separator before
-    // "Close tab" is 9 px high.
+    // The tab menu: 30 px rows with 9 px separators between command groups.
     let window = strip_window(strip_tabs(), 2);
     let nodes = open_tab_menu(&window, "Slint documentation");
     let rows: Vec<Rect> = nodes[1..].iter().map(|n| n.rect()).collect();
@@ -2391,7 +2390,13 @@ fn the_rows_of_the_lists_are_where_they_are_drawn() {
         approx(row.height, 30.0, "a tab menu row's height");
     }
     let ys: Vec<f32> = rows.iter().map(|r| r.y).collect();
-    assert_eq!(ys, [6.0, 36.0, 75.0, 105.0]);
+    assert_eq!(
+        ys,
+        [
+            6.0, 36.0, 66.0, 105.0, 135.0, 174.0, 204.0, 234.0, 273.0, 303.0, 333.0, 363.0, 393.0,
+            432.0, 462.0
+        ]
+    );
 
     // The bookmarks menu: 28 px rows, 1 px inside the 300 px popup, the first 6 px down.
     let window = bookmarks_window(false);

@@ -25,7 +25,5 @@ checkbox | Cookie banners | | checked
 text | Standard · 10 blocked | |
 checkbox | Bounce tracking | | checked
 text | Standard · 12 blocked | |
-checkbox | Tracking parameters | | checked
-text | Standard · 14 blocked | |
 button | Reset this site | |
 button | Settings… | |

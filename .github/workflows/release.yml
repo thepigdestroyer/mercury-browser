@@ -121,7 +121,7 @@ jobs:
     # than the runner used to publish it. Linux binaries cannot use an older
     # glibc than the one they were linked against.
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     # The archive's digest, recorded by GitHub with the job rather than as an
     # artefact; the publishing job checks the downloaded file against it.
     outputs:
@@ -219,11 +219,16 @@ jobs:
         shell: bash
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/mercury-qa-target
+          CARGO_FLAGS: --release
         run: |
           set -euo pipefail
 
           df -h /
-          make qa
+          make fmt-check lint
+          cargo test --locked --release --workspace --all-features --exclude mercury-mse-gst
+          RUST_TEST_THREADS=1 cargo test --locked --release -p mercury-mse-gst --all-features
+          cargo test --release --target-dir "${CARGO_TARGET_DIR}" --manifest-path third_party/gaol/Cargo.toml --test shared-memory
+          make test-servo-net test-servo-net-traits test-servo-storage
 
       - name: Reclaim quality-check build space
         shell: bash

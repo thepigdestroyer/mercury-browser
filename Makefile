@@ -31,6 +31,7 @@ CI_TOOLS_PATH = PATH="$(abspath $(CI_TOOLS_DIR))/bin:$$PATH"
 # macOS strips DYLD_* variables when the SIP-protected make and /bin/sh start.
 # CARGO_FLAGS adds flags to check, lint and test (for example --release).
 CARGO_FLAGS ?=
+VENDOR_TARGET = $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 PROFILE_DIR = $(if $(filter --release,$(CARGO_FLAGS)),release,debug)
 ifeq ($(shell uname -s),Darwin)
 GSTREAMER_ENV = gst_env="$$(scripts/macos/gstreamer.sh env)" && eval "$$gst_env" &&
@@ -272,7 +273,7 @@ test:
 	$(if $(COLLECT_GSTREAMER),$(GSTREAMER_ENV) "$(CARGO)" build $(CARGO_FLAGS) --package "$(APP_PACKAGE)")
 	$(if $(COLLECT_GSTREAMER),$(GSTREAMER_ENV) $(COLLECT_GSTREAMER) target/$(PROFILE_DIR)/lib)
 	$(GSTREAMER_ENV) $(TEST_LIBRARY_PATH) "$(CARGO)" test $(CARGO_FLAGS) --workspace --all-features $(if $(TEST_ARGS),-- $(TEST_ARGS))
-	"$(CARGO)" test --target-dir target --manifest-path third_party/gaol/Cargo.toml --test shared-memory
+	"$(CARGO)" test $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" --manifest-path third_party/gaol/Cargo.toml --test shared-memory
 	"$(MAKE)" test-servo-net
 	"$(MAKE)" test-servo-net-traits
 	"$(MAKE)" test-servo-storage
@@ -281,7 +282,7 @@ test:
 # Policy data). The crate has dev-dependencies and is excluded from the workspace (Cargo.toml), so
 # cargo runs it on its own manifest and Cargo.lock, like servo-net's. No GStreamer, no window.
 test-servo-net-traits:
-	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-net-traits/Cargo.toml \
 		--lib
 
@@ -297,11 +298,11 @@ test-servo-net-traits:
 # when it runs with the others. No GStreamer and no window; the first build takes about 11 minutes on 12 threads, the
 # tests a few seconds. Set RUST_TEST_THREADS=2 on a shared machine.
 test-servo-net:
-	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-net/Cargo.toml \
 		--config 'patch.crates-io.servo-net-traits.path="third_party/servo-net-traits"' \
 		--config 'patch.crates-io.servo-embedder-traits.path="third_party/servo-embedder-traits"' \
-		--features test-util,devtools,fonts/bundled_freetype --test main -- \
+		--features aws-lc-rs,test-util,devtools,fonts/bundled_freetype --test main -- \
 		--exact --skip fetch::test_file --skip filemanager_thread::test_filemanager
 
 # servo-storage's own tests (its unit tests, third_party/servo-storage/tests/main.rs: Web Locks, the IndexedDB schema facts, web
@@ -312,11 +313,11 @@ test-servo-net:
 # The traits crate's own unit tests (record_hash, key order) are in a vendored path crate that
 # servo-storage only uses as a dependency: cargo does not run them from the servo-storage line.
 test-servo-storage:
-	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-storage/Cargo.toml \
 		--config 'patch.crates-io.servo-storage-traits.path="third_party/servo-storage-traits"' \
 		--lib --tests
-	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir target \
+	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-storage-traits/Cargo.toml --lib
 
 qa:

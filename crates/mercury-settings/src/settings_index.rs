@@ -26,20 +26,29 @@ pub enum SettingsSection {
     Downloads,
     /// Saving passwords, the never-save list, saved logins and the generator.
     Passwords,
+    /// Per-site permissions and protocol handlers.
+    SiteSettings,
     /// Web features and the interface language.
     Advanced,
+    /// Tab placement, switching and saved groups.
+    Tabs,
+    /// Stored site data and exceptions.
+    SiteData,
 }
 
 impl SettingsSection {
     /// Every section, in the order the window shows them.
-    pub const ALL: [SettingsSection; 7] = [
+    pub const ALL: [SettingsSection; 10] = [
         SettingsSection::General,
         SettingsSection::Appearance,
         SettingsSection::TabGroups,
         SettingsSection::Privacy,
         SettingsSection::Downloads,
         SettingsSection::Passwords,
+        SettingsSection::SiteSettings,
         SettingsSection::Advanced,
+        SettingsSection::Tabs,
+        SettingsSection::SiteData,
     ];
 
     /// The title the window shows above the section.
@@ -51,7 +60,10 @@ impl SettingsSection {
             SettingsSection::Privacy => "Privacy and security",
             SettingsSection::Downloads => "Downloads",
             SettingsSection::Passwords => "Passwords",
+            SettingsSection::SiteSettings => "Site settings",
             SettingsSection::Advanced => "Advanced",
+            SettingsSection::Tabs => "Tabs",
+            SettingsSection::SiteData => "Site data",
         }
     }
 
@@ -64,7 +76,10 @@ impl SettingsSection {
             SettingsSection::Privacy => 3,
             SettingsSection::Downloads => 4,
             SettingsSection::Passwords => 5,
-            SettingsSection::Advanced => 6,
+            SettingsSection::SiteSettings => 6,
+            SettingsSection::Advanced => 7,
+            SettingsSection::Tabs => 8,
+            SettingsSection::SiteData => 9,
         }
     }
 }
@@ -107,6 +122,12 @@ const ENTRIES: &[SettingsEntry] = &[
         section: SettingsSection::General,
         title: "Home page",
         keywords: &["start page", "home", "url", "address", "website"],
+    },
+    SettingsEntry {
+        id: "open-at-login",
+        section: SettingsSection::General,
+        title: "Open Mercury Browser at login",
+        keywords: &["startup", "login items", "macos"],
     },
     SettingsEntry {
         id: "default-zoom",
@@ -160,6 +181,32 @@ const ENTRIES: &[SettingsEntry] = &[
         section: SettingsSection::Appearance,
         title: "Show the bookmarks bar",
         keywords: &["bookmarks", "favourites", "bar", "toolbar"],
+    },
+    SettingsEntry {
+        id: "command-click-opens-tab",
+        section: SettingsSection::Appearance,
+        title: "Open links in a new tab with ⌘-click",
+        keywords: &["command", "click", "link"],
+    },
+    SettingsEntry {
+        id: "new-tab-becomes-active",
+        section: SettingsSection::Appearance,
+        title: "Make a new tab active when it opens",
+        keywords: &["foreground", "activate"],
+    },
+    SettingsEntry {
+        id: "warn-before-quitting",
+        section: SettingsSection::Appearance,
+        title: "Warn before quitting with several tabs",
+        keywords: &["quit", "confirm", "close"],
+    },
+    SettingsEntry {
+        id: "palette",
+        section: SettingsSection::Appearance,
+        title: "Palette",
+        keywords: &[
+            "colours", "colors", "signal", "forest", "abyss", "glacier", "ember",
+        ],
     },
     SettingsEntry {
         id: "layout",
@@ -324,6 +371,12 @@ const ENTRIES: &[SettingsEntry] = &[
         keywords: &["downloads", "save as", "prompt", "folder"],
     },
     SettingsEntry {
+        id: "keep-finished",
+        section: SettingsSection::Downloads,
+        title: "Remove finished downloads",
+        keywords: &["keep", "clear", "automatic"],
+    },
+    SettingsEntry {
         id: "pdf",
         section: SettingsSection::Downloads,
         title: "PDF files",
@@ -362,6 +415,18 @@ const ENTRIES: &[SettingsEntry] = &[
         title: "Password generator",
         keywords: &["passwords", "generate", "random", "length", "symbols"],
     },
+    SettingsEntry {
+        id: "site-settings.defaults",
+        section: SettingsSection::SiteSettings,
+        title: "Site permissions",
+        keywords: &["rules", "camera", "microphone", "location", "defaults"],
+    },
+    SettingsEntry {
+        id: "site-settings.handlers",
+        section: SettingsSection::SiteSettings,
+        title: "Protocol handlers",
+        keywords: &["mailto", "links", "web apps"],
+    },
     // Advanced
     SettingsEntry {
         id: "experimental-web-features",
@@ -383,10 +448,52 @@ const ENTRIES: &[SettingsEntry] = &[
         ],
     },
     SettingsEntry {
+        id: "swipe-navigation",
+        section: SettingsSection::Advanced,
+        title: "Swipe with two fingers to go back and forward",
+        keywords: &["trackpad", "gesture", "navigation"],
+    },
+    SettingsEntry {
         id: "language",
         section: SettingsSection::Advanced,
         title: "Language",
         keywords: &["language", "locale", "english", "translation", "interface"],
+    },
+    SettingsEntry {
+        id: "new-tab-position",
+        section: SettingsSection::Tabs,
+        title: "Open new tabs",
+        keywords: &["position", "opener", "start", "end"],
+    },
+    SettingsEntry {
+        id: "switch-to-new-tab",
+        section: SettingsSection::Tabs,
+        title: "Switch to a new tab at once",
+        keywords: &["select", "activate", "background"],
+    },
+    SettingsEntry {
+        id: "return-to-opener",
+        section: SettingsSection::Tabs,
+        title: "Return to the opener when a tab closes",
+        keywords: &["previous", "parent"],
+    },
+    SettingsEntry {
+        id: "auto-close-after",
+        section: SettingsSection::Tabs,
+        title: "Close idle tabs",
+        keywords: &["automatic", "inactive"],
+    },
+    SettingsEntry {
+        id: "site-data.sites",
+        section: SettingsSection::SiteData,
+        title: "Stored site data",
+        keywords: &["cookies", "storage", "indexeddb", "remove"],
+    },
+    SettingsEntry {
+        id: "site-data.exceptions",
+        section: SettingsSection::SiteData,
+        title: "Certificate exceptions",
+        keywords: &["https", "hsts", "revoke"],
     },
 ];
 

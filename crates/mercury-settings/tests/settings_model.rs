@@ -112,7 +112,14 @@ const DEFAULT_FILE: &str = r#"{
   "developer": {
     "remote_debugging": false
   },
-  "language": null
+  "language": null,
+  "tabs": {
+    "new_tab_position": "end",
+    "switch_to_new_tab": false,
+    "return_to_opener": false,
+    "auto_close_after": null,
+    "saved_group_presets": []
+  }
 }
 "#;
 
