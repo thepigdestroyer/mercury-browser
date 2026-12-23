@@ -538,6 +538,20 @@ impl Selection {
         ))
     }
 
+    // Mercury: A11Y-2 EE6-C. The focus end, beside composed_anchor_position: the selection the
+    // accessibility tree reports needs both ends.
+    pub(crate) fn composed_focus_position(&self) -> Option<RootedSelectionBoundary> {
+        let range = self.range.borrow();
+        let range = range.as_ref()?;
+        let (container, offset) = match self.direction.get() {
+            Direction::Forwards => (range.end.container.as_rooted(), range.end.offset),
+            _ => (range.start.container.as_rooted(), range.start.offset),
+        };
+        Some(RootedSelectionBoundary::new_with_utf16_offset(
+            container, offset,
+        ))
+    }
+
     /// <https://w3c.github.io/selection-api/#dfn-anchor>
     fn live_anchor_node(&self, cx: &mut JSContext) -> Option<DomRoot<Node>> {
         self.active_range(cx)
@@ -1883,6 +1897,10 @@ impl<'no_gc> VisibleSelectionFlagUpdate<'no_gc> {
         character_data: &CharacterData,
         range: Option<RangeAny<Utf32CodeUnits>>,
     ) {
+        // Mercury: A11Y-2 EE6-C. The text node's selection changed: its Label carries the new one.
+        crate::dom::document::accessibility_attributes::damage_for_selection_change(
+            character_data.upcast::<Node>(),
+        );
         if character_data.set_text_run_selection(range, self.paints_caret) {
             self.needs_new_display_list = true;
         } else {

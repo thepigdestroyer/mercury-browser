@@ -160,8 +160,146 @@ All test files named below are run by the workspace member `crates/mercury-engin
 - **Tested by:** the test itself, run by `cargo test -p mercury-engine-tests --test counter_styles`.
 - **Drop when:** with the counter styles work.
 
-## Removing this directory
+## Changes: page accessibility (lane a11y-2, A11Y-2 scaffold)
 
+The scaffold adds the engine glue as stubs that return the neutral value. Each hook line calls one stub; the
+tasks that fill them in are named in each entry.
+
+### Text-run hook in `update_children_from_dom_node` — `accessibility/accessibility_node.rs`, new `accessibility/text_runs.rs`
+
+- **What:** `update_children_from_dom_node` calls `text_runs::update_children(...)` before it walks the DOM children. The
+  stub changes nothing. Filled in by A11Y-2 task 10 (EE6-B): text runs as children of a label.
+- **Why:** the hook must sit where the child list is built, so the runs are kept in the same update as their label.
+- **Tested by:** `cargo check` of this crate (the stub compiles); the engine tests with task 10.
+- **Drop when:** the text-run work is merged upstream, or the lane is dropped.
+
+### Text-value hook in `update_properties_from_dom_node` — `accessibility/accessibility_node.rs`, new `accessibility/text_runs.rs`
+
+- **What:** the text branch calls `text_runs::text_value(dom_node)` and sets the value when it returns `Some`. The stub
+  returns `None`, so the old `text_content()` branch still runs. Filled in by A11Y-2 task 10.
+- **Why:** a text run's value must come from the rendered text (after `text-transform`), not the DOM text.
+- **Tested by:** `cargo check`; the engine tests with task 10.
+- **Drop when:** as above.
+
+### Bounds hook in `update_node_from_layout` — `accessibility/accessibility_node.rs`, new `accessibility/geometry.rs`
+
+- **What:** `update_node_from_layout` asks `geometry::bounds_for(self, dom_node, context)` for
+  this node's bounds and keeps the answer in preference to the box-area query. `bounds_for` is
+  the union of the node's border boxes, transformed by the reference-frame transforms of the
+  stacking context tree (`reference_frame_transform` walks the scroll tree and multiplies only
+  `ReferenceFrame` nodes, never a scroll offset), as an axis-aligned `accesskit::Rect`. A
+  `display: contents` node has no box: `geometry::contents_bounds` (a second hook at the end of
+  `update_subtree`, after the children were updated) sets its bounds to the union of its
+  children's, so nested contents nodes resolve bottom-up. `set_scroll_offset` takes the scroll
+  tree node being applied and a predicate: a child whose spatial chain does not contain that
+  scroll node (a `position: fixed` header) is not translated, and any old translation is cleared
+  (`AccessibilityTree::handle_pending_scroll_updates` finds the scroll node by its external id).
+  `AccessibilityNode` keeps the last applied scroll index for the re-apply after new children.
+- **Why:** a node's bounds must come from its fragments, including nodes whose box has no area
+  of its own (the `TODO(#47164)` case), a rotated element must have its AABB, and a fixed header
+  must not drift when the page scrolls.
+- **Tested by:** `cargo check` of this crate; the pure helpers in `crates/mercury-a11y/tests/geometry.rs`;
+  the engine tests `crates/talaria-servo/tests/a11y_geometry.rs` (`headless_servo_*`, run by
+  `make test-a11y-pages` where Servo can render).
+- **Drop when:** upstream resolves #47163, #47164 and #47166.
+
+### Update-gate hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/damage.rs`
+
+- **What:** `update_tree` builds the `AccessibilityUpdate`, marks whether it is layout-only (no
+  DOM damage, no action, no announcement, no focus change) and asks `damage::gate(self, &update)`
+  before it walks anything: a layout-only update that comes less than 250 ms after the last sent
+  one is dropped entirely (it has no structural change and the next reflow recomputes the same
+  bounds; `UpdateGate` from `mercury_a11y::gate`). A first tree, a focus change, a DOM change,
+  an action and an announcement always flush. The other half is scoping: the layout-roots path in
+  `layout_impl.rs` calls `damage::note_layout_roots`, which puts `Layout` damage on the laid-out
+  roots instead of the document root, so the tree updates only those subtrees. There is no timer
+  for the trailing edge: the next reflow after the interval sends, so the last frame of an
+  animation can stay unsent until the next reflow of any kind.
+- **Why:** a page that changes every frame must not send a tree update every frame.
+- **Tested by:** the pure `UpdateGate` tests in `crates/mercury-a11y/tests/gate.rs`;
+  `crates/talaria-servo/tests/a11y_perf.rs` (`headless_servo_layout_only_damage_is_coalesced` and
+  the printed counters, run by hand where Servo can render).
+- **Drop when:** upstream coalesces accessibility updates itself.
+
+### Live-region hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/live.rs`
+
+- **What:** `update_tree` calls `live::finish(self, &mut update, announcements)`, where `announcements`
+  are the `ariaNotify()` announcements drained from the reflow request into `AccessibilityContext`.
+  `live.rs` keeps the regions it has seen, their last text and a 20-per-second speech budget
+  (`mercury_a11y::live::Announcer`). A live node gets AccessKit's `live` and `live_atomic`; the text
+  spoken by `Announcer::observe` (nothing on first sight, the whole text of an atomic region, the
+  added text otherwise, nothing while `aria-busy`) becomes the node's `value` and `label`. Each
+  announcement becomes a transient `Alert` (`priority: "high"`) or `Status` child of the root with a
+  fresh node id, `live`, `value` and `label`; the next update removes it. The helpers this needs in
+  the tree's own files: `AccessibilityNode::{set_live, push_child, remove_child}`,
+  `AccessibilityTree::{opaque_for_id, root_node, insert_node}` and the shared `allocate_node_id`.
+- **Why:** live regions must reach the platform adapter as `live` nodes in the same update as the
+  change, and loading a page must stay silent (the value is held back on first sight).
+- **Tested by:** the pure rules in `crates/mercury-a11y/tests/{live,announce}.rs`; engine
+  `crates/talaria-servo/tests/a11y_live.rs` (`headless_servo_*`, run by `make test-a11y-pages` where
+  Servo can render).
+- **Drop when:** upstream implements live regions and an announcement API.
+
+### Text runs for the accessibility tree (EE6-B) — `accessibility/text_runs.rs`, `accessibility/{accessibility_node,accessibility_tree,dom_adapter,semantics}.rs`, `dom.rs`, `layout_impl.rs`
+
+- **What:** `text_runs.rs` walks the fragment tree once per accessibility update that needs text
+  (`FragmentTree::find`; `layout_impl.rs` gains a `fragment_tree()` accessor) and collects every
+  `Fragment::Text` rectangle, its character range and its per-character advances (a glyph's advance
+  spread over the characters it covers, plus the justification adjustment on word separators),
+  keyed by `Arc::as_ptr(&run_data)` (`dom.rs` `NodeExt::text_run_data`). A text node becomes a
+  `Label` (D-EE6-1, `semantics.rs`) whose value is layout's rendered text; its `TextRun` children
+  come from `mercury_a11y::text::build_runs` (one per line fragment, split at AccessKit's 255
+  characters, capped per D-EE6-4 with counters in `UpdateCounters`). `accessibility_node.rs` owns
+  the synthetic run children (`text_run_children`, reconciled after the DOM child diff) and threads
+  the `AccessibilityContext` into `update_children_from_dom_node`. A text control gets its
+  widget's text runs flattened onto it (`dom_adapter::text_control_text_nodes`); a password gets
+  none (D7). `accessibility_tree.rs` shares one node-id counter and creates and drops the
+  synthetic nodes.
+- **Why:** AccessKit's platform adapters expose no text without `TextRun` descendants of a `Label`
+  (a11y-2 finding F1), and a screen reader needs geometry, character lengths and word starts to
+  read, navigate and select text.
+- **Upstream:** `accessibility/accessibility_node.rs` `update_properties_from_dom_node` (the raw
+  text-node value), `update_children_from_dom_node`; open servo#47164 (text fragments) and #49870
+  (rendered text of hidden whitespace).
+- **Tested by:** `crates/mercury-a11y` tests (light); `headless_servo_*` tests in
+  `crates/talaria-servo/tests/a11y_text.rs` with `tests/pages/a11y/text-runs-*.html` and
+  `text-controls.html` (they need a GL context).
+- **Drop when:** upstream servo#47164 (and its text-run follow-ups) land.
+
+### Selection on the text runs (EE6-C) — `accessibility/text_runs.rs`, `accessibility/{accessibility_node,accessibility_tree}.rs`, `accessibility/mod.rs`, `layout_impl.rs`
+
+- **What:** the runs keep their specs (DOM offsets per character) so `text_runs::apply_selection` clips
+  the reflow's `AccessibilitySelection` (from `accessibility/mod.rs`'s context, filled by
+  `layout_impl.rs` from the reflow request) onto a `Label`'s runs or maps a text control's range,
+  setting `text_selection` on the node; a `SetTextSelection` action's run positions are translated
+  to DOM offsets in `AccessibilityUpdate::finalize`.
+- **Why:** AccessKit's selection is `TextPosition`s in the text runs; script needs DOM offsets back.
+- **Upstream:** none in 0.8.
+- **Tested by:** the engine selection tests in `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context).
+- **Drop when:** upstream resolves servo#47164 and handles accessibility selection itself.
+
+### Table hook in `update_tree` — `accessibility/accessibility_tree.rs`, new `accessibility/tables.rs`
+
+- **What:** `update_tree` calls `tables::finish(self, &mut update)`. For every damaged table (the
+  table, a row or a cell changed) it builds `mercury_a11y::tables::analyze_table` once and copies
+  the counts onto the table, the indices, spans and index texts onto the cells, `aria-sort` onto
+  the header cells, and a `headers` attribute onto the cells' `labelled_by`. A layout table (the
+  Firefox heuristic) gets `LayoutTable`/`LayoutTableRow`/`LayoutTableCell` roles. A list item gets
+  `position_in_set`/`size_of_set` and a `ListMarker` child (its text from
+  `HostState::list_marker_text`: the list style and the item's position; the counter pass's number
+  is not reachable from the adapter, so `start`/`value` are not applied). The marker child is kept
+  apart from the DOM children like the text runs: `AccessibilityNode::detach_list_marker` runs
+  before the DOM child diff, `append_list_marker` puts it back after it. `AccessibilityNode` also
+  gains `with_accesskit_node`, the one way the glue changes an AccessKit node in place.
+- **Why:** tables and lists need their row, column and position data in the same update as their
+  cells.
+- **Tested by:** the pure `crates/mercury-a11y/tests/{tables,lists,layout_table}.rs`; engine
+  `crates/talaria-servo/tests/a11y_tables.rs` (pages `tables-data.html`, `tables-layout.html`,
+  `tables-aria-grid.html`, `lists.html`; `headless_servo_*`, run by `make test-a11y-pages` where
+  Servo can render).
+- **Drop when:** upstream maps the table model itself.
+
+## Removing this directory
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
 `third_party/vendor.toml`, `third_party/patches/servo-layout.patch` and this directory
 once Mercury no longer needs to change the crate.

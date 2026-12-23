@@ -5,6 +5,8 @@
 use std::marker::PhantomData;
 // Mercury: backport of servo/servo#48253 (cd332167d). Drop at the bump that has it.
 use std::sync::atomic::Ordering;
+// Mercury: A11Y-2 EE6-B.
+use std::sync::Arc;
 
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use layout_api::{
@@ -28,7 +30,7 @@ use crate::cell::{ArcRefCell, WeakRefCell};
 use crate::context::LayoutContext;
 use crate::dom_traversal::{Contents, NodeAndStyleInfo};
 use crate::flexbox::FlexLevelBox;
-use crate::flow::inline::text_run::TextRun;
+use crate::flow::inline::text_run::{SharedTextRunData, TextRun};
 use crate::flow::inline::{
     InlineFormattingContext, InlineItem, SharedInlineStyles, WeakInlineItem,
 };
@@ -532,6 +534,9 @@ pub(crate) trait NodeExt<'dom> {
     fn is_html_br_element(&self) -> bool;
     /// Return true if the element is an HTML `<wbr>` element.
     fn is_html_wbr_element(&self) -> bool;
+    /// Mercury: A11Y-2 EE6-B. The shared data of this text node's text run (its transformed text
+    /// and offset map), for the accessibility text-run walk (`accessibility/text_runs.rs`).
+    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>>;
     /// Returns the relevant data wrapping into respective struct and its size in pixels.
     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)>;
     fn as_canvas(&self) -> Option<(CanvasInfo, PhysicalSize<f64>)>;
@@ -614,6 +619,16 @@ impl<'dom> NodeExt<'dom> for ServoLayoutNode<'dom> {
     fn is_html_wbr_element(&self) -> bool {
         self.as_html_element()
             .is_some_and(|element| element.local_name() == &local_name!("wbr"))
+    }
+
+    // Mercury: A11Y-2 EE6-B.
+    fn text_run_data(&self) -> Option<Arc<SharedTextRunData>> {
+        let inner = self.inner_layout_data()?;
+        let self_box = inner.self_box.borrow();
+        match self_box.as_ref()? {
+            LayoutBox::Text(text_run) => Some(text_run.borrow().run_data.clone()),
+            _ => None,
+        }
     }
 
     fn as_image(&self) -> Option<(ImageInfo, PhysicalSize<f64>)> {

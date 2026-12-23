@@ -154,6 +154,7 @@ use crate::dom::css::cssstyledeclaration::{
     CSSModificationAccess, CSSStyleDeclaration, CSSStyleOwner,
 };
 use crate::dom::customelementregistry::CustomElementRegistry;
+use crate::dom::document::accessibility_attributes; // Mercury: A11Y-2 EE6-C
 use crate::dom::document::focus::FocusableArea;
 use crate::dom::document::{
     AbortReason, AnimationFrameCallback, Document, SameOriginDescendantNavigablesIterator,
@@ -2879,6 +2880,10 @@ impl Window {
                     damage,
                     focused_element,
                     rooted_nodes_for_integrity_check,
+                    // Mercury: A11Y-2 EE6-C. The document and control selection for the text runs.
+                    selection: accessibility_attributes::selection_state(&document),
+                    // Mercury: A11Y-2 (EE8): ariaNotify() announcements queued since the last reflow.
+                    announcements: document.accessibility_data_mut().drain_announcements(),
                 })
             } else {
                 None

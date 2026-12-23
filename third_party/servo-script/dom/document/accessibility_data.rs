@@ -3,15 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 use js::context::NoGC;
-use layout_api::{AccessibilityDamage, TrustedNodeAddress};
+use layout_api::{AccessibilityDamage, Announcement, TrustedNodeAddress};
 use rustc_hash::{FxHashMap, FxHashSet};
 use script_bindings::cell::DomRefCell;
 use script_bindings::root::Dom;
 use servo_config::pref;
+use std::collections::VecDeque;
 use style::dom::OpaqueNode;
 
 use crate::dom::Node;
 use crate::dom::bindings::trace::NoTrace;
+use crate::dom::document::accessibility_notify::{MAX_ANNOUNCEMENTS, MAX_ANNOUNCEMENT_CHARACTERS};
 
 #[derive(Clone, Default, JSTraceable, MallocSizeOf)]
 #[cfg_attr(crown, crown::unrooted_must_root_lint::must_root)]
@@ -23,6 +25,10 @@ pub(crate) struct AccessibilityData {
     /// Damage to the accessibility tree as a result of DOM mutations. This is drained and sent to
     /// the accessibility tree during reflow.
     pending_damage: DomRefCell<FxHashMap<Dom<Node>, NoTrace<AccessibilityDamage>>>,
+
+    /// Mercury: A11Y-2 (EE8). The `ariaNotify()` announcements queued since the last reflow,
+    /// bounded (see `accessibility_notify.rs`). Drained into the reflow request.
+    announcements: DomRefCell<VecDeque<NoTrace<Announcement>>>,
 }
 
 impl AccessibilityData {
@@ -108,6 +114,27 @@ impl AccessibilityData {
         pending_damage
             .drain()
             .map(|(node, damage)| (node.to_trusted_node_address(), damage.0))
+            .collect()
+    }
+
+    /// Mercury: A11Y-2 (EE8). Queue one `ariaNotify()` announcement: bounded to
+    /// [`MAX_ANNOUNCEMENTS`] entries (the oldest is dropped) and
+    /// [`MAX_ANNOUNCEMENT_CHARACTERS`] characters. No content is ever logged.
+    pub(crate) fn queue_announcement(&self, text: String, high: bool) {
+        let queue = &mut self.announcements.borrow_mut();
+        if queue.len() >= MAX_ANNOUNCEMENTS {
+            queue.pop_front();
+        }
+        let text: String = text.chars().take(MAX_ANNOUNCEMENT_CHARACTERS).collect();
+        queue.push_back(NoTrace(Announcement { text, high }));
+    }
+
+    /// Mercury: A11Y-2 (EE8). Take the queued announcements for the next reflow.
+    pub(crate) fn drain_announcements(&self) -> Vec<Announcement> {
+        self.announcements
+            .borrow_mut()
+            .drain(..)
+            .map(|announcement| announcement.0)
             .collect()
     }
 }

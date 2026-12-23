@@ -23,13 +23,12 @@
 //!
 //! `Focus`, `Blur`, `Click`, `SetValue`, `ReplaceSelectedText`, `ScrollIntoView`, `ScrollToPoint`,
 //! `ScrollUp`, `ScrollDown`, `ScrollLeft`, `ScrollRight`, `Increment`, `Decrement`, `Expand`,
-//! `Collapse`, `ShowContextMenu`.
+//! `Collapse`, `ShowContextMenu`, `SetTextSelection`.
 //!
 //! The `match` in [`perform_on_target`] has no wildcard arm: a variant that a later AccessKit adds
 //! stops this file from compiling, and has to be placed on purpose. The actions that are not
-//! implemented (`CustomAction`, the two tooltip actions, `SetScrollOffset`, `SetTextSelection`
-//! until EE6 and `SetSequentialFocusNavigationStartingPoint`) return with one `debug` line that
-//! names the action.
+//! implemented (`CustomAction`, the two tooltip actions, `SetScrollOffset` and
+//! `SetSequentialFocusNavigationStartingPoint`) return with one `debug` line that names the action.
 //!
 //! # User activation (decision D6, OD-5)
 //!
@@ -63,6 +62,7 @@ use script_bindings::codegen::GenericBindings::WindowBinding::{ScrollBehavior, W
 use script_bindings::inheritance::Castable;
 use script_bindings::root::DomRoot;
 use script_bindings::str::DOMString;
+use servo_base::text::{AssumeUnder4GB, Utf32CodeUnits, Utf32CodeUnitsOrNodeOffset};
 use style::Atom;
 use stylo_dom::ElementState;
 use webrender_api::units::LayoutVector2D;
@@ -76,8 +76,11 @@ use crate::dom::event::{EventBubbles, EventCancelable, EventComposed};
 use crate::dom::eventtarget::EventTarget;
 use crate::dom::html::form_controls::input_type::{InputType, ValueChangeEvents};
 use crate::dom::html::form_controls::text_control::TextControlElement;
+use crate::dom::html::form_controls::text_input::SelectionDirection;
 use crate::dom::node::focus::FocusTrigger;
 use crate::dom::node::{Node, NodeTraits, from_untrusted_node_address};
+use crate::dom::selection_range::RootedSelectionBoundary;
+use crate::dom::text::Text;
 use crate::dom::types::{
     Element, HTMLDetailsElement, HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement,
 };
@@ -183,13 +186,12 @@ fn perform_on_target(
             scroll_by_unit(cx, &element, action, data)
         },
         Action::ShowContextMenu => show_context_menu(cx, &element),
+        Action::SetTextSelection => set_text_selection(cx, node, data),
         // Not implemented: nothing advertises them (`mercury_a11y::actions::SUPPORTED_ACTIONS`).
-        // `SetTextSelection` waits for the text work of the next wave (EE6).
         Action::CustomAction |
         Action::HideTooltip |
         Action::ShowTooltip |
         Action::SetScrollOffset |
-        Action::SetTextSelection |
         Action::SetSequentialFocusNavigationStartingPoint => {
             debug!("accessibility action {action:?} is not supported");
         },
@@ -507,6 +509,73 @@ fn replace_selected_text(cx: &mut JSContext, element: &Element, data: Option<Act
         return;
     };
     edit_text_control(cx, element, &value, false);
+}
+
+/// `SetTextSelection`: make the selection of a text control, or the document selection at a text
+/// node, the one assistive technology asked for.
+///
+/// Layout translates the request's run positions into DOM offsets before script sees it
+/// (`text_runs::action_data_in_dom_offsets`): `character_index` is a UTF-32 offset in the target's
+/// text (the value of a text control), and both ends name the target.
+fn set_text_selection(cx: &mut JSContext, node: &Node, data: Option<ActionData>) {
+    let Some(ActionData::SetTextSelection(selection)) = data else {
+        debug!("accessibility action SetTextSelection: no selection was sent");
+        return;
+    };
+    let anchor = selection.anchor.character_index;
+    let focus = selection.focus.character_index;
+
+    if let Some(input) = node.downcast::<HTMLInputElement>() {
+        set_control_selection(cx, input.upcast(), input, anchor, focus);
+    } else if let Some(textarea) = node.downcast::<HTMLTextAreaElement>() {
+        set_control_selection(cx, textarea.upcast(), textarea, anchor, focus);
+    } else if let Some(text) = node.downcast::<Text>() {
+        set_document_selection(cx, text, anchor, focus);
+    } else {
+        debug!("accessibility action SetTextSelection: the target has no text");
+    }
+}
+
+/// Put the selection `anchor..focus` (UTF-32 offsets in the value) on a text control, focusing it
+/// first: a person who sets a selection is putting the caret in the control.
+fn set_control_selection(
+    cx: &mut JSContext,
+    element: &Element,
+    control: &dyn TextControlElement,
+    anchor: usize,
+    focus: usize,
+) {
+    if !element.focus_state() {
+        element
+            .upcast::<Node>()
+            .run_the_focusing_steps(cx, None, FocusTrigger::Script);
+    }
+    let value = control.value_text();
+    let to_utf16 =
+        |offset: usize| Utf32CodeUnits(offset as u32).to_utf16_code_units_in(AssumeUnder4GB, &value.str());
+    let direction = if focus < anchor {
+        SelectionDirection::Backward
+    } else {
+        SelectionDirection::Forward
+    };
+    control
+        .text_input_mut()
+        .set_selection_range_utf16(to_utf16(anchor), to_utf16(focus), direction);
+    control.maybe_update_shared_selection();
+}
+
+/// Put the document selection at `anchor..focus` (UTF-32 offsets in the text node).
+fn set_document_selection(cx: &mut JSContext, text: &Text, anchor: usize, focus: usize) {
+    let Some(selection) = text.owner_document().selection() else {
+        return;
+    };
+    let boundary = |offset: usize| {
+        RootedSelectionBoundary::new_with_utf32_offset(
+            DomRoot::from_ref(text.upcast()),
+            Utf32CodeUnitsOrNodeOffset(offset as u32),
+        )
+    };
+    selection.set_anchor_and_focus(cx, &boundary(anchor), &boundary(focus));
 }
 
 /// Type `text` into a text field or text area, over the selection (all of the text when

@@ -130,13 +130,15 @@ cargo test --release -p mercury-a11y
 - `tests/snapshot.rs` and `tests/snapshots/*.txt` pin the text format of a tree (`mercury_a11y::snapshot::dump`) and a golden of a hand-built page with iframes; bless with `MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-a11y --test snapshot`.
 - `crates/mercury-ui/tests/a11y_page_node.rs` checks that exactly one `main` node labelled "Page content" exists in every state of the main window.
 
-The tests that start a real headless Servo and read a live page's tree (`crates/talaria-servo/tests/a11y_pages.rs`, `a11y_actions.rs`, `a11y_frames.rs`, pages in `tests/pages/a11y/`) are named `headless_servo_<what>` and are `#[ignore]`d: they need a GL context, so `make test` skips them. Run them where Servo can render, one thread at a time:
+The tests that start a real headless Servo and read a live page's tree (`crates/talaria-servo/tests/a11y_pages.rs`, `a11y_actions.rs`, `a11y_frames.rs`, `a11y_text.rs`, pages in `tests/pages/a11y/`) are named `headless_servo_<what>` and are `#[ignore]`d: they need a GL context, so `make test` skips them. Run them where Servo can render, one thread at a time:
 
 ```bash
 make test-a11y-pages
 ```
 
 The macOS CI job runs the same target. A person with VoiceOver does the last check (`hands-on-checklist.md`, "VoiceOver on web pages").
+
+On Linux, `mercury-a11y` is built and tested like anywhere else (it is engine-free, with no macOS-only code): `tests/bridge_linux_events.rs` pins what the AT-SPI adapter sends (the initial tree request activates the shown tab once, a repeat does nothing, a detach then attach activates it again) and that a live node reaches the bridge with a label, which is the name AT-SPI announces it by. `cargo check --target x86_64-unknown-linux-gnu -p mercury-a11y` is left to the train's Linux leg: a Mac has no Linux target installed. The roles AT-SPI maps differently (`ListMarker`, the layout-table roles, `Label` with text ranges) are listed in the lane report.
 8. A new component gets a headless test that finds its controls by role and label, presses each default action, runs `assert_labelled` in every state and compares its reading order with a golden file. A test file starts with `#![cfg(feature = "test-support")]` and `mod common;`.
 9. Edits to `main-window.slint` stay line-level and carry a `// a11y-base` comment, so the layout rewrite can find them and move them.
 10. A field that hides what is typed never hands its text on. Slint's std `LineEdit` binds `accessible-value` to its text, and AccessKit passes that on for a password field as well: macOS gives it unmasked to any program with accessibility access, as the value of a "secure text field". A password field is therefore a `SecretField` (`ui/passwords/secret-field.slint`) or a `RequestField` (`ui/dialogs/page-request-parts.slint`), which set `accessible-value` to nothing, and never a `LineEdit` with `input-type: password`. `tests/a11y_secrets.rs` fails for a password input type anywhere else, and `a11y_windows.rs` and `a11y_page_ui.rs` type into both components and read the value back. (A password the person asked to see, with Show in Settings > Passwords, is read aloud by design; a generated one too.)

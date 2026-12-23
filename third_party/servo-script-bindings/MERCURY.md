@@ -84,3 +84,14 @@ or Servo gives capture its own preference.
    instead of the page's (spec D-E6: a Rust hook, not `useSystemCompartment`, which would also
    replace the runtime's trusted principals). `lib.rs` declares `pub mod mercury;`.
    Drop when Servo has content-script worlds.
+
+### a11y-2: `ariaNotify()` WebIDL (EE8, 9 Dec 2026)
+
+7. **new `webidls/ARIANotify.webidl`:** the W3C ARIA draft's `ARIANotifyMixin`
+   (`undefined ariaNotify(DOMString announcement, optional AriaNotifyOptions options = {})`),
+   `AriaNotifyOptions { AriaNotifyPriority priority = "normal" }`, the enum
+   `AriaNotifyPriority { "normal", "high" }`, and `Element includes ARIANotifyMixin; Document includes
+   ARIANotifyMixin;`. No `Bindings.conf` entry: the method takes no `JSContext` and no realm. The
+   generated `AriaNotify` trait methods are implemented in `servo-script`'s `element.rs` and
+   `document.rs` (see `third_party/servo-script/MERCURY.md`). Drop when a Servo release carries the
+   same IDL.

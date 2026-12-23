@@ -34,6 +34,7 @@ use std::time::Instant;
 use accesskit::{ActionRequest, Role};
 use i_slint_backend_winit::MercuryPageAccessibility;
 use mercury_a11y::bridge::{Bridge, Command};
+use mercury_a11y::graft::PendingUpdates;
 use mercury_ui::MainWindow;
 use slint::ComponentHandle;
 use talaria_core::TabId;
@@ -48,6 +49,10 @@ pub(crate) const PAGE_LABEL: &str = "Page content";
 /// The most actions kept while the engine is busy.
 const MAX_QUEUED_ACTIONS: usize = 64;
 
+/// The most nodes one merged page-tree update may hold before a new one starts (EE11): a burst of
+/// updates becomes one `accesskit_consumer` pass on the main thread.
+const MAX_MERGED_NODES: usize = 4096;
+
 struct Shell {
     bridge: RefCell<Bridge>,
     /// Commands the bridge returned that the engine's pump has not executed yet.
@@ -55,6 +60,8 @@ struct Shell {
     /// Actions that arrived while the engine was busy (it is, during its own pump); sent by the
     /// next pump, in order. A press that does nothing is the worst failure for a screen reader user.
     actions: RefCell<VecDeque<ActionRequest>>,
+    /// Page-tree updates waiting for the next pump, merged per tree (EE11).
+    pending_updates: RefCell<PendingUpdates>,
     window: slint::Weak<MainWindow>,
 }
 
@@ -76,6 +83,7 @@ pub(crate) fn install(window: &MainWindow) {
         bridge: RefCell::new(Bridge::new()),
         pending: RefCell::new(VecDeque::new()),
         actions: RefCell::new(VecDeque::new()),
+        pending_updates: RefCell::new(PendingUpdates::new(MAX_MERGED_NODES)),
         window: window.as_weak(),
     });
     SHELL.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&shell)));
@@ -168,13 +176,29 @@ impl Shell {
         crate::engine::request_pump();
     }
 
-    /// One update of a tab's page tree, from the engine's delegate.
+    /// One update of a tab's page tree, from the engine's delegate. It is merged with the updates
+    /// of the same tree that the window has not received yet (a burst is one pass for the
+    /// assistive technology), and the pump delivers the result.
     fn deliver(&self, tab: TabId, update: accesskit::TreeUpdate) {
         let Some(update) = self.bridge.borrow_mut().update_from(tab.value(), update) else {
             return;
         };
-        if let Some(window) = self.window.upgrade() {
-            window.window().push_page_update(update);
+        self.pending_updates.borrow_mut().push(update);
+        crate::engine::request_pump();
+    }
+
+    /// Deliver every merged page-tree update, in order.
+    fn flush_updates(&self) {
+        let window = self.window.upgrade();
+        loop {
+            // The borrow ends before the update is delivered (a delivery may pump).
+            let next = { self.pending_updates.borrow_mut().take() };
+            let Some(update) = next else {
+                break;
+            };
+            if let Some(window) = &window {
+                window.window().push_page_update(update);
+            }
         }
     }
 
@@ -248,6 +272,7 @@ impl Shell {
                 }
             }
         }
+        self.flush_updates();
         if let Some(runtime) = runtime {
             let queued: Vec<ActionRequest> = self.actions.borrow_mut().drain(..).collect();
             for request in queued {

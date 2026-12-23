@@ -30,6 +30,21 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
 - **What:** a comment only. Layout no longer limits a node's role to the safe list; `mercury_a11y::roles` maps the whole
   ARIA role set. The statics stay for script's `computedRole`.
 - **Drop when:** upstream servo#46241 lands.
+
+## Changes: page accessibility (lane a11y-2, 9 Dec 2026)
+
+### Announcements reach layout with the reflow request (EE8) — `accessibility.rs`, `lib.rs`
+
+- **What:** new `Announcement { text: String, high: bool }` (an `ariaNotify()` call: its text and whether
+  `priority` was `"high"`), and `ReflowRequestAccessibility` gains `announcements: Vec<Announcement>`.
+  Script queues the announcements of the document's `AccessibilityData` and drains them into this field
+  at reflow; layout turns each into a transient live node (see `servo-layout/MERCURY.md`).
+- **Why:** there is no embedder API for announcements, so `ariaNotify()` and live text reach the
+  platform adapter as ordinary tree updates.
+- **Upstream:** none.
+- **Tested by:** `crates/talaria-servo/tests/a11y_live.rs` (`headless_servo_*`, run by
+  `make test-a11y-pages` where Servo can render).
+- **Drop when:** upstream adds an announcement API to AccessKit or Servo.
 Changes made by lane txt-1 (text, 21 Nov 2026).
 
 ### Typed highlights for text runs (EB7) — new `highlights.rs`, `lib.rs`, `layout_node.rs`
@@ -48,6 +63,21 @@ Changes made by lane txt-1 (text, 21 Nov 2026).
 - **Upstream:** none (the CSS Custom Highlight API is not implemented in 0.8).
 - **Tested by:** 13 unit tests in `highlights.rs` and `servo-layout/tests/highlights.rs`.
 - **Drop when:** never as a whole; reconcile if upstream adds highlights.
+
+## Changes: selection (lane a11y-2, 9 Dec 2026)
+
+### The document and control selection at a reflow (EE6-C) — `accessibility.rs`, `lib.rs`
+
+- **What:** `AccessibilitySelection { document: Option<DomSelectionEnds>, control: Option<ControlSelection> }`,
+  `DomSelectionEnds { anchor, focus: (OpaqueNode, usize) }` (UTF-32 offsets in the node's text) and
+  `ControlSelection { node, start, end, backward }`, plus `ReflowRequestAccessibility::selection`, filled by script
+  (`accessibility_attributes::selection_state`) and read by layout's text runs.
+- **Why:** a text selection reaches AccessKit on each touched `Label` and on a text control, so layout must see the
+  document selection and the focused control's range (with its direction).
+- **Upstream:** none in 0.8.
+- **Tested by:** the engine selection tests of `crates/talaria-servo/tests/a11y_text.rs` (they need a GL context) and the
+  pure mapping tests in `servo-layout`'s `text_runs.rs`.
+- **Drop when:** upstream models accessibility selection in `ReflowRequestAccessibility`.
 
 ## Removing this directory
 

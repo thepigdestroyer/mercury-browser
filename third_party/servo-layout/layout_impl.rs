@@ -1058,6 +1058,8 @@ impl LayoutThread {
             stacking_context_tree,
             focused_element: reflow_accessibility.focused_element,
             rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
+            selection: reflow_accessibility.selection, // Mercury: A11Y-2 EE6-C
+            announcements: reflow_accessibility.announcements, // Mercury: A11Y-2 EE8
         };
 
         let action_requests = self.pending_accessibility_actions.take();
@@ -1444,15 +1446,6 @@ impl LayoutThread {
             self.need_new_display_list.set(true);
         }
 
-        let mut insert_accessibility_damage_if_necessary = |node: ServoLayoutNode<'dom>| {
-            if let Some(map) = accessibility_damage.as_mut() {
-                map.entry(node.opaque())
-                    .or_insert((node, AccessibilityDamage::empty()))
-                    .1
-                    .insert(AccessibilityDamage::Layout);
-            }
-        };
-
         if !damage.contains(LayoutDamage::Relayout) {
             if damage.contains(LayoutDamage::RecalculateOverflow) {
                 assert!(self.need_new_display_list.get());
@@ -1475,9 +1468,11 @@ impl LayoutThread {
 
             debug_assert!(!layout_roots.is_empty());
 
-            for layout_root in &layout_roots {
-                insert_accessibility_damage_if_necessary(layout_root.node());
-            }
+            // Mercury: A11Y-2 EE11: the laid-out roots get the damage, not the document root.
+            crate::accessibility::damage::note_layout_roots(
+                layout_roots.iter().map(|layout_root| layout_root.node()),
+                accessibility_damage.as_deref_mut(),
+            );
 
             if layout_roots
                 .iter()
@@ -1499,7 +1494,12 @@ impl LayoutThread {
             }
         }
 
-        insert_accessibility_damage_if_necessary(root_node);
+        if let Some(map) = accessibility_damage.as_mut() {
+            map.entry(root_node.opaque())
+                .or_insert((root_node, AccessibilityDamage::empty()))
+                .1
+                .insert(AccessibilityDamage::Layout);
+        }
 
         let box_tree = &*box_tree;
         let viewport_size = self.stylist.device().au_viewport_size();
@@ -1822,6 +1822,12 @@ impl LayoutThread {
             },
         );
         self.need_containing_block_calculation.set(false)
+    }
+
+    // Mercury: A11Y-2 EE6-B. The fragment tree, for the accessibility text-run walk
+    // (`accessibility/text_runs.rs`): one walk per accessibility update that needs text.
+    pub(crate) fn fragment_tree(&self) -> Option<Rc<crate::fragment_tree::FragmentTree>> {
+        self.fragment_tree.borrow().clone()
     }
 }
 
