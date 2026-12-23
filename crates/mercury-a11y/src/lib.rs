@@ -15,6 +15,7 @@
 
 pub mod actions;
 pub mod bridge;
+pub mod caret;
 pub mod features;
 pub mod gate;
 pub mod geometry;
