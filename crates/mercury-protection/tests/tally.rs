@@ -154,10 +154,17 @@ fn merge_keeps_what_was_counted_before_the_stored_tally_arrived() {
 
     tally.merge(&stored);
 
-    assert_eq!(tally.week(T0).total, 7, "the stored days and the new blocks");
+    assert_eq!(
+        tally.week(T0).total,
+        7,
+        "the stored days and the new blocks"
+    );
     let deltas = tally.take_dirty();
     assert_eq!(deltas.len(), 1);
-    assert_eq!(deltas[0].delta, 2, "only the blocks made this run are flushed");
+    assert_eq!(
+        deltas[0].delta, 2,
+        "only the blocks made this run are flushed"
+    );
 }
 
 #[test]

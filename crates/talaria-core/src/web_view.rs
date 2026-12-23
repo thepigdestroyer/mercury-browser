@@ -132,7 +132,9 @@ where
         BrowserCommand::TraverseHistory { steps } => web_view.traverse_history(steps),
         BrowserCommand::Stop => web_view.stop(),
         BrowserCommand::ReloadBypassingCache => web_view.reload_bypassing_cache(),
-        BrowserCommand::ReadMenuSelection { request_id } => web_view.read_menu_selection(request_id),
+        BrowserCommand::ReadMenuSelection { request_id } => {
+            web_view.read_menu_selection(request_id)
+        }
         BrowserCommand::ReadSelection { request_id } => web_view.read_selection(request_id),
     }
 }

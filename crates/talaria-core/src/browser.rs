@@ -236,7 +236,9 @@ pub enum BrowserCommand {
     Stop,
     ReloadBypassingCache,
     /// A context menu selection read has a separate request sequence from Look Up.
-    ReadMenuSelection { request_id: u64 },
+    ReadMenuSelection {
+        request_id: u64,
+    },
     // macos-1
     /// Reads the page's selection; answered by `SelectionRead` (Look Up).
     ReadSelection {

@@ -22,7 +22,10 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use mercury_ui::settings_sections::section;
 use mercury_ui::{
     AboutLink, AboutWindow, BookmarkBarItem, BookmarkMenuRow, BookmarkRowKind, BookmarksManager,
-    BookmarksPreview, ImportPage, ImportProfileRow, ImportSummaryLine, ImportWindow, LoginListRow, PasswordManagerUi, ProtectionRow, SearchEngineRow, SettingsWindow, HostRow, PageInfoWindow, SiteDataRow, SitePermissionRow, ConsoleLevel, ConsoleRow, ConsoleWindow,
+    BookmarksPreview, ConsoleLevel, ConsoleRow, ConsoleWindow, HostRow, ImportPage,
+    ImportProfileRow, ImportSummaryLine, ImportWindow, LoginListRow, PageInfoWindow,
+    PasswordManagerUi, ProtectionRow, SearchEngineRow, SettingsWindow, SiteDataRow,
+    SitePermissionRow,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -1256,8 +1259,16 @@ fn the_protections_controls_do_what_a_click_does() {
 
     press(&window, Role::Checkbox, "Send Global Privacy Control");
     press(&window, Role::Checkbox, "Block third-party cookies");
-    press(&window, Role::Checkbox, "Use the baseline web-compatibility list");
-    press(&window, Role::Checkbox, "Use the convenience web-compatibility list");
+    press(
+        &window,
+        Role::Checkbox,
+        "Use the baseline web-compatibility list",
+    );
+    press(
+        &window,
+        Role::Checkbox,
+        "Use the convenience web-compatibility list",
+    );
     press(&window, Role::Button, "Reset all protections…");
 
     assert_eq!(

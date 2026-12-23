@@ -32,8 +32,8 @@ mod console;
 mod controls;
 mod crash_handler;
 mod crash_report;
-mod default_browser;
-mod ctrl_tab; // input-hooks
+mod ctrl_tab;
+mod default_browser; // input-hooks
 // devtools: remote debugging's prompt and server notice
 mod devtools;
 #[cfg(target_os = "macos")]
@@ -235,7 +235,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     private::seed_settings(&profile);
     // ML04: from here on a crash or panic leaves a report in the profile (the hooks were
     // installed before the profile was known; content processes have none and only print).
-    if !options.private && let Some(paths) = &profile.paths {
+    if !options.private
+        && let Some(paths) = &profile.paths
+    {
         crash_report::set_profile_root(&paths.root);
     }
     // ML04: a panic that unwinds out of this guard ends the run, so only then is its report

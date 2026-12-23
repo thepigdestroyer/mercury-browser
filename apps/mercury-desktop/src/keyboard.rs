@@ -59,6 +59,7 @@ pub(crate) fn connect_native_keyboard_input(
                         &controller,
                         web_view_focused.get(),
                         modifiers,
+                    );
                     // tab-organise-1: the real Command/Shift state for tab multi-select
                     // (Slint swaps Command and Control on Apple platforms).
                     crate::tab_strip::set_tab_modifiers(

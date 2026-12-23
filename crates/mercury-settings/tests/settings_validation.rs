@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    DEFAULT_ENGINE_ID, FileAction, FileActionRule, KeepFinished, MAX_CUSTOM_ENGINES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_URL_BYTES, Repair, SearchEngine, Settings, canonical_mime, canonical_origin, homepage_url, is_plausible_language_tag, MAX_DEVICE_NAME_BYTES, MAX_SITE_DATA_RULES,
+    DEFAULT_ENGINE_ID, FileAction, FileActionRule, KeepFinished, MAX_CUSTOM_ENGINES,
+    MAX_DEVICE_NAME_BYTES, MAX_NEVER_SAVE_ORIGINS, MAX_QUOTED_BYTES, MAX_SITE_DATA_RULES,
+    MAX_URL_BYTES, Repair, SearchEngine, Settings, canonical_mime, canonical_origin, homepage_url,
+    is_plausible_language_tag,
 };
 
 fn custom(id: &str, keyword: &str) -> SearchEngine {

@@ -335,7 +335,7 @@ impl SiteSettings {
                 self.journal.push(change);
             }
         }
-        self.unknown_rows += loaded.unknown_rows;
+        self.unknown_rows.extend(loaded.unknown_rows);
     }
 
     fn load_row(&mut self, row: &SiteSettingRow, now: UnixMillis) -> LoadedRow {

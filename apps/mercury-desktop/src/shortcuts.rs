@@ -518,7 +518,8 @@ pub(crate) fn handle_browser_shortcut(
                     // tab-organise-1: Escape never takes the key from the page or a text
                     // field (Cmd+A is not bound at all: it stays Select All).
                     if matches!(action, ShortcutAction::ClearTabSelection)
-                        && (focused_text || controller.borrow().selection().is_empty()) {
+                        && (focused_text || controller.borrow().selection().is_empty())
+                    {
                         return false;
                     }
                     !(yields_to_focused_text(&event.logical_key, platform) && focused_text)
@@ -1091,8 +1092,8 @@ mod tests {
             (OpenFile, false),
             (ShowBackList, false),
             (ShowForwardList, false),
-            (PageInfo, false),   // site-data
-            (Print, false),      // print
+            (PageInfo, false), // site-data
+            (Print, false),    // print
             (SaveFullPageScreenshot, false),
             (ShowConsole, false), // devtools
         ];
@@ -1138,9 +1139,9 @@ mod tests {
                 ShowTabRing | ToggleOrbit | ToggleDock | ToggleDial => {} // layout-switch
                 ClearTabSelection => {}        // tab-organise-1
                 Stop | ReloadBypassingCache | Home | OpenFile | ShowBackList | ShowForwardList => {} // nav-basics
-                PageInfo => {}                 // site-data
+                PageInfo => {}                       // site-data
                 Print | SaveFullPageScreenshot => {} // print
-                ShowConsole => {}              // devtools
+                ShowConsole => {}                    // devtools
             }
             assert_eq!(action.repeats(), repeats, "{action:?}");
         }

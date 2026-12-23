@@ -7,7 +7,10 @@
 use std::path::PathBuf;
 
 use mercury_settings::{
-    AutoCloseAfter, DEFAULT_ENGINE_ID, MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, NewTabPosition, PdfAction, SearchEngine, Settings, SettingsError, StartupBehavior, Theme, homepage_url, is_plausible_language_tag, FileAction, FileActionRule, KeepFinished, MAX_FILE_ACTIONS, canonical_mime,
+    AutoCloseAfter, DEFAULT_ENGINE_ID, FileAction, FileActionRule, KeepFinished,
+    MAX_CUSTOM_ENGINES, MAX_ENGINE_ID_BYTES, MAX_FILE_ACTIONS, NewTabPosition, PdfAction,
+    SearchEngine, Settings, SettingsError, StartupBehavior, Theme, canonical_mime, homepage_url,
+    is_plausible_language_tag,
 };
 use talaria_core::ZOOM_STEPS;
 

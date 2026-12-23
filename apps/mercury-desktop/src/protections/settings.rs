@@ -131,10 +131,7 @@ mod tests {
         let (window, handle) = window_and_handle();
 
         window.invoke_protection_level_chosen(1);
-        assert_eq!(
-            handle.settings().protection.level,
-            ProtectionLevel::Strict
-        );
+        assert_eq!(handle.settings().protection.level, ProtectionLevel::Strict);
 
         // A chip of the Custom table edits its category (and switches to Custom).
         window.invoke_protection_category_chosen("ads_and_trackers".into(), 0);

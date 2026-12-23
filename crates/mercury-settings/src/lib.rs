@@ -89,12 +89,13 @@ pub use session::{
     WindowBounds, WindowSnapshot,
 };
 pub use settings::{
-    DeveloperSettings, FileAction, FileActionRule, KeepFinished, MAX_FILE_ACTIONS, MAX_MIME_BYTES, MAX_DEVICE_NAME_BYTES, canonical_mime,
-    AppearanceSettings, ClearOnExit, DownloadSettings, MAX_LANGUAGE_TAG_BYTES, MAX_SITE_DATA_RULES,
-    MAX_NEVER_SAVE_ORIGINS, MAX_ORIGIN_BYTES, MAX_PATH_BYTES, MAX_QUOTED_BYTES, MAX_STARTUP_PAGES,
-    MAX_URL_BYTES, MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, NewTabSettings, PasswordSettings, PdfAction,
-    PrivacySettings, Repair, SearchSettings, Settings, StartupBehavior, Theme, WebSettings,
-    background_colour, canonical_origin, homepage_url, is_plausible_language_tag,
+    AppearanceSettings, ClearOnExit, DeveloperSettings, DownloadSettings, FileAction,
+    FileActionRule, KeepFinished, MAX_DEVICE_NAME_BYTES, MAX_FILE_ACTIONS, MAX_LANGUAGE_TAG_BYTES,
+    MAX_MIME_BYTES, MAX_NEVER_SAVE_ORIGINS, MAX_ORIGIN_BYTES, MAX_PATH_BYTES, MAX_QUOTED_BYTES,
+    MAX_SITE_DATA_RULES, MAX_STARTUP_PAGES, MAX_URL_BYTES, MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT,
+    NewTabSettings, PasswordSettings, PdfAction, PrivacySettings, Repair, SearchSettings, Settings,
+    StartupBehavior, Theme, WebSettings, background_colour, canonical_mime, canonical_origin,
+    homepage_url, is_plausible_language_tag,
 };
 // tab-organise-1
 pub use settings::{

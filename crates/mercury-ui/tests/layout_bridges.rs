@@ -21,8 +21,7 @@ use mercury_ui::ring_bands::fixtures::{mockup_groups, mockup_tabs};
 use mercury_ui::ring_geometry::ApproxMetrics;
 use mercury_ui::{
     DialBridge, DialCornerKind, DialPlacement, DockBridge, DockHit, DockHitKind,
-    LayoutHostsPreview, MainWindow, OrbitBridge, OrbitLevel, RingHit, RingHitKind,
-    SwitcherBridge,
+    LayoutHostsPreview, MainWindow, OrbitBridge, OrbitLevel, RingHit, RingHitKind, SwitcherBridge,
 };
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};

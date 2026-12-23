@@ -2081,16 +2081,14 @@ fn clearing_the_protection_data_empties_the_tables() {
     harness
         .ask(|data, reply| data.save_protection_exception(protection_exception("a.example"), reply))
         .unwrap();
-    harness
-        .data
-        .flush_protection_tally(
-            vec![mercury_protection::TallyDelta {
-                day: mercury_protection::WeeklyTally::day_of(NOW),
-                category: mercury_protection::Category::LocalNetwork,
-                delta: 1,
-            }],
-            |_| {},
-        );
+    harness.data.flush_protection_tally(
+        vec![mercury_protection::TallyDelta {
+            day: mercury_protection::WeeklyTally::day_of(NOW),
+            category: mercury_protection::Category::LocalNetwork,
+            delta: 1,
+        }],
+        |_| {},
+    );
     harness.sync();
 
     harness

@@ -522,11 +522,18 @@ mod tests {
         assert!(model.unpin("https://a.example/one"));
         let tiles = model.tiles();
         // The shown tile for the site is no longer pinned: no duplicate takes its place.
-        assert!(tiles.iter().all(|tile| tile.host().as_deref() != Some("a.example")
-            || tile.source != TileSource::Pinned));
-        assert!(tiles
-            .iter()
-            .any(|tile| tile.url == "https://a.example/one" && tile.source == TileSource::Frequent));
+        assert!(
+            tiles
+                .iter()
+                .all(|tile| tile.host().as_deref() != Some("a.example")
+                    || tile.source != TileSource::Pinned)
+        );
+        assert!(
+            tiles
+                .iter()
+                .any(|tile| tile.url == "https://a.example/one"
+                    && tile.source == TileSource::Frequent)
+        );
     }
 
     #[test]

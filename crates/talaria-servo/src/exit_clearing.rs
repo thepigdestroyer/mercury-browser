@@ -369,7 +369,10 @@ pub(crate) mod tests {
 
         switches.set_global_privacy_control(true);
         assert!(held_by_the_engine.global_privacy_control());
-        assert!(policy.global_privacy_control(), "the header's handle changed");
+        assert!(
+            policy.global_privacy_control(),
+            "the header's handle changed"
+        );
         assert!(
             servo::prefs::get().privacy_gpc_enabled,
             "navigator.globalPrivacyControl changed without a restart"

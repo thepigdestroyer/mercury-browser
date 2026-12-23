@@ -589,7 +589,9 @@ fn the_bounds_given_to_voiceover_are_where_the_controls_are_drawn() {
 fn main_like(nodes: &[Node]) -> Vec<Node> {
     nodes
         .iter()
-        .filter(|node| node.role == Role::Main || (node.role == Role::List && node.label.starts_with("Orbit")))
+        .filter(|node| {
+            node.role == Role::Main || (node.role == Role::List && node.label.starts_with("Orbit"))
+        })
         .cloned()
         .collect()
 }
@@ -607,9 +609,18 @@ fn exactly_one_main_like_region_with_orbit_open() {
     window.set_orbit_open(true);
     let nodes = reading_order(&window);
     let regions = main_like(&nodes);
-    assert_eq!(regions.len(), 1, "Orbit replaces the page's region: {}", dump(&nodes));
+    assert_eq!(
+        regions.len(),
+        1,
+        "Orbit replaces the page's region: {}",
+        dump(&nodes)
+    );
     assert_eq!(regions[0].label, "Orbit, every group");
 
     window.set_orbit_open(false);
-    assert_eq!(main_like(&reading_order(&window)).len(), 1, "the page again");
+    assert_eq!(
+        main_like(&reading_order(&window)).len(),
+        1,
+        "the page again"
+    );
 }

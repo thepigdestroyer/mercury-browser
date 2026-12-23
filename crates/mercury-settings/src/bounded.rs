@@ -25,7 +25,10 @@ use crate::session::{
     ClosedTab, GroupSnapshot, MAX_CLOSED_TABS, MAX_GROUPS_PER_WINDOW, MAX_RECOVERY_SESSIONS,
     MAX_RESTORED_TABS, MAX_TITLE_BYTES, SessionSnapshot, TabSnapshot, WindowSnapshot,
 };
-use crate::settings::{MAX_NEVER_SAVE_ORIGINS, MAX_STARTUP_PAGES, MAX_URL_BYTES, truncated, FileActionRule, MAX_FILE_ACTIONS, MAX_SITE_DATA_RULES};
+use crate::settings::{
+    FileActionRule, MAX_FILE_ACTIONS, MAX_NEVER_SAVE_ORIGINS, MAX_SITE_DATA_RULES,
+    MAX_STARTUP_PAGES, MAX_URL_BYTES, truncated,
+};
 
 /// The most JSON values (objects, arrays, strings, numbers…) the migration tree may hold. A
 /// real settings file has under 2,000 and a real session under 4,000.

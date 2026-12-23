@@ -13,8 +13,8 @@ mod exit;
 mod groups_panel; // settings-ui
 mod load;
 mod saver;
-mod site_settings_panel; // site-settings
 mod site_data_panel; // site-data
+mod site_settings_panel; // site-settings
 mod window;
 
 use std::cell::{Cell, RefCell};

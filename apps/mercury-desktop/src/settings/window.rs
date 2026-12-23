@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use mercury_settings::{Settings, Theme, builtin_engines};
-use mercury_ui::{SavedGroupRow, SearchEngineRow, SettingsWindow, FileActionRow};
+use mercury_ui::{FileActionRow, SavedGroupRow, SearchEngineRow, SettingsWindow};
 use slint::language::ColorScheme as SlintColorScheme;
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};

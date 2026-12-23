@@ -352,7 +352,10 @@ impl Controls {
                             PageMenuExtras {
                                 password_field: state.password_field_menu(),
                                 view_source: crate::view_source::can_view_source(controller),
-                                media_playing: state.media().has_session().then(|| state.media().is_playing()),
+                                media_playing: state
+                                    .media()
+                                    .has_session()
+                                    .then(|| state.media().is_playing()),
                             },
                         )
                     }
@@ -822,12 +825,21 @@ fn open_popup(
                 selected_text: None,
                 viewable_source: extras.view_source,
             };
-            let login = extras.password_field
+            let login = extras
+                .password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
-            let base = with_media_actions(MenuModel::new(
-                build_menu(entries, link_url.as_deref(), image_url.as_deref(), page_url)
-            ), extras.media_playing);
-            let base_rows = with_copy_clean_link(base, link_url.as_deref()).rows().to_vec();
+            let base = with_media_actions(
+                MenuModel::new(build_menu(
+                    entries,
+                    link_url.as_deref(),
+                    image_url.as_deref(),
+                    page_url,
+                )),
+                extras.media_playing,
+            );
+            let base_rows = with_copy_clean_link(base, link_url.as_deref())
+                .rows()
+                .to_vec();
             let mut model =
                 with_env(|env| with_registry(MenuModel::new(base_rows.clone()), &target, env));
             // passwords-ui: "Fill login…" over the focused password field, after the registry
@@ -1807,7 +1819,13 @@ mod tests {
             copy_clean_chosen(Some(&clean)),
             Some("https://a.test/p?id=7".to_owned())
         );
-        assert_eq!(copy_clean_chosen(Some(&MenuCommand::Registered { id: "view-source", payload: String::new() })), None);
+        assert_eq!(
+            copy_clean_chosen(Some(&MenuCommand::Registered {
+                id: "view-source",
+                payload: String::new()
+            })),
+            None
+        );
         assert_eq!(copy_clean_chosen(None), None);
     }
 
