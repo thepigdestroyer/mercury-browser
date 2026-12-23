@@ -21,6 +21,7 @@ mod history;
 mod import;
 mod limits;
 mod protection;
+mod reading_list;
 mod schema;
 mod search;
 mod site_settings;
@@ -42,6 +43,9 @@ pub use limits::{
     MAX_TITLE_CHARS, MAX_URL_BYTES, MAX_VALIDATOR_BYTES,
 };
 pub use protection::{ProtectionBounceRow, ProtectionExceptionRow, ProtectionTallyRow};
+pub use reading_list::{
+    NewReadingListEntry, ReadingListEntry, ReadingListEntryId, ReadingListFilter,
+};
 pub use search::{MAX_SEARCH_INPUT_BYTES, MAX_SEARCH_WORDS};
 pub use site_settings::{
     ProtocolHandlerRow, SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot,
@@ -163,6 +167,7 @@ mod tests {
             include_str!("history.rs"),
             include_str!("import.rs"),
             include_str!("protection.rs"),
+            include_str!("reading_list.rs"),
             include_str!("schema.rs"),
             include_str!("search.rs"),
             include_str!("site_settings.rs"),

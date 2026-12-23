@@ -203,6 +203,8 @@ pub(crate) fn mercury_protocols(accepted: &AcceptedHosts) -> ProtocolRegistry {
     if let Err(error) = registered {
         log::error!("could not register {CERTIFICATE_EXCEPTION_SCHEME}: {error:?}");
     }
+    // reading: the reader page's own scheme (W2-8)
+    crate::reader_protocol::register(&mut registry);
     registry
 }
 

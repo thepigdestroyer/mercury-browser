@@ -42,6 +42,7 @@ fn opening_creates_tables_indexes_triggers_and_roots() {
         "protection_exceptions",
         "protection_tally",
         "protection_bounce",
+        "reading_list",
     ] {
         assert!(tables.iter().any(|t| t == table), "missing table {table}");
     }
@@ -57,6 +58,8 @@ fn opening_creates_tables_indexes_triggers_and_roots() {
         "places_by_frecency_at",
         "site_settings_by_expiry",
         "searches_by_last",
+        "reading_list_by_url",
+        "reading_list_by_added",
     ] {
         assert!(indexes.iter().any(|i| i == index), "missing index {index}");
     }

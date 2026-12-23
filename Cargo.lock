@@ -6261,6 +6261,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mercury-reader"
+version = "0.2.0"
+
+[[package]]
 name = "mercury-release"
 version = "0.2.0"
 dependencies = [
@@ -12101,6 +12105,7 @@ dependencies = [
  "log",
  "mercury-a11y",
  "mercury-proxy",
+ "mercury-reader",
  "mercury-site-security",
  "mercury-view-source",
  "objc2 0.6.5",

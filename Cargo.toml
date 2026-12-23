@@ -32,6 +32,7 @@ members = [
     "crates/mercury-profiles",
     "crates/mercury-protection",
     "crates/mercury-proxy",
+    "crates/mercury-reader",
     "crates/mercury-release",
     "crates/mercury-servo-patches",
     "crates/mercury-settings",

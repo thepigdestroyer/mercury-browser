@@ -150,6 +150,20 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX searches_by_last ON searches(last_at);",
     // Version 4: the protection tables (spec §6).
     crate::protection::MIGRATION_PROTECTION,
+    // Version 5 (reading, W2-8): the reading list, one row per URL, with the reader
+    // page saved beside it so an article can be read offline.
+    "CREATE TABLE reading_list (
+        id          INTEGER PRIMARY KEY,
+        url         TEXT NOT NULL,
+        title       TEXT,
+        excerpt     TEXT,
+        content     TEXT,
+        added_at    INTEGER NOT NULL,
+        read_at     INTEGER,
+        archived_at INTEGER
+    ) STRICT;
+    CREATE UNIQUE INDEX reading_list_by_url ON reading_list(url);
+    CREATE INDEX reading_list_by_added ON reading_list(added_at);",
 ];
 
 /// The newest schema version this build understands.
