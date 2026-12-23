@@ -14,6 +14,7 @@ text | Bookmarks | |
 checkbox | History | | checked
 text | History | |
 text | Bookmarks go into a folder named after the browser in Other Bookmarks. Importing the same profile again adds only what is new. | |
-text | Passwords, cookies and settings are not imported. Safari is not supported: its files can only be read with Full Disk Access. | |
+text | Passwords, cookies and settings are not imported. Safari's own files need Full Disk Access, but a Safari export (File › Export Browsing Data to File) can be imported here. | |
+button | Import from a Safari export… | |
 button | Cancel | |
 button | Import | |

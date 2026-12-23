@@ -133,6 +133,39 @@ pub(crate) fn chromium_profile(
     profile
 }
 
+/// A Safari "Export Browsing Data to File" ZIP in `root`: bookmarks HTML, a history JSON and a
+/// passwords CSV, as Apple documents them. Returns the ZIP's path.
+pub(crate) fn safari_export_zip(root: &Path) -> PathBuf {
+    use std::io::Write as _;
+
+    let path = root.join("Safari export.zip");
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file("Bookmarks.html", options).unwrap();
+    writer
+        .write_all(
+            b"<!DOCTYPE NETSCAPE-Bookmark-file-1>\n\
+              <H1>Bookmarks</H1>\n\
+              <DT><H3>Favorites</H3>\n\
+              <DL><p>\n\
+                <DT><A HREF=\"https://safari.example/\">Safari bookmark</A>\n\
+              </DL><p>\n",
+        )
+        .unwrap();
+    writer.start_file("History.json", options).unwrap();
+    writer
+        .write_all(
+            br#"{"metadata":{"browser_name":"Safari","browser_version":"18.2","data_type":"history","export_time_usec":1722367302951213,"schema_version":1},"history":[{"url":"https://visited.example/","title":"Visited","time_usec":1700000000000000},{"url":"https://older.example/","time_usec":1600000000000000}]}"#,
+        )
+        .unwrap();
+    writer.start_file("Passwords.csv", options).unwrap();
+    writer
+        .write_all(b"Title,URL,Username,Password,Notes,OTPAuth\n")
+        .unwrap();
+    writer.finish().unwrap();
+    path
+}
+
 /// Discovery under `dirs`, with copies in a temporary directory of the test's own.
 pub(crate) fn discover(dirs: &[PathBuf]) -> Vec<super::sources::FoundProfile> {
     let copies = tempfile::tempdir().unwrap();

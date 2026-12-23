@@ -17,6 +17,8 @@ use mercury_import::{BrowserProfile, ReadContext, find_chromium_profiles, find_f
 pub(crate) enum Family {
     Firefox,
     Chromium,
+    /// A Safari "Export Browsing Data to File" ZIP, chosen by the user (not discovered).
+    Safari,
 }
 
 /// A profile that can be imported from, with what it holds as far as that is cheap to know
@@ -39,6 +41,9 @@ impl FoundProfile {
 
     /// What the profile holds, for its row in the window.
     pub(crate) fn holds(&self) -> &'static str {
+        if self.family == Family::Safari {
+            return "Bookmarks and history from an exported file";
+        }
         match (self.bookmarks, self.history) {
             (true, true) => "Bookmarks and history",
             (true, false) => "Bookmarks",
@@ -115,6 +120,8 @@ fn found(profile: BrowserProfile, family: Family) -> FoundProfile {
             profile.browser != "Arc" && (has("Bookmarks") || has("AccountBookmarks")),
             has("History"),
         ),
+        // Only made for a chosen ZIP, never discovered.
+        Family::Safari => (true, true),
     };
     FoundProfile {
         browser: profile.browser,
@@ -123,6 +130,23 @@ fn found(profile: BrowserProfile, family: Family) -> FoundProfile {
         family,
         bookmarks,
         history,
+    }
+}
+
+/// The row for a Safari export the user chose: a file, not a profile, holding bookmarks and
+/// history (and passwords, which the import does not store).
+pub(crate) fn safari_export_profile(path: PathBuf) -> FoundProfile {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Safari export".to_owned());
+    FoundProfile {
+        browser: "Safari".to_owned(),
+        name,
+        path,
+        family: Family::Safari,
+        bookmarks: true,
+        history: true,
     }
 }
 
@@ -165,6 +189,17 @@ mod tests {
                 .iter()
                 .all(|profile| profile.path.starts_with(root.path()))
         );
+    }
+
+    #[test]
+    fn a_safari_export_row_says_it_imports_bookmarks_and_history() {
+        let profile = safari_export_profile(PathBuf::from("/fixtures/Safari export.zip"));
+        assert_eq!(profile.label(), "Safari — Safari export.zip");
+        assert_eq!(
+            profile.holds(),
+            "Bookmarks and history from an exported file"
+        );
+        assert_eq!(profile.family, Family::Safari);
     }
 
     #[test]
