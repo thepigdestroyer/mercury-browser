@@ -110,10 +110,16 @@ export component SessionBar inherits Rectangle {
     // are listed the bar offers to restore them; otherwise it shows `notice`.
     in property <[string]> sessions;
     in property <string> notice;
+    // Crash reports saved by the last run (ML04), offered in the same bar. Nothing is sent.
+    in property <int> crash-reports: 0;
     // Restore the session at this index of `sessions`.
     callback restore(int);
     callback dismiss();
     callback dismiss-notice();
+    // Open the newest crash report in the system's viewer.
+    callback show-crash-report();
+    // Remove every saved crash report.
+    callback discard-crash-reports();
 
     // Opens the list of sessions to choose from (when more than one is held).
     public function open-chooser() {
@@ -129,7 +135,11 @@ export component SessionBar inherits Rectangle {
     // a11y-base: what the bar says, once for the drawn text and the group's label.
     property <string> message: root.sessions.length > 0
         ? "Mercury Browser didn't close properly. Restore your tabs?"
-        : root.notice;
+        : root.notice != ""
+            ? root.notice
+            : root.crash-reports > 0
+                ? "Mercury Browser didn't close properly. Crash reports were saved on this Mac, and nothing is sent anywhere."
+                : "";
 
     height: 44px;
     background: ChromePalette.info-background;
@@ -187,7 +197,22 @@ export component SessionBar inherits Rectangle {
             }
         }
 
-        if root.sessions.length == 0: SessionBarButton {
+        if root.crash-reports > 0: SessionBarButton {
+            label: "Show Crash Report";
+            clicked => {
+                root.show-crash-report();
+            }
+        }
+
+        if root.crash-reports > 0: SessionBarButton {
+            label: "Discard";
+            accessible-name: "Discard crash reports";
+            clicked => {
+                root.discard-crash-reports();
+            }
+        }
+
+        if root.sessions.length == 0 && root.notice != "": SessionBarButton {
             label: "OK";
             clicked => {
                 root.dismiss-notice();

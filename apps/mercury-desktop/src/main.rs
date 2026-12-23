@@ -29,6 +29,8 @@ mod clipboard;
 // controls
 mod controls;
 mod crash_handler;
+mod crash_report;
+mod default_browser;
 mod ctrl_tab; // input-hooks
 #[cfg(target_os = "macos")]
 mod dock_icon; // themes: the Dock icon follows the theme
@@ -37,6 +39,7 @@ mod energy; // energy-1
 mod engine;
 mod filter_lists; // blocklists
 mod find;
+mod first_run;
 mod focus_regions; // input-hooks
 mod geolocation;
 mod history_ui;
@@ -215,6 +218,14 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     // private-windows: the user's preferences in this private run's temporary profile, never
     // written back (the data itself stays in that profile and is deleted with it).
     private::seed_settings(&profile);
+    // ML04: from here on a crash or panic leaves a report in the profile (the hooks were
+    // installed before the profile was known; content processes have none and only print).
+    if !options.private && let Some(paths) = &profile.paths {
+        crash_report::set_profile_root(&paths.root);
+    }
+    // ML04: a panic that unwinds out of this guard ends the run, so only then is its report
+    // kept; one caught below (Mercury catches some on purpose) leaves none.
+    let _panic_report = crash_report::PanicReportGuard::new(crash_report::reports().cloned());
     // settings-ui: loaded under the profile's lock; GPU canvas and experimental features apply now.
     let settings =
         settings::SettingsHandle::start(profile.paths.as_ref().map(|p| p.root.as_path()));
@@ -260,6 +271,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &profile,
         &settings,
         options.window_size.is_some(),
+    );
+    // ML08: the first-run sheet, if this profile has not answered it yet, over the window.
+    first_run::start(
+        &window,
+        profile.paths.as_ref().map(|paths| paths.root.as_path()),
+        options.is_automated(),
+        profile.is_new_profile() && !options.private,
     );
     let web_view_focused = Rc::new(Cell::new(false));
     // clipboard: automated runs never touch the system clipboard

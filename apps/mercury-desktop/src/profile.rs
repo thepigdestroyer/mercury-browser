@@ -324,6 +324,8 @@ pub(crate) struct ActiveProfile {
     pub paths: Option<ProfilePaths>,
     /// The HTTP disk cache's directory, if it could be prepared.
     http_cache_dir: Option<PathBuf>,
+    /// This run made the profile root (or adopted an empty one): it has no earlier data.
+    new_profile: bool,
     _lock: Option<ProfileLock>,
     _temporary: Option<TemporaryProfile>,
 }
@@ -339,6 +341,11 @@ impl ActiveProfile {
     /// Where Servo should keep its HTTP disk cache, if anywhere.
     pub(crate) fn http_cache_dir(&self) -> Option<PathBuf> {
         self.http_cache_dir.clone()
+    }
+
+    /// Whether this run made the profile: the first-run sheet is only for such a one.
+    pub(crate) fn is_new_profile(&self) -> bool {
+        self.new_profile
     }
 
     // openurl
@@ -396,11 +403,20 @@ pub(crate) fn open_profile(
         paths
     };
 
-    let paths = paths.and_then(|paths| match paths.create() {
-        Ok(()) => Some(paths),
-        Err(error) => {
-            report_unusable(&paths.root, &error);
-            None
+    // Whether this run made the profile (or adopted an empty directory): the first-run sheet
+    // keys off this, not the settings file, which an old or damaged profile may not have.
+    let mut new_profile = temporary.is_some();
+    let paths = paths.and_then(|paths| {
+        let existed = is_recognised_profile(&paths.root);
+        match paths.create() {
+            Ok(()) => {
+                new_profile = new_profile || !existed;
+                Some(paths)
+            }
+            Err(error) => {
+                report_unusable(&paths.root, &error);
+                None
+            }
         }
     });
 
@@ -447,6 +463,7 @@ pub(crate) fn open_profile(
     Ok(ActiveProfile {
         paths,
         http_cache_dir,
+        new_profile,
         _lock: lock,
         _temporary: temporary,
     })
