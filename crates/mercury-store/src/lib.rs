@@ -23,6 +23,7 @@ mod limits;
 mod schema;
 mod search;
 mod site_settings;
+mod searches;
 mod suggest;
 
 use std::path::Path;
@@ -43,6 +44,7 @@ pub use search::{MAX_SEARCH_INPUT_BYTES, MAX_SEARCH_WORDS};
 pub use site_settings::{
     ProtocolHandlerRow, SiteSettingChange, SiteSettingRow, SiteSettingsSnapshot,
 };
+pub use searches::{MAX_RECENT_SEARCHES, MAX_SEARCH_TERM_CHARS, RecentSearch};
 pub use suggest::{
     BEST_PAGES_EXAMINED, CANDIDATES_PER_RESULT, FRECENCY_REFRESH_AGE_MS, INDEX_ROWS_EXAMINED,
     MAX_SUGGESTIONS, Suggestion,
@@ -161,6 +163,7 @@ mod tests {
             include_str!("schema.rs"),
             include_str!("search.rs"),
             include_str!("site_settings.rs"),
+            include_str!("searches.rs"),
             include_str!("suggest.rs"),
         ];
         let call = concat!(".prepare_", "cached(");

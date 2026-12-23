@@ -20,6 +20,7 @@ members = [
     "crates/mercury-mse",
     "crates/mercury-mse-gst",
     "crates/mercury-mse-testkit",
+    "crates/mercury-omnibox",
     "crates/mercury-option-keys",
     "crates/mercury-page-extras",
     "crates/mercury-panes",

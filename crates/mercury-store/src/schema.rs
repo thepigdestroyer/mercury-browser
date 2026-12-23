@@ -137,6 +137,17 @@ const MIGRATIONS: &[&str] = &[
         key   TEXT NOT NULL PRIMARY KEY,
         value TEXT NOT NULL
     ) STRICT, WITHOUT ROWID;",
+    // Version 3: recent searches, keyed by the normalised term (spec D15).
+    "CREATE TABLE searches (
+        id       INTEGER PRIMARY KEY,
+        term_key TEXT NOT NULL UNIQUE,
+        term     TEXT NOT NULL,
+        engine_id TEXT,
+        count    INTEGER NOT NULL DEFAULT 1,
+        first_at INTEGER NOT NULL,
+        last_at  INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX searches_by_last ON searches(last_at);",
 ];
 
 /// The newest schema version this build understands.
