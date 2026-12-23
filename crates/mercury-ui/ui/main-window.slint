@@ -23,6 +23,7 @@ export { KeyChip, KeyMetrics, KeyRingSeg, KeySwitcherPreview, KeyTile } from "gr
 // hub-ring
 export { BeadRow, CentreMode, DonutArc, HubRingBridge, SearchRow } from "groups/hub-ring-bridge.slint";
 export { RingPopoverPreview } from "groups/hub-ring.slint";
+export { OrbitCard, OrbitChip, OrbitDragView, OrbitLevel, OrbitNeighbour, OrbitNewGroup, OrbitPlanet, OrbitPopover, OrbitPreview, OrbitPreviewCard, OrbitSun } from "orbit/orbit.slint"; // orbit-view
 // settings-ui
 import { SettingsNotice } from "settings/settings-notice.slint";
 export { SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
@@ -42,7 +43,7 @@ import { AddressBarEdit, BrowserMenu, BrowserMenuCommand, BrowserMenuEntry } fro
 export { AboutLink, AboutWindow } from "about/about-window.slint";
 // tabs-plus
 import { BrowserTab, TabMenuCommand, TabPreview, TabStrip } from "tabs/tab-strip.slint";
-export { BrowserTab, TabMenuCommand, TabMenuEntry } from "tabs/tab-strip.slint";
+export { BrowserTab, TabMenuCommand, TabMenuEntry, TabStripMetrics } from "tabs/tab-strip.slint"; // layout-switch: the chip width
 import { TabSearchPopup, TabSearchRow } from "tabs/tab-search.slint";
 export { TabSearchRow } from "tabs/tab-search.slint";
 // history lane
@@ -62,6 +63,18 @@ export { SiteInfo, SitePermissionRow, SiteSecurityIcon } from "site-security/sit
 import { PdfViewer } from "pdf/pdf-viewer.slint";
 import { PdfViewerModel } from "pdf/pdf-model.slint";
 export { PdfFitMode, PdfPageRow, PdfPointer, PdfRectRow, PdfScrollKey, PdfTileRow, PdfViewState, PdfViewerModel } from "pdf/pdf-model.slint";
+
+// layout-switch: the two layouts of the main window
+export { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "layout/bridges.slint";
+export { LayoutHostsPreview } from "layout/hosts.slint";
+import { DockHost, DialHost } from "layout/hosts.slint"; // layout-switch
+import { OrbitHost, SwitcherHost } from "layout/hosts.slint"; // layout-switch: slice B
+import { HubButton, RingPopover } from "groups/hub-ring.slint"; // layout-switch: hub button and ring popover
+import { HubRingBridge } from "groups/hub-ring-bridge.slint"; // layout-switch
+export enum WindowLayout {
+    classic,
+    mercury,
+}
 
 export enum WebViewPointerButton {
     left,
@@ -629,6 +642,8 @@ export component MainWindow inherits Window {
     in-out property <string> tab-search-query;
     // The tab with this id goes to this index in the strip, pinned or not (a drag ended).
     callback move-tab(int, int, bool);
+    // The strip slot under this x while dragging (`tab_rows::drop_index`, set by the application).
+    pure callback drop-index-of(length) -> int;
     // A command from a tab's menu, for the tab with this id.
     callback tab-menu-activated(int, TabMenuCommand);
     // The tab search query changed (also called with "" when it opens).
@@ -649,6 +664,79 @@ export component MainWindow inherits Window {
     in property <bool> pdf-viewer-shown: false;
     // --- end pdf-viewer ---
 
+    // --- layout-switch ---
+    // Which layout the window shows. Rust pushes it; the default is today's window.
+    in property <WindowLayout> layout: WindowLayout.classic;
+    // The width the traffic lights take inside the first chrome row (0: the OS draws a title bar).
+    in property <length> window-controls-inset: 0px;
+    in property <bool> tab-row-shown: true;
+    in property <bool> hub-shown: false;
+    in property <bool> dock-shown: false;
+    // The height reserved under the page for the dock: the SETTLED value (the web view is resized once).
+    in property <length> dock-band: 0px;
+    in property <bool> dial-shown: false;
+    // slice B: Orbit is open (its opaque overlay covers the window).
+    in property <bool> orbit-open: false;
+    // The page node leaves the tree while Orbit is open (below): the desktop restarts the
+    // page's accessibility graft when it comes back (`accessibility::page_covered`).
+    callback orbit-open-changed(bool);
+    changed orbit-open => {
+        root.orbit-open-changed(self.orbit-open);
+    }
+    // The strip's slot model, for answering `drop-index-of` (its stride and pinned region).
+    out property <length> tab-stride: tab-strip.stride;
+    out property <length> tab-pinned-stride: tab-strip.pinned-stride;
+    out property <length> tab-pinned-region: tab-strip.pinned-region;
+    // Empty chrome was pressed or double-clicked while the traffic lights are inside it.
+    callback window-drag-requested();
+    callback window-zoom-requested();
+    // F6 region entry points (input-hooks FocusHost): each moves the keyboard to its region.
+    // The toolbar's target is its first focusable button, the hub button. It is only declared
+    // while the hub is shown, so this bumps a request the button watches.
+    property <int> toolbar-focus-request: 0;
+    property <bool> hub-key-focused: false;
+    public function focus-toolbar() {
+        if (root.hub-shown) {
+            root.toolbar-focus-request += 1;
+        }
+    }
+    public function focus-tabs() {
+        if (root.tab-row-shown) {
+            tab-strip.focus-keys();
+        }
+    }
+    public function focus-dock() {
+        if (root.dock-shown) {
+            dock-host.focus-keys();
+        }
+    }
+    public function focus-page() {
+        web-view-focus.focus();
+    }
+    // The F6 regions' focus, read by F6's host.
+    out property <bool> toolbar-focused: root.hub-shown && root.hub-key-focused;
+    out property <bool> tabs-focused: tab-strip.keys-focused;
+    out property <bool> dock-focused: dock-host.keys-focused;
+    out property <bool> page-focused: web-view-focus.has-focus;
+    changed hub-shown => {
+        if (!self.hub-shown) {
+            root.hub-key-focused = false;
+        }
+    }
+    public function show-tab-ring() {
+        tab-ring.show();
+    }
+    // The hub button's centre in the window: the popover's tail points at it. The button sits
+    // directly before the address box (left of it, not at the window's right edge), so its centre
+    // is the address box's left edge less one spacing and half the 30 px button.
+    property <length> hub-centre: address-box.absolute-position.x - ChromeMetrics.toolbar-spacing - 15px;
+    tab-ring := RingPopover {
+        x: Math.max(8px, Math.min(root.width - 8px - HubRingBridge.ring-size, root.hub-centre - HubRingBridge.ring-size / 2));
+        y: ChromeMetrics.toolbar-height;
+        tail-x: root.hub-centre - self.x;
+    }
+    // --- end layout-switch ---
+
     title: page-title + " — Mercury Browser";
     icon: @image-url("../../../apps/mercury-desktop/resources/mercury-browser.svg");
     preferred-width: 1180px;
@@ -663,12 +751,25 @@ export component MainWindow inherits Window {
         spacing: 0px;
 
         Rectangle {
-            height: root.chrome-hidden ? 0px : ChromeMetrics.tab-row-height;
-            visible: !root.chrome-hidden;
+            height: root.tab-row-shown && !root.chrome-hidden ? ChromeMetrics.tab-row-height : 0px;
+            visible: root.tab-row-shown && !root.chrome-hidden;
             background: ChromePalette.window-background;
 
+            // layout-switch: empty chrome drags the window while the traffic lights are in it
+            // (Classic puts them in the tab row, Mercury in the toolbar).
+            if root.layout == WindowLayout.classic && root.window-controls-inset > 0px: TouchArea {
+                double-clicked => {
+                    root.window-zoom-requested();
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.window-drag-requested();
+                    }
+                }
+            }
+
             HorizontalLayout {
-                padding-left: ChromeMetrics.tab-row-padding-left;
+                padding-left: ChromeMetrics.tab-row-padding-left + (root.layout == WindowLayout.classic ? root.window-controls-inset : 0px);
                 padding-right: ChromeMetrics.tab-row-padding-right;
                 padding-top: ChromeMetrics.tab-row-padding-top;
                 padding-bottom: ChromeMetrics.tab-row-padding-bottom;
@@ -692,6 +793,9 @@ export component MainWindow inherits Window {
                     }
                     move-tab(id, index, pinned) => {
                         root.move-tab(id, index, pinned);
+                    }
+                    drop-index-of(x) => {
+                        root.drop-index-of(x)
                     }
                     tab-menu-activated(id, command) => {
                         root.tab-menu-activated(id, command);
@@ -720,8 +824,21 @@ export component MainWindow inherits Window {
             accessible-role: navigation; // a11y-base
             accessible-label: "Toolbar"; // a11y-base
 
+            // layout-switch: the window drag area of empty chrome (Mercury's traffic lights
+            // are in this row).
+            if root.layout == WindowLayout.mercury && root.window-controls-inset > 0px: TouchArea {
+                double-clicked => {
+                    root.window-zoom-requested();
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        root.window-drag-requested();
+                    }
+                }
+            }
+
             HorizontalLayout {
-                padding-left: ChromeMetrics.toolbar-padding-x;
+                padding-left: ChromeMetrics.toolbar-padding-x + (root.layout == WindowLayout.mercury ? root.window-controls-inset : 0px);
                 padding-right: ChromeMetrics.toolbar-padding-x;
                 padding-top: ChromeMetrics.toolbar-padding-y;
                 padding-bottom: ChromeMetrics.toolbar-padding-y;
@@ -763,8 +880,27 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // layout-switch: Mercury centres the address box between two spacers
+                if root.layout == WindowLayout.mercury: Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                // layout-switch: the hub button opens the tab ring. F6 asks for its focus
+                // through the request property (the button does not exist while hidden).
+                if root.hub-shown: HubButton {
+                    focus-request: root.toolbar-focus-request;
+                    changed has-focus => {
+                        root.hub-key-focused = self.has-focus;
+                    }
+                    clicked => {
+                        root.show-tab-ring();
+                    }
+                }
+
                 address-box := Rectangle {
                     horizontal-stretch: 1;
+                    min-width: root.layout == WindowLayout.mercury ? 240px : 0px;
+                    max-width: root.layout == WindowLayout.mercury ? 640px : 100000px;
                     height: ChromeMetrics.address-height;
                     border-radius: ChromeMetrics.address-radius;
                     border-width: 1px;
@@ -898,6 +1034,11 @@ export component MainWindow inherits Window {
                             root.capture-bubble-open = !root.capture-bubble-open;
                         }
                     }
+                }
+
+                // layout-switch: the right-hand spacer of the centred address box
+                if root.layout == WindowLayout.mercury: Rectangle {
+                    horizontal-stretch: 1;
                 }
 
                 if root.zoom-percent != root.default-zoom-percent: Text {
@@ -1047,7 +1188,13 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             background: ChromePalette.content-background;
 
-            if root.web-view-visible: Image {
+            // layout-switch: the corner dial, over the page
+            if root.dial-shown: DialHost {
+                width: parent.width;
+                height: parent.height;
+            }
+
+            if root.web-view-visible && !root.orbit-open: Image {
                 width: parent.width;
                 height: parent.height;
                 source: root.web-view-texture;
@@ -1203,6 +1350,8 @@ export component MainWindow inherits Window {
                 focus-on-click: false;
                 focus-on-tab-navigation: false;
                 accessible-role: main; // a11y-base
+                // slice B: Orbit is opaque over the page, so the page node leaves the tree.
+                visible: !root.orbit-open;
                 // a11y-1: the desktop app finds the page node by this exact role and label
                 // (`apps/mercury-desktop/src/accessibility.rs`, `PAGE_LABEL`). Rename or translate it
                 // there too, or the web page stops being read; `a11y_page_node.rs` pins both.
@@ -1410,6 +1559,71 @@ export component MainWindow inherits Window {
                 }
             }
         }
+
+        // layout-switch: the dock band, under the page; the page is window minus rows minus band
+        dock-band-area := Rectangle {
+            height: root.dock-shown && !root.chrome-hidden ? root.dock-band : 0px;
+            visible: root.dock-shown && !root.chrome-hidden;
+            background: ChromePalette.window-background;
+            clip: true;
+
+            dock-host := DockHost {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+            }
+        }
+    }
+
+    // slice B: Orbit's overlay, opaque over the whole window (title bar included).
+    orbit-host := OrbitHost {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.orbit-open;
+    }
+
+    // The Orbit functions, for the glue (Rust can call only public functions of the window).
+    out property <bool> orbit-text-field-focused: orbit-host.text-field-focused;
+    public function orbit-set-search-text(text: string) {
+        if (root.orbit-open) {
+            orbit-host.search-text = text;
+        }
+    }
+    public function orbit-set-pinch-progress(progress: float) {
+        if (root.orbit-open) {
+            orbit-host.pinch-progress = progress;
+        }
+    }
+    public function orbit-focus-search() {
+        if (root.orbit-open) {
+            orbit-host.focus-search();
+        }
+    }
+    public function orbit-focus-view() {
+        if (root.orbit-open) {
+            orbit-host.focus-view();
+        }
+    }
+    public function orbit-play-open() {
+        if (root.orbit-open) {
+            orbit-host.play-open();
+        }
+    }
+    public function orbit-cancel-ring-drag() {
+        if (root.orbit-open) {
+            orbit-host.cancel-ring-drag();
+        }
+    }
+
+    // slice B: the "Switch group" card over everything.
+    switcher-host := SwitcherHost {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 
     // controls

@@ -151,7 +151,7 @@ pub struct TabGroupSettings {
     pub dock_starts: DockStart,
     /// The hub ring under the toolbar.
     pub ring: bool,
-    /// The Orbit overview (⌘E and "See everything").
+    /// The Orbit overview (⌥⌘E and "See everything").
     pub orbit: bool,
     /// Whether pinching in on a page at 100% zoom opens Orbit.
     pub orbit_pinch: bool,

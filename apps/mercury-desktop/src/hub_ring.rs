@@ -103,6 +103,9 @@ pub(crate) struct RowStyle {
     /// The ring's key and count colours (`RingColours::from_palette`); sent as
     /// `HubRingInput.colours`.
     pub(crate) ring: RingColours,
+    /// The width of the Classic strip's group label chip: the live
+    /// `TabStripMetrics.group-label-width` (the desktop pushes one constant into it).
+    pub(crate) chip_width: f32,
 }
 
 impl RowStyle {
@@ -119,6 +122,9 @@ impl RowStyle {
             popup_background: appearance_colour(palette.get_popup_background()),
             text: appearance_colour(palette.get_text()),
             ring: RingColours::from_palette(&palette),
+            // The strip's rows set it from the live global (`tab_strip_groups::rows_for`): the
+            // colour style itself does not depend on a width.
+            chip_width: 0.0,
         }
     }
 }
@@ -340,7 +346,7 @@ fn ring_group_of(controller: &BrowserController, tab: &Tab) -> i32 {
 
 /// The group's colour in the appearance crate's terms: the preset of the same name, or the custom
 /// colour.
-fn palette_colour(colour: GroupColour) -> PaletteColour {
+pub(crate) fn palette_colour(colour: GroupColour) -> PaletteColour {
     match colour {
         GroupColour::Preset(preset) => {
             group_colour::preset(preset.name()).map_or_else(slate, PaletteColour::Preset)
@@ -349,6 +355,24 @@ fn palette_colour(colour: GroupColour) -> PaletteColour {
             PaletteColour::custom(Colour::rgb(rgb.red, rgb.green, rgb.blue))
         }
     }
+}
+
+/// A group colour's swatch as the strip's chip colours (fill, tint, text), for another overlay of
+/// the window (the dial's rest face): the same swatch the ring's group rows show, in the window's
+/// live style.
+pub(crate) fn group_row_colour(colour: GroupColour, style: &RowStyle) -> Color {
+    slint_colour(swatch_for(palette_colour(colour), style).colour)
+}
+
+/// A group colour's whole swatch (fill, tint, text) as Slint colours, for the Classic strip's
+/// label chip: the same three the ring's group rows use.
+pub(crate) fn group_swatch(colour: GroupColour, style: &RowStyle) -> (Color, Color, Color) {
+    let swatch = swatch_for(palette_colour(colour), style);
+    (
+        slint_colour(swatch.colour),
+        slint_colour(swatch.tint),
+        slint_colour(swatch.deep),
+    )
 }
 
 /// The colour of the loose-tabs pseudo group (and of pinned tabs' beads): the slate preset.
@@ -367,7 +391,7 @@ fn slate() -> PaletteColour {
 /// where in the dark scheme a dark colour would not be read. So for the dark scheme `deep` is the
 /// colour lightened until it reads on the live surface at 4.5:1 (the colour itself when it
 /// already does). A name is not a bead mark: see [`mark_for`] for what white is drawn on.
-fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
+pub(crate) fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
     let surface = style.popup_background;
     let swatch = colour.swatch(surface, style.text);
     if !style.dark {
@@ -385,11 +409,11 @@ fn swatch_for(colour: PaletteColour, style: &RowStyle) -> Swatch {
 /// A fill that white text reads on at 4.5:1 in either scheme: the appearance crate's own `deep`
 /// of the colour (never the lightened one of [`swatch_for`]). The bead of a pinned tab is drawn
 /// with it, with a white initial.
-fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
+pub(crate) fn mark_for(colour: PaletteColour, style: &RowStyle) -> Colour {
     colour.swatch(style.popup_background, style.text).deep
 }
 
-fn slint_colour(colour: Colour) -> Color {
+pub(crate) fn slint_colour(colour: Colour) -> Color {
     Color::from_rgb_u8(colour.r, colour.g, colour.b)
 }
 
@@ -922,6 +946,7 @@ mod tests {
                     count: Color::from_rgb_u8(0x66, 0x66, 0x66),
                     ..RingColours::default()
                 },
+                chip_width: 0.0,
             }
         }
     }

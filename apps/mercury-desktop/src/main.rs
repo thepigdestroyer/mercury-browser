@@ -18,6 +18,7 @@ use ui_sync::sync_ui;
 
 mod about;
 mod accessibility; // a11y-1: the shown tab's page, read by assistive technology
+mod automated_render; // orbit-view
 // activation (tabs lane)
 mod activation;
 mod bookmarks;
@@ -28,21 +29,26 @@ mod clipboard;
 // controls
 mod controls;
 mod crash_handler;
+mod ctrl_tab; // input-hooks
 #[cfg(target_os = "macos")]
 mod dock_icon; // themes: the Dock icon follows the theme
 mod downloads; // downloads-ui lane
 mod engine;
 mod filter_lists; // blocklists
 mod find;
+mod focus_regions; // input-hooks
 mod geolocation;
 mod history_ui;
+mod hook_chain; // input-hooks
 mod ime; // txt-1: the IME composition state machine
 // hub-ring: installed by layout-switch (brief D7)
 #[allow(dead_code)]
 mod hub_ring;
 mod import_ui; // import-ui lane
+mod input_hooks; // input-hooks
 mod keyboard;
 mod keyutils;
+mod layout_switch; // layout-switch
 #[cfg(target_os = "macos")]
 mod macos_app_delegate;
 #[cfg(target_os = "macos")]
@@ -51,6 +57,7 @@ mod macos_terminate;
 mod macos_text_input; // txt-1: replacement ranges, emoji and dictation through winit's view
 #[cfg(target_os = "macos")]
 mod media_buffers;
+mod option_hook; // input-hooks
 mod option_keys; // key-switcher
 mod secure_input; // txt-1: no input method and secure event input in password fields
 // media-capture
@@ -61,6 +68,7 @@ mod media_session;
 mod menus;
 // openurl
 mod openurl;
+mod orbit; // orbit-view
 mod page_requests; // dialogs
 mod panic_hook;
 // tabs opened and closed by pages
@@ -92,6 +100,7 @@ mod site_security;
 mod system_proxy;
 mod tab_snapshots; // tab-snapshots lane
 mod tab_strip; // tabs-plus
+mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
 mod ui_sync;
 mod view_source; // sh-pages
@@ -200,7 +209,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let options = settings::launch_options(options, &settings);
     // passwords-ui: the login keychain only for a normal run of the default profile.
     passwords::start(options.is_automated(), options.profile_dir.is_none());
-    select_hardware_accelerated_backend(options.is_automated())?;
+    select_hardware_accelerated_backend(&options)?;
     #[cfg(target_os = "macos")]
     macos_terminate::end_the_run_in_order_on_terminate_requests();
     // openurl: links and files from other apps, from here on; queued until the window exists.
@@ -290,6 +299,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &window,
         Rc::clone(&controller),
         Rc::clone(&web_view_focused),
+        &settings, // input-hooks
     );
     #[cfg(feature = "diagnostics")]
     if options.import_from.is_some() {
@@ -304,6 +314,16 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         options.answer_permission_prompts,
     );
     tab_strip::connect(&window, Rc::clone(&controller)); // tabs-plus
+    // layout-switch: the plan, the dock and the dial; the module keeps its state for the run.
+    layout_switch::connect(
+        &window,
+        Rc::clone(&controller),
+        &settings,
+        &options,
+        Rc::clone(&web_view_focused),
+    );
+    // layout-switch: Orbit's glue and the input-hooks seams (slice B)
+    layout_switch::orbit_glue::connect(&window, Rc::clone(&controller), &settings);
     quit::quit_when_the_window_is_closed(&window);
     bookmarks::connect(&window, Rc::clone(&controller), &settings); // bookmarks lane
     // media-session lane: system Now Playing and power assertions only in interactive launches.
@@ -340,6 +360,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
 
     let mut timers = Vec::new();
     timers.extend(session_timer); // session
+    timers.extend(automated_render::start(&window, options.is_automated())); // orbit-view
     // find: the `--find` diagnostic's timer stops with the others, before the engine shuts down.
     #[cfg(feature = "diagnostics")]
     timers.extend(options.find.map(|diagnostic| {
@@ -470,8 +491,9 @@ fn use_automatic_gpu_selection() {
 }
 
 fn select_hardware_accelerated_backend(
-    in_background: bool,
+    options: &LaunchOptions,
 ) -> Result<(), slint::platform::PlatformError> {
+    let in_background = options.is_automated();
     #[cfg(target_os = "linux")]
     let settings = {
         let mut settings = slint::wgpu_29::WGPUSettings::default();
@@ -490,7 +512,19 @@ fn select_hardware_accelerated_backend(
     if in_background {
         background_window(selector).select()
     } else {
-        selector.select()
+        // layout-switch: the traffic lights inside the first chrome row (macOS, interactive, the
+        // interface live and no MERCURY_NATIVE_TITLEBAR).
+        let integrated = layout_switch::interface_live(options)
+            && layout_switch::integrated_title_bar(
+                layout_switch::platform(),
+                options.is_automated(),
+                layout_switch::native_title_bar_from_env(),
+            );
+        selector
+            .with_winit_window_attributes_hook(move |attributes| {
+                layout_switch::apply_title_bar_attributes(attributes, integrated)
+            })
+            .select()
     }
 }
 

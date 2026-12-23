@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The hosts: the group dock and the corner dial, each bound to its bridge global. The host is the
+// only place the bridge meets the component; Rust never touches the hosts, only the bridges.
+
+import { GroupDockBar } from "../groups/dock.slint";
+import { CornerDial } from "../groups/corner-dial.slint";
+import { OrbitView } from "../orbit/orbit.slint";
+import { KeySwitcher } from "../groups/key-switcher.slint";
+import { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "bridges.slint";
+
+export component DockHost inherits GroupDockBar {
+    pills: DockBridge.pills;
+    dock-x: DockBridge.dock-x;
+    dock-width: DockBridge.dock-width;
+    dock-height: DockBridge.dock-height;
+    new-tab-x: DockBridge.new-tab-x;
+    shrink-x: DockBridge.shrink-x;
+    hovered-tab: DockBridge.hovered-tab;
+    focused-group: DockBridge.focused-group;
+    tooltip: DockBridge.tooltip;
+    tooltip-x: DockBridge.tooltip-x;
+    held: DockBridge.held;
+    reduce-motion: DockBridge.reduce-motion;
+    accessible-name: DockBridge.accessible-name;
+    slivers: DockBridge.slivers;
+    count-text: DockBridge.count-text;
+    capsule-label: DockBridge.capsule-label;
+    shrunk <=> DockBridge.shrunk;
+
+    hit(x, y) => { return DockBridge.hit(x, y); }
+    pointer-moved(x, y) => { DockBridge.pointer-moved(x, y); }
+    pointer-left() => { DockBridge.pointer-left(); }
+    pill-activated(group) => { DockBridge.pill-activated(group); }
+    tab-activated(tab) => { DockBridge.tab-activated(tab); }
+    tab-close(tab) => { DockBridge.tab-close(tab); }
+    new-tab-in(group) => { DockBridge.new-tab-in(group); }
+    pill-peek-requested(group) => { DockBridge.pill-peek-requested(group); }
+    shrunk-changed(value) => { DockBridge.shrunk-changed(value); }
+    shrink-requested() => { DockBridge.shrink-requested(); }
+    expand-requested() => { DockBridge.expand-requested(); }
+}
+
+export component DialHost inherits CornerDial {
+    groups: DialBridge.groups;
+    tabs: DialBridge.tabs;
+    segments: DialBridge.segments;
+    lifted-segments: DialBridge.lifted-segments;
+    segment-labels: DialBridge.segment-labels;
+    label-bands: DialBridge.label-bands;
+    label-glyphs: DialBridge.label-glyphs;
+    flags: DialBridge.flags;
+    ring-size: DialBridge.ring-size;
+    active-colour: DialBridge.active-colour;
+    favicon: DialBridge.favicon;
+    has-favicon: DialBridge.has-favicon;
+    fallback-letter: DialBridge.fallback-letter;
+    loading: DialBridge.loading;
+    progress: DialBridge.progress;
+    dial-label: DialBridge.dial-label;
+    caption: DialBridge.caption;
+    corner <=> DialBridge.corner;
+    expanded <=> DialBridge.expanded;
+    hovered-tab <=> DialBridge.hovered-tab;
+    focused-tab: DialBridge.focused-tab;
+    suppressed: DialBridge.suppressed;
+    reduce-motion: DialBridge.reduce-motion;
+    animate-spinners: DialBridge.animate-spinners;
+
+    place(corner, width, height) => { return DialBridge.place(corner, width, height); }
+    clamp-drag(x, y, width, height) => { return DialBridge.clamp-drag(x, y, width, height); }
+    snap-corner(x, y, width, height, corner) => { return DialBridge.snap-corner(x, y, width, height, corner); }
+    step-focus(focused, step) => { return DialBridge.step-focus(focused, step); }
+    hit-test(x, y, hovered) => { return DialBridge.hit-test(x, y, hovered); }
+    drop-target(x, y, dragged) => { return DialBridge.drop-target(x, y, dragged); }
+    toggled(open) => { DialBridge.toggled(open); }
+    corner-changed(corner) => { DialBridge.corner-changed(corner); }
+    close-requested() => { DialBridge.close-requested(); }
+    tab-activated(tab) => { DialBridge.tab-activated(tab); }
+    tab-hovered(tab) => { DialBridge.tab-hovered(tab); }
+    group-activated(group) => { DialBridge.group-activated(group); }
+    tab-close(tab) => { DialBridge.tab-close(tab); }
+    tab-mute(tab) => { DialBridge.tab-mute(tab); }
+    drag-started(tab) => { DialBridge.drag-started(tab); }
+    drag-moved(x, y) => { DialBridge.drag-moved(x, y); }
+    drop(group, index) => { DialBridge.drop(group, index); }
+    drag-cancelled() => { DialBridge.drag-cancelled(); }
+    focus-moved(tab) => { DialBridge.focus-moved(tab); }
+}
+
+// slice B: Orbit's view, bound member for member to `OrbitBridge`. The events go out through
+// the bridge's callbacks; the pure ones forward to it and return its answer.
+export component OrbitHost inherits OrbitView {
+    level: OrbitBridge.level;
+    planets: OrbitBridge.planets;
+    centre: OrbitBridge.centre;
+    has-centre: OrbitBridge.has-centre;
+    previews: OrbitBridge.previews;
+    more-previews: OrbitBridge.more-previews;
+    chips: OrbitBridge.chips;
+    neighbours: OrbitBridge.neighbours;
+    card: OrbitBridge.card;
+    sun: OrbitBridge.sun;
+    new-group: OrbitBridge.new-group;
+    drag: OrbitBridge.drag;
+    popover: OrbitBridge.popover;
+    crumbs: OrbitBridge.crumbs;
+    search-placeholder: OrbitBridge.search-placeholder;
+    query-active: OrbitBridge.query-active;
+    focus-tab: OrbitBridge.focus-tab;
+    container-label: OrbitBridge.container-label;
+    notice: OrbitBridge.notice;
+    pinch-live <=> OrbitBridge.pinch-live;
+    reduce-motion: OrbitBridge.reduce-motion;
+    animate-spinners: OrbitBridge.animate-spinners;
+
+    // Not overridden: `search-text` is two-way bound to the search field and `pinch-progress`
+    // is animated inside `OrbitView`, so the host mirrors them instead (see the comment in
+    // bridges.slint); `MainWindow`'s orbit functions write them back.
+    changed search-text => { OrbitBridge.search-text = self.search-text; }
+    changed pinch-progress => { OrbitBridge.pinch-progress = self.pinch-progress; }
+
+    planet-hovered(group) => { OrbitBridge.planet-hovered(group); }
+    planet-clicked(group) => { OrbitBridge.planet-clicked(group); }
+    preview-hovered(tab) => { OrbitBridge.preview-hovered(tab); }
+    preview-clicked(tab) => { OrbitBridge.preview-clicked(tab); }
+    chip-clicked(group) => { OrbitBridge.chip-clicked(group); }
+    card-clicked() => { OrbitBridge.card-clicked(); }
+    neighbour-clicked(tab) => { OrbitBridge.neighbour-clicked(tab); }
+    backdrop-clicked() => { OrbitBridge.backdrop-clicked(); }
+    new-group-clicked() => { OrbitBridge.new-group-clicked(); }
+    back-clicked() => { OrbitBridge.back-clicked(); }
+    search-edited(text) => { OrbitBridge.search-edited(text); }
+    key-pressed(text, command, shift, alt, control) => { return OrbitBridge.key-pressed(text, command, shift, alt, control); }
+    pinch-started(x, y) => { OrbitBridge.pinch-started(x, y); }
+    pinch-updated(scale) => { OrbitBridge.pinch-updated(scale); }
+    pinch-ended() => { OrbitBridge.pinch-ended(); }
+    pinch-cancelled() => { OrbitBridge.pinch-cancelled(); }
+    ring-drag-started(group, tab) => { OrbitBridge.ring-drag-started(group, tab); }
+    ring-drag-moved(x, y) => { OrbitBridge.ring-drag-moved(x, y); }
+    ring-dropped(group, slot) => { OrbitBridge.ring-dropped(group, slot); }
+    ring-drag-cancelled() => { OrbitBridge.ring-drag-cancelled(); }
+    popover-name-edited(name) => { OrbitBridge.popover-name-edited(name); }
+    popover-colour-chosen(index) => { OrbitBridge.popover-colour-chosen(index); }
+    popover-confirmed() => { OrbitBridge.popover-confirmed(); }
+    popover-cancelled() => { OrbitBridge.popover-cancelled(); }
+    ring-hit-test(group, x, y, hovered) => { return OrbitBridge.ring-hit-test(group, x, y, hovered); }
+    ring-drop-target(group, x, y, dragging) => { return OrbitBridge.ring-drop-target(group, x, y, dragging); }
+    payload-for(kind, id) => { return OrbitBridge.payload-for(kind, id); }
+    payload-accepts(data, kind, id, slot) => { return OrbitBridge.payload-accepts(data, kind, id, slot); }
+    payload-dropped(data, kind, id, slot) => { return OrbitBridge.payload-dropped(data, kind, id, slot); }
+    drag-over(kind, id, x, y) => { OrbitBridge.drag-over(kind, id, x, y); }
+    drag-source-started(kind, id) => { OrbitBridge.drag-source-started(kind, id); }
+    drag-source-finished(accepted) => { OrbitBridge.drag-source-finished(accepted); }
+}
+
+// slice B: the "Switch group" card, bound member for member to `SwitcherBridge`.
+export component SwitcherHost inherits KeySwitcher {
+    shown: SwitcherBridge.shown;
+    reduce-motion: SwitcherBridge.reduce-motion;
+    tiles: SwitcherBridge.tiles;
+    chips: SwitcherBridge.chips;
+    metrics: SwitcherBridge.metrics;
+    selected-group: SwitcherBridge.selected-group;
+    selected-tab: SwitcherBridge.selected-tab;
+    chosen-name: SwitcherBridge.chosen-name;
+    hint-primary: SwitcherBridge.hint-primary;
+    hint-secondary: SwitcherBridge.hint-secondary;
+    empty-text: SwitcherBridge.empty-text;
+    card-width: SwitcherBridge.card-width;
+    card-height: SwitcherBridge.card-height;
+    tiles-left: SwitcherBridge.tiles-left;
+    tiles-top: SwitcherBridge.tiles-top;
+
+    tile-clicked(group) => { SwitcherBridge.tile-clicked(group); }
+    chip-clicked(digit) => { SwitcherBridge.chip-clicked(digit); }
+    change-keys() => { SwitcherBridge.change-keys(); }
+    dismissed() => { SwitcherBridge.dismissed(); }
+}
+
+// A window holding the dial over the page area and the dock in its 72 px band, for the lane's
+// tests. Not used by the browser's own windows.
+export component LayoutHostsPreview inherits Window {
+    preferred-width: 1440px;
+    preferred-height: 900px;
+
+    dial := DialHost {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+    }
+
+    dock := DockHost {
+        x: 0px;
+        width: parent.width;
+        // The 72 px band the dock sits in (`DockGeometry.band-open`).
+        height: 72px;
+        y: parent.height - self.height;
+    }
+}

@@ -173,6 +173,49 @@ impl HubRing {
     pub fn option_key(&self, key: char) {
         self.shared.option_key(key);
     }
+
+    /// The ⌃⇥ hold (input-hooks' `RingHost::cycle`): moves the focus to the next (`backwards`
+    /// false) or previous tab in ring order without activating it.
+    pub fn cycle(&self, backwards: bool) {
+        let key = if backwards {
+            NavKey::Left
+        } else {
+            NavKey::Right
+        };
+        self.shared.feed(key);
+        self.shared.refresh();
+    }
+
+    /// ⌃ was released (input-hooks' `RingHost::commit_and_close`): activates the focused tab when
+    /// it is not the active one, then closes the popover.
+    pub fn commit_and_close(&self) {
+        let (focused, active) = self
+            .shared
+            .with_core(|core| {
+                let focused = match core.nav.cursor {
+                    Cursor::Tab(id) | Cursor::Bead(id) => Some(id),
+                    Cursor::None => None,
+                };
+                let active = core
+                    .input
+                    .tabs
+                    .iter()
+                    .find(|row| row.active)
+                    .map(|row| row.id);
+                (focused, active)
+            })
+            .unwrap_or((None, None));
+        match focused {
+            Some(tab) if Some(tab) != active => self.shared.activate(tab),
+            _ => self.shared.request_close(),
+        }
+    }
+
+    /// The hold was abandoned (input-hooks' `RingHost::close`): closes without activating.
+    pub fn close(&self) {
+        self.shared.cancel_look();
+        self.shared.request_close();
+    }
 }
 
 /// The persistent models that this controller owns besides the ring's.

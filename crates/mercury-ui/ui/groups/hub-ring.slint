@@ -19,6 +19,15 @@ import { RingCentre } from "hub-ring-centre.slint";
 // popover is open. `clicked` opens the popover (the host binds it).
 export component HubButton inherits Rectangle {
     callback clicked();
+    // layout-switch: F6's Toolbar target (input-hooks `FocusHost`).
+    out property <bool> has-focus: keys.has-focus;
+    // layout-switch: F6's Toolbar target asks for the focus by bumping this (the window cannot
+    // name this button when it is not instantiated).
+    in property <int> focus-request: 0;
+    changed focus-request => {
+        keys.focus();
+    }
+    keys := FocusScope { }
     width: 30px;
     height: 30px;
     accessible-role: button;
@@ -323,6 +332,7 @@ export component RingPopover inherits Rectangle {
     property <int> close-request: HubRingBridge.close-request;
     property <bool> closing: false;
     property <bool> popup-open: popup.is-open;
+    property <int> cancel-count: 0;
 
     public function show() {
         root.closing = false;
@@ -341,7 +351,7 @@ export component RingPopover inherits Rectangle {
         if !root.popup-open {
             close-timer.running = false;
             root.closing = false;
-            content.cancel-drag();
+            root.cancel-count += 1;
             HubRingBridge.closed();
         }
     }
@@ -364,6 +374,7 @@ export component RingPopover inherits Rectangle {
 
         frame := Rectangle {
             property <bool> shown: false;
+            property <int> cancel-seen: root.cancel-count;
             width: parent.width;
             height: parent.height;
             opacity: root.closing || !self.shown ? 0 : 1;
@@ -376,6 +387,9 @@ export component RingPopover inherits Rectangle {
             animate opacity, transform-scale-x, transform-scale-y {
                 duration: HubRingBridge.reduce-motion ? 0ms : (root.closing ? 120ms : 160ms);
                 easing: ease-out;
+            }
+            changed cancel-seen => {
+                content.cancel-drag();
             }
             init => {
                 HubRingBridge.opened();

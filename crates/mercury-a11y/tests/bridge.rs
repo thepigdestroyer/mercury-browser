@@ -348,6 +348,70 @@ fn a_restart_while_nothing_is_active_does_nothing() {
 }
 
 #[test]
+fn a_suspended_tab_stays_shown_and_its_updates_are_dropped() {
+    let mut bridge = Bridge::new();
+    bridge.attach();
+    bridge.tab_shown(A);
+    bridge.activated(A, Some(tree(10)));
+
+    // Orbit covers the page: the page node leaves the window's tree.
+    assert_eq!(bridge.suspend(), [Deactivate(A), Graft(None)]);
+    assert_eq!(bridge.active_tab(), None);
+    assert_eq!(
+        bridge.shown_tab(),
+        Some(A),
+        "the tab is still the shown one"
+    );
+    assert!(
+        bridge.is_attached(),
+        "assistive technology is still attached"
+    );
+    assert_eq!(bridge.update_from(A, update(tree(10))), None);
+}
+
+#[test]
+fn resuming_after_the_page_node_returns_activates_a_fresh_tree() {
+    let mut bridge = Bridge::new();
+    bridge.attach();
+    bridge.tab_shown(A);
+    bridge.activated(A, Some(tree(10)));
+    bridge.suspend();
+
+    assert_eq!(bridge.resume(), [Activate(A)]);
+    assert_eq!(bridge.activated(A, Some(tree(11))), [Graft(Some(tree(11)))]);
+    assert!(bridge.update_from(A, update(tree(11))).is_some());
+    assert!(bridge.is_attached());
+}
+
+#[test]
+fn a_tab_switch_while_suspended_is_started_again_on_resume() {
+    let mut bridge = Bridge::new();
+    bridge.attach();
+    bridge.tab_shown(A);
+    bridge.activated(A, Some(tree(10)));
+    bridge.suspend();
+
+    // The user chose another tab from Orbit: it becomes active while the node is still gone.
+    assert_eq!(bridge.tab_shown(B), [Activate(B)]);
+    assert_eq!(bridge.activated(B, Some(tree(20))), [Graft(Some(tree(20)))]);
+    // The node is back: B is restarted, not left with the tree it built under the overlay.
+    assert_eq!(bridge.resume(), [Deactivate(B), Graft(None), Activate(B)]);
+}
+
+#[test]
+fn resuming_with_nothing_active_or_detached_does_nothing() {
+    let mut bridge = Bridge::new();
+    assert_eq!(bridge.resume(), []);
+    bridge.tab_shown(A);
+    assert_eq!(
+        bridge.resume(),
+        [],
+        "no assistive technology: nothing to activate"
+    );
+    assert_eq!(bridge.attach(), [Activate(A)]);
+}
+
+#[test]
 fn switching_while_detached_activates_the_new_tab_on_attach() {
     let mut bridge = Bridge::new();
     bridge.attach();

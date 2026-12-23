@@ -133,6 +133,28 @@ impl Bridge {
         commands
     }
 
+    /// The page node left the window's tree without the tab changing (an opaque overlay covers
+    /// the page): the active tab's tree is stopped, but the tab stays the shown one, so
+    /// [`resume`](Self::resume) starts it again. What the tab delivers meanwhile is dropped: it
+    /// could not be grafted while the node is gone.
+    pub fn suspend(&mut self) -> Vec<Command> {
+        let Some(active) = self.active.take() else {
+            return Vec::new();
+        };
+        self.known.clear();
+        vec![Command::Deactivate(active.tab), Command::Graft(None)]
+    }
+
+    /// The page node is back: the shown tab is activated again from scratch, so the engine sends
+    /// a new full tree (the one it sent before cannot be revived: the window forgot it when the
+    /// node went away). Does nothing while assistive technology is detached.
+    pub fn resume(&mut self) -> Vec<Command> {
+        if !self.attached {
+            return Vec::new();
+        }
+        self.restart()
+    }
+
     /// The tab is the one the window shows now. A previously shown tab that was not reported
     /// hidden is deactivated here.
     pub fn tab_shown(&mut self, tab: u64) -> Vec<Command> {

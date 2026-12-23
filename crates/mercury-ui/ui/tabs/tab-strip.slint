@@ -24,6 +24,20 @@ export struct BrowserTab {
     url: string,
     // media-session lane: whether the tab plays sound or is muted (the speaker button).
     audio: TabAudioState,
+    // layout-switch: the total width of the group label chips before this tab (`chip_offsets`).
+    chip-before: length,
+    // layout-switch (spec item 3): the tab's group, 0 when loose. The name and the first/last
+    // flags are set on the tab that starts or ends a run; the colours come from the group.
+    group: int,
+    group-name: string,
+    group-colour: color,
+    group-tint: color,
+    group-deep: color,
+    group-first: bool,
+    group-last: bool,
+    group-key: string,
+    // The slot index of the run's first tab; the run line on `group-last` starts there.
+    group-run-start: int,
 }
 
 export enum TabMenuCommand {
@@ -43,6 +57,11 @@ export global TabStripMetrics {
     out property <length> list-button-width: ChromeMetrics.tab-list-button-width;
     // How far the pointer moves with the button down before a press becomes a drag.
     out property <length> drag-threshold: 6px;
+    // The width of a group's name chip, in front of its first tab; 0 draws the run's line only.
+    // The desktop pushes the one constant (`tab_strip_groups::GROUP_LABEL_WIDTH`) into it.
+    in-out property <length> group-label-width: 0px;
+    // The thickness of the line under a group's run of tabs.
+    out property <length> group-line-height: 3px;
 }
 
 component TabIcon inherits Rectangle {
@@ -551,15 +570,17 @@ export component TabStrip inherits Rectangle {
     callback show-all-tabs;
 
     // Layout. Slots are where the tabs sit; a dragged tab follows the pointer instead.
-    property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
-    property <length> pinned-region: root.pinned-count * root.pinned-stride;
+    // out: the window forwards them to the application, which answers `drop-index-of` from
+    // the same slot model (layout-switch).
+    out property <length> pinned-stride: TabStripMetrics.pinned-width + TabStripMetrics.spacing;
+    out property <length> pinned-region: root.pinned-count * root.pinned-stride;
     property <int> unpinned-count: root.tabs.length - root.pinned-count;
     property <length> min-content-width: root.pinned-region + root.unpinned-count * (TabStripMetrics.min-tab-width + TabStripMetrics.spacing) - TabStripMetrics.spacing;
     property <length> clip-width: root.overflowing ? root.width - TabStripMetrics.list-button-width - TabStripMetrics.spacing : root.width;
     property <length> tab-width: root.unpinned-count == 0
         ? TabStripMetrics.max-tab-width
         : clamp((root.clip-width - root.pinned-region + TabStripMetrics.spacing) / root.unpinned-count - TabStripMetrics.spacing, TabStripMetrics.min-tab-width, TabStripMetrics.max-tab-width);
-    property <length> stride: root.tab-width + TabStripMetrics.spacing;
+    out property <length> stride: root.tab-width + TabStripMetrics.spacing;
     property <length> content-width: root.pinned-region + root.unpinned-count * root.stride - TabStripMetrics.spacing;
     property <length> scroll-x: 0px;
     property <length> min-scroll: Math.min(0px, root.clip-width - root.content-width);
@@ -589,11 +610,12 @@ export component TabStrip inherits Rectangle {
     property <bool> menu-pinned;
     property <bool> menu-can-close-others;
 
+    // layout-switch: the group chips before the tab push it right (`BrowserTab.chip-before`).
     pure function slot-x(index: int) -> length {
         if index < root.pinned-count {
             return index * root.pinned-stride;
         }
-        root.pinned-region + (index - root.pinned-count) * root.stride
+        root.pinned-region + (index - root.pinned-count) * root.stride + root.tabs[index].chip-before
     }
 
     pure function slot-width(index: int) -> length {
@@ -606,11 +628,14 @@ export component TabStrip inherits Rectangle {
         root.pinned-count > 0 && x < root.pinned-region
     }
 
+    // layout-switch: the slot under `x`, from the slot starts that `drop-index-of` (Rust,
+    // `tab_rows::drop_index`) reads; clamped to the pinned tabs when the drag started there.
+    pure callback drop-index-of(length) -> int;
     pure function drop-index(from: int, x: length) -> int {
         if root.drops-pinned(x) {
             return clamp(floor(x / root.pinned-stride), 0, from < root.pinned-count ? root.pinned-count - 1 : root.pinned-count);
         }
-        clamp(root.pinned-count + floor((x - root.pinned-region) / root.stride), from < root.pinned-count ? root.pinned-count - 1 : root.pinned-count, root.tabs.length - 1)
+        clamp(root.drop-index-of(x), from < root.pinned-count ? root.pinned-count - 1 : root.pinned-count, root.tabs.length - 1)
     }
 
     // Where the insertion mark goes for a drop at `index`.
@@ -645,6 +670,14 @@ export component TabStrip inherits Rectangle {
 
     accessible-role: tab-list;
     accessible-label: "Tabs";
+
+    // layout-switch: the F6 entry point of this region (input-hooks FocusHost).
+    focus-scope := FocusScope { }
+    out property <bool> keys-focused: focus-scope.has-focus;
+
+    public function focus-keys() {
+        focus-scope.focus();
+    }
 
     function cancel-drag() {
         root.drag-index = -1;
@@ -774,6 +807,37 @@ export component TabStrip inherits Rectangle {
                     }
                     drag-cancelled => {
                         root.cancel-drag();
+                    }
+                }
+
+                // layout-switch: a group's name chip in front of its first tab, and its line under
+                // the run. Drawn after the tabs so the line sits on top; placed at the slots
+                // `slot-x` already leaves for the chips.
+                for tab[index] in root.tabs: Rectangle {
+                    visible: tab.group-first || tab.group-last;
+                    x: root.slot-x(index) - (tab.group-first ? TabStripMetrics.group-label-width : 0px);
+                    y: 0px;
+                    height: parent.height;
+                    width: tab.group-first ? TabStripMetrics.group-label-width : 0px;
+                    background: tab.group-colour;
+                    Text {
+                        visible: parent.width > 0px;
+                        text: tab.group-name;
+                        color: tab.group-deep;
+                        font-size: ChromeMetrics.tab-title-font-size;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        accessible-role: text;
+                        accessible-label: tab.group-name;
+                    }
+                    // The run's line, on its last tab: from the run's first slot to this slot's end.
+                    Rectangle {
+                        visible: tab.group-last;
+                        x: root.slot-x(tab.group-run-start) - root.slot-x(index);
+                        y: parent.height - TabStripMetrics.group-line-height;
+                        height: TabStripMetrics.group-line-height;
+                        width: root.slot-x(index) + root.tab-width - root.slot-x(tab.group-run-start);
+                        background: tab.group-colour;
                     }
                 }
 

@@ -173,6 +173,14 @@ pub(crate) fn with_runtime(work: impl FnOnce(&ServoRuntime)) -> bool {
     true
 }
 
+/// The window's rendering context, once the renderer has made one (Orbit's tab pictures are
+/// taken through it; before the first frame there is none).
+pub(crate) fn rendering_context() -> Option<Rc<BrowserRenderingContext>> {
+    let engine = ENGINE.with(|current| current.borrow().upgrade())?;
+    let state = engine.state.try_borrow().ok()?;
+    state.as_ref()?.rendering_context.clone()
+}
+
 /// Shuts the engine down in order. Call once, after the event loop has ended and before the
 /// window is dropped: otherwise the engine is dropped with the rendering notifier, from inside
 /// the renderer's own destruction, after the device Servo renders through has gone.

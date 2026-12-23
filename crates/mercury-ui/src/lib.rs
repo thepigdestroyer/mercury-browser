@@ -3,7 +3,7 @@ slint::include_modules!();
 
 // tabs-plus
 mod tab_rows;
-pub use tab_rows::update_tab_rows;
+pub use tab_rows::{chip_offsets, drop_index, run_starts, update_tab_rows};
 
 // ring-geometry
 pub mod ring_geometry;
@@ -19,6 +19,8 @@ pub mod group_dock;
 
 // hub-ring
 pub mod hub_ring;
+// orbit-view
+pub mod orbit_view;
 
 // theme-plumbing
 mod theme;
@@ -29,3 +31,6 @@ pub mod key_switcher;
 
 // settings-ui: the Appearance and Tab groups sections of the settings window
 pub mod settings_sections;
+
+// layout-switch: the layouts, the plan and the feed of the tab-group overlays
+pub mod window_layout;
