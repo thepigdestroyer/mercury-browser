@@ -184,6 +184,22 @@ fn late_the_late_track_is_served_from_the_current_position() {
 }
 
 #[test]
+fn a_preexisting_audio_buffer_does_not_lose_frames_if_video_is_pulled_first() {
+    let (v, a) = (load("h264-low"), load("aac"));
+    let rig = Rig::new();
+    let feed = rig.backend.frame_feed();
+    let vid = rig.add(&v.mime);
+    let aid = rig.add(&a.mime);
+    rig.append_stream(vid, &v, &mercury_mse_testkit::ChunkPlan::Whole);
+    assert!(!feed.pull(TrackKind::Video, 16).items.is_empty());
+    rig.backend.set_position(0.6);
+    rig.append_stream(aid, &a, &mercury_mse_testkit::ChunkPlan::Whole);
+    let audio = drain(feed.as_ref(), TrackKind::Audio);
+    assert_eq!(audio.frames.len(), 375);
+    assert_eq!(audio.frames[0].pts, 0);
+}
+
+#[test]
 fn late_a_track_that_exists_from_the_start_is_served_from_the_start() {
     // The rule above must not move a normal start: the element is at 0 when the pipeline pulls its two
     // kinds one after the other, so both begin where the feed was pointed.

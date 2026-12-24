@@ -1615,14 +1615,16 @@ fn the_cookie_store_messages_are_answered_as_if_no_cookie_existed_while_blocking
         answers.recv().unwrap().data,
         CookieData::Set(Ok(()))
     ));
-    harness.send(CoreResourceMsg::DeleteCookieAsync(
+    // Servo 0.9's CookieStore.delete writes an expired cookie through the same async path.
+    harness.send(CoreResourceMsg::SetCookieForUrlAsync(
         id,
         parse(url),
-        "sid".to_owned(),
+        Serde(cookie::Cookie::parse("sid=; Max-Age=0; Path=/".to_owned()).unwrap()),
+        CookieSource::NonHTTP,
     ));
     assert!(matches!(
         answers.recv().unwrap().data,
-        CookieData::Delete(Ok(()))
+        CookieData::Set(Ok(()))
     ));
     assert_eq!(harness.jar(url), names(&["sid"]));
 }
@@ -1654,14 +1656,15 @@ fn the_cookie_store_messages_work_as_before_while_the_policy_is_off() {
         answers.recv().unwrap().data,
         CookieData::Set(Ok(()))
     ));
-    harness.send(CoreResourceMsg::DeleteCookieAsync(
+    harness.send(CoreResourceMsg::SetCookieForUrlAsync(
         id,
         parse(url),
-        "sid".to_owned(),
+        Serde(cookie::Cookie::parse("sid=; Max-Age=0; Path=/".to_owned()).unwrap()),
+        CookieSource::NonHTTP,
     ));
     assert!(matches!(
         answers.recv().unwrap().data,
-        CookieData::Delete(Ok(()))
+        CookieData::Set(Ok(()))
     ));
     assert_eq!(harness.jar(url), names(&["written"]));
 }

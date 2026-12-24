@@ -109,16 +109,39 @@ fn broken_profile_exits_70_without_reading_the_secret() {
 }
 
 fn canary_catches_an_allow_all_profile() {
+    if !cfg!(target_os = "macos") {
+        assert!(matches!(
+            confine(&report_profile()),
+            Err(EnterError::Unsupported)
+        ));
+        return;
+    }
     let tree = Tree::new("allow-all", "home");
     support::verdict("allow_all", &tree, &[]);
 }
 
 fn second_confinement_is_refused() {
+    if !cfg!(target_os = "macos") {
+        for _ in 0..2 {
+            assert!(matches!(
+                confine(&report_profile()),
+                Err(EnterError::Unsupported)
+            ));
+        }
+        return;
+    }
     let tree = Tree::new("twice", "home");
     support::verdict("twice", &tree, &[]);
 }
 
 fn report_mode_is_announced_as_unconfined() {
+    if !cfg!(target_os = "macos") {
+        assert!(matches!(
+            confine(&report_profile()),
+            Err(EnterError::Unsupported)
+        ));
+        return;
+    }
     let tree = Tree::new("report", "home");
     support::verdict("report", &tree, &[]);
 }

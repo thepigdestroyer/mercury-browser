@@ -1,6 +1,53 @@
 # Mercury's changes to servo-layout-api 0.9.0, against the crate as published on crates.io
 # (SHA-256 fb0ffcdadcd444f975910031373304f0b1f6185aa9f09ae4079667690b8994b4). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of servo-layout-api.
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3781,6 +3781,7 @@
+  "stylo_traits",
+  "uuid",
+  "webrender_api",
++ "zeroize",
+ ]
+
+ [[package]]
+@@ -6036,6 +6037,20 @@
+ version = "1.9.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
++dependencies = [
++ "zeroize_derive",
++]
++
++[[package]]
++name = "zeroize_derive"
++version = "1.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
++]
+
+ [[package]]
+ name = "zerotrie"
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -133,6 +133,11 @@
+ [dependencies.webrender_api]
+ version = "0.70"
+
++# Mercury: standalone tests of Servo 0.9 need the derive macros used by constellation-traits.
++[dev-dependencies.zeroize]
++version = "1"
++features = ["derive"]
++
+ [dev-dependencies.fonts]
+ version = "=0.9.0"
+ features = ["harfrust"]
 diff --git a/accessibility.rs b/accessibility.rs
 --- a/accessibility.rs
 +++ b/accessibility.rs

@@ -543,10 +543,11 @@ impl DocumentEmbedderControls {
                 image_element: image_element.map(|element| element.as_traced()),
                 media_element: media_element.map(|element| element.as_traced()),
             }),
-            EmbedderControlRequest::ContextMenu(ContextMenuRequest {
+            // Mercury: box the context menu to bound the size of EmbedderMsg.
+            EmbedderControlRequest::ContextMenu(Box::new(ContextMenuRequest {
                 element_info: info,
                 items,
-            }),
+            })),
             Some(hit_test_result.point_in_frame.map(Au::from_f32_px)),
         );
     }

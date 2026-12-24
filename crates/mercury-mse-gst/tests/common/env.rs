@@ -71,6 +71,13 @@ static ENV: OnceLock<Env> = OnceLock::new();
 pub fn init() -> &'static Env {
     ENV.get_or_init(|| {
         let mode = MODE.get().copied().unwrap_or(Mode::Software);
+        // Software-route tests explicitly exercise dav1d. The product and default-route
+        // tests keep the Apple Silicon hardware gate. This OnceLock runs before gst::init.
+        if mode == Mode::Software && cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            // SAFETY: as for the plugin variables below, only the test process is changed,
+            // once before any of its GStreamer threads start.
+            unsafe { std::env::set_var("MERCURY_MSE_AV1", "1") };
+        }
         let Some(prefix) = std::env::var_os("MERCURY_GSTREAMER_PREFIX").map(PathBuf::from) else {
             // No bundled GStreamer (Linux CI, or a run outside test.sh): the system one as it is. Tests
             // whose elements are missing print `SKIP: <element> missing` and return.

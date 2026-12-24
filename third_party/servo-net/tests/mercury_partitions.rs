@@ -190,8 +190,8 @@ fn a_jar_with_partitions_round_trips_through_json_and_an_old_jar_without_the_fie
     jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
     jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
     servo_base::write_json_to_file(&jar, &dir, "cookie_jar.json");
-    let mut back = CookieStorage::new(1);
-    servo_base::read_json_from_file(&mut back, &dir, "cookie_jar.json");
+    let mut back: CookieStorage = servo_base::read_json_from_file(&dir, "cookie_jar.json")
+        .unwrap_or_else(|_| panic!("read the partitioned jar"));
     assert_eq!(back.partition_count(), 1);
     assert_eq!(read(&mut back, &url, &a).as_deref(), Some("keep=1; sid=1"));
 
@@ -205,8 +205,8 @@ fn a_jar_with_partitions_round_trips_through_json_and_an_old_jar_without_the_fie
     let old_format = text.replace(",\n  \"partitions\": {}", "");
     assert_ne!(old_format, text, "the partitions field was in the file");
     std::fs::write(&path, old_format).unwrap();
-    let mut old = CookieStorage::new(1);
-    servo_base::read_json_from_file(&mut old, &dir, "old_cookie_jar.json");
+    let mut old: CookieStorage = servo_base::read_json_from_file(&dir, "old_cookie_jar.json")
+        .unwrap_or_else(|_| panic!("read the legacy jar"));
     assert_eq!(old.partition_count(), 0);
     assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
 

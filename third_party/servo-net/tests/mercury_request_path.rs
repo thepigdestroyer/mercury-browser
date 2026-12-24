@@ -218,6 +218,7 @@ fn client(origin: ImmutableOrigin, nested: bool, partition_key: Option<Site>) ->
         origin: Origin::Origin(origin),
         is_nested_browsing_context: nested,
         insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
+        upgrade_insecure_navigations_set: Default::default(),
         has_trustworthy_ancestor_origin: false,
         network_partition_key: partition_key,
         browser_initiated_navigation: false,

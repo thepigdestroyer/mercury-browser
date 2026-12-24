@@ -111,6 +111,35 @@ fn at_most_eight_answers_are_kept_oldest_dropped() {
 }
 
 #[test]
+fn a_lookup_accepts_one_answer_only_from_the_requesting_tab() {
+    let mut controller = ready_controller();
+    let requester = controller.active_tab_id();
+    let request_id = controller.request_selection();
+    let other = controller.open_tab();
+    let answer = |text: &str| BrowserEvent::SelectionRead {
+        request_id,
+        text: Some(text.into()),
+    };
+    controller.handle_event(other, answer("other tab"));
+    assert_eq!(controller.take_selection_read(request_id), None);
+    controller.handle_event(
+        requester,
+        BrowserEvent::MenuSelectionRead {
+            request_id,
+            text: Some("menu".into()),
+        },
+    );
+    assert_eq!(controller.take_selection_read(request_id), None);
+    controller.handle_event(requester, answer("selected"));
+    controller.handle_event(requester, answer("late"));
+    assert_eq!(
+        controller.take_selection_read(request_id),
+        Some(Some("selected".into()))
+    );
+    assert_eq!(controller.take_selection_read(request_id), None);
+}
+
+#[test]
 fn a_closed_tab_answer_is_dropped() {
     let mut controller = ready_controller();
     let tab = controller.active_tab_id();

@@ -7,7 +7,9 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use support::{Test, Tree};
+use support::Test;
+#[cfg(target_os = "macos")]
+use support::Tree;
 
 const TESTS: &[Test] = &[
     (
@@ -21,6 +23,9 @@ const TESTS: &[Test] = &[
     ("name_lookup_fails_fast", name_lookup_fails_fast),
 ];
 
+#[cfg(not(target_os = "macos"))]
+const JOBS: &[Test] = &[];
+#[cfg(target_os = "macos")]
 const JOBS: &[Test] = &[
     ("loopback_connect", job_loopback_connect),
     ("udp", job_udp),

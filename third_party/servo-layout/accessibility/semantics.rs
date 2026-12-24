@@ -355,7 +355,12 @@ fn compute_element<'update>(
         (semantics, ResolvedRelations::default(), false)
     };
     let hidden = semantics.hidden;
-    let computed = semantics.node;
+    let mut computed = semantics.node;
+    // Mercury: preserve Servo's document landmark when the HTML role mapping
+    // returns a generic container for the body.
+    if acc.local_name() == "body" && computed.role() == Role::GenericContainer {
+        computed.set_role(Role::RootWebArea);
+    }
 
     // `child_tree_id` answers `None` for anything but an iframe; the check keeps a node that is not
     // a frame element from ever becoming a graft (a graft cannot have children).

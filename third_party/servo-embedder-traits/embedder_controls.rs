@@ -47,7 +47,8 @@ pub enum EmbedderControlRequest {
     /// an IME.
     InputMethod(InputMethodRequest),
     /// Indicates that the the user has triggered the display of a context menu.
-    ContextMenu(ContextMenuRequest),
+    // Mercury: keep the two URLs and extra menu details off the common IPC message path.
+    ContextMenu(Box<ContextMenuRequest>),
     // Mercury: a date, time, month, week or datetime-local input was activated.
     DateTimePicker(DateTimePickerRequest),
     // Mercury: a validation message for an invalid form control, to show in a bubble.

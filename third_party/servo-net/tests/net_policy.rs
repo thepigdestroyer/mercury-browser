@@ -56,6 +56,7 @@ pub(crate) fn client(origin: ImmutableOrigin, nested: bool, key: Option<Site>) -
         origin: Origin::Origin(origin),
         is_nested_browsing_context: nested,
         insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
+        upgrade_insecure_navigations_set: Default::default(),
         has_trustworthy_ancestor_origin: false,
         network_partition_key: key,
         browser_initiated_navigation: false,

@@ -729,7 +729,10 @@ mod tests {
         let bridge = window.global::<SwitcherBridge>();
         let heard = Rc::new(Cell::new(0));
         let sink = Rc::clone(&heard);
-        bridge.on_chip_clicked(move |digit| sink.set(digit));
+        bridge.on_chip_clicked(move |digit| {
+            let _slint = crate::callback_scope::InSlintCallback::enter();
+            sink.set(digit);
+        });
         bridge.invoke_chip_clicked(1);
         assert_eq!(heard.get(), 1);
         bridge.invoke_chip_clicked(9);

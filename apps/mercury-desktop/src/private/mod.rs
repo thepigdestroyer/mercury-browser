@@ -22,7 +22,7 @@ use mercury_ui::Look;
 
 use crate::profile::{ActiveProfile, ProfilePaths};
 
-pub(crate) use mode::{is_on, keeps_history, start};
+pub(crate) use mode::{is_on, keeps_history, rules, start};
 pub(crate) use spawn::open_private_window;
 
 /// The settings file's name in a profile (`mercury_settings`' `SETTINGS_FILE`, private there).

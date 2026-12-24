@@ -115,7 +115,7 @@ impl PlatformServices {
 
 thread_local! {
     static SERVICES: RefCell<Option<Rc<PlatformServices>>> = const { RefCell::new(None) };
-    static CONTROLLER: RefCell<Weak<RefCell<BrowserController>>> = RefCell::new(Weak::new());
+    static CONTROLLER: RefCell<Weak<RefCell<BrowserController>>> = const { RefCell::new(Weak::new()) };
 }
 
 /// The services of this run: the ones `attach` installed, or fakes if it was never called.

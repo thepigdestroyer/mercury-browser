@@ -8,7 +8,9 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use support::{Test, Tree};
+use support::Test;
+#[cfg(target_os = "macos")]
+use support::Tree;
 
 const TESTS: &[Test] = &[
     ("cannot_start_programs", cannot_start_programs),
@@ -27,6 +29,9 @@ const TESTS: &[Test] = &[
     ),
 ];
 
+#[cfg(not(target_os = "macos"))]
+const JOBS: &[Test] = &[];
+#[cfg(target_os = "macos")]
 const JOBS: &[Test] = &[
     ("programs", job_programs),
     ("mach", job_mach),

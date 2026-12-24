@@ -496,8 +496,10 @@ export component SettingsWindow inherits Window {
                         LabelledRow {
                             label: "Open at login";
                             VerticalLayout {
+                                horizontal-stretch: 1;
                                 spacing: 4px;
                                 CheckBox {
+                                    horizontal-stretch: 1;
                                     text: "Open Mercury Browser at login";
                                     accessible-label: "Open Mercury Browser at login";
                                     checked <=> root.open-at-login;

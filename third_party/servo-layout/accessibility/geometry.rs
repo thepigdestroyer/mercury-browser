@@ -10,17 +10,14 @@
 //!   reference-frame transforms of the stacking context tree are applied, the scroll offsets are
 //!   not (a scroll container translates its children, the a11y-1 convention).
 //! * A scroll translates a child only when the child's spatial chain contains the scrolled node's
-//!   scroll node ([`scroll_applies_to_child`]): a `position: fixed` child does not move with it.
-
-use std::ffi::c_void;
+//!   scroll node ([`scroll_chain`]): a `position: fixed` child does not move with it.
 
 use accesskit::Rect;
-use layout_api::{BoxAreaType, TrustedNodeAddress};
+use layout_api::BoxAreaType;
 use paint_api::display_list::{ScrollTree, SpatialTreeNodeInfo};
 use script::layout_dom::ServoLayoutNode;
 use servo_base::id::ScrollTreeNodeId;
 use servo_geometry::FastLayoutTransform;
-use style::dom::OpaqueNode;
 use webrender_api::units::LayoutVector2D;
 
 use crate::accessibility::AccessibilityContext;
@@ -84,15 +81,6 @@ fn spatial_chain(scroll_tree: &ScrollTree, node: ScrollTreeNodeId) -> Vec<mercur
     chain
 }
 
-/// The layout node of an opaque node. The opaque node is the address of a DOM node that the
-/// current layout update keeps alive.
-#[expect(unsafe_code)]
-fn layout_node(opaque: OpaqueNode) -> ServoLayoutNode<'static> {
-    let address = TrustedNodeAddress(opaque.0 as *const c_void);
-    // SAFETY: see above; the caller only uses it during the update.
-    unsafe { ServoLayoutNode::new(&address) }
-}
-
 /// The first spatial node of a DOM node's fragments, if it has a box.
 fn spatial_node(node: ServoLayoutNode<'_>) -> Option<ScrollTreeNodeId> {
     node.with_fragments(|fragments| {
@@ -103,19 +91,14 @@ fn spatial_node(node: ServoLayoutNode<'_>) -> Option<ScrollTreeNodeId> {
     })?
 }
 
-/// Whether scrolling the scroll node with index `scrolled` moves the node `child`: its spatial
-/// chain contains that scroll node. `None` for a node with no box (text, an out-of-flow
-/// placeholder): the caller treats it as moving with its parent.
-pub(super) fn scroll_applies_to_child(
+/// Snapshot scroll ancestry during layout. Scroll-only updates can run after layout has
+/// released its DOM handles. An opaque identifier must never be treated as a live pointer.
+pub(super) fn scroll_chain(
     scroll_tree: &ScrollTree,
-    child: OpaqueNode,
-    scrolled: u64,
-) -> Option<bool> {
-    let spatial = spatial_node(layout_node(child))?;
-    Some(mercury_a11y::geometry::scroll_applies(
-        &spatial_chain(scroll_tree, spatial),
-        scrolled,
-    ))
+    child: ServoLayoutNode<'_>,
+) -> Option<Box<[mercury_a11y::geometry::SpatialKind]>> {
+    let spatial = spatial_node(child)?;
+    Some(spatial_chain(scroll_tree, spatial).into_boxed_slice())
 }
 
 /// The transform that applies to a DOM node's fragments: the reference-frame transform of the

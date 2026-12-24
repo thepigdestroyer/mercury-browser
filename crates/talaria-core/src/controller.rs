@@ -805,7 +805,8 @@ impl BrowserController {
         // macos-1: a selection read's answer, kept for the shell to take
         if let BrowserEvent::SelectionRead { request_id, text } = &event {
             if self.tabs.iter().any(|tab| tab.id() == tab_id) {
-                self.selection_reads.apply(*request_id, text.clone());
+                self.selection_reads
+                    .apply(tab_id, *request_id, text.clone());
             }
             return false;
         }

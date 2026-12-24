@@ -12,6 +12,9 @@ The crate was published without a licence file. Its `Cargo.toml` declares
 MPL-2.0 text in the repository's `LICENSES/MPL-2.0.txt` applies to this
 directory.
 
+`dom/document/document_embedder_controls.rs` boxes the context menu to match Mercury's
+`EmbedderControlRequest`. Remove this allocation if upstream adopts a compact menu request.
+
 It is the home of Mercury's engine patches. The first one, camera and
 microphone capture, spans four vendored crates: this one,
 `servo-script-bindings`, `servo-media-streams` and `servo-media-gstreamer`.

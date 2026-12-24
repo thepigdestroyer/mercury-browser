@@ -56,7 +56,23 @@ diff --git a/client_storage.rs b/client_storage.rs
  }
 
  struct SqliteEngine {
-@@ -663,6 +666,19 @@
+@@ -68,12 +71,13 @@
+         })
+     }
+
+-    fn memory() -> rusqlite::Result<Self> {
++    // Mercury: an in-memory registry still needs a private root for its backing files.
++    fn memory(base_dir: PathBuf) -> rusqlite::Result<Self> {
+         let connection = Connection::open_in_memory()?;
+         Self::init(&connection)?;
+         Ok(SqliteEngine {
+             connection,
+-            base_dir: PathBuf::new(),
++            base_dir,
+         })
+     }
+
+@@ -663,6 +667,19 @@
 
          Ok((usage, quota))
      }
@@ -76,7 +92,29 @@ diff --git a/client_storage.rs b/client_storage.rs
  }
 
  pub trait ClientStorageThreadFactory {
-@@ -787,6 +803,17 @@
+@@ -703,13 +720,18 @@
+         thread::Builder::new()
+             .name("ClientStorageThread".to_owned())
+             .spawn(move || {
+-                // Keep temp_dir alive while the thread runs.
+-                let _ = temp_dir;
++                // Mercury: capture the temporary directory in this thread. `let _ = temp_dir`
++                // did not capture it, so the caller could delete it before SQLite opened it.
++                let mut lifetime = temp_dir;
+                 let engine = SqliteEngine::new(storage_dir).unwrap_or_else(|error| {
+                     warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
+-                    SqliteEngine::memory().unwrap()
++                    let fallback = tempfile::tempdir().expect("private client database directory");
++                    let path = fallback.path().to_path_buf();
++                    lifetime = Some(fallback);
++                    SqliteEngine::memory(path).unwrap()
+                 });
+                 ClientStorageThread::new(sender_clone, generic_receiver, engine).start();
++                drop(lifetime);
+             })
+             .expect("Thread spawning failed");
+
+@@ -787,6 +809,17 @@
                  ClientStorageThreadMessage::Estimate { origin, sender } => {
                      let _ = sender.send(self.engine.estimate(origin));
                  },
@@ -94,6 +132,28 @@ diff --git a/client_storage.rs b/client_storage.rs
                  ClientStorageThreadMessage::Exit(sender) => {
                      let _ = sender.send(());
                      break;
+@@ -812,10 +845,19 @@
+             Some(config_dir.to_path_buf()),
+             true,
+         );
++        // Mercury: the storage thread owns a sender, so explicitly shut it down before
++        // checking cleanup. It acknowledges Exit just before releasing the directory.
++        let (sender, receiver) = servo_base::generic_channel::channel().unwrap();
++        handle.send(storage_traits::client_storage::ClientStorageThreadMessage::Exit(sender)).unwrap();
++        receiver.recv().unwrap();
+         drop(handle);
+
+         // Check if temp dir is cleared.
+-        let mut entries = fs::read_dir(config_dir.join("clientstorage").join("temporary")).unwrap();
+-        assert!(entries.next().is_none());
++        let root = config_dir.join("clientstorage").join("temporary");
++        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
++        while fs::read_dir(&root).unwrap().next().is_some() {
++            assert!(std::time::Instant::now() < deadline, "temporary storage was not removed");
++            std::thread::yield_now();
++        }
+     }
+ }
 diff --git a/indexeddb/engines/sqlite.rs b/indexeddb/engines/sqlite.rs
 --- a/indexeddb/engines/sqlite.rs
 +++ b/indexeddb/engines/sqlite.rs
@@ -2088,7 +2148,30 @@ diff --git a/storage_thread.rs b/storage_thread.rs
 diff --git a/tests/client_storage.rs b/tests/client_storage.rs
 --- a/tests/client_storage.rs
 +++ b/tests/client_storage.rs
-@@ -315,3 +315,227 @@
+@@ -50,6 +50,22 @@
+ }
+
+ #[test]
++// Mercury: a profile-less run must never save its databases under the current directory.
++fn profileless_storage_has_an_absolute_temporary_root() {
++    install_test_namespace();
++    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(None, false);
++    let storage = obtain_bottle_map(
++        &handle, StorageType::Local, None, StorageIdentifier::IndexedDB,
++        ServoUrl::parse("https://test.example").unwrap().origin(),
++    );
++    let (path, _) = handle.create_database(storage.bottle_id, "temp".into()).recv().unwrap().unwrap();
++    assert!(path.is_absolute(), "relative path: {path:?}");
++    let (sender, receiver) = generic_channel::channel().unwrap();
++    handle.send(ClientStorageThreadMessage::Exit(sender)).unwrap();
++    receiver.recv().unwrap();
++}
++
++#[test]
+ fn test_exit() {
+     let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(None, false);
+
+@@ -315,3 +331,227 @@
      handle.estimate(origin, cb).unwrap();
      assert!(rx.recv().unwrap().is_err());
  }

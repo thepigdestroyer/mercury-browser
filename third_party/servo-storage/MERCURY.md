@@ -12,6 +12,10 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+`client_storage.rs` keeps the temporary directory alive on the storage thread and gives the
+in-memory fallback a private directory for its backing files. The profile-less storage and
+temporary cleanup tests check that it never writes databases to the working directory.
+
 `client_storage.rs` handles `ListOrigins` through `mercury_clear.rs`. The query joins the database
 registry to the requested endpoint, avoiding false positives from empty bottles. The test
 `client_storage_origins_follow_database_creation_and_site_clearing` checks the listing before and

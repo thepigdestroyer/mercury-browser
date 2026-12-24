@@ -22,7 +22,7 @@ Both kinds of Mac build, lint, test and run the browser from source in the same 
 ```bash
 git clone https://github.com/thepigdestroyer/mercury-browser.git
 cd mercury-browser
-git checkout mercury
+git checkout master
 make setup     # on macOS: fetches and unpacks GStreamer, checks the tools, adds rustfmt and Clippy, fetches the crates
 ```
 

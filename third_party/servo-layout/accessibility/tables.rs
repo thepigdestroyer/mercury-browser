@@ -23,7 +23,7 @@ use script::layout_dom::ServoLayoutNode;
 use style::dom::OpaqueNode;
 
 use super::accessibility_tree::{AccessibilityTree, AccessibilityUpdate};
-use super::dom_adapter::{AccDocument, AccNode, document_root, layout_node_for_opaque};
+use super::dom_adapter::{AccDocument, AccNode, document_root};
 
 /// Copy the table model onto the tree for every damaged table, and the list data for every damaged
 /// list item.
@@ -31,10 +31,9 @@ pub(super) fn finish(tree: &mut AccessibilityTree, update: &mut AccessibilityUpd
     let changed: Vec<NodeId> = update.changed_nodes().collect();
     let mut analysed: FxHashSet<OpaqueNode> = FxHashSet::default();
     for id in changed {
-        let Some(opaque) = tree.opaque_for_id(id) else {
+        let Some(dom_node) = update.dom_node(&id) else {
             continue;
         };
-        let dom_node = layout_node_for_opaque(opaque);
         if dom_node.as_element().is_none() {
             continue;
         }

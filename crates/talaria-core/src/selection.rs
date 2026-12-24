@@ -23,20 +23,23 @@ impl SelectionReads {
     /// A new request id for `tab`, with its read awaited.
     pub(crate) fn request(&mut self, tab: TabId) -> u64 {
         self.next_request_id += 1;
+        if self.awaited.len() == KEPT_ANSWERS {
+            self.awaited.pop_front();
+        }
         self.awaited.push_back((self.next_request_id, tab));
         self.next_request_id
     }
 
     /// Keeps the answer to a read that is still awaited.
-    pub(crate) fn apply(&mut self, request_id: u64, text: Option<String>) {
-        let Some(tab) = self
+    pub(crate) fn apply(&mut self, tab: TabId, request_id: u64, text: Option<String>) {
+        let Some(index) = self
             .awaited
             .iter()
-            .find(|(id, _)| *id == request_id)
-            .map(|(_, tab)| *tab)
+            .position(|pair| *pair == (request_id, tab))
         else {
             return;
         };
+        self.awaited.remove(index);
         if self.answers.len() == KEPT_ANSWERS {
             self.answers.pop_front();
         }
@@ -80,7 +83,7 @@ mod tests {
         let mut reads = SelectionReads::default();
         let id = reads.request(tab());
         assert_eq!(reads.take(id), None, "no answer yet");
-        reads.apply(id, Some("word".to_owned()));
+        reads.apply(tab(), id, Some("word".to_owned()));
         assert_eq!(reads.take(id), Some(Some("word".to_owned())));
         assert_eq!(reads.take(id), None, "taken once");
     }
@@ -90,7 +93,7 @@ mod tests {
         let mut reads = SelectionReads::default();
         let first = reads.request(tab());
         let second = reads.request(tab());
-        reads.apply(first, Some("one".to_owned()));
+        reads.apply(tab(), first, Some("one".to_owned()));
         assert_eq!(reads.take(second), None);
         assert_eq!(reads.take(first), Some(Some("one".to_owned())));
     }
@@ -98,7 +101,7 @@ mod tests {
     #[test]
     fn an_answer_nobody_asked_for_is_dropped() {
         let mut reads = SelectionReads::default();
-        reads.apply(99, Some("late".to_owned()));
+        reads.apply(tab(), 99, Some("late".to_owned()));
         assert_eq!(reads.take(99), None);
     }
 
@@ -107,7 +110,7 @@ mod tests {
         let mut reads = SelectionReads::default();
         let ids = (0..10).map(|_| reads.request(tab())).collect::<Vec<_>>();
         for id in &ids {
-            reads.apply(*id, Some(format!("answer {id}")));
+            reads.apply(tab(), *id, Some(format!("answer {id}")));
         }
         assert_eq!(reads.take(ids[0]), None);
         assert_eq!(reads.take(ids[1]), None);
@@ -121,7 +124,7 @@ mod tests {
         let mut reads = SelectionReads::default();
         let id = reads.request(tab());
         reads.forget(tab());
-        reads.apply(id, Some("gone".to_owned()));
+        reads.apply(tab(), id, Some("gone".to_owned()));
         assert_eq!(reads.take(id), None);
     }
 
@@ -131,8 +134,8 @@ mod tests {
         let closed = reads.request(TabId::new(1));
         let kept = reads.request(TabId::new(2));
         reads.forget(TabId::new(1));
-        reads.apply(closed, Some("gone".to_owned()));
-        reads.apply(kept, Some("here".to_owned()));
+        reads.apply(TabId::new(1), closed, Some("gone".to_owned()));
+        reads.apply(TabId::new(2), kept, Some("here".to_owned()));
         assert_eq!(reads.take(closed), None);
         assert_eq!(reads.take(kept), Some(Some("here".to_owned())));
     }

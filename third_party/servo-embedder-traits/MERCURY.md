@@ -12,6 +12,10 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+The context menu request in `embedder_controls.rs` is boxed so its two URLs and field details
+do not enlarge every `EmbedderMsg`. The channel size tests in `mercury/mod.rs` and `talaria-servo`
+cover this limit. Revisit if upstream changes the request layout.
+
 Changes made by lane K0 (engine base, 19 Nov 2026), part of the Mercury message scaffold (R14 section 3.4); the same
 scaffold is in `servo-constellation-traits`, `servo-constellation` and `servo`.
 

@@ -858,8 +858,11 @@ mod tests {
         assert_eq!(stop_on_escape(&escape, SHIFT, true, false), None);
         assert_eq!(stop_on_escape(&escape, CMD, true, false), None);
         assert_eq!(stop_on_escape(&character("r"), NONE, true, false), None);
-        // Not a `shortcut_action` key: only the load decides.
-        assert_eq!(shortcut_action(&escape, NONE, Platform::MacOs), None);
+        // A strip selection gets first refusal. Otherwise the load decides.
+        assert_eq!(
+            shortcut_action(&escape, NONE, Platform::MacOs),
+            Some(ClearTabSelection)
+        );
     }
 
     // nav-basics
@@ -1371,7 +1374,7 @@ mod tests {
         assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
         assert_eq!(mac(character("E"), CMD | ALT), Some(ToggleOrbit));
         // Cmd+E is find-plus's Use Selection for Find.
-        assert_eq!(mac(character("e"), CMD), None);
+        assert_eq!(mac(character("e"), CMD), Some(FindSelection));
         // Elsewhere: Ctrl+Alt+B, Ctrl+Shift+E and Ctrl+Alt+E.
         assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleDock));
         assert_eq!(other(character("B"), CTRL | ALT), Some(ToggleDock));
@@ -1379,7 +1382,7 @@ mod tests {
         assert_eq!(other(character("E"), CTRL | SHIFT), Some(ToggleDial));
         assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
         assert_eq!(other(character("E"), CTRL | ALT), Some(ToggleOrbit));
-        assert_eq!(other(character("e"), CTRL), None);
+        assert_eq!(other(character("e"), CTRL), Some(FindSelection));
 
         // Another platform's chord, or an extra or missing modifier, is not one of these.
         assert_eq!(mac(character("b"), CTRL | ALT), None);
@@ -1442,7 +1445,7 @@ mod tests {
         // Orbit is Option+Command+E (slice B); Cmd+E is find-plus's Find Selection now, and
         // Ctrl+E stays the page's on the Mac.
         assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
-        assert_eq!(mac(character("e"), CMD), None);
+        assert_eq!(mac(character("e"), CMD), Some(FindSelection));
         assert_eq!(mac(character("e"), CTRL), None);
         assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
     }

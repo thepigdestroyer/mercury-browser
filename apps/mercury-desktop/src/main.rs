@@ -732,6 +732,11 @@ mod tests {
                 config_dir: Some(root.join("servo")),
                 experimental_web_features: false,
                 http_disk_cache_dir: Some(root.join("http-cache")),
+                geolocation: if talaria_core::GEOLOCATION_OFFERED {
+                    talaria_servo::GeolocationSetup::System
+                } else {
+                    talaria_servo::GeolocationSetup::Off
+                },
                 ..RuntimeOptions::default()
             }
         );

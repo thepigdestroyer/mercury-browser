@@ -62,7 +62,7 @@ impl fmt::Debug for DamageGate {
 /// Returns `true` when the update is dropped. The dropped damage is kept: the next call puts
 /// `Layout` on the root (so every node's bounds are recomputed) and sends, and the caller asks for
 /// another rendering opportunity in the meantime, so the trailing edge is not lost.
-pub(super) fn gate(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'_>) -> bool {
+pub(super) fn gate<'a>(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdate<'a>, root_dom_node: ServoLayoutNode<'a>) -> bool {
     let now_ms = tree.damage.started.elapsed().as_millis() as u64;
 
     if tree.damage.pending_layout_damage {
@@ -72,11 +72,11 @@ pub(super) fn gate(tree: &mut AccessibilityTree, update: &mut AccessibilityUpdat
             let root = root.borrow();
             let (id, opaque) = (root.id(), root.opaque_node());
             drop(root);
-            if let Some(opaque) = opaque {
+            if opaque == Some(root_dom_node.opaque()) {
                 // Merge with any damage the root already carries in this update.
                 let damage = update.take_damage(&id) | AccessibilityDamage::Layout;
                 update.insert_damage(id, damage);
-                update.insert_dom_node(id, super::dom_adapter::layout_node_for_opaque(opaque));
+                update.insert_dom_node(id, root_dom_node);
             }
         }
         if !update.is_layout_only() || tree.root_node().is_none() {

@@ -45,10 +45,9 @@
 //!   are lowercase already, and the camel-case names of SVG elements correctly match nothing.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
 
 use a11y_dom::{ComputedStyle, Document, Node, NodeId, NodeKind, Rect, Rendering};
-use layout_api::{AxesOverflow, LayoutElement, LayoutNode, TrustedNodeAddress};
+use layout_api::{AxesOverflow, LayoutElement, LayoutNode};
 use mercury_a11y::{HostState, NativeFlags, RangeValue};
 use rustc_hash::FxHashMap;
 use script::layout_dom::{ServoLayoutElement, ServoLayoutNode};
@@ -252,15 +251,6 @@ pub(super) fn flat_children<'a, 'dom>(
 ) -> impl Iterator<Item = ServoLayoutNode<'dom>> + 'a {
     let none = is_frame_element(node) || is_text_control_widget(node);
     node.flat_tree_children().filter(move |_| !none)
-}
-
-/// The layout node of an opaque node, while an accessibility update runs: the opaque node is the
-/// address of a DOM node that the update keeps alive.
-#[expect(unsafe_code)]
-pub(super) fn layout_node_for_opaque<'dom>(opaque: OpaqueNode) -> ServoLayoutNode<'dom> {
-    let address = TrustedNodeAddress(opaque.0 as *const c_void);
-    // SAFETY: see above.
-    unsafe { ServoLayoutNode::new(&address) }
 }
 
 /// A node of the layout DOM as `mercury-a11y` sees it: an element or a text node.

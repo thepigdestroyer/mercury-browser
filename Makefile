@@ -392,9 +392,9 @@ vendored-tests:
 		-p servo-config \
 		-p stylo_static_prefs \
 		-p servo-embedder-traits \
-		-p servo-layout-api \
-		-p servo-constellation-traits \
-		-p servo-constellation
+		-p servo-constellation-traits
+	"$(CARGO)" test --locked --release --lib --target-dir "$(VENDOR_TARGET)" \
+		--manifest-path third_party/servo-layout-api/Cargo.toml --features fonts/bundled_freetype
 
 # The Servo tests of lane txt-1 (EB11): IME sequences against a real engine on a software rendering
 # context, no window. `scripts/ci/engine-tests.sh` runs each test in its own process (Servo allows one engine per

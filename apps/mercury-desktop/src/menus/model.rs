@@ -877,7 +877,7 @@ pub(crate) fn is_enabled(command: MenuCommand, snapshot: &MenuSnapshot, edit: Ed
         Platform(crate::platform::PlatformCommand::SharePage) => snapshot.can_share_page,
         Platform(crate::platform::PlatformCommand::LookUp) => edit == EditTarget::Page,
         // devtools: one of the pair, by the setting (which applies at the next start)
-        RemoteDebugging { enable: true } => !snapshot.remote_debugging,
+        RemoteDebugging { enable: true } => !crate::private::is_on() && !snapshot.remote_debugging,
         RemoteDebugging { enable: false } => snapshot.remote_debugging,
         Edit(command) => match edit {
             EditTarget::AddressBar => true,

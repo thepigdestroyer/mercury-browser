@@ -722,10 +722,8 @@ impl EngineState {
         );
         if let Some(hide_due) = hide_due {
             // Looks again when the grace period ends, even if nothing else wakes the engine.
-            Timer::single_shot(
-                hide_due.saturating_duration_since(Instant::now()),
-                pump_after_wake,
-            );
+            let delay = hide_due.saturating_duration_since(Instant::now());
+            Timer::single_shot(delay, pump_after_wake);
         }
 
         // media-session lane: `runtime` is the `&ServoRuntime` taken from `self.runtime` at the

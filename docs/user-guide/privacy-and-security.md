@@ -86,13 +86,13 @@ On macOS, a page that asks to use your **camera** or **microphone** gets a promp
 
 Your saved answers are listed in **Settings → Site settings**, beside the defaults of every setting: a site you allowed (or blocked) can be reset there, and a default can be changed for every site. The site-information button beside the address bar opens the same page for the site you are on, with **Settings for this website…**.
 
-Every other permission a page can ask for is refused without a prompt, because Mercury doesn't support the feature behind it yet: location, notifications and push messages, speakers and media device lists, MIDI, Bluetooth, game controllers, background sync and keeping the screen on. Location stays off until a Servo patch lets Mercury refuse requests from other sites' frames: Servo 0.8 doesn't say which frame asked. Pages get at the clipboard only through your own Cut, Copy and Paste: `navigator.clipboard` is off (see [Clipboard](#clipboard)).
+On macOS, a page can also ask for your **location**. Mercury checks the requesting frame and asks permission before using the system provider. Automated runs leave that provider off. Notifications, push messages, speaker selection, MIDI, Bluetooth, game controllers, background sync and screen wake locks are unavailable. Pages get at the clipboard only through your own Cut, Copy and Paste: `navigator.clipboard` is off (see [Clipboard](#clipboard)).
 
 ## Notifications
 
 A page can show a notification only after you allow it. When it does, the notification appears as a toast at the bottom right of the page area, with the site's name, the title, the body and a close button; it never takes the keyboard. At most three are shown at once, each goes away after six seconds unless the page asked to keep it until you close it, and a new notification with the same tag from the same site replaces the old one. Title and body are cut to a fixed length.
 
-In this preview the toast policy and the notifier seam are unmerged work; pages are still refused notification permission, so no toast appears in a normal run, and system notifications through macOS's notification centre are not there yet.
+The preview includes notification display logic, but pages are still refused notification permission. No toast appears in a normal run, and system notifications through macOS Notification Centre are unavailable.
 
 ## Site security
 
@@ -125,13 +125,13 @@ What **Continue anyway** accepts is narrow:
 
 - **One site and one certificate.** Mercury accepts the certificate the error was about, for the name in the address (`printer.local`), and for nothing else. If the site later presents a different certificate under that name, Mercury shows the error page again and asks again. The same certificate under another name is not accepted: the same device reached by its address instead of its name (`192.168.1.20` for `printer.local`), another site on the same network, or a name above or below the one you accepted (`www.printer.local` for `printer.local`). Capital letters and a final dot do not make a different name.
 - **The name, not the port.** An exception is for a site's name. Another port on the same name is accepted too, if it presents the same certificate.
-- **Until Mercury quits.** Mercury does not save an exception. There is no **Remove** button yet: to forget an exception, quit Mercury. A button would not be reliable until Mercury can also close the connections that are already open, because they stay trusted after an exception is removed.
+- **Until you remove it or quit Mercury.** Open **Settings → Site data** to remove an exception. Mercury drops pooled connections for that network client when it revokes the exception.
 - **The warning stays.** While an exception lasts, the address bar keeps its warning mark for that name, and the site information says that you allowed an invalid certificate.
 - **No HSTS from that name.** Many devices with their own certificate (routers, network storage) ask browsers to use only secure connections for their name. Mercury does not remember such a request from a name you continued on, for as long as Mercury runs, because that connection was trusted only on your say-so (RFC 6797, section 8.1). It also ignores the name's request on a later connection with a valid certificate in the same session, and learns it in the next one. So the name is not locked, and after a restart you can continue again. Other sites are not affected.
 
 Continue only for devices you control. An exception means Mercury trusts whoever holds that certificate's key when you visit that name.
 
-Mercury binds an accepted certificate to the exact name you accepted it for. The connection layer accepts a certificate that fails the normal checks only when the exact pair (name, certificate) is the one you accepted, and it still checks the signature, so the server must hold that certificate's key. The same certificate under another name, or another certificate under the same name, is refused and the error page returns, as the bullets above describe. The exception lasts until Mercury quits, and a connection already open under it stays trusted after it is revoked, which is why there is no **Remove** button yet. Continue only for a device you control: whoever holds the accepted certificate's key can stand in for that device at that name.
+Mercury still checks the signature, so the server must hold the accepted certificate's key.
 
 ## Images on one site
 
@@ -187,7 +187,7 @@ In this preview none of private windows is available yet: the private mode rules
 
 ### Site data, and per-site rules
 
-**Settings → Site data** lists every site the engine holds data for, with what it holds (cookies, local storage, session storage). Search the list, remove one site, or remove a host from the HSTS list or a certificate exception accepted this session. Two rules can be set per site there, or from the **Page Info** window (++cmd+i++, or **Page Info…** in the site-information popover):
+**Settings → Site data** lists cookies, local and session storage, IndexedDB, Cache Storage and service-worker databases by site. Search the list, remove one site, or remove a host from the HSTS list or a certificate exception accepted this session. Two rules can be set per site there, or from the **Page Info** window (++cmd+i++, or **Page Info…** in the site-information popover):
 
 - **Keep this site when clearing at exit**: when "Cookies and site data" is cleared at quit (or at the next start after an unclean quit), this site is kept. The HTTP cache has no per-site exception and is still cleared whole.
 - **Forget this site when its last tab closes**: the site's cookies and web storage are removed as soon as no tab shows it any more.

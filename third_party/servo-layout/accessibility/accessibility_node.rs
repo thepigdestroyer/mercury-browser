@@ -63,7 +63,7 @@ fn apply_scroll_translation(
     scroller: u64,
     transform: Affine,
     translated: bool,
-    applies: &impl Fn(OpaqueNode) -> Option<bool>,
+    scrolled: Option<u64>,
     update: &mut AccessibilityUpdate,
 ) {
     let mut node_ref = node.borrow_mut();
@@ -71,9 +71,10 @@ fn apply_scroll_translation(
         return;
     }
     // A node with no box (text, a synthetic child) moves exactly like its parent.
-    let scrolls = match node_ref.opaque_node() {
-        Some(opaque) => applies(opaque).unwrap_or(translated),
-        None => translated,
+    let scrolls = match (node_ref.scroll_chain.as_deref(), scrolled) {
+        (Some(chain), Some(index)) => mercury_a11y::geometry::scroll_applies(chain, index),
+        (_, None) if node_ref.opaque_node().is_some() => true,
+        _ => translated,
     };
     let contribution = if scrolls {
         if translated {
@@ -91,7 +92,7 @@ fn apply_scroll_translation(
         update.add(&mut *node_ref);
     }
     for child in node_ref.children() {
-        apply_scroll_translation(child, scroller, transform, scrolls, applies, update);
+        apply_scroll_translation(child, scroller, transform, scrolls, scrolled, update);
     }
 }
 
@@ -111,6 +112,8 @@ pub(super) struct AccessibilityNode {
     /// An accessibility node may not correspond to a DOM node if it corresponds to a
     /// pseudo-element, or in a test.
     opaque_node: Option<OpaqueNode>,
+    // Mercury: ancestry from the last live layout pass, absent for boxless nodes.
+    scroll_chain: Option<Box<[mercury_a11y::geometry::SpatialKind]>>,
     /// This node's scroll offset, if it is a scroll container which has scrolled. This is used to
     /// translate this node's children.
     scroll_offset: Option<LayoutVector2D>,
@@ -163,6 +166,7 @@ impl AccessibilityNode {
             parent_node: None,
             child_nodes: vec![],
             opaque_node: None,
+            scroll_chain: None,
             scroll_offset: None,
             last_scrolled: None, // Mercury: A11Y-2 EE10
             scroll_contributions: BTreeMap::new(), // Mercury: A11Y-2 EE10
@@ -200,11 +204,14 @@ impl AccessibilityNode {
     ) -> LocalAccessibilityDamage {
         let mut local_damage = LocalAccessibilityDamage::empty();
 
-        let dom_node = update.take_dom_node(&self.id);
+        let dom_node = update.dom_node(&self.id);
         let mut damage = update.take_damage(&self.id) | damage_from_parent; // Mercury: a11y-1 item 4: `mut`
         let mut children_changed = false;
 
         if let Some(dom_node) = dom_node {
+            self.scroll_chain = super::geometry::scroll_chain(
+                &context.stacking_context_tree.paint_info.scroll_tree, dom_node,
+            );
             local_damage.insert(self.update_properties_and_children_from_dom_node(
                 &ref_self, &dom_node, damage, hidden, context, tree, update,
             ));
@@ -257,12 +264,7 @@ impl AccessibilityNode {
         if children_changed && let Some(scroll_offset) = self.scroll_offset {
             // If this node may have new, or newly-visible, children, update their scroll offsets.
             // Mercury: A11Y-2 EE10: with the same fixed-position rule as the first application.
-            let scroll_tree = &context.stacking_context_tree.paint_info.scroll_tree;
-            let last_scrolled = self.last_scrolled;
-            self.set_scroll_offset(scroll_offset, update, last_scrolled, |child| match last_scrolled {
-                Some(index) => super::geometry::scroll_applies_to_child(scroll_tree, child, index),
-                None => Some(true),
-            });
+            self.set_scroll_offset(scroll_offset, update, self.last_scrolled);
         }
 
         // Mercury: A11Y-2 EE10-a: a `display: contents` node has no box; its bounds are the union
@@ -852,14 +854,13 @@ impl AccessibilityNode {
         offset: LayoutVector2D,
         update: &mut AccessibilityUpdate,
         scrolled: Option<u64>,
-        applies: impl Fn(OpaqueNode) -> Option<bool> + Copy,
     ) {
         self.scroll_offset = Some(offset);
         self.last_scrolled = scrolled;
         let scroller = scrolled.unwrap_or(u64::MAX);
         let transform = scroll_offset_to_affine(offset);
         for child in self.children() {
-            apply_scroll_translation(child, scroller, transform, false, &applies, update);
+            apply_scroll_translation(child, scroller, transform, false, scrolled, update);
         }
     }
 

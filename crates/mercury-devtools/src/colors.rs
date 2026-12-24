@@ -129,7 +129,19 @@ pub fn check(image: &Image) -> Vec<Check> {
     }
     let scale = width as f64 / SQUARE;
     let content_width = image.width as f64 / scale;
-    let content_height = (height_px - top) as f64 / scale;
+    // Classic uses the full height; Mercury reserves a 72 px dock band (40 px
+    // when shrunk). Accept only these exact boundaries and a full-height bar.
+    let dock = [0.0, 40.0, 72.0]
+        .into_iter()
+        .find_map(|css| {
+            let band = (css * scale).round() as i64;
+            let y = height_px - band - 1;
+            let green = run_length(image, probe_x, y, 0, -1, Colour::Green);
+            let below = run_length(image, probe_x, y + 1, 0, 1, Colour::Green);
+            ((green as f64 - BAR * scale).abs() <= 1.0 && below == 0).then_some(band)
+        })
+        .unwrap_or(0);
+    let content_height = (height_px - top - dock) as f64 / scale;
     if !record(
         &mut results,
         "page is large enough to check",
@@ -368,6 +380,16 @@ mod tests {
         let window = Window::new(900.0, 620.0, 2.0, 100);
         let image = png::decode(&window.png(4)).expect("decodes");
         assert!(all_pass(&check(&image)));
+    }
+
+    #[test]
+    fn checks_the_page_above_each_dock_size_but_rejects_a_misplaced_bar() {
+        for band in [40, 72, 57] {
+            let mut window = Window::new(900.0, 542.0, 2.0, 172);
+            window.height += band * 2;
+            window.pixels.resize(window.width * window.height, CHROME);
+            assert_eq!(all_pass(&check(&window.image())), band != 57);
+        }
     }
 
     #[test]

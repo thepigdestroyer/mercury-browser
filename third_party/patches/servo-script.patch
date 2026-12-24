@@ -2834,7 +2834,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          }
 
          let mut info = ContextMenuElementInformation::default();
-@@ -341,6 +424,46 @@
+@@ -341,13 +424,62 @@
                      action: ContextMenuAction::CopyImageLink,
                      enabled: true,
                  },
@@ -2844,10 +2844,10 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::CopyImage,
 +                    enabled: true,
 +                },
-+                ContextMenuItem::Separator,
-+            ]);
-+        }
-+
+                 ContextMenuItem::Separator,
+             ]);
+         }
+
 +        if let Some(media_element) = media_element.as_ref() {
 +            items.extend(vec![
 +                ContextMenuItem::Item {
@@ -2878,10 +2878,10 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
 +                    action: ContextMenuAction::Media(MediaContextAction::Controls),
 +                    enabled: true,
 +                },
-                 ContextMenuItem::Separator,
-             ]);
-         }
-@@ -348,6 +471,15 @@
++                ContextMenuItem::Separator,
++            ]);
++        }
++
          let document = self.window.Document();
          let editing_context = document.editing_context(cx.no_gc(), &hit_test_result.node);
 
@@ -2909,15 +2909,23 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
          if can_paste {
              info.flags
                  .insert(ContextMenuElementInformationFlags::EditableText);
-@@ -409,6 +541,7 @@
+@@ -409,11 +541,13 @@
                  node: hit_test_result.node.as_traced(),
                  anchor_element: anchor_element.map(|element| element.as_traced()),
                  image_element: image_element.map(|element| element.as_traced()),
 +                media_element: media_element.map(|element| element.as_traced()),
              }),
-             EmbedderControlRequest::ContextMenu(ContextMenuRequest {
+-            EmbedderControlRequest::ContextMenu(ContextMenuRequest {
++            // Mercury: box the context menu to bound the size of EmbedderMsg.
++            EmbedderControlRequest::ContextMenu(Box::new(ContextMenuRequest {
                  element_info: info,
-@@ -464,6 +597,8 @@
+                 items,
+-            }),
++            })),
+             Some(hit_test_result.point_in_frame.map(Au::from_f32_px)),
+         );
+     }
+@@ -464,6 +598,8 @@
      anchor_element: Option<Dom<HTMLAnchorElement>>,
      /// The first inclusive ancestor of this node that is an `<img>` if one exists.
      image_element: Option<Dom<HTMLImageElement>>,
@@ -2926,7 +2934,7 @@ diff --git a/dom/document/document_embedder_controls.rs b/dom/document/document_
  }
 
  impl ContextMenuNodes {
-@@ -546,6 +681,41 @@
+@@ -546,6 +682,41 @@
                  let editing_context = document.editing_context(cx.no_gc(), &self.node);
                  editing_context.select_all(cx);
              },

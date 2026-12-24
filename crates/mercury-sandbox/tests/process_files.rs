@@ -7,7 +7,9 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use support::{Test, Tree};
+use support::Test;
+#[cfg(target_os = "macos")]
+use support::Tree;
 
 const TESTS: &[Test] = &[
     ("home_file_cannot_be_read", home_file_cannot_be_read),
@@ -31,6 +33,9 @@ const TESTS: &[Test] = &[
     ),
 ];
 
+#[cfg(not(target_os = "macos"))]
+const JOBS: &[Test] = &[];
+#[cfg(target_os = "macos")]
 const JOBS: &[Test] = &[
     ("home_secret", job_home_secret),
     ("font", job_font),

@@ -80,6 +80,8 @@ pub enum SliceStatus {
 #[derive(Debug, Default)]
 struct FeedPlace {
     position: Ns,
+    /// IDs allocated before playback began (or the last seek) share its starting position.
+    initial_buffers: Option<SourceBufferId>,
     cursors: [Option<FeedCursor>; 3],
     suppliers: [Option<SourceBufferId>; 3],
     /// The configuration id the consumer last got, so that a cursor restarted by a seek emits a
@@ -1003,6 +1005,7 @@ impl MediaSource {
     /// is a discontinuity.
     pub fn feed_seek(&mut self, position: Ns) {
         self.feed.position = position;
+        self.feed.initial_buffers = None;
         self.feed.cursors = [None, None, None];
         self.feed.known_config = [None, None, None];
     }
@@ -1028,17 +1031,11 @@ impl MediaSource {
             self.feed.suppliers[slot] = Some(id);
             self.feed.cursors[slot] = None;
         }
-        // A cursor that starts while another kind's cursor already runs belongs to a late track (a
-        // source buffer added or initialized after the pipeline started, D17) or to a new supplier: it
-        // starts where playback is, not at the position of the last seek, or the whole stream before
-        // the playback position would be sent to a pipeline that is already past it.
-        let late = self.feed.cursors[slot].is_none()
-            && self
-                .feed
-                .cursors
-                .iter()
-                .enumerate()
-                .any(|(k, c)| k != slot && c.is_some());
+        // Both original buffers start at the same time even when the decoder consumes
+        // a batch of video before the first audio initialization arrives. Only a buffer
+        // added during playback should skip straight to the current position.
+        let initial_buffers = *self.feed.initial_buffers.get_or_insert(self.next_id);
+        let late = id >= initial_buffers && self.feed.cursors[slot].is_none();
         let position = if late {
             self.feed.position.max(self.position)
         } else {

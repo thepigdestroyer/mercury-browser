@@ -71,12 +71,13 @@ impl SqliteEngine {
         })
     }
 
-    fn memory() -> rusqlite::Result<Self> {
+    // Mercury: an in-memory registry still needs a private root for its backing files.
+    fn memory(base_dir: PathBuf) -> rusqlite::Result<Self> {
         let connection = Connection::open_in_memory()?;
         Self::init(&connection)?;
         Ok(SqliteEngine {
             connection,
-            base_dir: PathBuf::new(),
+            base_dir,
         })
     }
 
@@ -719,13 +720,18 @@ impl ClientStorageThreadFactory for ClientStorageThreadHandle {
         thread::Builder::new()
             .name("ClientStorageThread".to_owned())
             .spawn(move || {
-                // Keep temp_dir alive while the thread runs.
-                let _ = temp_dir;
+                // Mercury: capture the temporary directory in this thread. `let _ = temp_dir`
+                // did not capture it, so the caller could delete it before SQLite opened it.
+                let mut lifetime = temp_dir;
                 let engine = SqliteEngine::new(storage_dir).unwrap_or_else(|error| {
                     warn!("Failed to initialize ClientStorage engine into storage dir: {error:?}");
-                    SqliteEngine::memory().unwrap()
+                    let fallback = tempfile::tempdir().expect("private client database directory");
+                    let path = fallback.path().to_path_buf();
+                    lifetime = Some(fallback);
+                    SqliteEngine::memory(path).unwrap()
                 });
                 ClientStorageThread::new(sender_clone, generic_receiver, engine).start();
+                drop(lifetime);
             })
             .expect("Thread spawning failed");
 
@@ -839,10 +845,19 @@ mod tests {
             Some(config_dir.to_path_buf()),
             true,
         );
+        // Mercury: the storage thread owns a sender, so explicitly shut it down before
+        // checking cleanup. It acknowledges Exit just before releasing the directory.
+        let (sender, receiver) = servo_base::generic_channel::channel().unwrap();
+        handle.send(storage_traits::client_storage::ClientStorageThreadMessage::Exit(sender)).unwrap();
+        receiver.recv().unwrap();
         drop(handle);
 
         // Check if temp dir is cleared.
-        let mut entries = fs::read_dir(config_dir.join("clientstorage").join("temporary")).unwrap();
-        assert!(entries.next().is_none());
+        let root = config_dir.join("clientstorage").join("temporary");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while fs::read_dir(&root).unwrap().next().is_some() {
+            assert!(std::time::Instant::now() < deadline, "temporary storage was not removed");
+            std::thread::yield_now();
+        }
     }
 }

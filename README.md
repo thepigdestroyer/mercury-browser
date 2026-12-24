@@ -182,8 +182,8 @@ The table tracks development areas. An implementation can be present in the work
 | Passkeys | 🔄 In progress | |
 | Link cleaning | 🔄 In progress | |
 | Spotlight integration | 🗓️ Planned | |
-| macOS disk image built and published by CI, signed ad hoc | ✅ Done | No release has been published yet |
-| With each release: SHA-256 checksums, a build-provenance attestation, the source of the bundled LGPL libraries and a signed update manifest | ✅ Done | The release workflow makes them once the owner has set up the update signing key. The browser does not check for updates yet |
+| macOS disk image and Linux archive | 🔄 In progress | See [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) for published downloads. |
+| Release verification | 🔄 In progress | The release workflow requires a signed update manifest and checksums. The browser does not check for updates yet. |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
 
 ## Problems and limits
@@ -193,7 +193,7 @@ The table tracks development areas. An implementation can be present in the work
 - Adaptive streaming is off by default. DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
 - Passkey and extension components still need integration and testing. Camera and microphone capture on macOS does not enable WebRTC video calls.
 - Mercury's engine patches add frame and Permissions Policy checks. A page's own clipboard API (`navigator.clipboard`) stays off.
-- Mercury offers to continue past a certificate warning only for addresses on your own network, and never for a site that insists on HTTPS. What you accept is that one certificate for that one site name, until you quit Mercury: the same certificate under another name, or a different certificate under the same name, is refused. You cannot take an exception back before you quit, and a public site has no way past a certificate error.
+- Mercury offers a certificate exception only for local addresses without HSTS. It trusts one certificate for one hostname until you remove the exception in **Settings → Site data** or quit Mercury. Public sites have no exception option.
 - "Leave this page?" shows up on reloads and ordinary navigations. Closing a tab skips it.
 - Refuse a navigation while a page is still loading and the page can get stranded in its loading state, because Servo has already stopped it by the time it asks Mercury.
 - The [content sandbox](docs/developer-guide/sandbox.md) is opt-in pending verification on macOS.
@@ -293,7 +293,10 @@ On other distributions, install the equivalent compiler, Fontconfig, X11, Waylan
 | --- | --- |
 | `⌘T` / `⌘W` | New tab / close tab |
 | `⌘L` | Go to the address bar |
-| `⌘R` | Reload |
+| `⌘R` / `⇧⌘R` | Reload / reload bypassing the cache |
+| `⌘P` / `⌘I` | Print / Page Info |
+| `⇧⌘N` | New private window |
+| `⌥⌘E` / `⌘E` | Toggle Orbit / use selection for Find |
 | `⌘[` or `⌘←` / `⌘]` or `⌘→` | Back / forward |
 | `⌃Tab` or `⇧⌘]` / `⌃⇧Tab` or `⇧⌘[` | Next tab / previous tab |
 | `⌘1` … `⌘8`, `⌘9` | Go to a tab, go to the last tab |

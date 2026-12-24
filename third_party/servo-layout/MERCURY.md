@@ -32,6 +32,11 @@ Changes made by lane K0 (engine base, 19 Nov 2026).
 
 ## Changes: page accessibility (lane a11y-1, 21 Nov 2026)
 
+`accessibility/geometry.rs` snapshots spatial ancestry while the layout node is live.
+`accessibility_node.rs` and `accessibility_tree.rs` reuse it for scroll translations. A scroll
+update cannot safely turn an opaque DOM identifier back into a layout node. Exercise this with
+`make test-a11y-pages`, including the ARIA grid and fixed-position cases.
+
 ### Roles, names, states, values, relations and iframes in the accessibility tree (EE2-EE4, EE7) — `accessibility/{accessibility_node,accessibility_tree,mod}.rs`, new `accessibility/{dom_adapter,semantics,frames}.rs`
 
 - **What:** upstream gives a node one of 16 HTML roles (35 ARIA roles through a safe list), a name for headings and links

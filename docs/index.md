@@ -28,8 +28,8 @@ hide:
 
 <div class="mercury-proof">
   <div class="mercury-proof__item">
-    <strong>Servo 0.8</strong>
-    <span>The published engine, with a few small patches kept against the crates vendored in third_party/</span>
+    <strong>Servo 0.9</strong>
+    <span>The published engine with Mercury's patches in third_party/</span>
   </div>
   <div class="mercury-proof__item">
     <strong>macOS on Apple Silicon</strong>
@@ -66,7 +66,7 @@ hide:
 
 <section class="mercury-section">
   <div class="mercury-section__intro">
-    <p class="mercury-eyebrow">On the mercury branch today</p>
+    <p class="mercury-eyebrow">On the master branch today</p>
     <h2>What works now.</h2>
   </div>
 

@@ -77,7 +77,8 @@ impl CookieStorage {
 
     pub fn send_response(&self, store_id: CookieStoreId, data: CookieData) {
         let Some((_, callback)) = self.listeners.get(&store_id) else {
-            warn!("Async cookie request made for store id that is non-existent {store_id:?}");
+            // Mercury: avoid logging identifiers or values from cookie requests.
+            warn!("Async cookie request made for a missing store");
             return;
         };
         if callback.send(CookieAsyncResponse { data }).is_err() {

@@ -25,7 +25,7 @@ use net::connector::{
     CACertificates, CertificateErrorOverrideManager, create_http_client, create_tls_config,
 };
 use net::fetch::methods::FetchContext;
-use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
+use net::hsts::{HstsEntry, HstsList};
 use net::test_util::Server;
 use net_traits::blob_url_store::UrlWithBlobClaim;
 use net_traits::request::{
@@ -485,8 +485,9 @@ fn a_host_on_the_preloaded_hsts_list_is_refused() {
 
 /// The first host of the preload list that the engine can name (the list is data, not a contract).
 fn a_preloaded_host() -> String {
-    let preload = HstsPreloadList::from_servo_preload();
-    let mut keys = preload.0.stream();
+    let bytes = embedder_traits::resources::read_bytes(embedder_traits::resources::Resource::HstsPreloadList);
+    let preload = fst::Map::new(bytes).expect("valid preload file");
+    let mut keys = preload.stream();
     while let Some((key, _)) = keys.next() {
         if let Ok(host) = std::str::from_utf8(key) {
             if server_name_for_host(host).is_some() && HstsList::default().is_host_secure(host) {

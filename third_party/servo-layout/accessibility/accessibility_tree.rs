@@ -225,7 +225,7 @@ impl AccessibilityTree {
         update.layout_only &= action_requests.is_empty() &&
             context.announcements.is_empty() &&
             !self.focus_is_changing(context.focused_element);
-        if super::damage::gate(self, &mut update) {
+        if super::damage::gate(self, &mut update, *root_dom_node) {
             return (None, UpdateCounters::default());
         }
 
@@ -387,12 +387,7 @@ impl AccessibilityTree {
                             if info.external_id == scroll_id)
                 })
                 .map(|index| index as u64);
-            node.borrow_mut()
-                .set_scroll_offset(offset, update, scrolled, |child| match scrolled {
-                    Some(index) =>
-                        super::geometry::scroll_applies_to_child(scroll_tree, child, index),
-                    None => Some(true),
-                });
+            node.borrow_mut().set_scroll_offset(offset, update, scrolled);
         }
     }
 
@@ -683,11 +678,6 @@ impl AccessibilityTree {
         *id
     }
 
-    /// Mercury: A11Y-2 (EE8): the DOM node of an id, for the live glue.
-    pub(super) fn opaque_for_id(&self, id: NodeId) -> Option<OpaqueNode> {
-        self.id_to_opaque_node.get(&id).copied()
-    }
-
     /// Mercury: A11Y-2 (EE8): the root node, for the live glue.
     pub(super) fn root_node(&self) -> Option<ArcRefCell<AccessibilityNode>> {
         self.root_node.clone()
@@ -949,8 +939,10 @@ impl<'update> AccessibilityUpdate<'update> {
             .unwrap_or(AccessibilityDamage::empty())
     }
 
-    pub(super) fn take_dom_node(&mut self, node_id: &NodeId) -> Option<ServoLayoutNode<'update>> {
-        self.dom_node_map.borrow_mut().remove(node_id)
+    // Mercury: table and live-region passes need the same handles as the first walk.
+    // They expire with this update. OpaqueNode identifies a JS object in Servo 0.9.
+    pub(super) fn dom_node(&self, node_id: &NodeId) -> Option<ServoLayoutNode<'update>> {
+        self.dom_node_map.borrow().get(node_id).copied()
     }
 
     #[expect(unsafe_code)]

@@ -8,14 +8,19 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use support::{Test, Tree};
+use support::Test;
+#[cfg(target_os = "macos")]
+use support::Tree;
 
 const TESTS: &[Test] = &[(
     "ipc_after_entry_with_shared_memory",
     ipc_after_entry_with_shared_memory,
 )];
 
+#[cfg(target_os = "macos")]
 const JOBS: &[Test] = &[("ipc", job_ipc)];
+#[cfg(not(target_os = "macos"))]
+const JOBS: &[Test] = &[];
 
 fn main() {
     support::run(TESTS, JOBS);

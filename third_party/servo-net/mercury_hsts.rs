@@ -50,9 +50,9 @@ mod tests {
             let id = 2 * rank as u64 + u64::from(*include_subdomains);
             builder.insert(host, id).expect("keys in order");
         }
-        let map =
-            fst::Map::new(builder.into_inner().expect("finish the map")).expect("a valid map");
-        HstsPreloadList(map)
+        let bytes = builder.into_inner().expect("finish the map");
+        HstsPreloadList::from_preload(embedder_traits::resources::ResourceBytes::from_vec(bytes))
+            .expect("a valid map")
     }
 
     #[test]

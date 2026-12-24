@@ -50,6 +50,22 @@ fn obtain_bottle_map(
 }
 
 #[test]
+// Mercury: a profile-less run must never save its databases under the current directory.
+fn profileless_storage_has_an_absolute_temporary_root() {
+    install_test_namespace();
+    let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(None, false);
+    let storage = obtain_bottle_map(
+        &handle, StorageType::Local, None, StorageIdentifier::IndexedDB,
+        ServoUrl::parse("https://test.example").unwrap().origin(),
+    );
+    let (path, _) = handle.create_database(storage.bottle_id, "temp".into()).recv().unwrap().unwrap();
+    assert!(path.is_absolute(), "relative path: {path:?}");
+    let (sender, receiver) = generic_channel::channel().unwrap();
+    handle.send(ClientStorageThreadMessage::Exit(sender)).unwrap();
+    receiver.recv().unwrap();
+}
+
+#[test]
 fn test_exit() {
     let handle: ClientStorageThreadHandle = ClientStorageThreadFactory::new(None, false);
 

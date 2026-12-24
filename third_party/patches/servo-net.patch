@@ -719,7 +719,17 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
              listeners: HashMap::new(),
          }
      }
-@@ -182,6 +187,15 @@
+@@ -72,7 +77,8 @@
+
+     pub fn send_response(&self, store_id: CookieStoreId, data: CookieData) {
+         let Some((_, callback)) = self.listeners.get(&store_id) else {
+-            warn!("Async cookie request made for store id that is non-existent {store_id:?}");
++            // Mercury: avoid logging identifiers or values from cookie requests.
++            warn!("Async cookie request made for a missing store");
+             return;
+         };
+         if callback.send(CookieAsyncResponse { data }).is_err() {
+@@ -182,6 +188,15 @@
                      cookie.set_expiry_time_in_past();
                  }
              }
@@ -735,7 +745,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
          }
      }
 
-@@ -191,6 +205,9 @@
+@@ -191,6 +206,9 @@
              .flat_map(|cookies| cookies.iter_mut())
              .filter(|cookie| !cookie.persistent)
              .for_each(|cookie| cookie.set_expiry_time_in_past());
@@ -745,7 +755,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      }
 
      pub fn clear_storage(&mut self, url: Option<&ServoUrl>) {
-@@ -201,8 +218,12 @@
+@@ -201,8 +219,12 @@
                      cookie.set_expiry_time_in_past();
                  }
              }
@@ -758,7 +768,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
          }
      }
 
-@@ -215,6 +236,9 @@
+@@ -215,6 +237,9 @@
                  }
              }
          }
@@ -768,7 +778,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      }
 
      // http://tools.ietf.org/html/rfc6265#section-5.3
-@@ -332,6 +356,9 @@
+@@ -332,6 +357,9 @@
              // > - A user agent evicts expired cookies from the cookie store.
              self.process_cookie_changes(&expired);
          }
@@ -778,7 +788,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      }
 
      pub fn remove_all_expired_cookies(&mut self) {
-@@ -347,12 +374,30 @@
+@@ -347,12 +375,30 @@
          // > process cookie changes.
          // > - A user agent evicts expired cookies from the cookie store.
          self.process_cookie_changes(&expired);
@@ -810,7 +820,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 
          let reducer = |acc: String, cookie: Cookie<'static>| -> String {
              // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order:
-@@ -370,9 +415,16 @@
+@@ -370,9 +416,16 @@
          };
 
          // Serialize the cookie-list into a cookie-string by processing each cookie in the cookie-list in order
@@ -820,16 +830,16 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +        let result = cookie_list
 +            .inspect(|_| sent_count += 1)
 +            .fold(String::new(), reducer);
-
--        info!(" === COOKIES SENT: {}", result);
++
 +        // Mercury: log only the number of cookies, never the cookie string (it holds the values of session
 +        // cookies). Servo logs the string at info level (EC13).
 +        info!(" === COOKIES SENT: {} cookie(s)", sent_count);
-+
+
+-        info!(" === COOKIES SENT: {}", result);
          match result.len() {
              0 => None,
              _ => Some(result),
-@@ -405,12 +457,24 @@
+@@ -405,12 +458,24 @@
          url: &'a ServoUrl,
          source: CookieSource,
      ) -> impl Iterator<Item = cookie::Cookie<'static>> + 'a {
@@ -855,7 +865,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
              .sorted_by(|a: &&mut ServoCookie, b: &&mut ServoCookie| {
                  // The user agent SHOULD sort the cookie-list
                  CookieStorage::cookie_comparator(a, b)
-@@ -423,14 +487,45 @@
+@@ -423,14 +488,45 @@
      }
 
      pub fn cookie_site_descriptors(&self) -> Vec<SiteDescriptor> {
@@ -879,7 +889,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +        sites.sort();
 +        sites.dedup();
 +        sites.into_iter().map(SiteDescriptor::new).collect()
-+    }
+     }
 +
 +    // Mercury: every cookie that matches `url`, the partitioned ones (of every partition) included.
 +    // The embedder's site listing uses it; `document.cookie` keeps `cookies_data_for_url`, which
@@ -894,7 +904,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
 +            cookies.extend(partition.cookies_data_for_url(url, source));
 +        }
 +        cookies
-     }
++    }
  }
 
 +// Mercury: the filter of `cookies_for_url` and `cookies_data_for_url`, which send every matching cookie.
@@ -906,7 +916,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
  /// <https://cookiestore.spec.whatwg.org/#observable-changes>
  fn observable_changes(url: &ServoUrl, changes: &[ServoCookieChange]) -> Vec<CookieChange> {
      // > The observable changes for url are the set of cookie changes to cookies in a cookie store
-@@ -450,7 +545,7 @@
+@@ -450,7 +546,7 @@
          .collect()
  }
 
@@ -915,7 +925,7 @@ diff --git a/cookie_storage.rs b/cookie_storage.rs
      let host_for_ip_parse = url
          .strip_prefix('[')
          .and_then(|url| url.strip_suffix(']'))
-@@ -463,7 +558,7 @@
+@@ -463,7 +559,7 @@
      reg_suffix(url).to_lowercase()
  }
 
@@ -2640,9 +2650,9 @@ new file mode 100644
 +            let id = 2 * rank as u64 + u64::from(*include_subdomains);
 +            builder.insert(host, id).expect("keys in order");
 +        }
-+        let map =
-+            fst::Map::new(builder.into_inner().expect("finish the map")).expect("a valid map");
-+        HstsPreloadList(map)
++        let bytes = builder.into_inner().expect("finish the map");
++        HstsPreloadList::from_preload(embedder_traits::resources::ResourceBytes::from_vec(bytes))
++            .expect("a valid map")
 +    }
 +
 +    #[test]
@@ -6487,7 +6497,7 @@ diff --git a/tests/certificate_exceptions.rs b/tests/certificate_exceptions.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/certificate_exceptions.rs
-@@ -0,0 +1,1260 @@
+@@ -0,0 +1,1261 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for certificate exceptions bound to (host, certificate); see certificate_exceptions.rs.
@@ -6515,7 +6525,7 @@ new file mode 100644
 +    CACertificates, CertificateErrorOverrideManager, create_http_client, create_tls_config,
 +};
 +use net::fetch::methods::FetchContext;
-+use net::hsts::{HstsEntry, HstsList, HstsPreloadList};
++use net::hsts::{HstsEntry, HstsList};
 +use net::test_util::Server;
 +use net_traits::blob_url_store::UrlWithBlobClaim;
 +use net_traits::request::{
@@ -6975,8 +6985,9 @@ new file mode 100644
 +
 +/// The first host of the preload list that the engine can name (the list is data, not a contract).
 +fn a_preloaded_host() -> String {
-+    let preload = HstsPreloadList::from_servo_preload();
-+    let mut keys = preload.0.stream();
++    let bytes = embedder_traits::resources::read_bytes(embedder_traits::resources::Resource::HstsPreloadList);
++    let preload = fst::Map::new(bytes).expect("valid preload file");
++    let mut keys = preload.stream();
 +    while let Some((key, _)) = keys.next() {
 +        if let Ok(host) = std::str::from_utf8(key) {
 +            if server_name_for_host(host).is_some() && HstsList::default().is_host_secure(host) {
@@ -7752,7 +7763,7 @@ diff --git a/tests/cookie_policy.rs b/tests/cookie_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/cookie_policy.rs
-@@ -0,0 +1,1978 @@
+@@ -0,0 +1,1981 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for third-party cookies blocked, SameSite enforced and Sec-GPC sent; see net_policy.rs and
@@ -9370,14 +9381,16 @@ new file mode 100644
 +        answers.recv().unwrap().data,
 +        CookieData::Set(Ok(()))
 +    ));
-+    harness.send(CoreResourceMsg::DeleteCookieAsync(
++    // Servo 0.9's CookieStore.delete writes an expired cookie through the same async path.
++    harness.send(CoreResourceMsg::SetCookieForUrlAsync(
 +        id,
 +        parse(url),
-+        "sid".to_owned(),
++        Serde(cookie::Cookie::parse("sid=; Max-Age=0; Path=/".to_owned()).unwrap()),
++        CookieSource::NonHTTP,
 +    ));
 +    assert!(matches!(
 +        answers.recv().unwrap().data,
-+        CookieData::Delete(Ok(()))
++        CookieData::Set(Ok(()))
 +    ));
 +    assert_eq!(harness.jar(url), names(&["sid"]));
 +}
@@ -9409,14 +9422,15 @@ new file mode 100644
 +        answers.recv().unwrap().data,
 +        CookieData::Set(Ok(()))
 +    ));
-+    harness.send(CoreResourceMsg::DeleteCookieAsync(
++    harness.send(CoreResourceMsg::SetCookieForUrlAsync(
 +        id,
 +        parse(url),
-+        "sid".to_owned(),
++        Serde(cookie::Cookie::parse("sid=; Max-Age=0; Path=/".to_owned()).unwrap()),
++        CookieSource::NonHTTP,
 +    ));
 +    assert!(matches!(
 +        answers.recv().unwrap().data,
-+        CookieData::Delete(Ok(()))
++        CookieData::Set(Ok(()))
 +    ));
 +    assert_eq!(harness.jar(url), names(&["written"]));
 +}
@@ -10165,7 +10179,7 @@ diff --git a/tests/mercury_auth.rs b/tests/mercury_auth.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_auth.rs
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,681 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the sign-in prompts of `fetch` and XHR 401s (EC29); see mercury_auth.rs.
@@ -10242,6 +10256,7 @@ new file mode 100644
 +        origin: Origin::Origin(origin_of(page)),
 +        is_nested_browsing_context: top_level != page,
 +        insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
++        upgrade_insecure_navigations_set: Default::default(),
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
@@ -11043,8 +11058,8 @@ new file mode 100644
 +    jar.push_scoped(plain("keep=1", &url), &url, CookieSource::HTTP, &a);
 +    jar.push_scoped(partitioned("sid=1", &url), &url, CookieSource::HTTP, &a);
 +    servo_base::write_json_to_file(&jar, &dir, "cookie_jar.json");
-+    let mut back = CookieStorage::new(1);
-+    servo_base::read_json_from_file(&mut back, &dir, "cookie_jar.json");
++    let mut back: CookieStorage = servo_base::read_json_from_file(&dir, "cookie_jar.json")
++        .unwrap_or_else(|_| panic!("read the partitioned jar"));
 +    assert_eq!(back.partition_count(), 1);
 +    assert_eq!(read(&mut back, &url, &a).as_deref(), Some("keep=1; sid=1"));
 +
@@ -11058,8 +11073,8 @@ new file mode 100644
 +    let old_format = text.replace(",\n  \"partitions\": {}", "");
 +    assert_ne!(old_format, text, "the partitions field was in the file");
 +    std::fs::write(&path, old_format).unwrap();
-+    let mut old = CookieStorage::new(1);
-+    servo_base::read_json_from_file(&mut old, &dir, "old_cookie_jar.json");
++    let mut old: CookieStorage = servo_base::read_json_from_file(&dir, "old_cookie_jar.json")
++        .unwrap_or_else(|_| panic!("read the legacy jar"));
 +    assert_eq!(old.partition_count(), 0);
 +    assert_eq!(read(&mut old, &url, &a).as_deref(), Some("keep=1"));
 +
@@ -11168,7 +11183,7 @@ diff --git a/tests/mercury_request_path.rs b/tests/mercury_request_path.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_request_path.rs
-@@ -0,0 +1,1502 @@
+@@ -0,0 +1,1503 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the request path of the net-1 lane: frame identity on `WebResourceRequest` (EC38,
@@ -11389,6 +11404,7 @@ new file mode 100644
 +        origin: Origin::Origin(origin),
 +        is_nested_browsing_context: nested,
 +        insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
++        upgrade_insecure_navigations_set: Default::default(),
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: partition_key,
 +        browser_initiated_navigation: false,
@@ -12696,7 +12712,7 @@ diff --git a/tests/mercury_ws.rs b/tests/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_ws.rs
-@@ -0,0 +1,1027 @@
+@@ -0,0 +1,1028 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for WebSockets through the proxy and the network policy in the handshake (EC23a, EC5, EC6,
@@ -13159,6 +13175,7 @@ new file mode 100644
 +        origin: Origin::Origin(origin_of(page)),
 +        is_nested_browsing_context: top_level != page,
 +        insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
++        upgrade_insecure_navigations_set: Default::default(),
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: Some(Site::from_origin(&origin_of(top_level))),
 +        browser_initiated_navigation: false,
@@ -13728,7 +13745,7 @@ diff --git a/tests/net_policy.rs b/tests/net_policy.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/net_policy.rs
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1041 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for the network policy handle and the sites of a request; see net_policy.rs.
@@ -13787,6 +13804,7 @@ new file mode 100644
 +        origin: Origin::Origin(origin),
 +        is_nested_browsing_context: nested,
 +        insecure_requests_policy: InsecureRequestsPolicy::DoNotUpgrade,
++        upgrade_insecure_navigations_set: Default::default(),
 +        has_trustworthy_ancestor_origin: false,
 +        network_partition_key: key,
 +        browser_initiated_navigation: false,

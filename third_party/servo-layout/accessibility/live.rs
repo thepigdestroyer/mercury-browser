@@ -24,12 +24,11 @@ use layout_api::{Announcement, LayoutNode};
 use mercury_a11y::features::FEATURES;
 use mercury_a11y::live::{Announcer, LiveState, Politeness, platform_role};
 use rustc_hash::{FxHashMap, FxHashSet};
-use script::layout_dom::ServoLayoutNode;
 
 use super::accessibility_tree::{
     AccessibilityTree, AccessibilityUpdate, TreeChange,
 };
-use super::dom_adapter::{AccDocument, AccNode, document_root, layout_node_for_opaque};
+use super::dom_adapter::{AccDocument, AccNode, document_root};
 
 /// The most live-region announcements per second (`mercury_a11y::live::Announcer` budget).
 const MAX_SPEECH_PER_SECOND: u32 = 20;
@@ -72,17 +71,9 @@ impl fmt::Debug for LiveRegions {
     }
 }
 
-/// The layout node of an accessibility node id, while the update runs.
-fn dom_node_for<'update>(
-    tree: &AccessibilityTree,
-    id: NodeId,
-) -> Option<ServoLayoutNode<'update>> {
-    Some(layout_node_for_opaque(tree.opaque_for_id(id)?))
-}
-
 /// The live state of a node, read from the DOM exactly as `mercury_a11y::live` reads it.
-fn live_state_of(tree: &AccessibilityTree, id: NodeId) -> Option<LiveState> {
-    let dom_node = dom_node_for(tree, id)?;
+fn live_state_of(update: &AccessibilityUpdate<'_>, id: NodeId) -> Option<LiveState> {
+    let dom_node = update.dom_node(&id)?;
     if dom_node.as_element().is_none() {
         return None;
     }
@@ -124,7 +115,7 @@ fn speak(
     };
     // The region's current text comes from the DOM, never from the node's own value/label: those
     // hold the previous announcement (cleared below when there is nothing new to say).
-    let text = dom_node_for(tree, id)
+    let text = update.dom_node(&id)
         .map(|dom_node| subtree_text(AccNode::new(dom_node)))
         .unwrap_or_default();
     let live = match state.politeness {
@@ -233,7 +224,7 @@ pub(super) fn finish(
         };
         if tree.live.regions.contains(&id) {
             touched.insert(id);
-        } else if let Some(state) = live_state_of(tree, id) {
+        } else if let Some(state) = live_state_of(update, id) {
             discovered.push((id, state));
         }
         let ancestors: Vec<NodeId> = node_ref
@@ -258,7 +249,11 @@ pub(super) fn finish(
             touched.remove(&id);
         }
         for id in touched {
-            match live_state_of(tree, id) {
+            // A scroll-only update may have no DOM damage for this region.
+            if update.dom_node(&id).is_none() {
+                continue;
+            }
+            match live_state_of(update, id) {
                 Some(state) => speak(tree, update, id, &state, false, now_ms),
                 None => {
                     tree.live.regions.remove(&id);

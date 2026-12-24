@@ -990,12 +990,11 @@ mod tests {
         let secure = url::Url::parse("https://shop.test/").expect("a URL");
         let plain = url::Url::parse("http://shop.test/").expect("a URL");
 
-        // Without the purge the jar would still answer with the expired cookie: this is what the
-        // engine's `remove_expired_cookies_for_url` step is for.
+        // Servo 0.9 also filters expired cookies on direct lookups.
         let unpurged = jar
             .cookies_for_url(&ServoUrl::from(secure.clone()), CookieSource::HTTP)
             .expect("cookies");
-        assert!(unpurged.contains("old=d"), "{unpurged}");
+        assert!(!unpurged.contains("old=d"), "{unpurged}");
 
         let policy = shipped_policy();
         let sent = engine_cookies(&policy, &mut jar, &secure, &[]).expect("cookies");

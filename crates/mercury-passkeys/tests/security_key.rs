@@ -44,6 +44,7 @@ enum Event {
 enum PinAnswer {
     Give(&'static str),
     Cancel,
+    #[cfg(target_os = "macos")]
     UntilCancelled,
 }
 
@@ -64,6 +65,7 @@ impl RecordingUi {
         Arc::new(ui)
     }
 
+    #[cfg(target_os = "macos")]
     fn with_choices(choices: Vec<Option<usize>>) -> Arc<Self> {
         let ui = Self::default();
         *lock(&ui.choices) = choices.into();
@@ -93,6 +95,7 @@ impl SecurityKeyUi for RecordingUi {
         let answer = lock(&self.pins).pop_front();
         match answer {
             Some(PinAnswer::Give(pin)) => Some(Zeroizing::new(pin.to_owned())),
+            #[cfg(target_os = "macos")]
             Some(PinAnswer::UntilCancelled) => {
                 let cancelled = lock(&self.cancelled);
                 drop(

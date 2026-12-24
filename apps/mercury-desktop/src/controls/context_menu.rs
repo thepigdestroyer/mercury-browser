@@ -403,14 +403,16 @@ pub(crate) fn with_copy_clean_link(model: MenuModel, link_url: Option<&str>) -> 
         return model;
     };
     let mut rows = model.rows;
-    rows.insert(
-        copy_link + 1,
-        MenuRow::Item {
-            label: "Copy clean link".to_owned(),
-            enabled: true,
-            command: MenuCommand::CopyCleanLink(clean),
-        },
-    );
+    let clean_row = MenuRow::Item {
+        label: "Copy clean link".to_owned(),
+        enabled: true,
+        command: MenuCommand::CopyCleanLink(clean),
+    };
+    if crate::private::rules().is_some_and(|rules| rules.clean_links) {
+        rows[copy_link] = clean_row;
+    } else {
+        rows.insert(copy_link + 1, clean_row);
+    }
     MenuModel { rows, ..model }
 }
 
@@ -1591,6 +1593,23 @@ mod tests {
                 command: MenuCommand::CopyCleanLink("https://a.test/p?id=7".to_owned()),
             }
         );
+    }
+
+    #[test]
+    fn a_private_link_menu_never_offers_to_copy_a_tracking_url() {
+        crate::private::start(true);
+        let model = link_menu(Some("https://a.test/p?utm_source=x&id=7"));
+        crate::private::start(false);
+        assert!(model.rows().iter().any(|row| matches!(row, MenuRow::Item {
+            command: MenuCommand::CopyCleanLink(url), ..
+        } if url == "https://a.test/p?id=7")));
+        assert!(!model.rows().iter().any(|row| matches!(
+            row,
+            MenuRow::Item {
+                command: MenuCommand::Engine(ContextMenuAction::CopyLink),
+                ..
+            }
+        )));
     }
 
     #[test]

@@ -133,6 +133,11 @@ features = [
 [dependencies.webrender_api]
 version = "0.70"
 
+# Mercury: standalone tests of Servo 0.9 need the derive macros used by constellation-traits.
+[dev-dependencies.zeroize]
+version = "1"
+features = ["derive"]
+
 [dev-dependencies.fonts]
 version = "=0.9.0"
 features = ["harfrust"]

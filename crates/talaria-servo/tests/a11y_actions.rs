@@ -28,7 +28,7 @@ use common::a11y_harness::A11yPage;
 /// The page, as a string: the harness loads it as a `data:` URL.
 const CONTROLS: &str = include_str!("../../../tests/pages/a11y/actions-controls.html");
 
-/// Every action the tests of this file press. `advertised_actions_are_the_ones_these_tests_cover`
+/// Every action the action and text tests press. `advertised_actions_are_the_ones_these_tests_cover`
 /// compares it with `mercury_a11y::actions::SUPPORTED_ACTIONS`.
 const COVERED_ACTIONS: &[Action] = &[
     Action::Focus,
@@ -47,6 +47,8 @@ const COVERED_ACTIONS: &[Action] = &[
     Action::Expand,
     Action::Collapse,
     Action::ShowContextMenu,
+    // a11y_text.rs: headless_servo_set_text_selection_moves_the_dom_selection.
+    Action::SetTextSelection,
 ];
 
 fn load() -> A11yPage {
@@ -129,7 +131,7 @@ fn advertised_actions_are_the_ones_these_tests_cover() {
     for advertised in mercury_a11y::actions::SUPPORTED_ACTIONS {
         assert!(
             COVERED_ACTIONS.contains(advertised),
-            "{advertised:?} is advertised by mercury-a11y but no test of a11y_actions.rs presses it"
+            "{advertised:?} is advertised but neither a11y_actions.rs nor a11y_text.rs presses it"
         );
     }
     for covered in COVERED_ACTIONS {

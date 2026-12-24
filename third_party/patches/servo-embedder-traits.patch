@@ -15,10 +15,13 @@ diff --git a/embedder_controls.rs b/embedder_controls.rs
  use crate::{InputMethodType, RgbColor};
 
  /// The id of a user interface control that the engine requests that the
-@@ -44,6 +48,10 @@
+@@ -43,7 +47,12 @@
+     /// an IME.
      InputMethod(InputMethodRequest),
      /// Indicates that the the user has triggered the display of a context menu.
-     ContextMenu(ContextMenuRequest),
+-    ContextMenu(ContextMenuRequest),
++    // Mercury: keep the two URLs and extra menu details off the common IPC message path.
++    ContextMenu(Box<ContextMenuRequest>),
 +    // Mercury: a date, time, month, week or datetime-local input was activated.
 +    DateTimePicker(DateTimePickerRequest),
 +    // Mercury: a validation message for an invalid form control, to show in a bubble.
@@ -26,7 +29,7 @@ diff --git a/embedder_controls.rs b/embedder_controls.rs
      /// Indicate that the user has hovered on the element require to show tooltip
      Tooltip(TooltipRequest),
  }
-@@ -111,6 +119,10 @@
+@@ -111,6 +120,10 @@
      Copy,
      Paste,
      SelectAll,
@@ -37,7 +40,7 @@ diff --git a/embedder_controls.rs b/embedder_controls.rs
  }
 
  bitflags! {
-@@ -139,6 +151,8 @@
+@@ -139,6 +152,8 @@
      pub flags: ContextMenuElementInformationFlags,
      pub link_url: Option<Url>,
      pub image_url: Option<Url>,
@@ -46,7 +49,7 @@ diff --git a/embedder_controls.rs b/embedder_controls.rs
  }
 
  /// Request to present an IME to the user when an editable element is focused. If `type` is
-@@ -185,6 +199,10 @@
+@@ -185,6 +200,10 @@
      ColorPicker(Option<RgbColor>),
      FilePicker(Option<Vec<SelectedFile>>),
      ContextMenu(Option<ContextMenuAction>),
@@ -57,7 +60,7 @@ diff --git a/embedder_controls.rs b/embedder_controls.rs
  }
 
  /// Response to file selection request
-@@ -240,3 +258,16 @@
+@@ -240,3 +259,16 @@
      Ok(String),
      Cancel,
  }

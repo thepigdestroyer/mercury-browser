@@ -62,7 +62,7 @@ You need a Mac with Apple silicon, the Xcode command-line tools (`xcode-select -
 ```bash
 git clone https://github.com/thepigdestroyer/mercury-browser.git
 cd mercury-browser
-git checkout mercury
+git checkout master
 make gstreamer-macos   # once: downloads GStreamer 1.28.9 (about 0.9 GB) into your user cache, no sudo
 make app-macos         # builds dist/Mercury Browser.app
 ```
@@ -116,7 +116,7 @@ Linux builds from source and is tested in CI, but it gets less attention than ma
 ```bash
 git clone https://github.com/thepigdestroyer/mercury-browser.git
 cd mercury-browser
-git checkout mercury
+git checkout master
 make install-linux-deps   # installs the packages CI uses (needs sudo)
 make setup
 make run

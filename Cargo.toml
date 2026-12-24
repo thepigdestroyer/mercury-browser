@@ -62,6 +62,7 @@ members = [
 # (`make test-servo-storage`, which also runs the traits crate's unit tests).
 exclude = [
     "third_party/gaol",
+    "third_party/servo-layout-api",
     "third_party/servo-net",
     "third_party/servo-net-traits",
     "third_party/servo-storage",

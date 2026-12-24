@@ -417,7 +417,8 @@ mod tests {
         };
 
         // No selection: the active tab, with the preset's name, colour and key.
-        let group = reopen_preset(&mut controller, &[preset.clone()], 0, at(0)).expect("reopens");
+        let group = reopen_preset(&mut controller, std::slice::from_ref(&preset), 0, at(0))
+            .expect("reopens");
         assert_eq!(controller.group_tabs(group), [first]);
         let made = controller.group(group).expect("there");
         assert_eq!(made.name, "Work");

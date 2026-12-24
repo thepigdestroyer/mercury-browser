@@ -12,6 +12,9 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
+The standalone test manifest enables `zeroize` derives for the published constellation traits.
+`make vendored-tests` exercises this dependency outside the browser workspace.
+
 Changes made by lane K0 (engine base, 19 Nov 2026).
 
 ### Caret in contenteditable (servo/servo#48253) — `lib.rs`

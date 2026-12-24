@@ -190,16 +190,16 @@ mod tests {
     #[test]
     fn prefs_set_applies_the_stylo_prefs_list() {
         assert_eq!(
-            stylo_bool_pref("layout.css.dominant-baseline.enabled"),
+            stylo_bool_pref("layout.css.line-clamp.enabled"),
             Some(false)
         );
         let mut preferences = crate::prefs::Preferences::default();
-        preferences.stylo_prefs = "layout.css.dominant-baseline.enabled=true".to_owned();
+        preferences.stylo_prefs = "layout.css.line-clamp.enabled=true".to_owned();
 
         crate::prefs::set(preferences);
 
         assert_eq!(
-            stylo_bool_pref("layout.css.dominant-baseline.enabled"),
+            stylo_bool_pref("layout.css.line-clamp.enabled"),
             Some(true)
         );
         // Servo's own seven mappings still work beside it.
