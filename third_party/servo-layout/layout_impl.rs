@@ -1097,7 +1097,8 @@ impl LayoutThread {
         let Some(damage) = accessibility_damage else {
             return false;
         };
-        if !self.needs_accessibility_update() && damage.is_empty() {
+        // Mercury: ariaNotify does not change the DOM and can be the only update.
+        if !self.needs_accessibility_update() && damage.is_empty() && reflow_accessibility.announcements.is_empty() {
             return false;
         }
 

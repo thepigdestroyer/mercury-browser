@@ -643,6 +643,13 @@ impl AccessibilityTree {
         debug_assert!(pref!(expensive_accessibility_test_assertions_enabled));
         for (id, change) in update.tree_changes.iter() {
             if change == &TreeChange::Removed {
+                // Mercury: ariaNotify creates transient accessibility-only nodes. They
+                // have no DOM object to root. Still check both sides of the mapping
+                // for real nodes and reject removals of unknown IDs.
+                if self.assert_node_for_id(id).borrow().opaque_node().is_none() {
+                    assert!(!self.id_to_opaque_node.contains_key(id));
+                    continue;
+                }
                 let Some(&opaque_node) = self.id_to_opaque_node.get(id) else {
                     panic!("No opaque node found for removed node: id {id:?}");
                 };

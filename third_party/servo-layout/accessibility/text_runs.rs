@@ -101,12 +101,25 @@ fn collect_text_fragments(context: &AccessibilityContext) -> TextFragments {
         None
     });
     for fragments in fragments.values_mut() {
-        // Document order of the lines: top to bottom, then left to right.
-        fragments.sort_by(|a, b| {
-            (a.rect.y0, a.rect.x0)
-                .partial_cmp(&(b.rect.y0, b.rect.x0))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        // Servo can emit separate glyph fragments for each word. AccessKit indexes
+        // characters within a line, so join adjacent ranges in logical order.
+        fragments.sort_by_key(|line| line.character_range.start);
+        let mut lines: Vec<TextFragmentInfo> = Vec::new();
+        for fragment in fragments.drain(..) {
+            if let Some(line) = lines.last_mut()
+                && line.character_range.end == fragment.character_range.start
+                && line.rtl == fragment.rtl
+                && (line.rect.y0 - fragment.rect.y0).abs() < 0.5
+                && (line.rect.y1 - fragment.rect.y1).abs() < 0.5
+            {
+                line.rect = line.rect.union(fragment.rect);
+                line.character_range.end = fragment.character_range.end;
+                line.advances.extend(fragment.advances);
+            } else {
+                lines.push(fragment);
+            }
+        }
+        *fragments = lines;
     }
     fragments
 }

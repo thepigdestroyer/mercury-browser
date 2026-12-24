@@ -298,6 +298,14 @@ impl<'dom> Node<'dom> for AccNode<'dom> {
 
     fn parent(self) -> Option<Self> {
         let parent = flat_tree_parent(self.node)?;
+        // Servo distributes the summary and contents through two internal slots.
+        // HTML naming and disclosure state depend on the details element itself.
+        if parent.as_html_element().is_some_and(|e| *e.local_name() == local_name!("slot"))
+            && let Some(host) = flat_tree_parent(parent)
+            && host.as_html_element().is_some_and(|e| *e.local_name() == local_name!("details"))
+        {
+            return Some(AccNode::new(host));
+        }
         parent.is_element().then(|| AccNode::new(parent))
     }
 
@@ -305,6 +313,13 @@ impl<'dom> Node<'dom> for AccNode<'dom> {
         // The accessibility tree has a node for every flat-tree child, comments included; the rules
         // only know elements and text.
         flat_children(&self.node)
+            .flat_map(|child| {
+                if self.is_element("details") && child.as_html_element().is_some_and(|e| *e.local_name() == local_name!("slot")) {
+                    flat_children(&child).collect::<Vec<_>>()
+                } else {
+                    vec![child]
+                }
+            })
             .filter(|child| child.is_element() || child.is_text_node())
             .map(AccNode::new)
             .collect::<Vec<_>>()

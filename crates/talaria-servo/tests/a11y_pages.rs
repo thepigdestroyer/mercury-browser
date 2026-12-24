@@ -776,34 +776,44 @@ const ALL_ACTIONS: &[Action] = &[
 #[test]
 #[ignore = "starts a headless Servo: needs a GL context"]
 fn headless_servo_advertised_actions_are_supported_actions() {
-    for name in [
-        "forms-login.html",
-        "aria-widgets-toolbar.html",
-        "states-controls.html",
-    ] {
-        let page = A11yPage::load_page(name);
-        let mut seen: Vec<Action> = Vec::new();
-        for node in page.all_nodes() {
-            for action in ALL_ACTIONS {
-                if node.data().supports_action(*action) {
-                    assert!(
-                        SUPPORTED_ACTIONS.contains(action),
-                        "{name}: {action:?} is advertised by {}",
-                        describe(&node, &DumpOptions::default())
-                    );
-                    if !seen.contains(action) {
-                        seen.push(*action);
-                    }
+    check_advertised_actions("forms-login.html");
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_toolbar_actions_are_supported() {
+    check_advertised_actions("aria-widgets-toolbar.html");
+}
+
+#[test]
+#[ignore = "starts a headless Servo: needs a GL context"]
+fn headless_servo_control_actions_are_supported() {
+    check_advertised_actions("states-controls.html");
+}
+
+fn check_advertised_actions(name: &str) {
+    let page = A11yPage::load_page(name);
+    let mut seen: Vec<Action> = Vec::new();
+    for node in page.all_nodes() {
+        for action in ALL_ACTIONS {
+            if node.data().supports_action(*action) {
+                assert!(
+                    SUPPORTED_ACTIONS.contains(action),
+                    "{name}: {action:?} is advertised by {}",
+                    describe(&node, &DumpOptions::default())
+                );
+                if !seen.contains(action) {
+                    seen.push(*action);
                 }
             }
         }
-        // The check is not vacuous.
-        for action in [Action::Click, Action::Focus, Action::ScrollIntoView] {
-            assert!(
-                seen.contains(&action),
-                "{name}: nothing advertises {action:?}"
-            );
-        }
+    }
+    // The check is not vacuous.
+    for action in [Action::Click, Action::Focus, Action::ScrollIntoView] {
+        assert!(
+            seen.contains(&action),
+            "{name}: nothing advertises {action:?}"
+        );
     }
 }
 

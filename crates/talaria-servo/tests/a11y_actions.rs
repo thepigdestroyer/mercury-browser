@@ -547,6 +547,13 @@ fn headless_servo_scroll_actions_move_a_scroll_container_by_an_item_and_a_page()
         Action::ScrollUp,
         Some(ActionData::ScrollUnit(ScrollUnit::Page)),
     );
+    // A page up undoes the page down, leaving the initial item scroll.
+    page.spin_until(|page| (top(page) - before).abs() <= 1.0);
+    page.act(
+        scroller,
+        Action::ScrollUp,
+        Some(ActionData::ScrollUnit(ScrollUnit::Item)),
+    );
     page.spin_until(|page| top(page) == 0.0);
 
     page.act(

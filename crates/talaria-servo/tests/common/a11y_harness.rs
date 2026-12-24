@@ -125,6 +125,11 @@ fn to_json(value: JSValue) -> serde_json::Value {
     match value {
         JSValue::Undefined | JSValue::Null => Value::Null,
         JSValue::Boolean(boolean) => Value::Bool(boolean),
+        JSValue::Number(number)
+            if number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0 =>
+        {
+            Value::from(number as i64)
+        }
         JSValue::Number(number) => {
             serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
         }

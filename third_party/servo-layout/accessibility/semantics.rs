@@ -484,6 +484,15 @@ fn collect_dependants<'update>(
     let index = DependantsIndex::build(&doc, &session.ids);
     for source in sources {
         let node = AccNode::new(source.node);
+        // Replacing label.textContent can replace its entire text subtree.
+        // Resolve the surviving label's explicit target in this update's document.
+        if node.is_element("label") && let Some(target) = node.attr("for") {
+            if let Some(control) = session.by_id.values().find(|entry| {
+                LABELABLE.contains(&entry.local_name()) && entry.attr("id") == Some(target)
+            }) {
+                out.push(control.dom_node());
+            }
+        }
         for id in index.dependants(node, &session.ids) {
             if let Some(dependant) = session.by_id.get(&id.0) {
                 out.push(dependant.dom_node());
@@ -501,6 +510,11 @@ fn structural_dependants<'update>(
     out: &mut Vec<ServoLayoutNode<'update>>,
 ) {
     let node = AccNode::new(source.node);
+    if node.is_element("details") {
+        if let Some(summary) = node.children().find(|child| child.is_element("summary")) {
+            out.push(summary.dom_node());
+        }
+    }
     if source.include_self && may_name_from_content(node) {
         out.push(source.node);
     }

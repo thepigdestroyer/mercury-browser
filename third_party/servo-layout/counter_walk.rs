@@ -378,6 +378,13 @@ fn scan_dirty_region(dirty_root: ServoLayoutNode<'_>) -> DirtyScan {
         let Some(element) = node.as_element() else {
             continue;
         };
+        // A restored iframe can still have an unstyled subtree. Its first style
+        // pass will provide the counter properties; never borrow missing data.
+        if element.style_data().is_none() {
+            scan.changed = true;
+            scan.relevant = true;
+            break;
+        }
         let damage;
         {
             let data = element.element_data();

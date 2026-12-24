@@ -162,9 +162,16 @@ fn announce(
     update: &mut AccessibilityUpdate<'_>,
     announcements: Vec<Announcement>,
 ) {
-    let Some(root_ref) = tree.root_node() else {
+    if announcements.is_empty() && tree.live.announcement_nodes.is_empty() {
+        return;
+    }
+    let Some(document) = tree.root_node() else {
         return;
     };
+    // The platform traverses the body (RootWebArea), not its HTML siblings.
+    let root_ref = document.borrow().children()
+        .find(|child| child.borrow().role() == Role::RootWebArea)
+        .cloned().unwrap_or_else(|| document.clone());
 
     let previous = std::mem::take(&mut tree.live.announcement_nodes);
     let mut removed_any = false;

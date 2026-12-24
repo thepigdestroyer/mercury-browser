@@ -399,12 +399,15 @@ fn a_page_that_never_reports_is_noload_and_a_stubborn_browser_is_killed() {
     let mut config = rig.config();
     config.phases = vec![Phase::Pages];
     config.timeout = Duration::from_secs(1);
-    let started = Instant::now();
-    let data = with_stub_env(&rig, || rig.run(&config)).unwrap();
+    // Exclude waiting for other tests to release the process environment.
+    let (data, elapsed) = with_stub_env(&rig, || {
+        let started = Instant::now();
+        (rig.run(&config).unwrap(), started.elapsed())
+    });
     assert_eq!(outcome(&data, "mse-basic.html"), Outcome::NoLoad);
     assert_eq!(outcome(&data, "mse-seek.html"), Outcome::NoLoad);
     assert!(
-        started.elapsed() < Duration::from_secs(15),
+        elapsed < Duration::from_secs(15),
         "SIGKILL ended the browser that ignored SIGTERM"
     );
     let notes = data.results[0].notes.join(" ");

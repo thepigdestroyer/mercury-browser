@@ -284,21 +284,34 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          tree: &mut AccessibilityTree,
          update: &mut AccessibilityUpdate<'update>,
      ) -> LocalAccessibilityDamage {
-@@ -222,14 +342,22 @@
+@@ -215,21 +335,32 @@
+         // We check for layout damage here because we need to walk the DOM children of nodes with
+         // layout damage in order to be able to recompute their bounds. Text nodes don't have
+         // child nodes, so if the only damage is layout, we can early return here.
+-        if dom_damage == AccessibilityDamage::Layout && dom_node.is_text_node() {
+-            return local_damage;
++        // Mercury: resize and selection changes also affect synthetic text children.
++        if dom_node.is_text_node() || dom_adapter::is_text_control(dom_node) {
++            dom_damage |= AccessibilityDamage::Children;
+         }
+
          update.counters.nodes_updated_from_dom += 1;
 
-         if dom_damage.intersects(AccessibilityDamage::Node) {
+-        if dom_damage.intersects(AccessibilityDamage::Node) {
 -            local_damage.insert(self.update_properties_from_dom_node(dom_node));
++        // Elements revealed by a layout change may have had neither a name
++        // nor a role while unstyled. Recompute these from the current style.
++        if dom_damage.intersects(AccessibilityDamage::Node | AccessibilityDamage::Layout) {
 +            // Mercury: a11y-1 item 4: the semantics need the tree (relations) and the update (the id index).
 +            local_damage.insert(self.update_properties_from_dom_node(dom_node, tree, update));
-+        }
-+
+         }
+
 +        // Mercury: a11y-1 item 4: a node that stopped being hidden by its semantics needs its
 +        // children and their bounds again (see `update_subtree`).
 +        if local_damage.contains(LocalAccessibilityDamage::VisibilityChanged) && !self.is_hidden() {
 +            dom_damage |= AccessibilityDamage::Layout;
-         }
-
++        }
++
          if dom_damage.intersects(AccessibilityDamage::Children | AccessibilityDamage::Layout) {
              // If this node has damage from layout, this ensures that all of its children have
              // their corresponding DOM nodes in `update`.
@@ -310,7 +323,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
 
          local_damage
-@@ -241,10 +369,20 @@
+@@ -241,10 +372,21 @@
          &mut self,
          ref_self: &ArcRefCell<AccessibilityNode>,
          dom_node: &ServoLayoutNode<'update>,
@@ -327,12 +340,13 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +        self.detach_text_run_children();
 +        // Mercury: A11Y-2 EE9: same for the list marker child.
 +        self.detach_list_marker();
++        let previous_marker = self.list_marker_child().cloned();
 +        let weak_self = ref_self.downgrade();
 +        let mut remaining_dom_children = dom_adapter::flat_children(dom_node).peekable();
          let mut old_child_ids = self.child_ids().iter().peekable();
 
          // Iterate over existing children and DOM children while they match. No action is necessary
-@@ -263,67 +401,81 @@
+@@ -263,67 +405,84 @@
              }
          }
 
@@ -420,6 +434,9 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -        self.dirty_state |= DirtyState::Updated;
 +        // Mercury: A11Y-2 EE6-B. After the DOM child diff (which drops the previous runs from the
 +        // child list): build the text runs from layout and re-append the ones that did not change.
++        if let Some(marker) = previous_marker {
++            self.append_list_marker(marker, weak_self.clone());
++        }
 +        local_damage.insert(super::text_runs::update_children(
 +            self, dom_node, hidden, context, tree, update, weak_self,
 +        ));
@@ -455,7 +472,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn set_properties_from_dom_element(
-@@ -360,35 +512,15 @@
+@@ -360,35 +519,15 @@
          element: &ServoLayoutElement<'_>,
          role: Option<Role>,
      ) -> LocalAccessibilityDamage {
@@ -495,7 +512,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          }
 
          local_damage
-@@ -404,6 +536,10 @@
+@@ -404,6 +543,10 @@
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
          let mut local_damage = LocalAccessibilityDamage::empty();
@@ -506,7 +523,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 
          // Don't update bounds on nodes in hidden subtrees.
          if hidden || !layout_damage.intersects(AccessibilityDamage::Layout) {
-@@ -421,12 +557,15 @@
+@@ -421,12 +564,15 @@
              } else {
                  local_damage.insert(self.clear_hidden());
              }
@@ -523,7 +540,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
                  // FIXME: this should take into account editing selection units (grapheme clusters?)
                  local_damage.insert(self.set_value(rendered_text.as_str()));
                  local_damage.insert(self.clear_hidden());
-@@ -448,15 +587,18 @@
+@@ -448,15 +594,18 @@
          // carries the transform that composes them into AccessKit's coordinate space (see the
          // "Coordinates" section of
          // <https://docs.rs/accesskit/latest/accesskit/struct.Node.html>).
@@ -551,7 +568,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 
          // For now only nodes with a box of their own get bounds; anything else, including
          // `display: none` content, gets its bounds cleared. That leaves two kinds of nodes
-@@ -486,7 +628,7 @@
+@@ -486,7 +635,7 @@
          local_damage: LocalAccessibilityDamage,
          update: &mut AccessibilityUpdate,
      ) -> LocalAccessibilityDamage {
@@ -560,7 +577,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if local_damage.is_empty() {
              return new_damage;
          }
-@@ -493,46 +635,16 @@
+@@ -493,46 +642,16 @@
 
          update.counters.nodes_updated_from_tree += 1;
 
@@ -613,7 +630,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn print(&self, print_tree: &mut PrintTree, tree: &AccessibilityTree) {
          let focused = if tree.focused_node_id() == Some(self.id) {
              "[focused] "
-@@ -606,23 +718,165 @@
+@@ -606,25 +725,167 @@
          self.accesskit_node.children()
      }
 
@@ -768,9 +785,9 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 -                update.add(&mut child);
 -            }
 +            apply_scroll_translation(child, scroller, transform, false, scrolled, update);
-+        }
-+    }
-+
+         }
+     }
+
 +    /// Mercury: A11Y-2 EE10: set this node's contribution of one scroll container and recompute
 +    /// its transform as the product of every scroller's contribution.
 +    fn set_scroll_contribution(&mut self, scroller: u64, contribution: Affine) {
@@ -782,12 +799,14 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
 +        let mut total = Affine::IDENTITY;
 +        for contribution in self.scroll_contributions.values() {
 +            total = total * *contribution;
-         }
++        }
 +        self.set_transform(total);
-     }
-
++    }
++
      pub(super) fn role(&self) -> Role {
-@@ -642,22 +896,38 @@
+         self.accesskit_node.role()
+     }
+@@ -642,22 +903,38 @@
          self.accesskit_node.label()
      }
 
@@ -838,7 +857,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      }
 
      fn html_tag(&self) -> Option<&str> {
-@@ -685,34 +955,49 @@
+@@ -685,34 +962,49 @@
          LocalAccessibilityDamage::TextChanged
      }
 
@@ -900,7 +919,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if Some(bounds) == self.accesskit_node.bounds() {
              return;
          }
-@@ -720,7 +1005,7 @@
+@@ -720,7 +1012,7 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -909,7 +928,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
          if self.accesskit_node.bounds().is_none() {
              return;
          }
-@@ -728,6 +1013,94 @@
+@@ -728,6 +1020,94 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -1004,7 +1023,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      fn set_transform(&mut self, transform: Affine) {
          // TODO(#47166): Right now a node will only ever have a single transform from a scroll
          // container, if any. Once we correctly support CSS transforms, a node may have multiple
-@@ -774,22 +1147,6 @@
+@@ -774,22 +1154,6 @@
          self.dirty_state |= DirtyState::Updated;
      }
 
@@ -1027,7 +1046,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
      pub(super) fn assert_integrity(&self, expected_parent: Option<WeakRefCell<AccessibilityNode>>) {
          debug_assert!(pref!(expensive_accessibility_test_assertions_enabled));
 
-@@ -861,6 +1218,9 @@
+@@ -861,6 +1225,9 @@
  }
 
  /// <https://w3c.github.io/aria/#host_general_role>
@@ -1037,7 +1056,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  fn role_from_role_attribute(dom_element: &ServoLayoutElement<'_>) -> Option<Role> {
      let role_attribute = dom_element.attribute(&ns!(), &local_name!("role"))?;
      role_attribute
-@@ -957,6 +1317,7 @@
+@@ -957,6 +1324,7 @@
      }
  }
 
@@ -1045,7 +1064,7 @@ diff --git a/accessibility/accessibility_node.rs b/accessibility/accessibility_n
  static HTML_ELEMENT_ROLE_MAPPINGS: LazyLock<FxHashMap<LocalName, Role>> = LazyLock::new(|| {
      [
          (local_name!("article"), Role::Article),
-@@ -979,6 +1340,5 @@
+@@ -979,6 +1347,5 @@
      .collect()
  });
 
@@ -1287,7 +1306,21 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          self.nodes
              .get(&self.existing_id_for_opaque(opaque)?)
              .cloned()
-@@ -570,8 +671,7 @@
+@@ -542,6 +643,13 @@
+         debug_assert!(pref!(expensive_accessibility_test_assertions_enabled));
+         for (id, change) in update.tree_changes.iter() {
+             if change == &TreeChange::Removed {
++                // Mercury: ariaNotify creates transient accessibility-only nodes. They
++                // have no DOM object to root. Still check both sides of the mapping
++                // for real nodes and reject removals of unknown IDs.
++                if self.assert_node_for_id(id).borrow().opaque_node().is_none() {
++                    assert!(!self.id_to_opaque_node.contains_key(id));
++                    continue;
++                }
+                 let Some(&opaque_node) = self.id_to_opaque_node.get(id) else {
+                     panic!("No opaque node found for removed node: id {id:?}");
+                 };
+@@ -570,8 +678,7 @@
 
      fn get_or_create_id_for_opaque(&mut self, opaque: OpaqueNode) -> NodeId {
          let id = self.opaque_node_to_id.entry(opaque).or_insert_with(|| {
@@ -1297,7 +1330,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
              self.id_to_opaque_node.insert(id, opaque);
              id
          });
-@@ -578,6 +678,32 @@
+@@ -578,6 +685,32 @@
          *id
      }
 
@@ -1330,7 +1363,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn existing_id_for_opaque(&self, opaque: OpaqueNode) -> Option<NodeId> {
          self.opaque_node_to_id.get(&opaque).cloned()
      }
-@@ -639,7 +765,9 @@
+@@ -639,7 +772,9 @@
 
  impl<'update> AccessibilityUpdate<'update> {
      fn new(dom_damage: AccessibilityDamageMap<'update>, tree: &AccessibilityTree) -> Self {
@@ -1341,7 +1374,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
              .iter()
              .filter_map(|(&opaque, &(_dom_node, damage))| {
                  let id = tree.existing_id_for_opaque(opaque)?;
-@@ -653,6 +781,10 @@
+@@ -653,6 +788,10 @@
                  Some((id, dom_node))
              })
              .collect();
@@ -1352,7 +1385,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
          Self {
              changed_nodes: FxHashSet::default(),
              accesskit_tree: None,
-@@ -661,9 +793,23 @@
+@@ -661,9 +800,23 @@
              counters: UpdateCounters::default(),
              damage_map,
              dom_node_map: RefCell::new(dom_node_map),
@@ -1376,7 +1409,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn add(&mut self, node: &mut AccessibilityNode) {
          self.changed_nodes.insert(node.id());
          node.remove_dirty_state(DirtyState::Updated);
-@@ -694,6 +840,18 @@
+@@ -694,6 +847,18 @@
          self.tree_changes.get(node_id) == Some(&TreeChange::New)
      }
 
@@ -1395,7 +1428,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      /// Consume this `AccessibilityUpdate`, producing an [`accesskit::TreeUpdate`] if there have
      /// been any changes to `tree`.
      /// This will pass `self` into [`AccessibilityTree::remove_stale_nodes()`] to consume
-@@ -749,10 +907,14 @@
+@@ -749,10 +914,14 @@
                  // If the action is on a node which has been dropped, silently drop the action.
                  continue;
              };
@@ -1411,7 +1444,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
              };
              tree.pending_actions.push(dom_action_request);
          }
-@@ -764,10 +926,9 @@
+@@ -764,10 +933,9 @@
          self.damage_map.clear();
      }
 
@@ -1423,7 +1456,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      pub(super) fn insert_dom_node(&self, node_id: NodeId, dom_node: ServoLayoutNode<'update>) {
          self.dom_node_map.borrow_mut().insert(node_id, dom_node);
      }
-@@ -778,8 +939,10 @@
+@@ -778,8 +946,10 @@
              .unwrap_or(AccessibilityDamage::empty())
      }
 
@@ -1436,7 +1469,7 @@ diff --git a/accessibility/accessibility_tree.rs b/accessibility/accessibility_t
      }
 
      #[expect(unsafe_code)]
-@@ -798,6 +961,7 @@
+@@ -798,6 +968,7 @@
      }
  }
 
@@ -1582,7 +1615,7 @@ diff --git a/accessibility/dom_adapter.rs b/accessibility/dom_adapter.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/dom_adapter.rs
-@@ -0,0 +1,965 @@
+@@ -0,0 +1,980 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -1883,6 +1916,14 @@ new file mode 100644
 +
 +    fn parent(self) -> Option<Self> {
 +        let parent = flat_tree_parent(self.node)?;
++        // Servo distributes the summary and contents through two internal slots.
++        // HTML naming and disclosure state depend on the details element itself.
++        if parent.as_html_element().is_some_and(|e| *e.local_name() == local_name!("slot"))
++            && let Some(host) = flat_tree_parent(parent)
++            && host.as_html_element().is_some_and(|e| *e.local_name() == local_name!("details"))
++        {
++            return Some(AccNode::new(host));
++        }
 +        parent.is_element().then(|| AccNode::new(parent))
 +    }
 +
@@ -1890,6 +1931,13 @@ new file mode 100644
 +        // The accessibility tree has a node for every flat-tree child, comments included; the rules
 +        // only know elements and text.
 +        flat_children(&self.node)
++            .flat_map(|child| {
++                if self.is_element("details") && child.as_html_element().is_some_and(|e| *e.local_name() == local_name!("slot")) {
++                    flat_children(&child).collect::<Vec<_>>()
++                } else {
++                    vec![child]
++                }
++            })
 +            .filter(|child| child.is_element() || child.is_text_node())
 +            .map(AccNode::new)
 +            .collect::<Vec<_>>()
@@ -2785,7 +2833,7 @@ diff --git a/accessibility/live.rs b/accessibility/live.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/live.rs
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,294 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2950,9 +2998,16 @@ new file mode 100644
 +    update: &mut AccessibilityUpdate<'_>,
 +    announcements: Vec<Announcement>,
 +) {
-+    let Some(root_ref) = tree.root_node() else {
++    if announcements.is_empty() && tree.live.announcement_nodes.is_empty() {
++        return;
++    }
++    let Some(document) = tree.root_node() else {
 +        return;
 +    };
++    // The platform traverses the body (RootWebArea), not its HTML siblings.
++    let root_ref = document.borrow().children()
++        .find(|child| child.borrow().role() == Role::RootWebArea)
++        .cloned().unwrap_or_else(|| document.clone());
 +
 +    let previous = std::mem::take(&mut tree.live.announcement_nodes);
 +    let mut removed_any = false;
@@ -3120,7 +3175,7 @@ diff --git a/accessibility/semantics.rs b/accessibility/semantics.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/semantics.rs
-@@ -0,0 +1,789 @@
+@@ -0,0 +1,803 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -3607,6 +3662,15 @@ new file mode 100644
 +    let index = DependantsIndex::build(&doc, &session.ids);
 +    for source in sources {
 +        let node = AccNode::new(source.node);
++        // Replacing label.textContent can replace its entire text subtree.
++        // Resolve the surviving label's explicit target in this update's document.
++        if node.is_element("label") && let Some(target) = node.attr("for") {
++            if let Some(control) = session.by_id.values().find(|entry| {
++                LABELABLE.contains(&entry.local_name()) && entry.attr("id") == Some(target)
++            }) {
++                out.push(control.dom_node());
++            }
++        }
 +        for id in index.dependants(node, &session.ids) {
 +            if let Some(dependant) = session.by_id.get(&id.0) {
 +                out.push(dependant.dom_node());
@@ -3624,6 +3688,11 @@ new file mode 100644
 +    out: &mut Vec<ServoLayoutNode<'update>>,
 +) {
 +    let node = AccNode::new(source.node);
++    if node.is_element("details") {
++        if let Some(summary) = node.children().find(|child| child.is_element("summary")) {
++            out.push(summary.dom_node());
++        }
++    }
 +    if source.include_self && may_name_from_content(node) {
 +        out.push(source.node);
 +    }
@@ -4160,7 +4229,7 @@ diff --git a/accessibility/text_runs.rs b/accessibility/text_runs.rs
 new file mode 100644
 --- /dev/null
 +++ b/accessibility/text_runs.rs
-@@ -0,0 +1,469 @@
+@@ -0,0 +1,482 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -4264,12 +4333,25 @@ new file mode 100644
 +        None
 +    });
 +    for fragments in fragments.values_mut() {
-+        // Document order of the lines: top to bottom, then left to right.
-+        fragments.sort_by(|a, b| {
-+            (a.rect.y0, a.rect.x0)
-+                .partial_cmp(&(b.rect.y0, b.rect.x0))
-+                .unwrap_or(std::cmp::Ordering::Equal)
-+        });
++        // Servo can emit separate glyph fragments for each word. AccessKit indexes
++        // characters within a line, so join adjacent ranges in logical order.
++        fragments.sort_by_key(|line| line.character_range.start);
++        let mut lines: Vec<TextFragmentInfo> = Vec::new();
++        for fragment in fragments.drain(..) {
++            if let Some(line) = lines.last_mut()
++                && line.character_range.end == fragment.character_range.start
++                && line.rtl == fragment.rtl
++                && (line.rect.y0 - fragment.rect.y0).abs() < 0.5
++                && (line.rect.y1 - fragment.rect.y1).abs() < 0.5
++            {
++                line.rect = line.rect.union(fragment.rect);
++                line.character_range.end = fragment.character_range.end;
++                line.advances.extend(fragment.advances);
++            } else {
++                lines.push(fragment);
++            }
++        }
++        *fragments = lines;
 +    }
 +    fragments
 +}
@@ -5790,7 +5872,7 @@ diff --git a/counter_walk.rs b/counter_walk.rs
 new file mode 100644
 --- /dev/null
 +++ b/counter_walk.rs
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,473 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -6171,6 +6253,13 @@ new file mode 100644
 +        let Some(element) = node.as_element() else {
 +            continue;
 +        };
++        // A restored iframe can still have an unstyled subtree. Its first style
++        // pass will provide the counter properties; never borrow missing data.
++        if element.style_data().is_none() {
++            scan.changed = true;
++            scan.relevant = true;
++            break;
++        }
 +        let damage;
 +        {
 +            let data = element.element_data();
@@ -9509,7 +9598,17 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              self.set_scroll_offset_from_script(external_scroll_id, offset)
          } else {
              false
-@@ -1076,6 +1119,8 @@
+@@ -1054,7 +1097,8 @@
+         let Some(damage) = accessibility_damage else {
+             return false;
+         };
+-        if !self.needs_accessibility_update() && damage.is_empty() {
++        // Mercury: ariaNotify does not change the DOM and can be the only update.
++        if !self.needs_accessibility_update() && damage.is_empty() && reflow_accessibility.announcements.is_empty() {
+             return false;
+         }
+
+@@ -1076,6 +1120,8 @@
              stacking_context_tree,
              focused_element: reflow_accessibility.focused_element,
              rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
@@ -9518,7 +9617,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let action_requests = self.pending_accessibility_actions.take();
-@@ -1105,6 +1150,11 @@
+@@ -1105,6 +1151,11 @@
          reflow_statistics.nodes_in_tree_update = counters.nodes_in_tree_update;
 
          self.force_accessibility_update_if_active.set(false);
@@ -9530,7 +9629,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
          *pending_accessibility_actions = accessibility_tree.take_pending_actions();
 
-@@ -1122,6 +1172,15 @@
+@@ -1122,6 +1173,15 @@
      fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
          self.maybe_print_reflow_event(&reflow_request);
 
@@ -9546,7 +9645,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if self.can_skip_reflow_request_entirely(&reflow_request) {
              // We can skip layout, but we might need to update a scroll node.
              return self
-@@ -1132,6 +1191,21 @@
+@@ -1132,6 +1192,21 @@
                  });
          }
 
@@ -9568,7 +9667,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
          let document = unsafe { document.dangerous_style_node() }
              .as_document()
-@@ -1171,7 +1245,13 @@
+@@ -1171,7 +1246,13 @@
 
          if self.build_stacking_context_tree_for_reflow(&reflow_request) {
              reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -9582,7 +9681,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
              reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
          }
-@@ -1382,6 +1462,8 @@
+@@ -1382,6 +1463,8 @@
              parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
              parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
              device_size: reflow_request.viewport_details.device_size.cast_unit(),
@@ -9591,7 +9690,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let restyle = reflow_request
-@@ -1418,7 +1500,19 @@
+@@ -1418,7 +1501,19 @@
          }
 
          let root_node = root_element.as_node();
@@ -9612,7 +9711,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1425,6 +1519,13 @@
+@@ -1425,6 +1520,13 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
@@ -9626,7 +9725,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let mut layout_roots = Vec::new();
          let damage = {
              let box_tree = &mut *box_tree;
-@@ -1453,15 +1554,6 @@
+@@ -1453,15 +1555,6 @@
              self.need_new_display_list.set(true);
          }
 
@@ -9642,7 +9741,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if !damage.contains(LayoutDamage::Relayout) {
              if damage.contains(LayoutDamage::RecalculateOverflow) {
                  assert!(self.need_new_display_list.get());
-@@ -1484,9 +1576,11 @@
+@@ -1484,9 +1577,11 @@
 
              debug_assert!(!layout_roots.is_empty());
 
@@ -9657,7 +9756,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
              if layout_roots
                  .iter()
-@@ -1508,7 +1602,12 @@
+@@ -1508,7 +1603,12 @@
              }
          }
 
@@ -9671,7 +9770,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
          let box_tree = &*box_tree;
          let viewport_size = self.stylist.device().au_viewport_size();
-@@ -1719,6 +1818,37 @@
+@@ -1719,6 +1819,37 @@
          true
      }
 
@@ -9709,7 +9808,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
      fn set_scroll_offset_from_script(
          &self,
          external_scroll_id: ExternalScrollId,
-@@ -1833,6 +1963,12 @@
+@@ -1833,6 +1964,12 @@
          );
          self.need_containing_block_calculation.set(false)
      }
@@ -9722,7 +9821,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
  }
 
  fn to_accessibility_damage_map<'dom>(
-@@ -2164,6 +2300,7 @@
+@@ -2164,6 +2301,7 @@
                  QueryMsg::InnerWindowDimensionsQuery |
                  QueryMsg::PaddingQuery |
                  QueryMsg::ResolvedFontStyleQuery |

@@ -335,13 +335,16 @@ impl AccessibilityNode {
         // We check for layout damage here because we need to walk the DOM children of nodes with
         // layout damage in order to be able to recompute their bounds. Text nodes don't have
         // child nodes, so if the only damage is layout, we can early return here.
-        if dom_damage == AccessibilityDamage::Layout && dom_node.is_text_node() {
-            return local_damage;
+        // Mercury: resize and selection changes also affect synthetic text children.
+        if dom_node.is_text_node() || dom_adapter::is_text_control(dom_node) {
+            dom_damage |= AccessibilityDamage::Children;
         }
 
         update.counters.nodes_updated_from_dom += 1;
 
-        if dom_damage.intersects(AccessibilityDamage::Node) {
+        // Elements revealed by a layout change may have had neither a name
+        // nor a role while unstyled. Recompute these from the current style.
+        if dom_damage.intersects(AccessibilityDamage::Node | AccessibilityDamage::Layout) {
             // Mercury: a11y-1 item 4: the semantics need the tree (relations) and the update (the id index).
             local_damage.insert(self.update_properties_from_dom_node(dom_node, tree, update));
         }
@@ -381,6 +384,7 @@ impl AccessibilityNode {
         self.detach_text_run_children();
         // Mercury: A11Y-2 EE9: same for the list marker child.
         self.detach_list_marker();
+        let previous_marker = self.list_marker_child().cloned();
         let weak_self = ref_self.downgrade();
         let mut remaining_dom_children = dom_adapter::flat_children(dom_node).peekable();
         let mut old_child_ids = self.child_ids().iter().peekable();
@@ -449,6 +453,9 @@ impl AccessibilityNode {
 
         // Mercury: A11Y-2 EE6-B. After the DOM child diff (which drops the previous runs from the
         // child list): build the text runs from layout and re-append the ones that did not change.
+        if let Some(marker) = previous_marker {
+            self.append_list_marker(marker, weak_self.clone());
+        }
         local_damage.insert(super::text_runs::update_children(
             self, dom_node, hidden, context, tree, update, weak_self,
         ));

@@ -410,6 +410,9 @@ struct CupsPrinting {
 }
 
 #[cfg(not(target_os = "macos"))]
+use super::PanelOutcome;
+
+#[cfg(not(target_os = "macos"))]
 impl CupsPrinting {
     fn new() -> Self {
         Self {
