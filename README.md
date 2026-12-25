@@ -20,7 +20,7 @@
 
 Mercury is a desktop web browser written in Rust. [Servo](https://servo.org/) renders the pages. [Slint](https://slint.dev/) draws everything around them: windows, menus, dialogs. What we're after is a complete everyday browser for the Mac with no Chromium and no WebKit anywhere underneath.
 
-It began life as a fork of [Hermes Browser](https://github.com/KaykCaputo/hermes-browser), written by Kayk Caputo, and some Hermes code is still in here. Most of what you'll find was rewritten or added after the fork; the platform changed, the engine is newer, and the interface, which still looks a lot like Hermes (only the logo and the orange accents are Mercury's own so far), is gonna get torn up and redesigned soon(ish). I think of it as a separate project with a Hermes ancestor rather than a Hermes variant. By the end the two will have very little in common. [Origins](#origins) has the details of what came from where.
+It began life as a fork of [Hermes Browser](https://github.com/KaykCaputo/hermes-browser) written by Kayk Caputo, and some Hermes code is still here. Most of what you'll find was rewritten or added after the fork; the platform changed, the engine is newer (Servo 0.9 with Mercury's own patches), and the interface has been rebuilt with five themes, a layout switcher (Classic and Modern with a hub ring, group dock, corner dial and Orbit overview), and dedicated Settings, Protections, Site Data, Print and Import windows. Think of it as a separate project with Hermes as an ancestor rather than a Hermes variant. [Origins](#origins) details what came from where.
 
 Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, and the browser core is called **Talaria** after his winged sandals.
 
@@ -148,7 +148,7 @@ The table tracks development areas. An implementation can be present in the work
 | Tab audio indicator, mute, and macOS Now Playing | ✅ Done | |
 | Pinned tabs, dragging to reorder, tab search, duplicate tab, close other tabs | ✅ Done | |
 | Tab groups: ring bands, the hub ring, the group dock and the corner dial | ✅ Done | The tab-group interface of the redesign |
-| Themes: Signal (default), Forest, Abyss and Glacier, light and dark | ✅ Done | The Mercury mark follows the theme; the rest of the interface still uses the old look until the layout switch |
+| Themes: Signal (default), Forest, Abyss, Glacier and Ember, light and dark, plus the Private palette | ✅ Done | Applies across the redesigned interface, windows and layout switcher |
 | Text input: IME composition, marked text, clauses and replacement ranges | ✅ Done | macOS input methods and `contenteditable` |
 | ⌥ group switching and the "Switch group" card | ✅ Done | |
 | View source, with highlighting, and a site's images following the network policy | ✅ Done | |
@@ -157,32 +157,37 @@ The table tracks development areas. An implementation can be present in the work
 | Camera and microphone | ✅ Done | macOS only. Video calls (WebRTC) aren't supported |
 | Location | 🔄 In progress | macOS only, with frame checks and a permission prompt. Automated runs leave the system provider off. |
 | Filter lists as separate files, updated in the background | ✅ Done | |
-| Servo patches: safety checks, frame identity, password autofill hooks, leave-page prompts and more | 🔄 In progress | Many have landed (frame identity, the accessibility tree, the network policy, MSE); the rest are still pending |
+| Servo patches: safety checks, frame identity, permissions policy, accessibility tree, network/cookie/cache policy, HSTS, per-host certificate exceptions, site data, printing, view source, MSE, smooth scrolling, CSS counters/ellipsis/line-clamp, form-fill hooks and leave-page prompts | ✅ Done | Carried as vendored patches on Servo 0.9.0 in `third_party/` |
 | Customisable interface | 🔄 In progress | Five selectable themes, two layouts and tab-group controls. Toolbar customisation still needs desktop wiring. |
 | Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Written into the code, covered by automated tests and read back through macOS's accessibility interface by a test program, but not yet tried with VoiceOver by a person, and not yet run with the GPU renderer. In a long list (history, bookmarks manager) a screen reader reaches only the rows on screen until keyboard scrolling is added. Web pages are described in the next row |
-| Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions and iframes, for the shown tab) and covered by tests without VoiceOver, but not yet tried with VoiceOver by a person; the tests that read a live page run where Servo can render. Reading by character or line, the caret, live regions and tables come later |
+| Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms and damage coalescing) and verified by 80 automated headless Servo page tests; live VoiceOver testing pending |
 | Phishing protection, search suggestions, password breach checks, translation, update checks | 🗓️ Planned | Waiting for decisions on providers and keys |
 | Permissions policy, so location, clipboard and the other gated features can be turned on | 🔄 In progress | |
-| Protection panel: what a site tried and was blocked | 🔄 In progress | |
-| Site settings: one place for each site's permissions and data | 🔄 In progress | |
-| Omnibox: the address bar's own model, and its extras | 🔄 In progress | |
-| Containers | 🔄 In progress | |
-| Workspaces | 🔄 In progress | |
-| Split view | 🔄 In progress | |
-| Autofill | 🔄 In progress | |
-| Backup | 🔄 In progress | |
-| Reader mode | 🔄 In progress | |
-| Tab capture and sharing | 🔄 In progress | |
-| Toolbar customisation | 🔄 In progress | |
-| Page extras | 🔄 In progress | |
-| Profiles and web apps | 🔄 In progress | |
-| Notifications | 🔄 In progress | |
-| Private windows | 🔄 In progress | |
-| Energy saver | 🔄 In progress | |
-| Passkeys | 🔄 In progress | |
-| Link cleaning | 🔄 In progress | |
-| Spotlight integration | 🗓️ Planned | |
-| macOS disk image and Linux archive | 🔄 In progress | See [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) for published downloads. |
+| Protection panel: what a site tried and what was blocked | ✅ Done | Global and per-site shields, category toggles and weekly tally |
+| Site settings and site data: one place for each site's permissions and data | ✅ Done | Per-site permissions, zoom, sound, autoplay, site-data viewer and forget-on-close |
+| Omnibox: open tabs, recent searches, instant answers, `@` scopes and modifier-Return | ✅ Done | |
+| Printing and full-page screenshots | ✅ Done | macOS print panel, Linux CUPS, original PDF printing and full-page PNG capture |
+| Developer tools: per-tab console window and remote debugging server | ✅ Done | Optional remote debugging via `servo-devtools` 0.9 |
+| Tab organisation, gestures, navigation basics and download safety | ✅ Done | Multi-select tabs, saved group presets, idle auto-close, trackpad swipe and pinch to Orbit, history popups, Open File, quit warning and per-file-type download rules |
+| macOS integration: Share sheet, Services and Open at Login | ✅ Done | |
+| Media extras: video context-menu actions and save video frame | ✅ Done | |
+| Private windows | ✅ Done | Temporary profile wiped on exit, dedicated Private palette and private link cleaning |
+| Energy saver: idle tab sleeping, occlusion throttling and Low Power Mode | ✅ Done | |
+| Link cleaning: tracking-parameter stripping and Copy clean link | ✅ Done | |
+| Containers | 🔄 In progress | Core crate (`mercury-containers`) built and tested; desktop UI wiring pending |
+| Workspaces | 🔄 In progress | Core crate (`mercury-workspaces`) built and tested; desktop UI wiring pending |
+| Split view | 🔄 In progress | Core crate (`mercury-panes`) built and tested; desktop UI wiring pending |
+| Autofill | 🔄 In progress | Core crate (`mercury-autofill`) built and tested; desktop UI wiring pending |
+| Backup | 🔄 In progress | Core crate (`mercury-backup`) built and tested; desktop UI wiring pending |
+| Reader mode and reading list | 🔄 In progress | Core storage/extraction built and tested; desktop UI wiring pending |
+| Tab capture and sharing | 🔄 In progress | Core crate (`mercury-capture`) built and tested; desktop UI wiring pending |
+| Toolbar customisation | 🔄 In progress | Core crate (`mercury-toolbar`) built and tested; desktop UI wiring pending |
+| Page extras and boosts | 🔄 In progress | Core crates (`mercury-page-extras`, `mercury-boosts`) built and tested; desktop UI wiring pending |
+| Profiles and web apps | 🔄 In progress | Core crates (`mercury-profiles`, `mercury-app-launcher`) built and tested; desktop UI wiring pending |
+| Notifications | 🔄 In progress | Core permissions/model work in workspace; desktop wiring pending |
+| Passkeys and extensions | 🔄 In progress | Core crates (`mercury-passkeys`, `mercury-extensions`, `mercury-dnr`) built and tested; engine/UI wiring pending |
+| Spotlight integration | 🔄 In progress | Core index model (`mercury-spotlight-model`) built and tested; macOS CoreSpotlight hook pending |
+| macOS disk image and Linux archive | ✅ Done | Published on [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) with SHA-256 checksums and LGPL sources |
 | Release verification | 🔄 In progress | The release workflow requires a signed update manifest and checksums. The browser does not check for updates yet. |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
 
@@ -222,7 +227,7 @@ The table tracks development areas. An implementation can be present in the work
 
 ### Download for macOS (Apple Silicon)
 
-No release made by the CI workflow has been published yet. Once one is:
+Download the latest build from [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases/latest) (macOS Apple Silicon `.dmg` and Linux x86-64 `.tar.gz`, with `.sha256` checksums):
 
 1. Download `Mercury-Browser-<version>-macos-arm64.dmg` from the [latest release](https://github.com/thepigdestroyer/mercury-browser/releases/latest). It needs an M1 or later and macOS 13 Ventura or later. To check the download first, see [Verify a download](docs/user-guide/installation.md#verify-a-download).
 2. Open the disk image and drag **Mercury Browser** onto **Applications**.
@@ -337,9 +342,9 @@ The `.opencode/` folder holds project tooling for the AI coding agents used in d
 
 ## Origins
 
-Mercury was originally forked from [Hermes Browser](https://github.com/KaykCaputo/hermes-browser) by Kayk Caputo, a Linux-first browser shell around Servo 0.7. Thanks to Kayk for the starting point. The first tab model, the bridge to Servo and the Slint window all began in Hermes, and Hermes's 38 commits are the first of more than 450 on the `mercury` branch.
+Mercury was originally forked from [Hermes Browser](https://github.com/KaykCaputo/hermes-browser) by Kayk Caputo, a Linux-first browser shell around Servo 0.7. Thanks to Kayk for the starting point. The first tab model, the bridge to Servo and the Slint window all began in Hermes, and Hermes's 38 commits are the first of more than 2,000 on the `master` branch.
 
-Everything since has been Mercury's own work. It moved to a new platform (macOS, on Apple Silicon first and now Intel too) and a newer engine (Servo 0.8, with its own patches), and it gained new crates for history, bookmarks, settings, passwords, downloads, import, site security, filter lists and releases, along with most of the features listed above. Much of the inherited code was rewritten along the way. The interface that still resembles Hermes is next. The files that came from Hermes keep the MPL-2.0 licence Hermes used; see [License](#license).
+Everything since has been Mercury's own work. It moved to a new platform (macOS, on Apple Silicon first and now Intel too) and a newer engine (Servo 0.9, with its own patches), and it gained new crates for history, bookmarks, settings, passwords, downloads, import, site security, filter lists and releases, along with most of the features listed above. Much of the inherited code was rewritten along the way. The interface has since been rebuilt with custom themes, tab groups, layout switching and dedicated desktop panels. The files that came from Hermes keep the MPL-2.0 licence Hermes used; see [License](#license).
 
 ## License
 

@@ -220,6 +220,13 @@ fn c04_playback_is_identical_under_every_chunk_plan() {
 
 // ---- C06: seeks inside the buffer ----
 
+/// GStreamer 1.20's bare `decodebin3` stalls prerolling video on an accurate seek 100 ms before EOS
+/// (CI runs 51821761163 and 51821757226; `playbin3`, the product's path, passes all three seeks on
+/// 1.20, and 1.28 passes bare too). Keyed by GStreamer version like `late_tracks.rs`.
+fn bare_near_eos_seek_stalls(version: (u32, u32, u32, u32)) -> bool {
+    (version.0, version.1) < (1, 22)
+}
+
 fn seeks_in_buffer(shape: Shape) {
     let source = RealSource::new();
     let stream = load("h264-aac");
@@ -231,11 +238,21 @@ fn seeks_in_buffer(shape: Shape) {
     rig.wait_until(LIMIT, "the first second of video", |rig| {
         rig.video_stats().lock().unwrap().count() >= 25
     });
-    for (target, colour) in [
-        (5 * SEC, Colour::Blue),
-        (SEC / 2, Colour::Red),
-        (7_900_000_000, Colour::Blue),
-    ] {
+    let version = gstreamer::version();
+    let skip_near_eos = shape == Shape::Bare && bare_near_eos_seek_stalls(version);
+    if skip_near_eos {
+        eprintln!(
+            "NOTE: recorded, not gated: bare decodebin3 stalls prerolling video on an accurate \
+             7900 ms seek near EOS on GStreamer {}.{}.{} (playbin3, the product's path, gates \
+             all three seeks in c06_seek_in_buffer_playbin)",
+            version.0, version.1, version.2
+        );
+    }
+    let mut targets = vec![(5 * SEC, Colour::Blue), (SEC / 2, Colour::Red)];
+    if !skip_near_eos {
+        targets.push((7_900_000_000, Colour::Blue));
+    }
+    for (target, colour) in targets {
         let outcome = seek_and_measure(&rig, target, true, common::budget(10));
         eprintln!(
             "C06 {shape:?} seek to {} ms: {outcome:?}",

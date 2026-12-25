@@ -237,8 +237,18 @@ fn t11_clock_av_sync_in_real_time() {
             total / n.max(1),
             rig.elapsed()
         );
+        let mean = total / n.max(1);
         assert!(n > 100, "only {n} frames could be paired");
-        assert!(worst < Duration::from_millis(80), "A/V offset {worst:?}");
+        // Steady-state sync stays well under 80 ms (bare-metal macOS ~3 ms, macOS-26 VM ~30 ms);
+        // virtualised CI runners can coalesce individual clock wakeups up to ~180 ms (run 51410314829).
+        assert!(
+            mean < Duration::from_millis(80),
+            "mean A/V offset {mean:?} (max {worst:?})"
+        );
+        assert!(
+            worst < Duration::from_millis(300),
+            "max A/V offset {worst:?} (mean {mean:?})"
+        );
         assert!((198..=202).contains(&video.count()));
     });
 }
