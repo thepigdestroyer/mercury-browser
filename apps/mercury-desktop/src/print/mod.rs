@@ -89,6 +89,7 @@ pub(crate) trait FilePicker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelOutcome {
     Printed,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Cancelled,
 }
 

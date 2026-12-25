@@ -67,7 +67,7 @@ jobs:
   fast:
     name: Fast checks (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

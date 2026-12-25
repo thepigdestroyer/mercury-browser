@@ -90,6 +90,7 @@ impl IncomingQueue {
     }
 
     /// Whether the controller exists (`attach` was called).
+    #[cfg(target_os = "macos")]
     pub(crate) fn is_attached(&self) -> bool {
         self.attached
     }

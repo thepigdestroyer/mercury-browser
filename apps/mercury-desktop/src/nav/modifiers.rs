@@ -16,6 +16,7 @@ pub(crate) struct Keys {
 }
 
 /// The flags as winit/AppKit report them (each `true` when the key is held).
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const fn keys_from_flags(
     command: bool,
     shift: bool,

@@ -481,6 +481,13 @@ pub fn watchdog<R: Send + 'static>(
     seconds: u64,
     body: impl FnOnce() -> R + Send + 'static,
 ) -> R {
+    // One GStreamer pipeline at a time inside each test binary so real-time A/V sync
+    // and seek latency tests do not contend on small CI runners when `cargo test` runs
+    // with default parallelism.
+    static PIPELINE_TURN: Mutex<()> = Mutex::new(());
+    let _turn = PIPELINE_TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (sender, receiver) = std::sync::mpsc::channel();
     let handle = std::thread::Builder::new()
         .name(format!("test-{name}"))

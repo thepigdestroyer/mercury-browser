@@ -16,11 +16,13 @@ use crate::media_session::ServiceKind;
 pub(crate) type ChangeListener = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) trait PowerSource {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn kind(&self) -> ServiceKind;
     /// Cheap (an atomic read): called on every engine pump.
     fn low_power_mode(&self) -> bool;
     /// Whether the machine runs on its battery: the Energy saver's second input. Called on
     /// every pump too; the real source reads the system (one small IOKit snapshot).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn on_battery(&self) -> bool;
     /// Adds a listener: it is called after `low_power_mode` or `on_battery` changed. Listeners
     /// accumulate (the visibility and sleep governors both need a wake), they do not replace
@@ -31,6 +33,7 @@ pub(crate) trait PowerSource {
 /// A source whose state never changes: automated runs and platforms without the service.
 pub(crate) struct ConstantPowerSource {
     pub(crate) low_power_mode: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) on_battery: bool,
 }
 
