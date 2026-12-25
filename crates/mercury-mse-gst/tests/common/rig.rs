@@ -429,7 +429,6 @@ fn build_bare(
         .name(format!("mse{id}"))
         .build()
         .expect("mercurymsesrc");
-    mercury_mse_gst::attach(&source, Arc::clone(feed)).expect("attach");
     let decoder = gst::ElementFactory::make("decodebin3")
         .name(format!("dec{id}"))
         .build()
@@ -471,6 +470,9 @@ fn build_bare(
             pad.link(target).expect("link decodebin3 to the sink");
         }
     });
+    // Attach only after the `pad-added` handlers are connected; otherwise an
+    // already-initialised feed can announce pads before the signal is wired.
+    mercury_mse_gst::attach(&source, Arc::clone(feed)).expect("attach");
     pipeline.upcast()
 }
 
