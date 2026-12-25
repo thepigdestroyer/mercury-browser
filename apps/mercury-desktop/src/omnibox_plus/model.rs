@@ -543,7 +543,12 @@ mod tests {
                 meta: false
             }
         );
-        assert_eq!(platform(), Platform::Mac);
+        let expected = if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Other
+        };
+        assert_eq!(platform(), expected);
     }
 
     #[test]

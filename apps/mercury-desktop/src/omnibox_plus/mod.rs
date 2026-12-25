@@ -487,13 +487,14 @@ mod tests {
         });
 
         // Cmd+Return: a background tab, the field's text searched by the default engine.
+        let new_tab_modifier = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::ALT
+        };
         window.set_address("rust book".into());
         let tabs = controller.borrow().tabs().count();
-        assert!(return_with_modifier(
-            &window,
-            &controller,
-            ModifiersState::SUPER
-        ));
+        assert!(return_with_modifier(&window, &controller, new_tab_modifier));
         assert_eq!(controller.borrow().tabs().count(), tabs + 1);
         assert!(opened.borrow().is_empty());
 

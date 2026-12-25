@@ -384,6 +384,17 @@ fn a_visit_to_another_page_or_at_another_time_is_new() {
 #[test]
 fn a_cancelled_comparison_says_so() {
     let harness = Harness::new();
+    // Hold the worker thread on a prior request until cancel() has been set,
+    // so the comparison cannot race to completion on an empty database first.
+    let (gate_tx, gate_rx) = std::sync::mpsc::channel::<()>();
+    harness.data.request(
+        None,
+        move |_database, _now| {
+            let _ = gate_rx.recv();
+            Ok(())
+        },
+        |_| {},
+    );
     let summary = Rc::new(RefCell::new(None));
     let done = Rc::clone(&summary);
     let job = harness.data.filter_new_visits(
@@ -392,6 +403,7 @@ fn a_cancelled_comparison_says_so() {
         move |result| *done.borrow_mut() = Some(result),
     );
     job.cancel();
+    let _ = gate_tx.send(());
     harness.settle(|| summary.borrow().is_some());
 
     let summary = summary.borrow_mut().take().unwrap();

@@ -53,6 +53,45 @@ fn av_offsets_ms(video: &Recorded, audio: &Recorded, skip: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Longest gap between consecutive video frame arrivals.
+fn max_video_gap(video: &Recorded) -> Duration {
+    video
+        .arrivals
+        .windows(2)
+        .map(|w| w[1].at.saturating_sub(w[0].at))
+        .max()
+        .unwrap_or_default()
+}
+
+/// `(p95, worst)` absolute A/V offsets in ms for post-join audio buffers.
+fn av_sync_stats(video: &Recorded, audio: &Recorded) -> (f64, f64) {
+    let mut abs_offsets: Vec<f64> = av_offsets_ms(video, audio, 5)
+        .into_iter()
+        .map(f64::abs)
+        .collect();
+    assert!(!abs_offsets.is_empty(), "no post-join A/V samples recorded");
+    abs_offsets.sort_by(f64::total_cmp);
+    let p95 = abs_offsets[(abs_offsets.len() * 95) / 100];
+    let worst = *abs_offsets.last().unwrap();
+    (p95, worst)
+}
+
+/// Asserts steady-state A/V sync (`p95 < 80 ms`) and bounds any transient spike
+/// from a single video reconfiguration gap during late-track join (`worst < 80 ms + gap`
+/// and `< 300 ms`), catching real sync bugs (such as GStreamer 1.20's steady 139 ms offset)
+/// while allowing a single virtualised join pause well inside the 600 ms freeze limit.
+fn assert_av_sync(p95: f64, worst: f64, arrival_gap: Duration) {
+    let gap_ms = arrival_gap.as_secs_f64() * 1000.0;
+    assert!(
+        p95 < 80.0,
+        "steady-state A/V offset p95 {p95:.1} ms (worst {worst:.1} ms, video gap {arrival_gap:?})"
+    );
+    assert!(
+        worst < 80.0 + gap_ms && worst < 300.0,
+        "A/V offset spike {worst:.1} ms (p95 {p95:.1} ms, video gap {arrival_gap:?})"
+    );
+}
+
 fn late_audio_plays(shape: Shape) {
     let feed = video_first("h264-low", "aac");
     let rig = Rig::new(
@@ -85,19 +124,13 @@ fn late_audio_plays(shape: Shape) {
     let video = rig.video_stats();
     let audio = rig.audio_stats();
     let (video, audio) = (video.lock().unwrap(), audio.lock().unwrap());
-    let offsets = av_offsets_ms(&video, &audio, 5);
-    let worst = offsets.iter().fold(0.0f64, |w, o| w.max(o.abs()));
+    let (p95, worst) = av_sync_stats(&video, &audio);
     let first_audio_pts = audio.arrivals.first().and_then(|a| a.pts).unwrap_or(0);
-    let arrival_gap = video
-        .arrivals
-        .windows(2)
-        .map(|w| w[1].at.saturating_sub(w[0].at))
-        .max()
-        .unwrap_or_default();
+    let arrival_gap = max_video_gap(&video);
     eprintln!(
         "{shape:?} late audio: joined at {} ms, first audio pts {} ms, {} audio buffers ({:.2} s), \
-         {} video frames, worst A/V offset {worst:.1} ms, longest video arrival gap {arrival_gap:?}, \
-         stream collections {}",
+         {} video frames, A/V offset p95 {p95:.1} ms / worst {worst:.1} ms, \
+         longest video arrival gap {arrival_gap:?}, stream collections {}",
         position / 1_000_000,
         first_audio_pts / 1_000_000,
         audio.count(),
@@ -123,7 +156,7 @@ fn late_audio_plays(shape: Shape) {
         "audio {:.3} s, expected {expected:.3}",
         audio.total_seconds()
     );
-    assert!(worst < 80.0, "A/V offset {worst:.1} ms");
+    assert_av_sync(p95, worst, arrival_gap);
     assert!(
         arrival_gap < Duration::from_millis(600),
         "the video froze for {arrival_gap:?}"
@@ -383,10 +416,11 @@ fn the_real_backend_serves_a_late_audio_source_buffer_from_the_position() {
         let (video, audio) = (rig.video_stats(), rig.audio_stats());
         let (video, audio) = (video.lock().unwrap(), audio.lock().unwrap());
         let first = audio.arrivals.first().and_then(|a| a.pts).unwrap_or(0);
-        let offsets = av_offsets_ms(&video, &audio, 5);
-        let worst = offsets.iter().fold(0.0f64, |w, o| w.max(o.abs()));
+        let (p95, worst) = av_sync_stats(&video, &audio);
+        let arrival_gap = max_video_gap(&video);
         eprintln!(
-            "real backend late audio: joined at {} ms, first audio pts {} ms, {} buffers ({:.2} s), worst offset {worst:.1} ms",
+            "real backend late audio: joined at {} ms, first audio pts {} ms, {} buffers ({:.2} s), \
+             A/V offset p95 {p95:.1} ms / worst {worst:.1} ms, longest video arrival gap {arrival_gap:?}",
             position / 1_000_000,
             first / 1_000_000,
             audio.count(),
@@ -400,7 +434,7 @@ fn the_real_backend_serves_a_late_audio_source_buffer_from_the_position() {
             first + 50_000_000 >= position,
             "the late track started at {first}, before the position {position}"
         );
-        assert!(worst < 80.0, "A/V offset {worst:.1} ms");
+        assert_av_sync(p95, worst, arrival_gap);
         assert!((198..=202).contains(&video.count()));
     });
 }

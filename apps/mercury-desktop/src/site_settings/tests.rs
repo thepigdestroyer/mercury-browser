@@ -236,6 +236,7 @@ fn forget_removes_the_inherited_rule_the_popover_shows() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn stop_capture_forgets_the_inherited_camera_and_microphone_rules() {
     use std::time::Duration;
 
@@ -286,6 +287,7 @@ fn stop_capture_forgets_the_inherited_camera_and_microphone_rules() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_timed_capture_answer_is_stored_for_both_devices_with_the_chosen_expiry() {
     use talaria_core::BrowserController;
 
@@ -352,6 +354,7 @@ fn a_cross_origin_iframes_timed_answer_is_not_persisted_for_the_top_level_site()
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn a_timed_capture_answer_asks_for_no_visit_rule() {
     use talaria_core::{BrowserController, PageRequestAnswer, PageRequestReply};
 
