@@ -228,7 +228,10 @@ jobs:
           cargo test --locked --release --workspace --all-features --exclude mercury-mse-gst
           RUST_TEST_THREADS=1 cargo test --locked --release -p mercury-mse-gst --all-features
           cargo test --release --target-dir "${CARGO_TARGET_DIR}" --manifest-path third_party/gaol/Cargo.toml --test shared-memory
-          make test-servo-net test-servo-net-traits test-servo-storage
+          # `test-servo-net-traits` and `test-servo-storage` pull `freetype-sys` through webrender
+          # without a `fonts/bundled_freetype` feature and need Ubuntu 24.04's FreeType >= 24.3.18
+          # (they run in ci.yml's ubuntu-24.04 jobs). This job stays on ubuntu-22.04 for GLIBC_2.35.
+          make test-servo-net
 
       - name: Reclaim quality-check build space
         shell: bash
