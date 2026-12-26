@@ -152,7 +152,7 @@ impl Feeder {
         self.tracks.iter().any(|track| {
             let flags = &state.tracks[index(track.kind)];
             flags.present
-                && flags.need
+                && flags.ever_needed
                 && !flags.flushing
                 && !flags.ended
                 && flags.waiting_seq != Some(state.wake_seq)
@@ -166,7 +166,7 @@ impl Feeder {
             if state.stop {
                 return None;
             }
-            if state.seek.is_some() || state.kick || self.any_runnable(&state) {
+            if state.started && (state.seek.is_some() || state.kick || self.any_runnable(&state)) {
                 return Some(Work {
                     kick: std::mem::take(&mut state.kick),
                     seek: state.seek.take(),
@@ -273,20 +273,53 @@ impl Feeder {
         let mut empty_streak = 0u32;
         loop {
             let epoch = self.shared.epoch();
-            let seq = {
+            let (need, seq) = {
                 let state = self.shared.lock();
                 let flags = &state.tracks[slot];
                 if state.stop
                     || state.seek.is_some()
-                    || !flags.need
+                    || !flags.ever_needed
                     || flags.flushing
                     || flags.ended
                     || flags.waiting_seq == Some(state.wake_seq)
                 {
                     return;
                 }
-                state.wake_seq
+                (flags.need, state.wake_seq)
             };
+
+            if !need {
+                // Backpressure is active (`enough-data` fired), so pull zero frames:
+                // still deliver EOS immediately once the feed ends, avoiding hangs on
+                // GStreamer 1.20 where `max-time` + `enough-data` may not re-emit `need-data`.
+                let batch = self.feed.pull(kind, 0);
+                if matches!(batch.state, FeedState::Ended) {
+                    let _push = self.shared.push_locks[slot]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if epoch == self.shared.epoch() {
+                        match appsrc.end_of_stream() {
+                            Ok(_) => {
+                                self.shared.lock().tracks[slot].ended = true;
+                                return;
+                            }
+                            Err(error) => {
+                                log::debug!(
+                                    "mercury-mse-gst: end_of_stream on track {} refused: {error:?}",
+                                    kind.name()
+                                );
+                            }
+                        }
+                    }
+                }
+                let mut state = self.shared.lock();
+                let track = &mut state.tracks[slot];
+                if !track.need {
+                    track.waiting_seq = Some(seq);
+                    return;
+                }
+                continue;
+            }
 
             let batch = self.feed.pull(kind, batch_size);
             let item_count = batch.items.len();

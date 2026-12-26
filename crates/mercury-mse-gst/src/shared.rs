@@ -55,6 +55,9 @@ pub(crate) struct TrackFlags {
 #[derive(Debug)]
 pub(crate) struct State {
     pub stop: bool,
+    /// Element finished `Ready -> Paused` (or was already `>= Paused` at attach);
+    /// the feeder waits for this before adding appsrcs/pads so it never races `GstBin::change_state`.
+    pub started: bool,
     /// The feeder must look again at the tracks and the duration (a wake, an attach).
     pub kick: bool,
     /// Counts `wake` calls.
@@ -86,6 +89,7 @@ impl Shared {
             feeder_thread: std::sync::OnceLock::new(),
             state: Mutex::new(State {
                 stop: false,
+                started: false,
                 kick: true,
                 wake_seq: 0,
                 tracks: [TrackFlags::default(); KINDS],
@@ -133,6 +137,17 @@ impl Shared {
         self.cond.notify_all();
     }
 
+    /// Element finished `Ready -> Paused`: the feeder may now announce pads and pump.
+    pub(crate) fn mark_started(&self) {
+        let mut state = self.lock();
+        if !state.started {
+            state.started = true;
+            state.kick = true;
+            drop(state);
+            self.cond.notify_all();
+        }
+    }
+
     pub(crate) fn mark_present(&self, kind: TrackKind) {
         self.lock().tracks[index(kind)].present = true;
     }
@@ -157,6 +172,10 @@ impl Shared {
             }
             track.flushing = false;
             track.seek_data_seen = false;
+            track.waiting_seq = None;
+        }
+        if !track.need {
+            track.waiting_seq = None;
         }
         track.need = true;
         track.ever_needed = true;

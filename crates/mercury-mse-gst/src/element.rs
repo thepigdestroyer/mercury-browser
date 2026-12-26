@@ -170,6 +170,12 @@ mod imp {
             transition: gst::StateChange,
         ) -> Result<gst::StateChangeSuccess, gst::StateChangeError> {
             let result = self.parent_change_state(transition);
+            if result.is_ok()
+                && transition == gst::StateChange::ReadyToPaused
+                && let Some(shared) = self.attached.lock().unwrap().shared.clone()
+            {
+                shared.mark_started();
+            }
             if transition == gst::StateChange::ReadyToNull {
                 // Ask the feeder to end; it is joined when the element is disposed. Joining here could
                 // wait for a feeder that is itself waiting for the state lock this call holds.
@@ -236,6 +242,9 @@ mod imp {
                 .spawn(move || feeder.run())
                 .map_err(|error| format!("cannot start the feeder thread: {error}"))?;
             let id = handle.thread().id();
+            if self.obj().current_state() >= gst::State::Paused {
+                shared.mark_started();
+            }
             attached.shared = Some(shared);
             attached.thread = Some((handle, id));
             Ok(())
