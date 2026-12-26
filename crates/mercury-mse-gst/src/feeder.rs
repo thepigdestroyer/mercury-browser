@@ -378,8 +378,18 @@ impl Feeder {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if epoch == self.shared.epoch() {
                         // After the last queued buffer: the appsrc drains its queue first.
-                        let _ = appsrc.end_of_stream();
-                        self.shared.lock().tracks[slot].ended = true;
+                        match appsrc.end_of_stream() {
+                            Ok(_) => self.shared.lock().tracks[slot].ended = true,
+                            Err(error) => {
+                                // Appsrc was flushing (e.g. during startup); leave `ended` false so
+                                // the next `need-data` retries EOS instead of hanging waiting for it.
+                                log::debug!(
+                                    "mercury-mse-gst: end_of_stream on track {} refused: {error:?}",
+                                    kind.name()
+                                );
+                                self.shared.lock().tracks[slot].need = false;
+                            }
+                        }
                     }
                     return;
                 }
