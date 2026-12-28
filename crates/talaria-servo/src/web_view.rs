@@ -277,6 +277,28 @@ impl ServoWebView {
         self.inner.reload_bypassing_cache();
     }
 
+    /// Evaluates a browser-originated script inside this tab's document (boosts,
+    /// extension content scripts, bookmarklets, or reader extraction).
+    pub fn evaluate_script(&self, script: &str) {
+        self.inner.evaluate_javascript(script.to_owned(), |_| {});
+    }
+
+    /// Evaluates a script in this tab and delivers the string result (if any).
+    pub fn evaluate_script_string(
+        &self,
+        script: &str,
+        on_done: impl FnOnce(Option<String>) + 'static,
+    ) {
+        self.inner
+            .evaluate_javascript(script.to_owned(), move |result| {
+                let text = match result {
+                    Ok(servo::JSValue::String(s)) => Some(s),
+                    _ => None,
+                };
+                on_done(text);
+            });
+    }
+
     /// Navigates to `url` with page scripts allowed or blocked for the site.
     pub fn navigate_with_scripts(
         &mut self,
@@ -1005,8 +1027,11 @@ mod tests {
         assert_eq!(forwarded.event.modifiers, servo_modifiers(input.modifiers));
         // ...and Servo's read for the Paste it performs is answered, once, without asking.
         assert_eq!(page_read(&clipboard).as_deref(), Some("pasted text"));
-        assert_eq!(page_read(&clipboard), None);
         assert!(uses.borrow().is_empty());
+        // A second read is no longer a user Paste; with the async clipboard gate enabled it checks
+        // user activation and refuses when none is present.
+        assert_eq!(page_read(&clipboard), None);
+        assert_eq!(*uses.borrow(), vec![crate::clipboard::ActivationUse::Take]);
     }
 
     #[test]
@@ -1052,8 +1077,9 @@ mod tests {
 
         assert_eq!(events.editing_actions(), vec![ClipboardAction::Paste]);
         assert_eq!(page_read(&clipboard).as_deref(), Some("pasted text"));
-        assert_eq!(page_read(&clipboard), None);
         assert!(uses.borrow().is_empty());
+        assert_eq!(page_read(&clipboard), None);
+        assert_eq!(*uses.borrow(), vec![crate::clipboard::ActivationUse::Take]);
     }
 
     #[test]

@@ -35,7 +35,16 @@ mod system_pasteboard;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
+
+/// Shared flag indicating a copied password secret is currently on the pasteboard;
+/// `talaria-servo`'s async clipboard refuses script reads while this is `true`.
+pub(crate) fn sensitive_pasteboard_active() -> Arc<AtomicBool> {
+    static ACTIVE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    Arc::clone(ACTIVE.get_or_init(|| Arc::new(AtomicBool::new(false))))
+}
 
 use mercury_password_manager::testing::FakePasteboard;
 use mercury_password_manager::{
@@ -191,6 +200,7 @@ impl Passwords {
         let Some(copied) = CopiedSecret::copy(self.pasteboard.as_ref(), text) else {
             return false;
         };
+        sensitive_pasteboard_active().store(true, Ordering::Release);
         self.copied.set(Some(copied));
         let this = Rc::downgrade(self);
         self.clear_timer.start(
@@ -210,6 +220,7 @@ impl Passwords {
         if let Some(copied) = self.copied.take() {
             copied.clear_if_unchanged(self.pasteboard.as_ref());
         }
+        sensitive_pasteboard_active().store(false, Ordering::Release);
     }
 }
 

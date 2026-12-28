@@ -315,3 +315,146 @@ impl Shell {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use accesskit::{Action, Node, NodeId, Tree, TreeId, TreeUpdate, Uuid};
+
+    use super::*;
+
+    fn test_shell() -> Shell {
+        Shell {
+            bridge: RefCell::new(Bridge::new()),
+            pending: RefCell::new(VecDeque::new()),
+            actions: RefCell::new(VecDeque::new()),
+            pending_updates: RefCell::new(PendingUpdates::new(MAX_MERGED_NODES)),
+            window: slint::Weak::default(),
+        }
+    }
+
+    fn tree_id(id: u128) -> TreeId {
+        TreeId(Uuid::from_u128(id))
+    }
+
+    fn action_request(action: Action, target_tree: TreeId, node: u64) -> ActionRequest {
+        ActionRequest {
+            action,
+            target_tree,
+            target_node: NodeId(node),
+            data: None,
+        }
+    }
+
+    fn page_update(target_tree: TreeId) -> TreeUpdate {
+        let mut root = Node::new(Role::RootWebArea);
+        root.set_children(vec![NodeId(1), NodeId(2)]);
+        let mut disabled = Node::new(Role::Button);
+        disabled.set_disabled();
+        TreeUpdate {
+            nodes: vec![
+                (NodeId(0), root),
+                (NodeId(1), Node::new(Role::Button)),
+                (NodeId(2), disabled),
+            ],
+            tree: Some(Tree::new(NodeId(0))),
+            tree_id: target_tree,
+            focus: NodeId(0),
+        }
+    }
+
+    #[test]
+    fn queued_actions_are_bounded_to_max_queued_actions_dropping_oldest() {
+        let shell = test_shell();
+        let target_tree = tree_id(10);
+        let extra = 12usize;
+
+        for n in 0..(MAX_QUEUED_ACTIONS + extra) {
+            shell.forward_action(action_request(Action::Focus, target_tree, n as u64));
+        }
+
+        let actions = shell.actions.borrow();
+        assert_eq!(actions.len(), MAX_QUEUED_ACTIONS);
+        let retained: Vec<NodeId> = actions.iter().map(|req| req.target_node).collect();
+        let expected: Vec<NodeId> = (extra..(MAX_QUEUED_ACTIONS + extra))
+            .map(|n| NodeId(n as u64))
+            .collect();
+        assert_eq!(retained, expected);
+    }
+
+    #[test]
+    fn page_covered_queues_suspend_and_resume_commands_only_when_attached() {
+        let shell = test_shell();
+        let tab = 7u64;
+
+        // While detached and without an active tab, covering or uncovering queues nothing.
+        shell.page_covered(true);
+        shell.page_covered(false);
+        assert!(shell.pending.borrow().is_empty());
+
+        // Attach assistive technology and activate tab 7.
+        {
+            let mut bridge = shell.bridge.borrow_mut();
+            let _ = bridge.tab_shown(tab);
+            let _ = bridge.attach();
+            let _ = bridge.activated(tab, Some(tree_id(70)));
+        }
+
+        // Covering suspends the active tab and clears its graft; a second cover is a no-op.
+        shell.page_covered(true);
+        let queued: Vec<Command> = shell.pending.borrow_mut().drain(..).collect();
+        assert_eq!(queued, [Command::Deactivate(tab), Command::Graft(None)]);
+        assert_eq!(shell.bridge.borrow().active_tab(), None);
+        assert_eq!(shell.bridge.borrow().shown_tab(), Some(tab));
+
+        shell.page_covered(true);
+        assert!(shell.pending.borrow().is_empty());
+
+        // Uncovering resumes by re-activating the shown tab from scratch.
+        shell.page_covered(false);
+        let queued: Vec<Command> = shell.pending.borrow_mut().drain(..).collect();
+        assert_eq!(queued, [Command::Activate(tab)]);
+        assert_eq!(shell.bridge.borrow().active_tab(), Some(tab));
+
+        // Once assistive technology detaches, uncovering does not restart the tab.
+        let _ = shell.bridge.borrow_mut().detach();
+        shell.page_covered(false);
+        assert!(shell.pending.borrow().is_empty());
+    }
+
+    #[test]
+    fn forward_action_notes_user_activation_only_when_bridge_grants_activation() {
+        let shell = test_shell();
+        let tab = TabId::new(91_001);
+        let document_tree = tree_id(92);
+        crate::activation::forget_tab(tab);
+
+        {
+            let mut bridge = shell.bridge.borrow_mut();
+            let _ = bridge.attach();
+            let _ = bridge.tab_shown(tab.value());
+            let _ = bridge.activated(tab.value(), Some(tree_id(91)));
+        }
+        shell.deliver(tab, page_update(document_tree));
+        assert!(shell.pending_updates.borrow_mut().take().is_some());
+
+        // A non-activating action (Focus) on an enabled node is queued without granting activation.
+        shell.forward_action(action_request(Action::Focus, document_tree, 1));
+        assert!(!crate::activation::has_user_activation(tab, Instant::now()));
+        assert_eq!(shell.actions.borrow().len(), 1);
+
+        // A click on a disabled node is queued without granting activation.
+        shell.forward_action(action_request(Action::Click, document_tree, 2));
+        assert!(!crate::activation::has_user_activation(tab, Instant::now()));
+        assert_eq!(shell.actions.borrow().len(), 2);
+
+        // A click on an enabled node of the active page grants user activation and is queued.
+        shell.forward_action(action_request(Action::Click, document_tree, 1));
+        assert!(crate::activation::consume_user_activation(
+            tab,
+            Instant::now()
+        ));
+        assert_eq!(shell.actions.borrow().len(), 3);
+
+        crate::activation::forget_tab(tab);
+    }
+}

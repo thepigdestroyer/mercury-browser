@@ -47,6 +47,10 @@ pub(crate) enum MenuCommand {
     ClearConsole,
     /// The browser menu's "Toggle Remote Debugging" (the macOS menu bar has the pair instead).
     ToggleRemoteDebugging,
+    /// Opens Mercury Tools (`FeaturesWindow`) at the requested section index.
+    OpenTools(i32),
+    /// Toggles Reader Mode for the active tab.
+    ToggleReaderMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -699,6 +703,44 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
             ],
         },
         Menu {
+            title: "Tools",
+            items: vec![
+                action(
+                    "Workspaces & Containers…",
+                    None,
+                    OpenTools(crate::features_ui::section::WORKSPACES),
+                ),
+                action(
+                    "Reading List & Reader…",
+                    None,
+                    OpenTools(crate::features_ui::section::READING_LIST),
+                ),
+                action("Toggle Reader Mode", None, ToggleReaderMode),
+                Separator,
+                action(
+                    "Boosts, Notes & Watches…",
+                    None,
+                    OpenTools(crate::features_ui::section::BOOSTS_EXTRAS),
+                ),
+                action(
+                    "Autofill Profiles…",
+                    None,
+                    OpenTools(crate::features_ui::section::AUTOFILL),
+                ),
+                Separator,
+                action(
+                    "Backup, Profiles & Web Apps…",
+                    None,
+                    OpenTools(crate::features_ui::section::BACKUP_PROFILES),
+                ),
+                action(
+                    "Passkeys, Extensions & Spotlight…",
+                    None,
+                    OpenTools(crate::features_ui::section::PASSKEYS_EXTENSIONS),
+                ),
+            ],
+        },
+        Menu {
             title: "Help",
             items: vec![action(
                 "Mercury Browser Help",
@@ -729,6 +771,7 @@ pub(crate) const fn is_available(command: MenuCommand) -> bool {
         Platform(_) => true,
         // devtools
         RemoteDebugging { .. } | ClearConsole | ToggleRemoteDebugging => true,
+        OpenTools(_) | ToggleReaderMode => true,
     }
 }
 
@@ -1246,6 +1289,7 @@ mod tests {
                 "Bookmarks",
                 "Window",
                 "Develop",
+                "Tools",
                 "Help"
             ]
         );

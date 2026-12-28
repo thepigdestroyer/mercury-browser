@@ -231,10 +231,111 @@ fn create() -> Result<AboutWindow, slint::PlatformError> {
         };
         menus::dispatch(MenuCommand::OpenDocument(document));
     });
+    let weak_about = about.as_weak();
+    about.on_check_for_updates(move || {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let Some(about) = weak_about.upgrade() else {
+            return;
+        };
+        if about.get_update_checking() {
+            return;
+        }
+        about.set_update_checking(true);
+        about.set_update_status("Checking for updates…".into());
+        about.set_update_download_url("".into());
+        let weak_done = weak_about.clone();
+        crate::updates::check_now(move |result| {
+            let Some(about) = weak_done.upgrade() else {
+                return;
+            };
+            let (status, download_url) = update_view(&result);
+            about.set_update_checking(false);
+            about.set_update_status(status.into());
+            about.set_update_download_url(download_url.into());
+        });
+    });
+    about.on_open_update_download(|url| {
+        let _slint = crate::callback_scope::InSlintCallback::enter();
+        let url = url.to_string();
+        if !is_allowed_update_download_url(&url) {
+            log::warn!("refusing to open unexpected update download URL: {url}");
+            return;
+        }
+        let url_for_loop = url.clone();
+        if let Err(error) = slint::invoke_from_event_loop(move || {
+            let _slint = crate::callback_scope::InSlintCallback::enter();
+            open_update_download_url(&url_for_loop);
+        }) {
+            log::warn!("could not open update download {url}: {error}");
+        }
+    });
     about.on_close_requested(hide);
     #[cfg(target_os = "macos")]
     menus::reinstall_when_key(about.window(), "the About window became key");
     Ok(about)
+}
+
+/// Status text and optional download URL shown in the About window for an update check result.
+fn update_view(result: &crate::updates::UpdateCheckResult) -> (String, String) {
+    match result {
+        crate::updates::UpdateCheckResult::UpToDate => {
+            ("Mercury Browser is up to date.".to_owned(), String::new())
+        }
+        crate::updates::UpdateCheckResult::UpdateAvailable {
+            version,
+            download_url,
+            asset_name,
+            sha256,
+        } => {
+            log::info!(
+                "updates: version {version} available (asset={asset_name:?}, sha256={sha256:?})"
+            );
+            (
+                format!("Version {version} is available."),
+                download_url.clone(),
+            )
+        }
+        crate::updates::UpdateCheckResult::Disabled => {
+            ("Update checks are disabled.".to_owned(), String::new())
+        }
+        crate::updates::UpdateCheckResult::Failed(reason) => (
+            format!("Could not check for updates: {reason}"),
+            String::new(),
+        ),
+    }
+}
+
+fn is_allowed_update_download_url(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+fn open_update_download_url(url: &str) {
+    let Some(controller) = crate::platform::controller() else {
+        log::warn!("could not open update download {url}: the browser window is not ready");
+        return;
+    };
+    let opened = {
+        let mut guard = controller.borrow_mut();
+        match guard.open_tab_with(Some(url), talaria_core::TabActivation::Foreground) {
+            Ok(tab) => {
+                if let Ok(resolved) = guard.resolve_address(url) {
+                    crate::downloads::note_typed_url(tab, resolved.as_str());
+                }
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    };
+    match opened {
+        Ok(()) => crate::engine::request_pump(),
+        Err(error) => log::warn!("could not open update download {url}: {error}"),
+    }
 }
 
 #[cfg(test)]
@@ -468,5 +569,60 @@ mod tests {
         );
         assert_eq!(lexically_clean(Path::new("/../a")), Path::new("/a"));
         assert_eq!(lexically_clean(Path::new("a/../../b")), Path::new("../b"));
+    }
+
+    #[test]
+    fn update_view_formats_every_outcome() {
+        use crate::updates::UpdateCheckResult;
+
+        assert_eq!(
+            update_view(&UpdateCheckResult::UpToDate),
+            ("Mercury Browser is up to date.".to_owned(), String::new())
+        );
+        assert_eq!(
+            update_view(&UpdateCheckResult::UpdateAvailable {
+                version: "0.3.0".to_owned(),
+                download_url:
+                    "https://github.com/thepigdestroyer/mercury-browser/releases/download/v0.3.0/Mercury.dmg"
+                        .to_owned(),
+                asset_name: Some("Mercury.dmg".to_owned()),
+                sha256: Some("0".repeat(64)),
+            }),
+            (
+                "Version 0.3.0 is available.".to_owned(),
+                "https://github.com/thepigdestroyer/mercury-browser/releases/download/v0.3.0/Mercury.dmg"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            update_view(&UpdateCheckResult::Disabled),
+            ("Update checks are disabled.".to_owned(), String::new())
+        );
+        assert_eq!(
+            update_view(&UpdateCheckResult::Failed("network error".to_owned())),
+            (
+                "Could not check for updates: network error".to_owned(),
+                String::new()
+            )
+        );
+    }
+
+    #[test]
+    fn update_download_url_requires_https_without_credentials() {
+        assert!(is_allowed_update_download_url(
+            "https://github.com/thepigdestroyer/mercury-browser/releases/download/v0.3.0/Mercury.dmg"
+        ));
+        for rejected in [
+            "",
+            "http://github.com/thepigdestroyer/mercury-browser/releases/download/v0.3.0/Mercury.dmg",
+            "https://user:pass@github.com/file.dmg",
+            "file:///tmp/Mercury.dmg",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                !is_allowed_update_download_url(rejected),
+                "accepted {rejected:?}"
+            );
+        }
     }
 }

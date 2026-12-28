@@ -32,7 +32,7 @@ use mercury_ui::{
     BrowserTab, DownloadAction, DownloadRow, HistoryRow, MainWindow, SuggestionRow, TabAudioState,
     TabMenuCommand, TabSearchRow,
 };
-use slint::platform::PointerEventButton;
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 const WIDTH: f32 = 1180.0;
@@ -323,15 +323,22 @@ fn a_visits_place_counts_the_visits_and_not_the_headings_or_show_more() {
     );
 }
 
+fn send_key(window: &MainWindow, key: Key) {
+    let text: SharedString = key.into();
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 #[test]
 fn a_long_history_gives_assistive_technology_only_the_rows_on_screen() {
-    // KNOWN LIMIT, frozen here so that a change to it is deliberate. The history list is a
-    // ListView, which builds only the rows that are on screen, and the accessibility tree has
-    // only the rows that exist. Slint's adapter answers no scroll action (it ignores every action
-    // but click, focus, increment, decrement, set value and expand), so an assistive technology
-    // cannot ask for the rows below. What a person with VoiceOver reaches without scrolling
-    // with the wheel is the first screenful; the search field narrows the list. Follow-up:
-    // keyboard scrolling (arrow and page keys, scrolling to the focused row).
+    // The history list is a ListView, which builds only the rows that are on screen, and the
+    // accessibility tree has only the rows that exist. Initially only the first screenful is
+    // present; scrolling (with the wheel or with keyboard navigation, tested next) moves the
+    // virtualised window and updates the accessibility tree.
     let window = window();
     window.set_history_rows(model(long_history_rows(200)));
     window.set_history_open(true);
@@ -354,8 +361,7 @@ fn a_long_history_gives_assistive_technology_only_the_rows_on_screen() {
     // The list says what it is, whatever it holds.
     node_in(&nodes, Role::List, "Visited pages");
 
-    // Scrolling with the wheel (a pointer, which an assistive technology does not have) brings
-    // the rows below into the tree, and takes the first ones out.
+    // Scrolling with the wheel brings the rows below into the tree, and takes the first ones out.
     let list = node_in(&nodes, Role::List, "Visited pages").rect();
     let position =
         slint::LogicalPosition::new(list.x + list.width / 2.0, list.y + list.height / 2.0);
@@ -379,6 +385,95 @@ fn a_long_history_gives_assistive_technology_only_the_rows_on_screen() {
         !scrolled.iter().any(|(label, _)| label == "Page 0"),
         "the first rows left the tree with the scroll"
     );
+}
+
+#[test]
+fn keyboard_navigation_scrolls_a_long_history_list_into_the_accessibility_tree() {
+    let window = window();
+    window.set_history_rows(model(long_history_rows(200)));
+    let log = Log::default();
+    record!(
+        window,
+        log,
+        on_history_open_entry,
+        |entry, new_tab| format!("open {entry} {new_tab}")
+    );
+    record!(window, log, on_history_delete_entry, |entry| format!(
+        "delete {entry}"
+    ));
+    record!(window, log, on_history_more, || "more");
+    window.set_history_open(true);
+
+    // Before navigating, the last visit and "Show more" are off screen.
+    let nodes = nodes_of(&window, Role::Region, "History");
+    assert!(all(&nodes, Role::ListItem, "Page 199").is_empty());
+    assert!(all(&nodes, Role::Button, "Show more").is_empty());
+
+    // DownArrow skips the "Today" heading and selects Page 0; Return opens it.
+    send_key(&window, Key::DownArrow);
+    let nodes = nodes_of(&window, Role::Region, "History");
+    assert_eq!(
+        node_in(&nodes, Role::ListItem, "Page 0").selected,
+        Some(true)
+    );
+    send_key(&window, Key::Return);
+    assert_eq!(take(&log), ["open 0 false"]);
+
+    // While the search field has focus, Backspace edits search rather than deleting a visit.
+    send_key(&window, Key::Backspace);
+    assert!(take(&log).is_empty());
+
+    // PageDown advances past the first screenful and scrolls Page 0 out of the tree.
+    send_key(&window, Key::PageDown);
+    send_key(&window, Key::PageDown);
+    let paged = reachable_visits(&window);
+    assert!(
+        !paged.iter().any(|(label, _)| label == "Page 0"),
+        "PageDown scrolled past Page 0"
+    );
+    assert!(
+        paged
+            .first()
+            .and_then(|(_, item)| *item)
+            .is_some_and(|(idx, _)| idx > 0),
+        "PageDown moved the visible window further down"
+    );
+
+    // End jumps to the bottom of the 200-visit list, bringing Page 199 and "Show more" in.
+    send_key(&window, Key::End);
+    let nodes = nodes_of(&window, Role::Region, "History");
+    node_in(&nodes, Role::ListItem, "Page 199");
+    node_in(&nodes, Role::Button, "Show more");
+    // Return on "Show more" asks for more history.
+    send_key(&window, Key::Return);
+    assert_eq!(take(&log), ["more"]);
+
+    // UpArrow steps back onto Page 199; Return opens it.
+    send_key(&window, Key::UpArrow);
+    let nodes = nodes_of(&window, Role::Region, "History");
+    assert_eq!(
+        node_in(&nodes, Role::ListItem, "Page 199").selected,
+        Some(true)
+    );
+    send_key(&window, Key::Return);
+    assert_eq!(take(&log), ["open 199 false"]);
+
+    // Tab moves keyboard focus from the search input to the list, where Delete deletes the
+    // selected visit.
+    send_key(&window, Key::Tab);
+    send_key(&window, Key::Delete);
+    assert_eq!(take(&log), ["delete 199"]);
+
+    // Home returns to the top, bringing "Today" and Page 0 back into the accessibility tree.
+    send_key(&window, Key::Home);
+    let nodes = nodes_of(&window, Role::Region, "History");
+    node_in(&nodes, Role::Text, "Today");
+    assert_eq!(
+        node_in(&nodes, Role::ListItem, "Page 0").selected,
+        Some(true)
+    );
+    assert!(all(&nodes, Role::ListItem, "Page 199").is_empty());
+    assert!(all(&nodes, Role::Button, "Show more").is_empty());
 }
 
 #[test]

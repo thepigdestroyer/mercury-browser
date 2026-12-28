@@ -20,7 +20,10 @@ use url::Url;
 
 use crate::accessibility::AccessibilitySink; // a11y-1
 use crate::adblocker::ContentBlocker;
-use crate::clipboard::{ClipboardRead, TabClipboard, UserActivationCheck};
+use crate::clipboard::{
+    ClipboardAccess, ClipboardItemsRead, ClipboardRead, PendingClipboardRead,
+    SensitivePasteboardGuard, TabClipboard, UserActivationCheck,
+};
 // protections-ui
 use crate::content_sandbox::{SandboxSetting, sandbox_for_run};
 use crate::document_starts::DocumentStarts;
@@ -112,9 +115,9 @@ pub struct RuntimeOptions {
     /// Where Servo keeps cookies, HSTS, HTTP authentication and site storage. `None` keeps
     /// nothing across runs.
     pub config_dir: Option<PathBuf>,
-    /// Turn on servoshell's experimental web-platform features, except the async clipboard,
-    /// WebGPU and container queries (see `EXCLUDED_EXPERIMENTAL_PREFS`). The web-compatibility
-    /// preferences of `engine_prefs.rs` do not depend on it.
+    /// Turn on servoshell's experimental web-platform features, except WebGPU and container
+    /// queries (see `EXCLUDED_EXPERIMENTAL_PREFS`). The web-compatibility preferences of
+    /// `engine_prefs.rs` do not depend on it.
     pub experimental_web_features: bool,
     // settings
     /// Block ads and trackers from the start; changed later through `ServoRuntime::switches`.
@@ -155,6 +158,10 @@ pub struct RuntimeOptions {
     /// What keeps the display awake while a page holds a screen wake lock. `None` keeps Servo's
     /// default delegate, which does nothing on this side.
     pub display_awake: Option<crate::wake_lock::DisplayAwakeHandle>,
+    // clipboard: refuses script clipboard reads while a password-manager secret is active.
+    /// When set and `true`, `AsyncApi` clipboard reads are refused immediately without leaking
+    /// copied passwords from the password manager.
+    pub sensitive_pasteboard_active: Option<SensitivePasteboardGuard>,
 }
 
 impl Default for RuntimeOptions {
@@ -176,6 +183,7 @@ impl Default for RuntimeOptions {
             // devtools: off until the Develop menu turns it on.
             remote_debugging: false,
             display_awake: None,
+            sensitive_pasteboard_active: None,
         }
     }
 }
@@ -338,7 +346,9 @@ impl ServoRuntime {
             screen_metrics: Rc::clone(&screen_metrics),
             user_content: Rc::clone(&user_content),
             after_engine_cleanup: after_engine_cleanup.clone(),
-            clipboard: Rc::default(), // clipboard
+            clipboard: Rc::new(ClipboardAccess::with_sensitive_guard(
+                runtime_options.sensitive_pasteboard_active.clone(),
+            )), // clipboard
             geolocation: GeolocationService::for_setup(&runtime_options.geolocation),
             https_policy: Rc::default(), // site security
             switches: switches.clone(),  // url-clean
@@ -650,6 +660,14 @@ impl ServoRuntime {
     pub fn set_user_activation_check(&self, check: UserActivationCheck) {
         self.page_tabs.clipboard.set_user_activation_check(check);
     }
+
+    /// Installs the sensitive-pasteboard flag checked before any script clipboard read: while
+    /// `true`, `AsyncApi` clipboard reads are refused immediately so copied passwords cannot leak.
+    pub fn set_sensitive_pasteboard_active(&self, active: Arc<AtomicBool>) {
+        self.page_tabs
+            .clipboard
+            .set_sensitive_pasteboard_active(active);
+    }
 }
 
 impl Drop for ServoRuntime {
@@ -757,15 +775,12 @@ fn mercury_preferences(runtime_options: &RuntimeOptions) -> Preferences {
             preferences.set_value(name, PrefValue::Bool(true));
         }
     }
-    // clipboard: off, as `talaria_core::ASYNC_CLIPBOARD_OFFERED` says (its doc comment is the
-    // turn-on checklist), also with the experimental features. Servo 0.8.0 checks neither
-    // permission nor user activation for `navigator.clipboard` (`dom/clipboard/clipboard.rs`, the
-    // "check clipboard read permission" step is a TODO) and its requests name no frame, so any
-    // frame of a page, an advert too, could write the clipboard after any click of the user's,
-    // and its `readText()` could race the user's Paste for what is being pasted. Every web view's
-    // `ClipboardDelegate` (`crate::clipboard`) gates the requests that do reach it, which with
-    // the API off are the user's own Cut, Copy and Paste.
-    preferences.dom_async_clipboard_enabled = talaria_core::ASYNC_CLIPBOARD_OFFERED;
+    // clipboard: offered when `talaria_core::ASYNC_CLIPBOARD_OFFERED` is on and experimental web
+    // features are enabled. Servo carries `ClipboardSource` and `ClipboardOrigin` on every rich
+    // clipboard request, and `BrowserDelegate` (`crate::clipboard`) gates each request by source,
+    // same-origin, browser user activation, and the sensitive-pasteboard guard.
+    preferences.dom_async_clipboard_enabled =
+        runtime_options.experimental_web_features && talaria_core::ASYNC_CLIPBOARD_OFFERED;
     // Always off while Mercury does not build Servo's `webgpu` cargo feature: the preference alone
     // exposes `GPUCanvasContext` and other WebGPU names over unimplemented stubs, which makes
     // feature detection report WebGPU that is not there.
@@ -886,11 +901,8 @@ const EXPERIMENTAL_PREFS: &[&str] = &[
 /// blocks and drops them (`@container` is Gecko-only in Stylo), and
 /// `CSS.supports('container-type', 'inline-size')` and `@supports` would report support that is
 /// not there, so pages would take the container query branch and get none of its layout.
-const EXCLUDED_EXPERIMENTAL_PREFS: &[&str] = &[
-    "dom_async_clipboard_enabled",
-    "dom_webgpu_enabled",
-    "layout_css_container_queries_enabled",
-];
+const EXCLUDED_EXPERIMENTAL_PREFS: &[&str] =
+    &["dom_webgpu_enabled", "layout_css_container_queries_enabled"];
 
 /// Servo's user agent already names the Firefox release it matches, but carries a `Servo/x.y`
 /// token where Firefox has `Gecko/20100101`; some sites refuse to serve unrecognised browsers.
@@ -1537,10 +1549,23 @@ impl servo::WebViewDelegate for BrowserDelegate {
         crate::accessibility::deliver(self.tab_id, tree_update);
     }
 
-    // notifications: the notification UI is a later lane's; until then the title is logged, at
-    // debug level, and nothing of the page's other text (body, tag, icons) is.
-    fn show_notification(&self, _web_view: servo::WebView, notification: servo::Notification) {
-        log::debug!("page notification: {}", notification.title);
+    // notifications: sanitise and bound page-supplied text, then queue for the desktop dispatcher.
+    fn show_notification(&self, web_view: servo::WebView, notification: servo::Notification) {
+        let url = web_view.url();
+        let page_notification = page_notification_from_servo(url.as_ref(), &notification);
+        log::debug!(
+            "tab {}: page notification from {} (title_len={}, body_len={}, has_tag={})",
+            self.tab_id.value(),
+            if page_notification.origin.is_empty() {
+                "unnamed origin"
+            } else {
+                page_notification.origin.as_str()
+            },
+            page_notification.title.chars().count(),
+            page_notification.body.chars().count(),
+            !page_notification.tag.is_empty(),
+        );
+        self.send_browser_event(BrowserEvent::NotificationShown(page_notification));
     }
 
     // site-settings: a page's registerProtocolHandler / unregisterProtocolHandler. The browser
@@ -1619,7 +1644,7 @@ impl servo::ClipboardDelegate for BrowserDelegate {
             ClipboardRead::AskPermission(request) => self.forward_page_request(
                 web_view.url(),
                 PageRequestKind::Permission(talaria_core::PagePermission::ClipboardRead),
-                ServoPageRequest::ClipboardRead(request),
+                ServoPageRequest::ClipboardRead(PendingClipboardRead::Text(request)),
             ),
             ClipboardRead::Refused => log::debug!(
                 "tab {}: refused a page's clipboard read (no user gesture, or script reads are off)",
@@ -1638,6 +1663,8 @@ impl servo::ClipboardDelegate for BrowserDelegate {
     }
 
     fn set_items(&self, _web_view: servo::WebView, write: servo::ClipboardWriteRequest) {
+        let source = write.write().source;
+        let origin = write.write().origin.clone();
         let items = write
             .write()
             .items
@@ -1656,37 +1683,76 @@ impl servo::ClipboardDelegate for BrowserDelegate {
                 height: image.height,
                 rgba: image.rgba.clone(),
             });
-        if self.clipboard.write_items(&items, image.as_ref()) {
-            write.accept();
-        } else {
-            log::debug!(
-                "tab {}: refused a page's clipboard write without a user gesture",
-                self.tab_id.value()
-            );
-            write.refuse(servo::ClipboardRefusal::NotAllowed);
+        match self
+            .clipboard
+            .write_items(source, &origin, &items, image.as_ref())
+        {
+            Ok(()) => write.accept(),
+            Err(refusal) => {
+                log::debug!(
+                    "tab {}: refused a page's clipboard write ({refusal:?})",
+                    self.tab_id.value()
+                );
+                write.refuse(refusal);
+            }
         }
     }
 
-    fn get_items(&self, _web_view: servo::WebView, read: servo::ClipboardReadRequest) {
-        match self.clipboard.read_items(&read.read().mimes) {
-            Some(items) => {
-                let items = items
-                    .into_iter()
-                    .map(|item| servo::ClipboardItem {
-                        mime: item.mime,
-                        bytes: item.bytes,
-                    })
-                    .collect();
-                read.items(items);
-            }
-            None => {
-                log::debug!(
-                    "tab {}: refused a page's clipboard read (no user gesture, or script reads are off)",
-                    self.tab_id.value()
-                );
-                read.refuse(servo::ClipboardRefusal::NotAllowed);
-            }
+    fn get_items(&self, web_view: servo::WebView, read: servo::ClipboardReadRequest) {
+        let source = read.read().source;
+        let origin = read.read().origin.clone();
+        let mimes = read.read().mimes.clone();
+        match self.clipboard.read_items(source, &origin, mimes, read) {
+            ClipboardItemsRead::Items(count) => log::debug!(
+                "tab {}: pasted {count} clipboard item(s)",
+                self.tab_id.value()
+            ),
+            ClipboardItemsRead::AskPermission(request) => self.forward_page_request(
+                web_view.url(),
+                PageRequestKind::Permission(talaria_core::PagePermission::ClipboardRead),
+                ServoPageRequest::ClipboardRead(PendingClipboardRead::Items(request)),
+            ),
+            ClipboardItemsRead::Refused(refusal) => log::debug!(
+                "tab {}: refused a page's clipboard read ({refusal:?})",
+                self.tab_id.value()
+            ),
         }
+    }
+}
+
+const MAX_NOTIFICATION_TITLE_CHARS: usize = 256;
+const MAX_NOTIFICATION_BODY_CHARS: usize = 1024;
+const MAX_NOTIFICATION_TAG_CHARS: usize = 256;
+
+fn sanitize_notification_field(text: &str, multiline: bool, max_chars: usize) -> String {
+    let cleaned = talaria_core::sanitize_page_text(text, multiline, max_chars);
+    if cleaned.chars().count() <= max_chars {
+        return cleaned;
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut truncated: String = cleaned.chars().take(max_chars - 1).collect();
+    truncated.push('…');
+    truncated
+}
+
+fn page_notification_from_servo(
+    url: Option<&Url>,
+    notification: &servo::Notification,
+) -> talaria_core::PageNotification {
+    let origin = url
+        .and_then(|url| talaria_core::display_origin(url.as_str()))
+        .unwrap_or_default();
+    talaria_core::PageNotification {
+        title: sanitize_notification_field(
+            &notification.title,
+            false,
+            MAX_NOTIFICATION_TITLE_CHARS,
+        ),
+        body: sanitize_notification_field(&notification.body, true, MAX_NOTIFICATION_BODY_CHARS),
+        origin,
+        tag: sanitize_notification_field(&notification.tag, false, MAX_NOTIFICATION_TAG_CHARS),
     }
 }
 
@@ -1943,17 +2009,13 @@ mod tests {
         assert_eq!(EXPERIMENTAL_PREFS.len(), 18);
         assert_eq!(
             EXCLUDED_EXPERIMENTAL_PREFS,
-            &[
-                "dom_async_clipboard_enabled",
-                "dom_webgpu_enabled",
-                "layout_css_container_queries_enabled",
-            ]
+            &["dom_webgpu_enabled", "layout_css_container_queries_enabled"]
         );
         let enabled = EXPERIMENTAL_PREFS
             .iter()
             .filter(|name| !EXCLUDED_EXPERIMENTAL_PREFS.contains(name))
             .collect::<Vec<_>>();
-        assert_eq!(enabled.len(), 15);
+        assert_eq!(enabled.len(), 16);
         for name in enabled {
             assert_eq!(preferences.get_value(name), PrefValue::Bool(true), "{name}");
         }
@@ -1985,17 +2047,56 @@ mod tests {
     }
 
     #[test]
-    fn async_clipboard_stays_disabled() {
-        // `navigator.clipboard` stays off until `talaria_core::ASYNC_CLIPBOARD_OFFERED` is turned
-        // on, which its doc comment lets happen only with the engine's frame gate (or the
-        // owner's written acceptance of the cross-origin limit). Nothing here may turn it on
-        // for the experimental features or any other setting.
-        for enabled in [true, false] {
-            assert!(
-                !preferences_with_experimental_web_features(enabled).dom_async_clipboard_enabled,
-                "the async clipboard is on: see ASYNC_CLIPBOARD_OFFERED for what must hold first"
-            );
-        }
+    fn async_clipboard_is_enabled_when_offered() {
+        assert!(preferences_with_experimental_web_features(true).dom_async_clipboard_enabled);
+        assert!(!preferences_with_experimental_web_features(false).dom_async_clipboard_enabled);
+    }
+
+    #[test]
+    fn notifications_are_enabled_with_experimental_features() {
+        assert!(preferences_with_experimental_web_features(true).dom_notification_enabled);
+        assert!(!preferences_with_experimental_web_features(false).dom_notification_enabled);
+    }
+
+    #[test]
+    fn page_notification_from_servo_sanitises_truncates_and_extracts_origin() {
+        let notification = servo::Notification {
+            title: format!("Alert\u{0007}\r\n{}", "a".repeat(300)),
+            body: format!("Line 1\r\nLine 2\u{202E}{}", "b".repeat(1200)),
+            tag: format!("tag\u{0000}\n{}", "c".repeat(300)),
+            language: String::new(),
+            require_interaction: false,
+            silent: None,
+            icon_url: None,
+            icon_resource: None,
+            badge_url: None,
+            badge_resource: None,
+            image_url: None,
+            image_resource: None,
+            actions: Vec::new(),
+        };
+        let url = Url::parse("https://alice:secret@chat.example.com:8443/room/42?x=1")
+            .expect("valid test URL");
+        let built = page_notification_from_servo(Some(&url), &notification);
+
+        assert_eq!(built.origin, "https://chat.example.com:8443");
+        assert_eq!(built.title.chars().count(), MAX_NOTIFICATION_TITLE_CHARS);
+        assert!(built.title.starts_with("Alert a"));
+        assert!(built.title.ends_with('…'));
+        assert!(!built.title.contains('\u{0007}'));
+        assert!(!built.title.contains('\n'));
+        assert_eq!(built.body.chars().count(), MAX_NOTIFICATION_BODY_CHARS);
+        assert!(built.body.starts_with("Line 1\nLine 2b"));
+        assert!(built.body.ends_with('…'));
+        assert!(!built.body.contains('\u{202E}'));
+        assert_eq!(built.tag.chars().count(), MAX_NOTIFICATION_TAG_CHARS);
+        assert!(built.tag.starts_with("tag c"));
+        assert!(built.tag.ends_with('…'));
+        assert!(!built.tag.contains('\0'));
+
+        // Missing or opaque URL yields an empty origin.
+        let unnamed = page_notification_from_servo(None, &notification);
+        assert!(unnamed.origin.is_empty());
     }
 
     #[test]

@@ -107,7 +107,7 @@ gh attestation verify Mercury-Browser-0.2.0-macos-arm64.dmg --repo thepigdestroy
 
 It prints the verification result and exits with an error if there is no matching attestation for the file. The `.sha256` files, `update.json.minisig` and `SHA256SUMS` itself are not attested, and you need none of them to install Mercury. An attestation says where a file came from, not that the software is free of faults or that the repository is trustworthy.
 
-**About `update.json.minisig`.** It is the minisign signature of `update.json`, made with a key the project keeps for its future update check. **Mercury does not check for updates yet**: the browser reads neither file, so you update by downloading the new version yourself and, if you like, verifying it as above. You do not need either file to install Mercury.
+**About `update.json.minisig`.** It is the minisign signature of `update.json`, made with the release signing key compiled into Mercury Browser (`apps/mercury-desktop/resources/update-key.pub`). When you click **Check for Updates…** in **About Mercury Browser**, Mercury downloads both files over HTTPS, verifies the minisign signature and version monotonicity against its embedded public key(s), and opens the verified release download link if a newer version is available. You do not need either file to install Mercury manually.
 
 ## Linux
 

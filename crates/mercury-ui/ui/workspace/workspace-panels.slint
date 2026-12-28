@@ -1,0 +1,750 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// Workspace switcher bar for the main window chrome and the Workspaces, Containers & Toolbar
+// settings section. Colours come only from `ChromePalette`, `Palette`, or caller-supplied data
+// fields (`ContainerItemUi.colour`, `WorkspaceBar.active-container-colour`); row metrics come
+// from `ChromeMetrics`.
+
+import { Button, CheckBox, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { ChromeMetrics } from "../theme/chrome-metrics.slint";
+
+// One workspace entry shown in `WorkspaceBar` and `WorkspacesAndContainersSection`.
+export struct WorkspaceItemUi {
+    id: int,
+    name: string,
+    icon: string,
+    tab-count: int,
+    active: bool,
+}
+
+// One container entry shown in `WorkspacesAndContainersSection`.
+export struct ContainerItemUi {
+    id: int,
+    name: string,
+    icon: string,
+    colour: color,
+    is-default: bool,
+    tab-count: int,
+}
+
+// One toolbar control entry shown in the toolbar customisation list.
+export struct ToolbarItemUi {
+    id: string,
+    label: string,
+    // "leading", "trailing", or "hidden".
+    region: string,
+    visible: bool,
+    removable: bool,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+component Problem inherits Text {
+    font-size: 12px;
+    color: ChromePalette.danger;
+    wrap: word-wrap;
+}
+
+// Keyboard focus outline drawn outside a custom interactive button.
+component FocusRing inherits Rectangle {
+    in property <length> outset: 2px;
+    in property <length> corner: 7px;
+    in property <length> target-width;
+    in property <length> target-height;
+
+    x: -root.outset;
+    y: -root.outset;
+    width: root.target-width + 2 * root.outset;
+    height: root.target-height + 2 * root.outset;
+    border-radius: root.corner;
+    border-width: 2px;
+    border-color: ChromePalette.focus-ring;
+    accessible-role: none;
+}
+
+// One workspace pill inside `WorkspaceBar`.
+component WorkspacePill inherits Rectangle {
+    in property <WorkspaceItemUi> item;
+    in property <int> index;
+    in property <int> count;
+    callback selected;
+
+    height: 24px;
+    width: content.preferred-width;
+    border-radius: ChromeMetrics.button-radius;
+    background: root.item.active
+        ? ChromePalette.item-selected
+        : touch.pressed
+            ? ChromePalette.button-pressed
+            : touch.has-hover ? ChromePalette.button-hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.item.name == "" ? "Workspace" : root.item.name;
+    accessible-description: root.item.tab-count == 1 ? "1 tab" : root.item.tab-count + " tabs";
+    accessible-item-selectable: true;
+    accessible-item-selected: root.item.active;
+    accessible-item-index: root.index;
+    accessible-item-count: root.count;
+    accessible-action-default => {
+        root.selected();
+    }
+
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        Text {
+            text: root.item.name == "" ? "Workspace" : root.item.name;
+            color: root.item.active ? ChromePalette.item-selected-text : ChromePalette.text;
+            font-size: 12px;
+            font-weight: root.item.active ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        if root.item.tab-count > 0: Text {
+            text: "" + root.item.tab-count;
+            color: root.item.active ? ChromePalette.item-selected-text : ChromePalette.text-secondary;
+            font-size: 11px;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.selected();
+                return accept;
+            }
+            reject
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.selected();
+            }
+        }
+    }
+
+    if focus.has-focus: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        corner: ChromeMetrics.button-radius + 2px;
+    }
+}
+
+// Compact action button inside `WorkspaceBar`.
+component BarActionButton inherits Rectangle {
+    in property <string> label;
+    in property <string> accessible-name;
+    in property <string> accessible-help;
+    in property <bool> active: false;
+    in property <bool> checkable: false;
+    callback clicked;
+
+    height: 24px;
+    width: content.preferred-width;
+    border-radius: ChromeMetrics.button-radius;
+    border-width: root.active ? 1px : 0px;
+    border-color: ChromePalette.accent;
+    background: root.active
+        ? ChromePalette.tab-active
+        : touch.pressed
+            ? ChromePalette.button-pressed
+            : touch.has-hover ? ChromePalette.button-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.accessible-name;
+    accessible-description: root.accessible-help;
+    accessible-checkable: root.checkable;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active
+                ? ChromePalette.accent
+                : touch.has-hover ? ChromePalette.button-label-hover : ChromePalette.button-label;
+            font-size: 12px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+
+        touch := TouchArea {
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+
+    if focus.has-focus: FocusRing {
+        target-width: parent.width;
+        target-height: parent.height;
+        corner: ChromeMetrics.button-radius + 2px;
+    }
+}
+
+// Compact switcher strip for the main window: workspace selector pills on the left, active
+// container badge, new-container-tab button, and split-view controls on the right.
+export component WorkspaceBar inherits Rectangle {
+    in property <[WorkspaceItemUi]> workspaces;
+    in property <bool> split-active: false;
+    in property <string> active-container-name;
+    in property <color> active-container-colour: transparent;
+
+    callback workspace-selected(int);
+    callback new-workspace-requested();
+    callback split-view-toggled();
+    callback swap-panes-requested();
+    callback new-container-tab-requested();
+
+    height: ChromeMetrics.bookmarks-bar-height;
+    background: ChromePalette.toolbar-background;
+    accessible-role: groupbox;
+    accessible-label: "Workspaces and split view";
+
+    HorizontalLayout {
+        width: parent.width;
+        height: parent.height - 1px;
+        padding-left: ChromeMetrics.toolbar-padding-x;
+        padding-right: ChromeMetrics.toolbar-padding-x;
+        spacing: ChromeMetrics.tab-spacing;
+        alignment: start;
+
+        for ws[index] in root.workspaces: VerticalLayout {
+            alignment: center;
+
+            WorkspacePill {
+                item: ws;
+                index: index;
+                count: root.workspaces.length;
+                selected => {
+                    root.workspace-selected(ws.id);
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            BarActionButton {
+                label: "+";
+                accessible-name: "New workspace";
+                accessible-help: "Creates a new workspace in this window.";
+                clicked => {
+                    root.new-workspace-requested();
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            accessible-role: none;
+        }
+
+        if root.active-container-name != "": VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                height: 22px;
+                width: container-badge.preferred-width;
+                border-radius: ChromeMetrics.button-radius;
+                border-width: 1px;
+                border-color: root.active-container-colour;
+                background: ChromePalette.field-background;
+                accessible-role: text;
+                accessible-label: "Active container: " + root.active-container-name;
+
+                container-badge := HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 5px;
+                    alignment: center;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: root.active-container-colour;
+                            accessible-role: none;
+                        }
+                    }
+
+                    Text {
+                        text: root.active-container-name;
+                        color: ChromePalette.text;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            BarActionButton {
+                label: "+ Container";
+                accessible-name: "New container tab";
+                accessible-help: "Opens a new tab inside an isolated container.";
+                clicked => {
+                    root.new-container-tab-requested();
+                }
+            }
+        }
+
+        if root.split-active: VerticalLayout {
+            alignment: center;
+
+            BarActionButton {
+                label: "Swap";
+                accessible-name: "Swap split panes";
+                accessible-help: "Exchanges the primary and secondary panes in split view.";
+                clicked => {
+                    root.swap-panes-requested();
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            BarActionButton {
+                label: root.split-active ? "Split: On" : "Split";
+                accessible-name: "Split view";
+                accessible-help: root.split-active ? "Closes split view." : "Shows two tabs side by side.";
+                checkable: true;
+                active: root.split-active;
+                clicked => {
+                    root.split-view-toggled();
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: ChromePalette.toolbar-divider;
+        accessible-role: none;
+    }
+}
+
+// Settings section managing Workspaces, Containers, and Toolbar customisation.
+export component WorkspacesAndContainersSection inherits VerticalLayout {
+    // Workspaces
+    in property <[WorkspaceItemUi]> workspaces;
+    in-out property <string> new-workspace-name;
+    in property <[string]> workspace-icon-choices: [
+        "circle",
+        "briefcase",
+        "cart",
+        "code",
+        "gamepad",
+        "music",
+        "plane",
+        "star",
+        "home",
+        "book",
+        "heart",
+        "leaf",
+    ];
+    in-out property <int> new-workspace-icon-index: 0;
+    in property <string> workspace-problem;
+
+    // Containers
+    in property <[ContainerItemUi]> containers;
+    in-out property <string> new-container-name;
+    in property <[string]> container-colour-choices: [
+        "blue",
+        "amber",
+        "rose",
+        "green",
+        "orchid",
+        "mint",
+        "teal",
+        "plum",
+        "lime",
+        "slate",
+    ];
+    in-out property <int> new-container-colour-index: 0;
+    in property <[string]> container-icon-choices: [
+        "fingerprint",
+        "briefcase",
+        "cart",
+        "bank",
+        "globe",
+        "code",
+        "shield",
+        "heart",
+        "book",
+        "key",
+    ];
+    in-out property <int> new-container-icon-index: 0;
+    in property <string> container-problem;
+
+    // Toolbar customisation
+    in property <[ToolbarItemUi]> toolbar-items;
+    in property <string> status;
+
+    callback workspace-selected(int);
+    callback workspace-created(string, string);
+    callback workspace-deleted(int);
+    callback container-created(string, string, string);
+    callback container-deleted(int);
+    callback container-tab-opened(int);
+    callback toolbar-item-toggled(string);
+    callback toolbar-item-moved(string, int);
+    callback toolbar-reset-requested();
+
+    spacing: 12px;
+    accessible-role: groupbox;
+    accessible-label: "Workspaces, containers, and toolbar";
+
+    // --- Workspaces ---
+    SectionTitle {
+        text: "Workspaces";
+    }
+
+    Hint {
+        text: "Group tabs into separate workspaces inside one window. At least one workspace is always kept.";
+    }
+
+    if root.workspaces.length == 0: Hint {
+        text: "No workspaces.";
+    }
+
+    for ws in root.workspaces: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            text: ws.active ? ws.name + " (Active)" : ws.name;
+            horizontal-stretch: 1;
+            font-size: 13px;
+            font-weight: ws.active ? 650 : 400;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: ws.icon;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: ws.tab-count == 1 ? "1 tab" : ws.tab-count + " tabs";
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Switch";
+            enabled: !ws.active;
+            accessible-label: "Switch to workspace " + ws.name;
+            clicked => {
+                if !ws.active {
+                    root.workspace-selected(ws.id);
+                }
+            }
+        }
+
+        Button {
+            text: "Delete";
+            enabled: root.workspaces.length > 1;
+            accessible-label: "Delete workspace " + ws.name;
+            accessible-description: "Removes " + ws.name + " and moves its tabs to the surviving workspace.";
+            clicked => {
+                if root.workspaces.length > 1 {
+                    root.workspace-deleted(ws.id);
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "New workspace name";
+            placeholder-text: "New workspace name";
+            text <=> root.new-workspace-name;
+            accepted => {
+                root.workspace-created(
+                    root.new-workspace-name,
+                    root.workspace-icon-choices[root.new-workspace-icon-index]
+                );
+            }
+        }
+
+        ComboBox {
+            width: 120px;
+            accessible-label: "New workspace icon";
+            model: root.workspace-icon-choices;
+            current-index <=> root.new-workspace-icon-index;
+        }
+
+        Button {
+            text: "Create";
+            accessible-label: "Create workspace";
+            clicked => {
+                root.workspace-created(
+                    root.new-workspace-name,
+                    root.workspace-icon-choices[root.new-workspace-icon-index]
+                );
+            }
+        }
+    }
+
+    if root.workspace-problem != "": Problem {
+        text: root.workspace-problem;
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+        accessible-role: none;
+    }
+
+    // --- Containers ---
+    SectionTitle {
+        text: "Containers";
+    }
+
+    Hint {
+        text: "Keep cookies and site storage isolated per container. The default Personal container uses the standard storage partition and cannot be removed.";
+    }
+
+    for container in root.containers: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: container.colour;
+                accessible-role: none;
+            }
+        }
+
+        Text {
+            text: container.is-default ? container.name + " (Default)" : container.name;
+            horizontal-stretch: 1;
+            font-size: 13px;
+            font-weight: container.is-default ? 600 : 400;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: container.icon;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        if container.tab-count > 0: Text {
+            text: container.tab-count == 1 ? "1 tab" : container.tab-count + " tabs";
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "New tab";
+            accessible-label: "Open new tab in " + container.name + " container";
+            clicked => {
+                root.container-tab-opened(container.id);
+            }
+        }
+
+        Button {
+            text: "Delete";
+            enabled: !container.is-default;
+            accessible-label: "Delete container " + container.name;
+            accessible-description: "Removes " + container.name + " and returns its tabs to the default container.";
+            clicked => {
+                if !container.is-default {
+                    root.container-deleted(container.id);
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "New container name";
+            placeholder-text: "New container name";
+            text <=> root.new-container-name;
+            accepted => {
+                root.container-created(
+                    root.new-container-name,
+                    root.container-colour-choices[root.new-container-colour-index],
+                    root.container-icon-choices[root.new-container-icon-index]
+                );
+            }
+        }
+
+        ComboBox {
+            width: 100px;
+            accessible-label: "New container colour";
+            model: root.container-colour-choices;
+            current-index <=> root.new-container-colour-index;
+        }
+
+        ComboBox {
+            width: 116px;
+            accessible-label: "New container icon";
+            model: root.container-icon-choices;
+            current-index <=> root.new-container-icon-index;
+        }
+
+        Button {
+            text: "Create";
+            accessible-label: "Create container";
+            clicked => {
+                root.container-created(
+                    root.new-container-name,
+                    root.container-colour-choices[root.new-container-colour-index],
+                    root.container-icon-choices[root.new-container-icon-index]
+                );
+            }
+        }
+    }
+
+    if root.container-problem != "": Problem {
+        text: root.container-problem;
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+        accessible-role: none;
+    }
+
+    // --- Toolbar customisation ---
+    SectionTitle {
+        text: "Toolbar";
+    }
+
+    Hint {
+        text: "Choose which buttons appear on the toolbar and adjust their order. The browser menu always stays after the address field.";
+    }
+
+    for item in root.toolbar-items: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        CheckBox {
+            text: item.label;
+            horizontal-stretch: 1;
+            checked: item.visible;
+            enabled: item.removable;
+            accessible-description: "Toggle " + item.label + " on the toolbar.";
+            toggled => {
+                if item.removable {
+                    root.toolbar-item-toggled(item.id);
+                }
+            }
+        }
+
+        Text {
+            text: item.region;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Up";
+            enabled: item.visible;
+            accessible-label: "Move " + item.label + " earlier on toolbar";
+            clicked => {
+                if item.visible {
+                    root.toolbar-item-moved(item.id, -1);
+                }
+            }
+        }
+
+        Button {
+            text: "Down";
+            enabled: item.visible;
+            accessible-label: "Move " + item.label + " later on toolbar";
+            clicked => {
+                if item.visible {
+                    root.toolbar-item-moved(item.id, 1);
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Button {
+            text: "Reset toolbar to defaults";
+            accessible-description: "Restores the default toolbar buttons and order.";
+            clicked => {
+                root.toolbar-reset-requested();
+            }
+        }
+    }
+
+    if root.status != "": Hint {
+        text: root.status;
+    }
+}

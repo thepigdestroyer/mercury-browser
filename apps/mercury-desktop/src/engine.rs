@@ -192,6 +192,63 @@ pub(crate) fn with_runtime(work: impl FnOnce(&ServoRuntime)) -> bool {
     true
 }
 
+/// Evaluates a browser-originated JavaScript snippet inside `tab_id`'s live web view.
+pub(crate) fn evaluate_script_in_tab(tab_id: TabId, script: &str) -> bool {
+    let Some(engine) = ENGINE.with(|current| current.borrow().upgrade()) else {
+        return false;
+    };
+    let Ok(state) = engine.state.try_borrow() else {
+        return false;
+    };
+    let Some(web_view) = state.as_ref().and_then(|s| s.web_views.get(&tab_id)) else {
+        return false;
+    };
+    web_view.evaluate_script(script);
+    true
+}
+
+/// Toggles Reader Mode for the active tab: leaves reader mode back to the original
+/// URL when already active, or extracts the live document HTML and opens it as a
+/// clean `mercury-reader://` view.
+pub(crate) fn toggle_reader_mode_for_active_tab(controller: &Rc<RefCell<BrowserController>>) {
+    let (tab_id, url) = {
+        let c = controller.borrow();
+        let tab_id = c.active_tab_id();
+        let url = c.active_state().url().to_owned();
+        (tab_id, url)
+    };
+    if let Some(original) = crate::reading::toggle_reader_for_tab(tab_id, &url) {
+        let _ = controller.borrow_mut().queue_navigation(&original);
+        request_pump();
+        return;
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return;
+    }
+    let Some(engine) = ENGINE.with(|current| current.borrow().upgrade()) else {
+        return;
+    };
+    let Ok(state) = engine.state.try_borrow() else {
+        return;
+    };
+    let Some(web_view) = state.as_ref().and_then(|s| s.web_views.get(&tab_id)) else {
+        return;
+    };
+    let ctrl = Rc::clone(controller);
+    web_view.evaluate_script_string(
+        "document.documentElement ? document.documentElement.outerHTML : ''",
+        move |html| {
+            let Some(html) = html.filter(|s| !s.is_empty()) else {
+                return;
+            };
+            if let Ok(rendered) = crate::reading::enter_reader_for_tab(tab_id, &url, &html) {
+                let _ = ctrl.borrow_mut().queue_navigation(&rendered.reader_url);
+                request_pump();
+            }
+        },
+    );
+}
+
 /// The window's rendering context, once the renderer has made one (Orbit's tab pictures are
 /// taken through it; before the first frame there is none).
 pub(crate) fn rendering_context() -> Option<Rc<BrowserRenderingContext>> {
@@ -515,6 +572,49 @@ impl EngineState {
         crate::downloads::take_download_offers(&self.controller); // downloads-ui lane
         crate::print::take_requests(&self.controller); // print
         crate::print::pump(&self.controller, &mut self.web_views); // print
+        crate::notifications::pump(&mut self.controller.borrow_mut()); // notifications
+        if state_changed {
+            thread_local! {
+                static INJECTED_URLS: RefCell<HashMap<TabId, String>> =
+                    RefCell::new(HashMap::new());
+            }
+            // Inject matching per-site boosts & enabled extension content scripts once per loaded URL.
+            let loaded: Vec<(TabId, String)> = {
+                let c = self.controller.borrow();
+                INJECTED_URLS.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    let active_ids: std::collections::HashSet<TabId> =
+                        c.tabs().map(|tab| tab.id()).collect();
+                    cache.retain(|id, _| active_ids.contains(id));
+                    let mut newly_loaded = Vec::new();
+                    for tab in c.tabs() {
+                        let id = tab.id();
+                        if matches!(tab.state().load_state(), talaria_core::LoadState::Loading) {
+                            cache.remove(&id);
+                            continue;
+                        }
+                        let url = tab.state().url();
+                        if (url.starts_with("http://") || url.starts_with("https://"))
+                            && cache.get(&id).map(String::as_str) != Some(url)
+                        {
+                            cache.insert(id, url.to_owned());
+                            newly_loaded.push((id, url.to_owned()));
+                        }
+                    }
+                    newly_loaded
+                })
+            };
+            for (tab_id, url) in loaded {
+                if let Some(web_view) = self.web_views.get(&tab_id) {
+                    for script in crate::boosts::injection_scripts_for_url(&url) {
+                        web_view.evaluate_script(&script);
+                    }
+                    for script in crate::extensions::content_scripts_for_url(&url) {
+                        web_view.evaluate_script(&script);
+                    }
+                }
+            }
+        }
         let active_became_ready = !ready_before && {
             let controller = self.controller.borrow();
             is_engine_ready(&controller, controller.active_tab_id())
@@ -557,6 +657,10 @@ impl EngineState {
             crate::print::tab_closed(*closed); // print
             crate::console::forget_tab(*closed); // devtools: its console lines go
             crate::accessibility::tab_closed(&self.web_views, *closed); // a11y-1
+            crate::containers::forget_tab(closed.value());
+            crate::workspaces::forget_tab(closed.value());
+            crate::split_view::forget_tab(*closed);
+            crate::reading::remove_tab(*closed);
         }
         self.web_views.retain(|tab_id, _| tab_ids.contains(tab_id));
         self.event_receivers

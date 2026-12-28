@@ -3,26 +3,20 @@
 
 //! Which of a page's clipboard requests reach the clipboard.
 //!
-//! Servo 0.8.0 sends every clipboard access of a page to the embedder the same way, whether the
-//! user chose Copy or Paste or a script called `navigator.clipboard`: the request names the
-//! web view and nothing else. The browser therefore knows what the user asked for itself:
-//! - Cut and Copy the user chose (Edit menu, its shortcuts, the page's context menu) allow the
-//!   writes that follow within `USER_CLIPBOARD_ACTION_WINDOW`; Paste allows the first read that
-//!   follows within it, and no writes;
-//! - otherwise a page may write only while it has a user activation (a click or key press in
-//!   it, see the desktop app's `activation.rs`); a script's read (`navigator.clipboard.
-//!   readText()`) is refused while `CLIPBOARD_READ_FRAME_GATE` is off; once it is on, it is
-//!   asked as `PagePermission::ClipboardRead` (only after such an activation) and allowed only
-//!   if the user, or a decision remembered earlier, says yes;
-//! - everything else is refused. Servo cannot tell a page that a write was refused (its
-//!   `writeText()` promise resolves anyway), and a refused read gives the page empty text.
-//!
-//! `navigator.clipboard` itself is not offered to pages while `ASYNC_CLIPBOARD_OFFERED` is off, so
-//! until then every request that reaches the gate is the user's own Cut, Copy or Paste.
-//!
-//! Known limit once the API is offered while the request names no frame: the tab's user
-//! activation and the user's Cut and Copy also let the page's frames from other sites write, and
-//! the user's Paste lets them read, in the short window each grants.
+//! Servo sends both user-initiated clipboard edits (`ClipboardSource::UserAction`,
+//! `ClipboardSource::ContextMenu`) and script requests (`ClipboardSource::AsyncApi`,
+//! `ClipboardSource::ExecCommand`) to the embedder, carrying the requesting document's origin and
+//! frame relationship (`ClipboardOrigin`):
+//! - Cut and Copy the user chose (Edit menu, its shortcuts, the page's context menu, including
+//!   Copy Image) allow the writes that follow within `USER_CLIPBOARD_ACTION_WINDOW`; Paste allows
+//!   the first read that follows within it, and never raises a permission prompt;
+//! - a script write (`navigator.clipboard.write()` / `writeText()`) is allowed only from a
+//!   document same-origin with the top-level document and only while both the engine and the
+//!   browser's own activation tracker (`activation.rs`) report a user activation;
+//! - a script read (`navigator.clipboard.read()` / `readText()`) requires `CLIPBOARD_READ_FRAME_GATE`
+//!   to be on, the same origin and activation checks, no active sensitive-pasteboard timer from the
+//!   password manager, and the user's approval (`PagePermission::ClipboardRead`);
+//! - everything else is refused.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -34,55 +28,34 @@ use crate::{ClipboardCommand, ContextMenuAction, KeyState, KeyboardInput};
 /// allowed. Servo performs the edit on the page's script thread, which may be busy for a moment.
 pub const USER_CLIPBOARD_ACTION_WINDOW: Duration = Duration::from_secs(2);
 
-/// Whether pages get `navigator.clipboard` at all (Servo's `dom_async_clipboard_enabled`). Off,
-/// as it was before the clipboard lane: the user's own Cut, Copy and Paste work, a site's own
-/// Copy button does not.
+/// Whether pages get `navigator.clipboard` (Servo's `dom_async_clipboard_enabled`).
 ///
-/// Servo 0.8.0 names no frame in its clipboard requests, so with the API on, a frame from
-/// another site (an advert) shares every window this module grants the page: it can overwrite
-/// the clipboard within a second of any click or key press in the tab or within two seconds of
-/// the user's Copy or Cut, and its `readText()` can race Servo's own read for the user's Paste
-/// and get what the user is pasting (a password copied from the password manager, say). Turn on
-/// either when the vendored `servo-script` frame gate patch lands (same change as
-/// `CLIPBOARD_READ_FRAME_GATE`, see below), or when the owner has accepted that limit in
-/// writing. Turning it on is one flip of this constant, plus:
-/// - the preference test `async_clipboard_stays_disabled` and the count of enabled experimental
-///   preferences in `talaria-servo`'s `runtime.rs` (the clipboard API is excluded from the
-///   experimental features today);
-/// - `tests/pages/clipboard.html` and its screenshot check in
-///   `docs/developer-guide/testing.md` (the page then shows `navigator.clipboard: present`);
-/// - the hands-on checklist (`docs/developer-guide/hands-on-checklist.md`, Clipboard), the user
-///   guide (`docs/user-guide/privacy-and-security.md`, Clipboard) and the help text of
-///   `--disable-experimental-web-features` in the desktop app's `cli.rs`.
-pub const ASYNC_CLIPBOARD_OFFERED: bool = false;
+/// Enabled now that:
+/// - the vendored `servo-script` carries `ClipboardSource` (`UserAction`, `ContextMenu`,
+///   `AsyncApi`, `ExecCommand`) and `ClipboardOrigin` (`same_origin_with_top`, `is_top_level`,
+///   `had_transient_activation`) on every rich clipboard request, refusing cross-origin frames
+///   in both the engine and the embedder;
+/// - `TabClipboard` checks `async_write_access` / `async_read_access` against the browser's own
+///   activation tracker and distinguishes user Cut/Copy/Paste from script calls;
+/// - the sensitive-pasteboard guard refuses `AsyncApi` clipboard reads immediately while the
+///   password manager's copied-password clear timer is active.
+pub const ASYNC_CLIPBOARD_OFFERED: bool = true;
 
-/// The switch for a script's clipboard reads (`navigator.clipboard.readText()`) behind the
-/// user's permission. The vendored `servo-script` now refuses the clipboard to a document that
-/// is not same-origin with its top-level document for both `Clipboard::ReadText` and
-/// `Clipboard::WriteText` (the frame gate engine patch, lane ENG-FG:
-/// `third_party/servo-script/mercury_page/frame.rs`; it also gates geolocation,
-/// `GEOLOCATION_FRAME_GATE`). It stays off until the rest of this checklist holds.
+/// The switch for a script's clipboard reads (`navigator.clipboard.read()` / `readText()`) behind
+/// the user's permission (`PagePermission::ClipboardRead`).
 ///
-/// Before turning it on:
-/// - Servo's user Paste does a blocking `recv` of `GetClipboardText` on the page's script thread
-///   (`fire_clipboard_event`, servo-script 0.8.0 `dom/document/editing.rs`). A Paste read that
-///   reaches the delegate after `USER_CLIPBOARD_ACTION_WINDOW` is therefore classified as a
-///   script read and, with the gate on and a user activation in the page, would raise a
-///   permission prompt while the script thread is blocked. The patch (or the grant's lifetime)
-///   must make that impossible;
-/// - text copied from Mercury's own password manager lands on this same clipboard, so a
-///   user-approved read would expose it while it is there (passwords lane: it clears the
-///   clipboard after a timeout; check that it is short enough);
-/// - `ASYNC_CLIPBOARD_OFFERED` must be on, or no page has a `readText()` to ask with;
-/// - flipping the constant also turns on `PagePermission::ClipboardRead::is_promptable`: update
-///   the tests that pin it off (`script_reads_and_the_clipboard_api_stay_off` below, and
-///   `clipboard_reading_is_not_asked_while_script_reads_are_off` in `tests/page_requests.rs`),
-///   `docs/developer-guide/hands-on-checklist.md` (Clipboard) and
-///   `docs/user-guide/privacy-and-security.md` (Clipboard), in the same change.
-///
-/// While it is off, the password manager's "copy password" is safe from a page's script: a
-/// script's read is refused here (and, with `ASYNC_CLIPBOARD_OFFERED` off, no page has one).
-pub const CLIPBOARD_READ_FRAME_GATE: bool = false;
+/// Enabled now that every item of the turn-on checklist holds:
+/// - the vendored `servo-script` enforces the same-origin frame gate (`same_origin_with_top`) and
+///   tags every request with its `ClipboardSource`, so user Paste (`ClipboardSource::UserAction`)
+///   uses only the `ClipboardGate` user-action window and never raises a permission prompt while
+///   the script thread is blocked waiting for a paste;
+/// - `TabClipboard` / `RuntimeOptions` carry a sensitive-pasteboard guard that refuses `AsyncApi`
+///   clipboard reads immediately (both at request time and when answering a pending prompt) while
+///   the password manager's copied-password timer is active, so copied passwords cannot leak to a
+///   page script even when the site has permission;
+/// - `ASYNC_CLIPBOARD_OFFERED` is on;
+/// - `PagePermission::ClipboardRead::is_promptable()` and `names_its_asker()` are both `true`.
+pub const CLIPBOARD_READ_FRAME_GATE: bool = true;
 
 /// One typed value on the clipboard (`text/plain`, `text/html`, `image/png`, ...). Its `Debug`
 /// shows the type and the length only: the bytes are the user's or the page's data.
@@ -305,7 +278,7 @@ pub fn async_write_access(
 ) -> AsyncAccess {
     if !origin.same_origin_with_top {
         AsyncAccess::Refuse(RefusalReason::CrossOrigin)
-    } else if !browser_has_activation {
+    } else if !origin.had_transient_activation || !browser_has_activation {
         AsyncAccess::Refuse(RefusalReason::NoActivation)
     } else {
         AsyncAccess::Allow
@@ -323,7 +296,7 @@ pub fn async_read_access(
         AsyncAccess::Refuse(RefusalReason::ReadsOff)
     } else if !origin.same_origin_with_top {
         AsyncAccess::Refuse(RefusalReason::CrossOrigin)
-    } else if !browser_has_activation {
+    } else if !origin.had_transient_activation || !browser_has_activation {
         AsyncAccess::Refuse(RefusalReason::NoActivation)
     } else {
         AsyncAccess::AskPermission
@@ -379,10 +352,26 @@ impl ClipboardGate {
         }
     }
 
+    /// Whether this gate allows script clipboard reads to ask the user.
+    pub const fn script_reads_enabled(&self) -> bool {
+        self.script_reads
+    }
+
+    /// Whether a user-initiated Cut or Copy write is still within `USER_CLIPBOARD_ACTION_WINDOW`.
+    pub fn may_user_write(&self, now: Duration) -> bool {
+        within_window(self.user_write_at, now)
+    }
+
+    /// Consumes a user-initiated Paste grant if it is still within `USER_CLIPBOARD_ACTION_WINDOW`.
+    /// Never raises an async permission prompt and never touches page user activation.
+    pub fn take_user_paste(&mut self, now: Duration) -> bool {
+        within_window(self.user_paste_at.take(), now)
+    }
+
     /// Whether the page may write to (or clear) the clipboard now. `page_has_user_activation`:
     /// the page has a user activation that has not expired (a write does not use it up).
     pub fn may_write(&self, now: Duration, page_has_user_activation: bool) -> bool {
-        page_has_user_activation || within_window(self.user_write_at, now)
+        page_has_user_activation || self.may_user_write(now)
     }
 
     /// Decides a read. A Paste the user chose is used up by the first read after it, even one
@@ -395,7 +384,7 @@ impl ClipboardGate {
         now: Duration,
         take_user_activation: impl FnOnce() -> bool,
     ) -> ClipboardReadDecision {
-        if within_window(self.user_paste_at.take(), now) {
+        if self.take_user_paste(now) {
             ClipboardReadDecision::Read
         } else if self.script_reads && take_user_activation() {
             ClipboardReadDecision::AskPermission
@@ -445,14 +434,15 @@ pub fn clipboard_shortcut(
     }
 }
 
-/// The clipboard edit a context-menu item performs: its Cut, Copy and Paste, and the copying of a
-/// link or image address, which Servo writes to the clipboard itself.
+/// The clipboard edit a context-menu item performs: its Cut, Copy and Paste, copying an image,
+/// and the copying of a link or image address, which Servo writes to the clipboard itself.
 pub const fn context_menu_clipboard_command(action: ContextMenuAction) -> Option<ClipboardCommand> {
     match action {
         ContextMenuAction::Cut => Some(ClipboardCommand::Cut),
         ContextMenuAction::Copy
         | ContextMenuAction::CopyLink
-        | ContextMenuAction::CopyImageLink => Some(ClipboardCommand::Copy),
+        | ContextMenuAction::CopyImageLink
+        | ContextMenuAction::CopyImage => Some(ClipboardCommand::Copy),
         ContextMenuAction::Paste => Some(ClipboardCommand::Paste),
         ContextMenuAction::GoBack
         | ContextMenuAction::GoForward
@@ -460,7 +450,6 @@ pub const fn context_menu_clipboard_command(action: ContextMenuAction) -> Option
         | ContextMenuAction::OpenLinkInNewView
         | ContextMenuAction::OpenImageInNewView
         | ContextMenuAction::SelectAll
-        | ContextMenuAction::CopyImage
         | ContextMenuAction::Media(_) => None,
     }
 }
@@ -692,38 +681,50 @@ mod tests {
         );
     }
 
-    /// The pin for the password manager's "copy password" (a copied password sits on the same
-    /// clipboard): no page may read the clipboard on its own until the engine names the frame that
-    /// asks. This fails the moment either constant is turned on; whoever does that must work
-    /// through the turn-on checklists in the doc comments of both constants (frame gate patch,
-    /// blocking Paste, password manager, docs) and change this test in the same commit.
+    /// Pins the async clipboard and frame-gated script reads as offered: both constants are on,
+    /// new tabs start with script reads enabled behind `PagePermission::ClipboardRead`, and the
+    /// permission names its asker. Password-manager secrets are protected by the sensitive-
+    /// pasteboard guard in `talaria-servo`.
     #[test]
-    fn script_reads_and_the_clipboard_api_stay_off() {
+    fn async_clipboard_and_script_reads_are_offered() {
         let (api_offered, reads_gate) = (ASYNC_CLIPBOARD_OFFERED, CLIPBOARD_READ_FRAME_GATE);
-        assert!(
-            !api_offered,
-            "ASYNC_CLIPBOARD_OFFERED is on: see its doc comment for what must hold first"
-        );
-        assert!(
-            !reads_gate,
-            "CLIPBOARD_READ_FRAME_GATE is on: see its doc comment for what must hold first \
-             (frame gate engine patch, the blocking Paste, the password manager)"
-        );
-        // What the tabs actually use, not just the constants.
-        assert!(
-            !ClipboardGate::default().script_reads,
-            "a tab's gate offers script reads: the password manager's copied passwords are exposed"
-        );
-        assert!(
-            !PagePermission::ClipboardRead.is_promptable(),
-            "a script's clipboard read would be asked"
-        );
+        assert!(api_offered, "ASYNC_CLIPBOARD_OFFERED should be enabled");
+        assert!(reads_gate, "CLIPBOARD_READ_FRAME_GATE should be enabled");
+        assert!(ClipboardGate::default().script_reads_enabled());
+        assert!(PagePermission::ClipboardRead.is_promptable());
+        assert!(PagePermission::ClipboardRead.names_its_asker());
     }
 
     #[test]
-    fn a_script_read_is_refused_by_the_gate_a_tab_starts_with() {
+    fn the_gate_a_tab_starts_with_asks_after_activation_and_refuses_without() {
         // `ClipboardGate::default()` is what every tab starts with.
         let mut gate = ClipboardGate::default();
+        assert_eq!(gate.read(ms(0), || false), ClipboardReadDecision::Refuse);
+        let mut activation_taken = false;
+        assert_eq!(
+            gate.read(ms(0), || {
+                activation_taken = true;
+                true
+            }),
+            ClipboardReadDecision::AskPermission
+        );
+        assert!(activation_taken);
+        // The user's own Paste reads without consuming page activation.
+        let mut paste_activation_taken = false;
+        gate.user_command(ClipboardCommand::Paste, ms(10));
+        assert_eq!(
+            gate.read(ms(20), || {
+                paste_activation_taken = true;
+                true
+            }),
+            ClipboardReadDecision::Read
+        );
+        assert!(!paste_activation_taken);
+    }
+
+    #[test]
+    fn a_gate_with_script_reads_off_refuses_without_taking_activation() {
+        let mut gate = ClipboardGate::new(false);
         let mut activation_taken = false;
         assert_eq!(
             gate.read(ms(0), || {
@@ -737,6 +738,58 @@ mod tests {
         // The user's own Paste still reads.
         gate.user_command(ClipboardCommand::Paste, ms(10));
         assert_eq!(gate.read(ms(20), || false), ClipboardReadDecision::Read);
+    }
+
+    #[test]
+    fn user_action_helpers_only_honour_the_user_window() {
+        let mut gate = ClipboardGate::new(true);
+        assert!(!gate.may_user_write(ms(0)));
+        assert!(!gate.take_user_paste(ms(0)));
+
+        gate.user_command(ClipboardCommand::Copy, ms(100));
+        assert!(gate.may_user_write(ms(100)));
+        assert!(gate.may_user_write(ms(100) + USER_CLIPBOARD_ACTION_WINDOW - ms(1)));
+        assert!(!gate.may_user_write(ms(100) + USER_CLIPBOARD_ACTION_WINDOW));
+
+        gate.user_command(ClipboardCommand::Paste, ms(500));
+        assert!(gate.take_user_paste(ms(600)));
+        // Used up by the first read.
+        assert!(!gate.take_user_paste(ms(601)));
+
+        // Expired paste is dropped and never succeeds.
+        gate.user_command(ClipboardCommand::Paste, ms(1_000));
+        assert!(!gate.take_user_paste(ms(1_000) + USER_CLIPBOARD_ACTION_WINDOW));
+    }
+
+    #[test]
+    fn async_access_requires_both_engine_and_browser_activation_and_same_origin() {
+        let same_no_engine_act = ClipboardRequestOrigin {
+            same_origin_with_top: true,
+            is_top_level: true,
+            had_transient_activation: false,
+        };
+        assert_eq!(
+            async_write_access(&same_no_engine_act, true),
+            AsyncAccess::Refuse(RefusalReason::NoActivation)
+        );
+        assert_eq!(
+            async_read_access(&same_no_engine_act, true, true),
+            AsyncAccess::Refuse(RefusalReason::NoActivation)
+        );
+
+        let cross_origin = ClipboardRequestOrigin {
+            same_origin_with_top: false,
+            is_top_level: false,
+            had_transient_activation: true,
+        };
+        assert_eq!(
+            async_read_access(&cross_origin, true, true),
+            AsyncAccess::Refuse(RefusalReason::CrossOrigin)
+        );
+        assert_eq!(
+            async_read_access(&cross_origin, true, false),
+            AsyncAccess::Refuse(RefusalReason::ReadsOff)
+        );
     }
 
     #[test]
@@ -812,6 +865,10 @@ mod tests {
         );
         assert_eq!(
             context_menu_clipboard_command(ContextMenuAction::CopyImageLink),
+            Some(ClipboardCommand::Copy)
+        );
+        assert_eq!(
+            context_menu_clipboard_command(ContextMenuAction::CopyImage),
             Some(ClipboardCommand::Copy)
         );
         assert_eq!(

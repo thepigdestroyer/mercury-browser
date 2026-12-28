@@ -8,10 +8,20 @@ edition.workspace = true
 license.workspace = true
 description = "Release tooling: writes and signs the update manifest published with each release."
 
+[features]
+default = ["cli"]
+cli = ["dep:rpassword"]
+
 [[bin]]
 name = "mercury-release"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+required-features = ["cli"]
 
 [dependencies]
 minisign = "=0.10.0"
-rpassword = "7.5"
+rpassword = { version = "7.5", optional = true }

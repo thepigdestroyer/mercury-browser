@@ -64,7 +64,28 @@ mercury-tab-snapshots = { path = "../../crates/mercury-tab-snapshots" }
 # url-clean: the rules for "Copy clean link" and for links other apps hand over (`src/link_cleaning.rs`).
 mercury-url-clean = { path = "../../crates/mercury-url-clean" }
 mercury-ui = { path = "../../crates/mercury-ui" }
+mercury-app-launcher = { path = "../../crates/mercury-app-launcher" }
+mercury-autofill = { path = "../../crates/mercury-autofill" }
+mercury-backup = { path = "../../crates/mercury-backup" }
+mercury-boosts = { path = "../../crates/mercury-boosts" }
+mercury-capture = { path = "../../crates/mercury-capture" }
+mercury-containers = { path = "../../crates/mercury-containers" }
+mercury-dnr = { path = "../../crates/mercury-dnr" }
+mercury-extensions = { path = "../../crates/mercury-extensions" }
+mercury-page-extras = { path = "../../crates/mercury-page-extras" }
+mercury-panes = { path = "../../crates/mercury-panes" }
+mercury-passkeys = { path = "../../crates/mercury-passkeys" }
+mercury-profiles = { path = "../../crates/mercury-profiles" }
+mercury-reader = { path = "../../crates/mercury-reader" }
+mercury-release = { path = "../../crates/mercury-release", default-features = false }
+mercury-spotlight-model = { path = "../../crates/mercury-spotlight-model" }
+mercury-toolbar = { path = "../../crates/mercury-toolbar" }
+mercury-userscripts = { path = "../../crates/mercury-userscripts" }
+mercury-workspaces = { path = "../../crates/mercury-workspaces" }
+png.workspace = true
+reqwest.workspace = true
 rusqlite.workspace = true
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 servo.workspace = true
 slint.workspace = true
@@ -72,6 +93,7 @@ surfman.workspace = true
 talaria-core = { path = "../../crates/talaria-core" }
 talaria-servo = { path = "../../crates/talaria-servo" }
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 # site-security: how addresses are shown, and parsing them for the site-information popover.
 mercury-site-security = { path = "../../crates/mercury-site-security" }
 # media-session lane: the page's host in Now Playing (url is already a workspace dependency);

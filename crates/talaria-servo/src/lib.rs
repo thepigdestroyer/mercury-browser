@@ -80,7 +80,7 @@ pub use site_information::SiteDataSummary;
 
 pub use accessibility::AccessibilitySink; // a11y-1
 pub use adblocker::FilterEngineSlot;
-pub use clipboard::{ActivationUse, UserActivationCheck};
+pub use clipboard::{ActivationUse, SensitivePasteboardGuard, UserActivationCheck};
 pub use console::{MAX_MESSAGE_BYTES, truncate_message};
 // site security: the certificate exceptions the network state holds, and the TLS facts of a page.
 pub use certificate_exceptions::CertificateException;

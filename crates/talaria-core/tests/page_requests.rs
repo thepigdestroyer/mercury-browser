@@ -4,9 +4,9 @@ use std::time::Duration;
 use talaria_core::{
     BrowserCommand, BrowserController, BrowserEvent, CLIPBOARD_READ_FRAME_GATE, CloseTabOutcome,
     GEOLOCATION_OFFERED, HttpCredentials, KeyLocation, KeyState, KeyboardInput, KeyboardModifiers,
-    LoadState, PagePermission, PageRequest, PageRequestAnswer, PageRequestId, PageRequestKind,
-    PageRequestReply, PermissionDecision, PermissionDecisions, PointerButton, PointerButtonAction,
-    SessionPermissionDecisions, TabCommand, TabId,
+    LoadState, PageNotification, PagePermission, PageRequest, PageRequestAnswer, PageRequestId,
+    PageRequestKind, PageRequestReply, PermissionDecision, PermissionDecisions, PointerButton,
+    PointerButtonAction, SessionPermissionDecisions, TabCommand, TabId,
 };
 
 const PAGE: &str = "https://example.com/form";
@@ -568,20 +568,27 @@ fn permission(id: u64, url: &str, permission: PagePermission) -> PageRequest {
 }
 
 #[test]
-fn notifications_are_denied_without_asking() {
+fn notifications_ask_the_user_and_unsupported_permissions_are_denied_without_asking() {
     let (mut controller, tab_id) = ready_controller();
     receive(
         &mut controller,
         tab_id,
         permission(1, PAGE, PagePermission::Notifications),
     );
+    assert_eq!(pending_id(&controller, tab_id), Some(1));
+    assert!(drain(&mut controller).is_empty());
 
-    assert_eq!(pending_id(&controller, tab_id), None);
+    receive(
+        &mut controller,
+        tab_id,
+        permission(2, PAGE, PagePermission::Push),
+    );
+    assert_eq!(pending_id(&controller, tab_id), Some(1));
     assert_eq!(
         drain(&mut controller),
         vec![TabCommand::new(
             tab_id,
-            answer(1, PageRequestAnswer::Decline)
+            answer(2, PageRequestAnswer::Decline)
         )]
     );
 }
@@ -619,10 +626,16 @@ fn a_remembered_permission_decision_answers_later_requests_from_the_site() {
     receive(
         &mut controller,
         tab_id,
-        permission(4, PAGE, PagePermission::Notifications),
+        permission(4, PAGE, PagePermission::Push),
+    );
+    receive(
+        &mut controller,
+        tab_id,
+        permission(5, PAGE, PagePermission::Notifications),
     );
 
-    // Request 4 is for notifications, which are denied without a prompt anyway.
+    // Request 4 is for push, which is denied without a prompt; request 5 is for notifications
+    // (a different promptable permission on the same origin) and stays queued behind request 3.
     assert_eq!(
         drain(&mut controller),
         vec![
@@ -866,7 +879,7 @@ const EVERY_PERMISSION: [PagePermission; 14] = [
 ];
 
 #[test]
-fn storage_camera_microphone_and_geolocation_are_asked_and_the_rest_denied_without_asking() {
+fn offered_permissions_are_asked_and_the_rest_denied_without_asking() {
     for (index, feature) in EVERY_PERMISSION.into_iter().enumerate() {
         let (mut controller, tab_id) = ready_controller();
         let id = index as u64 + 1;
@@ -875,13 +888,14 @@ fn storage_camera_microphone_and_geolocation_are_asked_and_the_rest_denied_witho
         // media-capture: camera and microphone are asked too, on macOS (the only platform
         // where pages can use them).
         let capture = matches!(feature, PagePermission::Camera | PagePermission::Microphone);
-        // clipboard: reading the clipboard is not asked, whichever way the gate is set here;
-        // `clipboard_reading_is_not_asked_while_script_reads_are_off` says why.
-        if feature == PagePermission::PersistentStorage
-            || (capture && cfg!(target_os = "macos"))
+        if matches!(
+            feature,
+            PagePermission::PersistentStorage | PagePermission::Notifications
+        ) || (capture && cfg!(target_os = "macos"))
             || (feature == PagePermission::Geolocation && GEOLOCATION_OFFERED)
+            || (feature == PagePermission::ClipboardRead && CLIPBOARD_READ_FRAME_GATE)
         {
-            assert!(feature.is_promptable());
+            assert!(feature.is_promptable(), "{feature:?}");
             assert_eq!(pending_id(&controller, tab_id), Some(id), "{feature:?}");
             assert!(drain(&mut controller).is_empty(), "{feature:?}");
         } else {
@@ -900,18 +914,14 @@ fn storage_camera_microphone_and_geolocation_are_asked_and_the_rest_denied_witho
 }
 
 // clipboard
-/// Pins a script's clipboard read as never asked (the password manager's copied passwords depend
-/// on it). Unlike a check that follows the constant, this fails when `CLIPBOARD_READ_FRAME_GATE`
-/// is turned on: whoever does that works through the checklist in the constant's doc comment and
-/// changes this test and the one above in the same commit.
+/// Pins script clipboard reads as offered behind `PagePermission::ClipboardRead` now that
+/// `CLIPBOARD_READ_FRAME_GATE` is on (with the engine frame gate and sensitive-pasteboard guard).
 #[test]
-fn clipboard_reading_is_not_asked_while_script_reads_are_off() {
+fn clipboard_reading_is_asked_when_frame_gate_is_on() {
     let reads_gate = CLIPBOARD_READ_FRAME_GATE;
-    assert!(
-        !reads_gate,
-        "CLIPBOARD_READ_FRAME_GATE is on: work through its turn-on checklist and change this test"
-    );
-    assert!(!PagePermission::ClipboardRead.is_promptable());
+    assert!(reads_gate, "CLIPBOARD_READ_FRAME_GATE should be on");
+    assert!(PagePermission::ClipboardRead.is_promptable());
+    assert!(PagePermission::ClipboardRead.names_its_asker());
 
     let (mut controller, tab_id) = ready_controller();
     receive(
@@ -919,14 +929,49 @@ fn clipboard_reading_is_not_asked_while_script_reads_are_off() {
         tab_id,
         permission(1, PAGE, PagePermission::ClipboardRead),
     );
-    assert_eq!(pending_id(&controller, tab_id), None);
+    assert_eq!(pending_id(&controller, tab_id), Some(1));
+    assert!(drain(&mut controller).is_empty());
+}
+
+// notifications
+#[test]
+fn notifications_are_queued_in_order_drained_once_and_dropped_on_tab_close() {
+    let (mut controller, first_tab) = ready_controller();
+    let second_tab = controller.open_tab();
+    commit_page(&mut controller, second_tab, "https://chat.example/");
+
+    let first = PageNotification {
+        title: "New message".to_owned(),
+        body: "Hello".to_owned(),
+        origin: "https://example.com".to_owned(),
+        tag: "msg-1".to_owned(),
+    };
+    let second = PageNotification {
+        title: "Reply".to_owned(),
+        body: "World".to_owned(),
+        origin: "https://chat.example".to_owned(),
+        tag: String::new(),
+    };
+
+    assert!(!controller.handle_event(first_tab, BrowserEvent::NotificationShown(first.clone())));
+    assert!(!controller.handle_event(second_tab, BrowserEvent::NotificationShown(second.clone())));
+    // Unknown tabs are ignored.
+    assert!(!controller.handle_event(
+        TabId::new(999),
+        BrowserEvent::NotificationShown(first.clone())
+    ));
+
     assert_eq!(
-        drain(&mut controller),
-        vec![TabCommand::new(
-            tab_id,
-            answer(1, PageRequestAnswer::Decline)
-        )]
+        controller.take_notifications(),
+        vec![(first_tab, first.clone()), (second_tab, second.clone())]
     );
+    assert!(controller.take_notifications().is_empty());
+
+    // Closing a tab drops any queued notifications belonging to it.
+    controller.handle_event(first_tab, BrowserEvent::NotificationShown(first));
+    controller.handle_event(second_tab, BrowserEvent::NotificationShown(second.clone()));
+    assert_eq!(controller.close_tab(first_tab), CloseTabOutcome::Closed);
+    assert_eq!(controller.take_notifications(), vec![(second_tab, second)]);
 }
 
 #[test]

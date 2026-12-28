@@ -18,16 +18,25 @@ use ui_sync::sync_ui;
 
 mod about;
 mod accessibility; // a11y-1: the shown tab's page, read by assistive technology
+#[allow(dead_code)]
+mod autofill;
 mod automated_render; // orbit-view
+#[allow(dead_code)]
+mod backup;
+#[allow(dead_code)]
+mod boosts;
 // activation (tabs lane)
 mod activation;
 mod bookmarks;
 mod callback_scope;
 mod callbacks;
+#[allow(dead_code)]
+mod capture;
 mod cli;
 mod clipboard;
 // devtools: the JavaScript console window
 mod console;
+mod containers;
 // controls
 mod controls;
 mod crash_handler;
@@ -41,6 +50,8 @@ mod dock_icon; // themes: the Dock icon follows the theme
 mod downloads; // downloads-ui lane
 mod energy; // energy-1
 mod engine;
+mod extensions;
+mod features_ui;
 mod filter_lists; // blocklists
 mod find;
 mod first_run;
@@ -77,12 +88,16 @@ mod media_isolation;
 mod media_session;
 mod menus;
 mod nav; // nav-basics
+mod notifications;
 // openurl
 mod openurl;
 mod orbit; // orbit-view
+#[allow(dead_code)]
+mod page_extras;
 mod page_info; // site-data: the Page Info window
 mod page_requests; // dialogs
 mod panic_hook;
+mod passkeys;
 // private-windows
 mod private;
 // tabs opened and closed by pages
@@ -97,11 +112,15 @@ mod post_run;
 mod power; // energy-1
 mod profile;
 mod profile_data;
+#[allow(dead_code)]
+mod profiles;
 // protections-ui: the shield panel, the per-site exceptions and the Settings Privacy block.
 mod protections;
 // print: the Print window, the full-page capture and the print panel
 mod print;
 mod quit;
+#[allow(dead_code)]
+mod reading;
 mod rendering;
 mod rich_pasteboard; // txt-2: the rich half of the system clipboard
 mod screen_metrics;
@@ -110,6 +129,8 @@ mod session;
 mod settings;
 mod shortcuts;
 mod shutdown;
+mod split_view;
+mod spotlight;
 mod swipe; // gestures: the trackpad swipe recogniser's desktop side
 // tabs
 mod tab_close;
@@ -127,8 +148,12 @@ mod tab_snapshots; // tab-snapshots lane
 mod tab_strip; // tabs-plus
 mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
+mod toolbar_customise;
 mod ui_sync;
+mod updates;
 mod view_source; // sh-pages
+mod web_apps;
+mod workspaces;
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     // (1) Before the content-process branch, so that content processes report their crashes
@@ -444,6 +469,36 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     // find
     find::connect_find_bar(&window, Rc::clone(&controller));
 
+    // Browser features wired into Mercury Tools and runtime hooks
+    {
+        let profile_root = profile.paths.as_ref().map(|paths| paths.root.as_path());
+        let profiles_parent = profile_root.and_then(|root| root.parent());
+        let current_exe = std::env::current_exe().ok();
+        containers::install(profile_root);
+        workspaces::install(profile_root);
+        toolbar_customise::install(profile_root);
+        reading::install(profile_root);
+        boosts::install(profile_root);
+        page_extras::install(profile_root);
+        autofill::install(profile_root, options.private);
+        profiles::install(profiles_parent);
+        web_apps::install(
+            profile_root.map(|root| root.join("web-apps")).as_deref(),
+            current_exe.as_deref(),
+        );
+        passkeys::install(options.is_automated(), options.private);
+        extensions::install(profile_root, options.private);
+        notifications::install(options.is_automated(), options.private);
+        spotlight::install(!options.private, options.is_automated(), options.private);
+        if !options.is_automated() && !options.private {
+            spotlight::install_handoff_delegate();
+        }
+        features_ui::install(
+            Rc::clone(&controller),
+            profile.paths.as_ref().map(|paths| paths.root.clone()),
+        );
+    }
+
     let mut timers = Vec::new();
     timers.extend(session_timer); // session
     timers.extend(automated_render::start(&window, options.is_automated())); // orbit-view
@@ -516,6 +571,10 @@ fn runtime_options(options: &LaunchOptions, profile: &ActiveProfile) -> RuntimeO
         http_disk_cache_dir: profile.http_cache_dir(),
         // page-1: the screen wake lock's OS side (only an interactive macOS launch has one).
         display_awake: media_session::display_awake(media_session::uses_system_services(options)),
+        // clipboard: refuse script clipboard reads while a password secret is on the pasteboard.
+        sensitive_pasteboard_active: Some(talaria_servo::SensitivePasteboardGuard::new(
+            passwords::sensitive_pasteboard_active(),
+        )),
         // settings-ui: filled in by `settings::with_privacy`.
         ..RuntimeOptions::default()
     }
@@ -722,9 +781,11 @@ mod tests {
             runtime_options.display_awake.is_some(),
             media_session::uses_system_services(&options) && cfg!(target_os = "macos")
         );
+        assert!(runtime_options.sensitive_pasteboard_active.is_some());
         assert_eq!(
             RuntimeOptions {
                 display_awake: None,
+                sensitive_pasteboard_active: None,
                 ..runtime_options
             },
             RuntimeOptions {

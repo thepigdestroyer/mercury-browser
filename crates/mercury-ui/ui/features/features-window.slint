@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// Unified browser tools window hosting Workspaces & Containers & Toolbar customisation,
+// Reading List, Boosts & Page Extras, Autofill, Backup & Profiles & Web Apps, and
+// Passkeys & Extensions & Spotlight.
+
+import { ScrollView } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import {
+    ContainerItemUi,
+    ToolbarItemUi,
+    WorkspaceItemUi,
+    WorkspacesAndContainersSection,
+} from "../workspace/workspace-panels.slint";
+import {
+    BookmarkletRowUi,
+    BoostRowUi,
+    BoostsAndExtrasSection,
+    PageNoteUi,
+    PageWatchRowUi,
+    ReadingListPanel,
+    ReadingListRowUi,
+} from "../extras/extras-panels.slint";
+import {
+    AutofillProfileRowUi,
+    AutofillSection,
+    BackupAndProfilesSection,
+    BrowserProfileRowUi,
+    WebAppRowUi,
+} from "../profile/profile-panels.slint";
+import {
+    ExtensionRowUi,
+    ExtensionsAndSpotlightSection,
+    PasskeyRowUi,
+    PasskeysBlock,
+} from "../addons/addons-panels.slint";
+
+export {
+    AutofillProfileRowUi,
+    BookmarkletRowUi,
+    BoostRowUi,
+    BrowserProfileRowUi,
+    ContainerItemUi,
+    ExtensionRowUi,
+    PageNoteUi,
+    PageWatchRowUi,
+    PasskeyRowUi,
+    ReadingListRowUi,
+    ToolbarItemUi,
+    WebAppRowUi,
+    WorkspaceItemUi,
+}
+
+component NavRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 6px;
+    background: root.selected ? ChromePalette.tab-active
+        : (touch.has-hover ? ChromePalette.button-hover : transparent);
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        alignment: start;
+
+        Text {
+            text: root.label;
+            color: ChromePalette.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component FeaturesWindow inherits Window {
+    title: "Mercury Tools";
+    preferred-width: 820px;
+    preferred-height: 620px;
+    min-width: 640px;
+    min-height: 460px;
+    background: ChromePalette.window-background;
+
+    in-out property <int> section: 0;
+
+    // 0: Workspaces, Containers & Toolbar
+    in property <[WorkspaceItemUi]> workspaces;
+    in-out property <string> new-workspace-name;
+    in-out property <int> new-workspace-icon-index: 0;
+    in property <string> workspace-problem;
+    in property <[ContainerItemUi]> containers;
+    in-out property <string> new-container-name;
+    in-out property <int> new-container-colour-index: 0;
+    in-out property <int> new-container-icon-index: 0;
+    in property <string> container-problem;
+    in property <[ToolbarItemUi]> toolbar-items;
+    in property <string> workspace-status;
+
+    callback workspace-selected(int);
+    callback workspace-created(string, string);
+    callback workspace-deleted(int);
+    callback container-created(string, string, string);
+    callback container-deleted(int);
+    callback container-tab-opened(int);
+    callback toolbar-item-toggled(string);
+    callback toolbar-item-moved(string, int);
+    callback toolbar-reset-requested();
+
+    // 1: Reading List
+    in property <[ReadingListRowUi]> reading-items;
+    in-out property <bool> reading-unread-only: false;
+    in property <bool> reading-can-add-current: true;
+    in property <string> reading-status;
+
+    callback reading-toggle-unread-only(bool);
+    callback reading-add-current-page();
+    callback reading-open-item(string);
+    callback reading-toggle-read(string, bool);
+    callback reading-remove-item(string);
+
+    // 2: Boosts & Page Extras
+    in property <[BoostRowUi]> boosts;
+    in-out property <string> boost-host;
+    in-out property <string> boost-css;
+    in-out property <string> boost-js;
+    in-out property <bool> boost-enabled: true;
+    in property <[PageNoteUi]> notes;
+    in-out property <string> note-url;
+    in-out property <string> note-text;
+    in property <[BookmarkletRowUi]> bookmarklets;
+    in-out property <string> bookmarklet-name;
+    in-out property <string> bookmarklet-source;
+    in property <[PageWatchRowUi]> watches;
+    in-out property <string> watch-url;
+    in-out property <string> watch-title;
+    in property <string> extras-status;
+
+    callback save-boost(string, string, string, bool);
+    callback edit-boost(int);
+    callback toggle-boost(string, bool);
+    callback remove-boost(string);
+    callback save-note(string, string);
+    callback edit-note(int);
+    callback remove-note(string);
+    callback add-bookmarklet(string, string);
+    callback run-bookmarklet(string);
+    callback remove-bookmarklet(string);
+    callback add-watch(string, string);
+    callback open-watch(string);
+    callback remove-watch(string);
+
+    // 3: Autofill
+    in property <[AutofillProfileRowUi]> autofill-profiles;
+    in-out property <bool> autofill-editor-open: false;
+    in-out property <string> autofill-draft-label;
+    in-out property <string> autofill-draft-full-name;
+    in-out property <string> autofill-draft-email;
+    in-out property <string> autofill-draft-phone;
+    in-out property <string> autofill-draft-street;
+    in-out property <string> autofill-draft-city;
+    in-out property <string> autofill-draft-region;
+    in-out property <string> autofill-draft-postal-code;
+    in-out property <string> autofill-draft-country;
+    in property <string> autofill-status;
+    in property <string> autofill-problem;
+
+    callback autofill-open-editor();
+    callback autofill-cancel-editor();
+    callback autofill-save-profile();
+    callback autofill-delete-profile(string);
+
+    // 4: Backup, Profiles & Web Apps
+    in-out property <string> backup-passphrase;
+    in property <string> backup-status;
+    in property <string> backup-problem;
+    in property <bool> backup-busy: false;
+    in property <[BrowserProfileRowUi]> browser-profiles;
+    in-out property <string> new-profile-name;
+    in property <string> profile-status;
+    in property <string> profile-problem;
+    in property <[WebAppRowUi]> web-apps;
+    in-out property <string> new-web-app-name;
+    in-out property <string> new-web-app-url;
+    in property <string> web-app-status;
+    in property <string> web-app-problem;
+
+    callback create-backup();
+    callback restore-backup();
+    callback create-browser-profile(string);
+    callback switch-browser-profile(string);
+    callback delete-browser-profile(string);
+    callback install-web-app(string, string);
+    callback uninstall-web-app(string);
+
+    // 5: Passkeys, Extensions & Spotlight
+    in property <[PasskeyRowUi]> passkeys;
+    in property <string> passkeys-storage-note;
+    in property <string> passkeys-status;
+    in property <[ExtensionRowUi]> extensions;
+    in property <string> extensions-status;
+    in-out property <bool> spotlight-enabled: true;
+    in property <bool> spotlight-available: true;
+    in property <string> spotlight-status;
+
+    callback delete-passkey(string, string);
+    callback export-passkeys();
+    callback import-passkeys();
+    callback load-unpacked-extension();
+    callback toggle-extension(string, bool);
+    callback remove-extension(string);
+    callback spotlight-toggled(bool);
+    callback reindex-spotlight();
+
+    HorizontalLayout {
+        Rectangle {
+            width: 200px;
+            background: ChromePalette.toolbar-background;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                alignment: start;
+
+                NavRow {
+                    label: "Workspaces & Toolbar";
+                    selected: root.section == 0;
+                    clicked => { root.section = 0; }
+                }
+                NavRow {
+                    label: "Reading List";
+                    selected: root.section == 1;
+                    clicked => { root.section = 1; }
+                }
+                NavRow {
+                    label: "Boosts & Extras";
+                    selected: root.section == 2;
+                    clicked => { root.section = 2; }
+                }
+                NavRow {
+                    label: "Autofill";
+                    selected: root.section == 3;
+                    clicked => { root.section = 3; }
+                }
+                NavRow {
+                    label: "Backup & Profiles";
+                    selected: root.section == 4;
+                    clicked => { root.section = 4; }
+                }
+                NavRow {
+                    label: "Passkeys & Extensions";
+                    selected: root.section == 5;
+                    clicked => { root.section = 5; }
+                }
+            }
+        }
+
+        Rectangle {
+            width: 1px;
+            background: ChromePalette.toolbar-divider;
+        }
+
+        ScrollView {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+                alignment: start;
+
+                if root.section == 0 : WorkspacesAndContainersSection {
+                    workspaces: root.workspaces;
+                    new-workspace-name <=> root.new-workspace-name;
+                    new-workspace-icon-index <=> root.new-workspace-icon-index;
+                    workspace-problem: root.workspace-problem;
+                    containers: root.containers;
+                    new-container-name <=> root.new-container-name;
+                    new-container-colour-index <=> root.new-container-colour-index;
+                    new-container-icon-index <=> root.new-container-icon-index;
+                    container-problem: root.container-problem;
+                    toolbar-items: root.toolbar-items;
+                    status: root.workspace-status;
+                    workspace-selected(id) => { root.workspace-selected(id); }
+                    workspace-created(name, icon) => { root.workspace-created(name, icon); }
+                    workspace-deleted(id) => { root.workspace-deleted(id); }
+                    container-created(name, colour, icon) => { root.container-created(name, colour, icon); }
+                    container-deleted(id) => { root.container-deleted(id); }
+                    container-tab-opened(id) => { root.container-tab-opened(id); }
+                    toolbar-item-toggled(id) => { root.toolbar-item-toggled(id); }
+                    toolbar-item-moved(id, dir) => { root.toolbar-item-moved(id, dir); }
+                    toolbar-reset-requested => { root.toolbar-reset-requested(); }
+                }
+
+                if root.section == 1 : ReadingListPanel {
+                    items: root.reading-items;
+                    unread-only <=> root.reading-unread-only;
+                    can-add-current: root.reading-can-add-current;
+                    status: root.reading-status;
+                    toggle-unread-only(v) => { root.reading-toggle-unread-only(v); }
+                    add-current-page => { root.reading-add-current-page(); }
+                    open-item(url) => { root.reading-open-item(url); }
+                    toggle-read(url, read) => { root.reading-toggle-read(url, read); }
+                    remove-item(url) => { root.reading-remove-item(url); }
+                    close => { root.section = 0; }
+                }
+
+                if root.section == 2 : BoostsAndExtrasSection {
+                    boosts: root.boosts;
+                    boost-host <=> root.boost-host;
+                    boost-css <=> root.boost-css;
+                    boost-js <=> root.boost-js;
+                    boost-enabled <=> root.boost-enabled;
+                    notes: root.notes;
+                    note-url <=> root.note-url;
+                    note-text <=> root.note-text;
+                    bookmarklets: root.bookmarklets;
+                    bookmarklet-name <=> root.bookmarklet-name;
+                    bookmarklet-source <=> root.bookmarklet-source;
+                    watches: root.watches;
+                    watch-url <=> root.watch-url;
+                    watch-title <=> root.watch-title;
+                    status: root.extras-status;
+                    save-boost(host, css, js, enabled) => { root.save-boost(host, css, js, enabled); }
+                    edit-boost(idx) => { root.edit-boost(idx); }
+                    toggle-boost(host, enabled) => { root.toggle-boost(host, enabled); }
+                    remove-boost(host) => { root.remove-boost(host); }
+                    save-note(url, text) => { root.save-note(url, text); }
+                    edit-note(idx) => { root.edit-note(idx); }
+                    remove-note(url) => { root.remove-note(url); }
+                    add-bookmarklet(name, source) => { root.add-bookmarklet(name, source); }
+                    run-bookmarklet(name) => { root.run-bookmarklet(name); }
+                    remove-bookmarklet(name) => { root.remove-bookmarklet(name); }
+                    add-watch(url, title) => { root.add-watch(url, title); }
+                    open-watch(url) => { root.open-watch(url); }
+                    remove-watch(url) => { root.remove-watch(url); }
+                }
+
+                if root.section == 3 : AutofillSection {
+                    profiles: root.autofill-profiles;
+                    editor-open <=> root.autofill-editor-open;
+                    draft-label <=> root.autofill-draft-label;
+                    draft-full-name <=> root.autofill-draft-full-name;
+                    draft-email <=> root.autofill-draft-email;
+                    draft-phone <=> root.autofill-draft-phone;
+                    draft-street <=> root.autofill-draft-street;
+                    draft-city <=> root.autofill-draft-city;
+                    draft-region <=> root.autofill-draft-region;
+                    draft-postal-code <=> root.autofill-draft-postal-code;
+                    draft-country <=> root.autofill-draft-country;
+                    status: root.autofill-status;
+                    problem: root.autofill-problem;
+                    open-editor => { root.autofill-open-editor(); }
+                    cancel-editor => { root.autofill-cancel-editor(); }
+                    save-profile => { root.autofill-save-profile(); }
+                    delete-profile(id) => { root.autofill-delete-profile(id); }
+                }
+
+                if root.section == 4 : BackupAndProfilesSection {
+                    backup-passphrase <=> root.backup-passphrase;
+                    backup-status: root.backup-status;
+                    backup-problem: root.backup-problem;
+                    backup-busy: root.backup-busy;
+                    profiles: root.browser-profiles;
+                    new-profile-name <=> root.new-profile-name;
+                    profile-status: root.profile-status;
+                    profile-problem: root.profile-problem;
+                    web-apps: root.web-apps;
+                    new-web-app-name <=> root.new-web-app-name;
+                    new-web-app-url <=> root.new-web-app-url;
+                    web-app-status: root.web-app-status;
+                    web-app-problem: root.web-app-problem;
+                    create-backup => { root.create-backup(); }
+                    restore-backup => { root.restore-backup(); }
+                    create-profile(name) => { root.create-browser-profile(name); }
+                    switch-profile(id) => { root.switch-browser-profile(id); }
+                    delete-profile(id) => { root.delete-browser-profile(id); }
+                    install-web-app(name, url) => { root.install-web-app(name, url); }
+                    uninstall-web-app(id) => { root.uninstall-web-app(id); }
+                }
+
+                if root.section == 5 : VerticalLayout {
+                    spacing: 20px;
+
+                    PasskeysBlock {
+                        passkeys: root.passkeys;
+                        storage-note: root.passkeys-storage-note;
+                        status: root.passkeys-status;
+                        delete-passkey(rp, id) => { root.delete-passkey(rp, id); }
+                        export-passkeys => { root.export-passkeys(); }
+                        import-passkeys => { root.import-passkeys(); }
+                    }
+
+                    ExtensionsAndSpotlightSection {
+                        extensions: root.extensions;
+                        extensions-status: root.extensions-status;
+                        spotlight-enabled <=> root.spotlight-enabled;
+                        spotlight-available: root.spotlight-available;
+                        spotlight-status: root.spotlight-status;
+                        load-unpacked => { root.load-unpacked-extension(); }
+                        toggle-extension(id, en) => { root.toggle-extension(id, en); }
+                        remove-extension(id) => { root.remove-extension(id); }
+                        spotlight-toggled(en) => { root.spotlight-toggled(en); }
+                        reindex-spotlight => { root.reindex-spotlight(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -69,8 +69,8 @@ pub use back_list::{
 };
 pub use browser::{
     BrowserCommand, BrowserEvent, BrowserState, ConsoleLevel, DownloadOffer, DownloadSignal,
-    FieldFocusInfo, FieldInputType, LoadState, PasswordSubmittedInfo, PointerButton,
-    PointerButtonAction, display_origin, placeholder_title,
+    FieldFocusInfo, FieldInputType, LoadState, PageNotification, PasswordSubmittedInfo,
+    PointerButton, PointerButtonAction, display_origin, placeholder_title,
 };
 // media-capture
 pub use capture::CaptureAccess;

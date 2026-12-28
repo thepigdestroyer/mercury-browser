@@ -27,7 +27,7 @@ use mercury_ui::{
     PasswordManagerUi, ProtectionRow, SearchEngineRow, SettingsWindow, SiteDataRow,
     SitePermissionRow,
 };
-use slint::platform::{PointerEventButton, WindowEvent};
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use AccessibleRole as Role;
@@ -164,7 +164,15 @@ fn the_about_window_reads_its_lines_then_its_three_links_then_the_attribution() 
         "the AboutSlint attribution text is read"
     );
     let buttons = names(&nodes, Role::Button);
-    assert_eq!(buttons, ["Licence", "Third-party notices", "Source code"]);
+    assert_eq!(
+        buttons,
+        [
+            "Licence",
+            "Third-party notices",
+            "Source code",
+            "Check for updates",
+        ]
+    );
     // Each link says what pressing it does, which its short caption does not.
     for (label, description) in [
         ("Licence", "Opens the licence terms in a new tab."),
@@ -176,11 +184,63 @@ fn the_about_window_reads_its_lines_then_its_three_links_then_the_attribution() 
             "Source code",
             "Opens the source code of this version in a new tab.",
         ),
+        (
+            "Check for updates",
+            "Checks whether a newer version of Mercury Browser is available.",
+        ),
     ] {
         let link = find(&nodes, Role::Button, label);
         assert_eq!(link.description, description, "{label}");
         assert!(link.enabled, "{label}");
     }
+}
+
+#[test]
+fn the_about_window_update_controls_reflect_checking_status_and_download() {
+    let window = about_window("");
+    let checks = Rc::new(RefCell::new(0usize));
+    window.on_check_for_updates({
+        let checks = Rc::clone(&checks);
+        move || *checks.borrow_mut() += 1
+    });
+    let downloads = Rc::new(RefCell::new(Vec::<String>::new()));
+    window.on_open_update_download({
+        let downloads = Rc::clone(&downloads);
+        move |url| downloads.borrow_mut().push(url.to_string())
+    });
+
+    // Initially enabled and no Download button or status text.
+    let nodes = a11y::reading_order(&window);
+    assert!(find(&nodes, Role::Button, "Check for updates").enabled);
+    assert!(absent(&nodes, Role::Button, "Download update"));
+
+    press(&window, Role::Button, "Check for updates");
+    assert_eq!(*checks.borrow(), 1);
+
+    // While checking, the button is disabled and ignores default action.
+    window.set_update_checking(true);
+    window.set_update_status("Checking for updates…".into());
+    a11y::open_window(&window, 380.0, window.get_wanted_height());
+    let nodes = a11y::reading_order(&window);
+    assert!(!find(&nodes, Role::Button, "Check for updates").enabled);
+    find(&nodes, Role::Text, "Checking for updates…");
+    press(&window, Role::Button, "Check for updates");
+    assert_eq!(*checks.borrow(), 1);
+
+    // When a verified update is available, Download update appears and fires with the URL.
+    let url =
+        "https://github.com/thepigdestroyer/mercury-browser/releases/download/v0.3.0/Mercury.dmg";
+    window.set_update_checking(false);
+    window.set_update_status("Version 0.3.0 is available.".into());
+    window.set_update_download_url(url.into());
+    a11y::open_window(&window, 380.0, window.get_wanted_height());
+    let nodes = a11y::reading_order(&window);
+    a11y::assert_labelled_except(&nodes, "the About window with an update", SLINT_ATTRIBUTION);
+    a11y::assert_bounds(&nodes, a11y::window_size(&window));
+    find(&nodes, Role::Text, "Version 0.3.0 is available.");
+    assert!(find(&nodes, Role::Button, "Download update").enabled);
+    press(&window, Role::Button, "Download update");
+    assert_eq!(*downloads.borrow(), [url]);
 }
 
 #[test]
@@ -2212,6 +2272,236 @@ fn an_empty_folder_of_the_manager_says_so() {
     find(&nodes, Role::Text, "This folder is empty.");
     assert!(rows_of(&nodes, "Folder contents").is_empty());
     assert!(!find(&nodes, Role::Button, "Delete").enabled);
+}
+
+fn send_key(window: &impl ComponentHandle, key: Key) {
+    let text: SharedString = key.into();
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+#[test]
+fn keyboard_navigation_scrolls_a_long_bookmarks_folder_list() {
+    let window = manager_window();
+    let folders: Vec<BookmarkMenuRow> = (0..120)
+        .map(|i| menu_row(&format!("Folder {i}"), "", BookmarkRowKind::Folder, 0))
+        .collect();
+    window.set_folders(ModelRc::new(VecModel::from(folders)));
+    window.set_folder_index(0);
+    let log = manager_log(&window);
+
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folders");
+    assert!(visible.iter().any(|row| row.label == "Folder 0"));
+    assert!(
+        !visible.iter().any(|row| row.label == "Folder 119"),
+        "Folder 119 starts off screen"
+    );
+
+    // Activating a folder focuses the folders list so keyboard navigation works directly.
+    press(&window, Role::ListItem, "Folder 0");
+    assert_eq!(entries(&log), ["folder-selected 0"]);
+
+    send_key(&window, Key::DownArrow);
+    assert_eq!(window.get_folder_index(), 1);
+    let nodes = a11y::reading_order(&window);
+    assert_eq!(
+        rows_of(&nodes, "Folders")
+            .into_iter()
+            .find(|row| row.label == "Folder 1")
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+
+    // PageDown advances past the first screenful.
+    send_key(&window, Key::PageDown);
+    send_key(&window, Key::PageDown);
+    let paged_index = window.get_folder_index();
+    assert!(paged_index > 10, "PageDown moved to folder {paged_index}");
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folders");
+    assert!(
+        !visible.iter().any(|row| row.label == "Folder 0"),
+        "PageDown scrolled Folder 0 out of the tree"
+    );
+    assert_eq!(
+        visible
+            .iter()
+            .find(|row| row.label == format!("Folder {paged_index}"))
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+
+    // End jumps to the last folder and brings it into the accessibility tree inside the list.
+    send_key(&window, Key::End);
+    assert_eq!(window.get_folder_index(), 119);
+    let nodes = a11y::reading_order(&window);
+    let list = find(&nodes, Role::List, "Folders");
+    let visible = rows_of(&nodes, "Folders");
+    let last = visible
+        .iter()
+        .find(|row| row.label == "Folder 119")
+        .expect("End brought Folder 119 into the tree");
+    assert_eq!(last.selected, Some(true));
+    assert_eq!(last.item, Some((119, 120)));
+    a11y::assert_inside(last, list);
+
+    // PageUp steps back upward from the bottom.
+    send_key(&window, Key::PageUp);
+    let after_page_up = window.get_folder_index();
+    assert!(
+        after_page_up < 119,
+        "PageUp stepped up to folder {after_page_up}"
+    );
+    let nodes = a11y::reading_order(&window);
+    assert_eq!(
+        rows_of(&nodes, "Folders")
+            .into_iter()
+            .find(|row| row.label == format!("Folder {after_page_up}"))
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+
+    // Home returns to Folder 0.
+    send_key(&window, Key::Home);
+    assert_eq!(window.get_folder_index(), 0);
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folders");
+    assert_eq!(
+        visible
+            .iter()
+            .find(|row| row.label == "Folder 0")
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+    assert!(
+        !visible.iter().any(|row| row.label == "Folder 119"),
+        "Home scrolled Folder 119 back out of the tree"
+    );
+}
+
+#[test]
+fn keyboard_navigation_scrolls_a_long_bookmarks_contents_list() {
+    let window = manager_window();
+    let rows: Vec<BookmarkMenuRow> = (0..120)
+        .map(|i| {
+            menu_row(
+                &format!("Bookmark {i}"),
+                &format!("https://example.com/{i}"),
+                BookmarkRowKind::Bookmark,
+                0,
+            )
+        })
+        .collect();
+    window.set_rows(ModelRc::new(VecModel::from(rows)));
+    window.set_row_index(0);
+    window.invoke_focus_list();
+
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folder contents");
+    assert!(visible.iter().any(|row| row.label == "Bookmark 0"));
+    assert!(
+        !visible.iter().any(|row| row.label == "Bookmark 119"),
+        "Bookmark 119 starts off screen"
+    );
+
+    send_key(&window, Key::DownArrow);
+    assert_eq!(window.get_row_index(), 1);
+
+    // PageDown scrolls past the initial screenful and keeps the selected row visible.
+    send_key(&window, Key::PageDown);
+    send_key(&window, Key::PageDown);
+    let paged_index = window.get_row_index();
+    assert!(paged_index > 10, "PageDown moved to row {paged_index}");
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folder contents");
+    assert!(
+        !visible.iter().any(|row| row.label == "Bookmark 0"),
+        "PageDown scrolled Bookmark 0 out of the tree"
+    );
+    assert_eq!(
+        visible
+            .iter()
+            .find(|row| row.label == format!("Bookmark {paged_index}"))
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+
+    // End jumps to the bottom and brings Bookmark 119 into the accessibility tree inside the list.
+    send_key(&window, Key::End);
+    assert_eq!(window.get_row_index(), 119);
+    let nodes = a11y::reading_order(&window);
+    let list = find(&nodes, Role::List, "Folder contents");
+    let visible = rows_of(&nodes, "Folder contents");
+    let last = visible
+        .iter()
+        .find(|row| row.label == "Bookmark 119")
+        .expect("End brought Bookmark 119 into the tree");
+    assert_eq!(last.selected, Some(true));
+    assert_eq!(last.item, Some((119, 120)));
+    a11y::assert_inside(last, list);
+
+    // PageUp steps back upward from the bottom.
+    send_key(&window, Key::PageUp);
+    let after_page_up = window.get_row_index();
+    assert!(
+        after_page_up < 119,
+        "PageUp stepped up to row {after_page_up}"
+    );
+    let nodes = a11y::reading_order(&window);
+    assert_eq!(
+        rows_of(&nodes, "Folder contents")
+            .into_iter()
+            .find(|row| row.label == format!("Bookmark {after_page_up}"))
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+
+    // Home returns to Bookmark 0.
+    send_key(&window, Key::Home);
+    assert_eq!(window.get_row_index(), 0);
+    let nodes = a11y::reading_order(&window);
+    let visible = rows_of(&nodes, "Folder contents");
+    assert_eq!(
+        visible
+            .iter()
+            .find(|row| row.label == "Bookmark 0")
+            .and_then(|row| row.selected),
+        Some(true)
+    );
+    assert!(
+        !visible.iter().any(|row| row.label == "Bookmark 119"),
+        "Home scrolled Bookmark 119 back out of the tree"
+    );
+
+    // Moving a row with Alt+DownArrow (which invokes `move-down`) reveals the target row.
+    window.on_move_down({
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                window.set_row_index(119);
+            }
+        }
+    });
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Alt.into(),
+    });
+    send_key(&window, Key::DownArrow);
+    window.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Alt.into(),
+    });
+    let nodes = a11y::reading_order(&window);
+    assert_eq!(
+        rows_of(&nodes, "Folder contents")
+            .into_iter()
+            .find(|row| row.label == "Bookmark 119")
+            .and_then(|row| row.selected),
+        Some(true)
+    );
 }
 
 #[test]

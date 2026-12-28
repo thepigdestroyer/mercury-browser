@@ -33,6 +33,62 @@ component LinkText inherits Text {
     }
 }
 
+component AboutButton inherits Rectangle {
+    in property <string> label;
+    in property <string> hint;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    callback clicked;
+
+    height: 24px;
+    min-width: caption.preferred-width + 20px;
+    border-radius: 6px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: ChromePalette.field-border;
+    background: !root.enabled
+        ? ChromePalette.field-background
+        : root.primary
+            ? (touch.pressed ? ChromePalette.primary-button-pressed
+                : touch.has-hover ? ChromePalette.primary-button-hover
+                : ChromePalette.primary-button-background)
+            : (touch.pressed ? ChromePalette.button-pressed
+                : touch.has-hover ? ChromePalette.button-hover
+                : ChromePalette.field-background);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.hint;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    caption := Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.label;
+        color: !root.enabled
+            ? ChromePalette.disabled-text
+            : root.primary ? ChromePalette.primary-button-text : ChromePalette.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
 // "About Mercury Browser": a small window of its own, reached from the application menu and
 // from the browser menu. Its colours come from `ChromePalette`, so it follows the appearance
 // setting; the Rust side calls `settings::apply_chrome_theme` when it creates the window.
@@ -48,9 +104,15 @@ export component AboutWindow inherits Window {
     in property <string> licence-line;
     // Where Mercury came from (the credit `NOTICE` gives).
     in property <string> credit-line;
+    // Signed update-check status and verified download target.
+    in-out property <string> update-status: "";
+    in-out property <bool> update-checking: false;
+    in-out property <string> update-download-url: "";
     // The appearance setting, mirrored so that a change can be seen here.
     property <ChromeTheme> chrome-theme: ChromePalette.theme;
     callback open-link(AboutLink);
+    callback check-for-updates();
+    callback open-update-download(string);
     callback close-requested();
     out property <length> wanted-height: max(420px, content.preferred-height);
 
@@ -99,14 +161,16 @@ export component AboutWindow inherits Window {
         }
 
         content := VerticalLayout {
-            padding: 24px;
-            padding-bottom: 16px;
+            padding-top: 20px;
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-bottom: 14px;
             spacing: 6px;
             alignment: start;
 
             HorizontalLayout {
                 alignment: center;
-                height: 76px;
+                height: 72px;
 
                 MercuryMark { // themes
                     width: 72px;
@@ -203,6 +267,39 @@ export component AboutWindow inherits Window {
                         root.open-link(AboutLink.source-code);
                     }
                 }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                AboutButton {
+                    label: "Check for updates";
+                    hint: root.update-checking
+                        ? "Checking for a newer version of Mercury Browser."
+                        : "Checks whether a newer version of Mercury Browser is available.";
+                    enabled: !root.update-checking;
+                    clicked => {
+                        root.check-for-updates();
+                    }
+                }
+
+                if root.update-download-url != "": AboutButton {
+                    label: "Download update";
+                    hint: "Opens the verified update download in a new tab.";
+                    primary: true;
+                    clicked => {
+                        root.open-update-download(root.update-download-url);
+                    }
+                }
+            }
+
+            if root.update-status != "": Text {
+                text: root.update-status;
+                color: ChromePalette.text-secondary;
+                font-size: 11px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
             }
 
             Rectangle {

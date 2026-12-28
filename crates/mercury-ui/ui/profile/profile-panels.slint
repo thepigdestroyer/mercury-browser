@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// Settings sections for form autofill profiles, encrypted profile backup/restore,
+// multi-profile switching, and installed standalone Web Apps.
+// Colours come solely from `Palette` and `ChromePalette`; secret inputs use `SecretField`.
+
+import { Button, LineEdit, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { SecretField } from "../passwords/secret-field.slint";
+
+// One saved contact / address autofill profile shown in Settings.
+export struct AutofillProfileRowUi {
+    id: string,
+    label: string,
+    full-name: string,
+    email: string,
+    phone: string,
+    address-summary: string,
+}
+
+// One named browser profile listed in Settings.
+export struct BrowserProfileRowUi {
+    id: string,
+    name: string,
+    colour: string,
+    directory: string,
+    is-default: bool,
+    is-active: bool,
+}
+
+// One installed standalone Web App listed in Settings.
+export struct WebAppRowUi {
+    id: string,
+    name: string,
+    url: string,
+    launcher-path: string,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+component Problem inherits Text {
+    font-size: 12px;
+    color: ChromePalette.danger;
+    wrap: word-wrap;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: ChromePalette.separator;
+    accessible-role: none;
+}
+
+component LabelledField inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 12px;
+    alignment: stretch;
+
+    Text {
+        preferred-width: 130px;
+        min-width: 84px;
+        horizontal-stretch: 0;
+        text: root.label;
+        accessible-role: none;
+        color: Palette.foreground;
+        font-size: 12px;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+component AutofillProfileCard inherits Rectangle {
+    in property <AutofillProfileRowUi> entry;
+    callback delete-clicked();
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.alternate-background;
+    height: card-layout.preferred-height;
+    accessible-role: list-item;
+    accessible-label: root.entry.label;
+
+    card-layout := HorizontalLayout {
+        padding: 10px;
+        spacing: 10px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                Text {
+                    text: root.entry.label;
+                    font-size: 13px;
+                    font-weight: 650;
+                    color: Palette.foreground;
+                    overflow: elide;
+                }
+
+                if root.entry.full-name != "" && root.entry.full-name != root.entry.label: Text {
+                    text: root.entry.full-name;
+                    font-size: 12px;
+                    color: ChromePalette.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if root.entry.email != "" || root.entry.phone != "": HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                if root.entry.email != "": Text {
+                    text: root.entry.email;
+                    font-size: 12px;
+                    color: Palette.foreground;
+                    overflow: elide;
+                }
+
+                if root.entry.phone != "": Text {
+                    text: root.entry.phone;
+                    font-size: 12px;
+                    color: ChromePalette.text-secondary;
+                    overflow: elide;
+                }
+            }
+
+            if root.entry.address-summary != "": Text {
+                text: root.entry.address-summary;
+                font-size: 12px;
+                color: ChromePalette.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Button {
+                text: "Delete";
+                accessible-label: "Delete autofill profile " + root.entry.label;
+                accessible-description: "Removes saved autofill profile " + root.entry.label + ".";
+                clicked => {
+                    root.delete-clicked();
+                }
+            }
+        }
+    }
+}
+
+component BrowserProfileItem inherits Rectangle {
+    in property <BrowserProfileRowUi> entry;
+    callback switch-clicked();
+    callback delete-clicked();
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.entry.is-active ? ChromePalette.accent : Palette.border;
+    background: Palette.alternate-background;
+    height: item-layout.preferred-height;
+    accessible-role: list-item;
+    accessible-label: root.entry.name + (root.entry.is-active ? ", active" : "");
+
+    item-layout := HorizontalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                Text {
+                    text: root.entry.name;
+                    font-size: 13px;
+                    font-weight: 650;
+                    color: Palette.foreground;
+                    overflow: elide;
+                }
+
+                if root.entry.is-active: Text {
+                    text: "Active";
+                    font-size: 11px;
+                    font-weight: 650;
+                    color: ChromePalette.accent;
+                    vertical-alignment: center;
+                }
+
+                if root.entry.is-default && !root.entry.is-active: Text {
+                    text: "Default";
+                    font-size: 11px;
+                    color: ChromePalette.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.entry.directory != "": Text {
+                text: root.entry.directory;
+                font-size: 11px;
+                color: ChromePalette.text-secondary;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            HorizontalLayout {
+                spacing: 6px;
+
+                Button {
+                    text: "Switch";
+                    enabled: !root.entry.is-active;
+                    accessible-label: "Switch to profile " + root.entry.name;
+                    accessible-description: "Opens a Mercury Browser window for profile " + root.entry.name + ".";
+                    clicked => {
+                        if !root.entry.is-active {
+                            root.switch-clicked();
+                        }
+                    }
+                }
+
+                if !root.entry.is-default: Button {
+                    text: "Delete";
+                    enabled: !root.entry.is-active;
+                    accessible-label: "Delete profile " + root.entry.name;
+                    accessible-description: "Deletes profile " + root.entry.name + ".";
+                    clicked => {
+                        if !root.entry.is-active {
+                            root.delete-clicked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component WebAppItem inherits Rectangle {
+    in property <WebAppRowUi> app;
+    callback uninstall-clicked();
+
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.alternate-background;
+    height: app-layout.preferred-height;
+    accessible-role: list-item;
+    accessible-label: root.app.name + ", " + root.app.url;
+
+    app-layout := HorizontalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+
+            Text {
+                text: root.app.name;
+                font-size: 13px;
+                font-weight: 650;
+                color: Palette.foreground;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.app.url;
+                font-size: 12px;
+                color: ChromePalette.text-secondary;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Button {
+                text: "Uninstall";
+                accessible-label: "Uninstall Web App " + root.app.name;
+                accessible-description: "Removes the standalone launcher for " + root.app.name + ".";
+                clicked => {
+                    root.uninstall-clicked();
+                }
+            }
+        }
+    }
+}
+
+// Settings section for managing saved contact and address autofill profiles.
+export component AutofillSection inherits VerticalLayout {
+    in property <[AutofillProfileRowUi]> profiles;
+    in-out property <bool> editor-open: false;
+    in-out property <string> draft-label;
+    in-out property <string> draft-full-name;
+    in-out property <string> draft-email;
+    in-out property <string> draft-phone;
+    in-out property <string> draft-street;
+    in-out property <string> draft-city;
+    in-out property <string> draft-region;
+    in-out property <string> draft-postal-code;
+    in-out property <string> draft-country;
+    in property <string> status;
+    in property <string> problem;
+
+    callback open-editor();
+    callback cancel-editor();
+    callback save-profile();
+    callback delete-profile(string);
+
+    spacing: 12px;
+    accessible-role: groupbox;
+    accessible-label: "Autofill profiles";
+
+    SectionTitle {
+        text: "Autofill profiles";
+    }
+
+    Hint {
+        text: "Saved names, email addresses, phone numbers and postal addresses are only filled when you explicitly choose them.";
+    }
+
+    if root.profiles.length == 0: Hint {
+        text: "No saved autofill profiles.";
+    }
+
+    for row in root.profiles: AutofillProfileCard {
+        entry: row;
+        delete-clicked => {
+            root.delete-profile(row.id);
+        }
+    }
+
+    if !root.editor-open: HorizontalLayout {
+        alignment: start;
+
+        Button {
+            text: "Add autofill profile…";
+            accessible-label: "Add autofill profile";
+            clicked => {
+                root.editor-open = true;
+                root.open-editor();
+            }
+        }
+    }
+
+    if root.editor-open: Rectangle {
+        accessible-role: groupbox;
+        accessible-label: "New autofill profile";
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: Palette.alternate-background;
+        height: editor-layout.preferred-height;
+
+        editor-layout := VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+
+            SectionTitle {
+                accessible-role: none;
+                text: "New autofill profile";
+            }
+
+            LabelledField {
+                label: "Label";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Profile label";
+                    placeholder-text: "Home or Work";
+                    text <=> root.draft-label;
+                }
+            }
+
+            LabelledField {
+                label: "Full name";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Full name";
+                    placeholder-text: "Ada Lovelace";
+                    text <=> root.draft-full-name;
+                }
+            }
+
+            LabelledField {
+                label: "Email";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Email address";
+                    placeholder-text: "ada@example.com";
+                    text <=> root.draft-email;
+                }
+            }
+
+            LabelledField {
+                label: "Phone";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Phone number";
+                    placeholder-text: "+1 555-0100";
+                    text <=> root.draft-phone;
+                }
+            }
+
+            LabelledField {
+                label: "Street address";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Street address";
+                    placeholder-text: "742 Evergreen Terrace";
+                    text <=> root.draft-street;
+                }
+            }
+
+            LabelledField {
+                label: "City";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "City";
+                    placeholder-text: "Springfield";
+                    text <=> root.draft-city;
+                }
+            }
+
+            LabelledField {
+                label: "State / Region";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "State or region";
+                    placeholder-text: "OR";
+                    text <=> root.draft-region;
+                }
+            }
+
+            LabelledField {
+                label: "Postal code";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Postal code";
+                    placeholder-text: "97477";
+                    text <=> root.draft-postal-code;
+                }
+            }
+
+            LabelledField {
+                label: "Country";
+                LineEdit {
+                    horizontal-stretch: 1;
+                    accessible-label: "Country";
+                    placeholder-text: "United States";
+                    text <=> root.draft-country;
+                }
+            }
+
+            if root.problem != "": Problem {
+                text: root.problem;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                Button {
+                    text: "Cancel";
+                    accessible-label: "Cancel adding autofill profile";
+                    clicked => {
+                        root.editor-open = false;
+                        root.cancel-editor();
+                    }
+                }
+
+                Button {
+                    text: "Save";
+                    primary: true;
+                    accessible-label: "Save autofill profile";
+                    clicked => {
+                        root.save-profile();
+                    }
+                }
+            }
+        }
+    }
+
+    if root.status != "": Hint {
+        text: root.status;
+    }
+}
+
+// Settings section for encrypted profile backup & restore, named browser profiles and Web Apps.
+export component BackupAndProfilesSection inherits VerticalLayout {
+    // Backup
+    in-out property <string> backup-passphrase;
+    in property <string> backup-status;
+    in property <string> backup-problem;
+    in property <bool> backup-busy: false;
+    callback create-backup();
+    callback restore-backup();
+
+    // Profiles
+    in property <[BrowserProfileRowUi]> profiles;
+    in-out property <string> new-profile-name;
+    in property <string> profile-status;
+    in property <string> profile-problem;
+    callback create-profile(string);
+    callback switch-profile(string);
+    callback delete-profile(string);
+
+    // Web Apps
+    in property <[WebAppRowUi]> web-apps;
+    in-out property <string> new-web-app-name;
+    in-out property <string> new-web-app-url;
+    in property <string> web-app-status;
+    in property <string> web-app-problem;
+    callback install-web-app(string, string);
+    callback uninstall-web-app(string);
+
+    spacing: 14px;
+    accessible-role: groupbox;
+    accessible-label: "Backup, profiles and Web Apps";
+
+    // --- Encrypted backup ---
+    SectionTitle {
+        text: "Encrypted backup";
+    }
+
+    Hint {
+        text: "Save your settings, sessions, bookmarks and history to one encrypted .mbk file, or restore a backup into a fresh profile directory.";
+    }
+
+    LabelledField {
+        label: "Passphrase";
+        SecretField {
+            accessible-name: "Backup passphrase";
+            reveal-name: "the backup passphrase";
+            placeholder-text: "Enter passphrase for backup or restore";
+            text <=> root.backup-passphrase;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+
+        Button {
+            text: "Create encrypted backup…";
+            primary: true;
+            enabled: !root.backup-busy;
+            accessible-label: "Create encrypted backup";
+            accessible-description: "Creates an encrypted backup archive of the current profile.";
+            clicked => {
+                if !root.backup-busy {
+                    root.create-backup();
+                }
+            }
+        }
+
+        Button {
+            text: "Restore from backup…";
+            enabled: !root.backup-busy;
+            accessible-label: "Restore from backup";
+            accessible-description: "Restores an encrypted backup archive into a new directory.";
+            clicked => {
+                if !root.backup-busy {
+                    root.restore-backup();
+                }
+            }
+        }
+    }
+
+    if root.backup-status != "": Hint {
+        text: root.backup-status;
+    }
+
+    if root.backup-problem != "": Problem {
+        text: root.backup-problem;
+    }
+
+    Divider { }
+
+    // --- Browser profiles ---
+    SectionTitle {
+        text: "Profiles";
+    }
+
+    Hint {
+        text: "Separate browsing profiles keep their own bookmarks, history, settings and site data.";
+    }
+
+    if root.profiles.length == 0: Hint {
+        text: "No profiles found.";
+    }
+
+    for row in root.profiles: BrowserProfileItem {
+        entry: row;
+        switch-clicked => {
+            root.switch-profile(row.id);
+        }
+        delete-clicked => {
+            root.delete-profile(row.id);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "New profile name";
+            placeholder-text: "Profile name (for example Work)";
+            text <=> root.new-profile-name;
+            accepted(text) => {
+                root.create-profile(text);
+            }
+        }
+
+        Button {
+            text: "New profile";
+            accessible-label: "Create new profile";
+            clicked => {
+                root.create-profile(root.new-profile-name);
+            }
+        }
+    }
+
+    if root.profile-status != "": Hint {
+        text: root.profile-status;
+    }
+
+    if root.profile-problem != "": Problem {
+        text: root.profile-problem;
+    }
+
+    Divider { }
+
+    // --- Installed Web Apps ---
+    SectionTitle {
+        text: "Installed Web Apps";
+    }
+
+    Hint {
+        text: "Create a standalone app launcher for any http or https website.";
+    }
+
+    if root.web-apps.length == 0: Hint {
+        text: "No Web Apps installed.";
+    }
+
+    for app in root.web-apps: WebAppItem {
+        app: app;
+        uninstall-clicked => {
+            root.uninstall-web-app(app.id);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            preferred-width: 160px;
+            min-width: 100px;
+            horizontal-stretch: 0;
+            accessible-label: "Web App name";
+            placeholder-text: "App name (optional)";
+            text <=> root.new-web-app-name;
+        }
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "Web App URL";
+            placeholder-text: "https://example.com";
+            text <=> root.new-web-app-url;
+            accepted => {
+                root.install-web-app(root.new-web-app-name, root.new-web-app-url);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Button {
+            text: "Install site as Web App";
+            accessible-label: "Install site as Web App";
+            clicked => {
+                root.install-web-app(root.new-web-app-name, root.new-web-app-url);
+            }
+        }
+    }
+
+    if root.web-app-status != "": Hint {
+        text: root.web-app-status;
+    }
+
+    if root.web-app-problem != "": Problem {
+        text: root.web-app-problem;
+    }
+}

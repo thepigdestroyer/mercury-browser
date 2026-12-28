@@ -22,6 +22,7 @@ path = [
   "apps/mercury-desktop/resources/macos/AppIcon.iconset/icon_512x512@2x.png",
   "apps/mercury-desktop/resources/macos/entitlements-adhoc.plist",
   "apps/mercury-desktop/resources/mercury-browser.svg",
+  "apps/mercury-desktop/resources/update-key.pub",
   "CONTRIBUTING.md",
   "crates/mercury-a11y/tests/data/aria-roles.txt",
   "crates/mercury-a11y/tests/data/names.txt",

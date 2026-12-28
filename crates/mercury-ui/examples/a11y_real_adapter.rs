@@ -6,12 +6,13 @@
 //! this is what shows that the adapter builds the tree, names the controls and keeps a typed
 //! password to itself.
 //!
-//! It opens, on Slint's winit backend with the *software* renderer (no GPU is used, so a wedged
-//! graphics driver does not matter), the real `MainWindow` with the HTTP sign-in sheet and the
-//! real `SettingsWindow` on the Passwords section with its edit form, plus a small window with a
-//! std `LineEdit` for a control. Then, in this process, it asks each window's view for its
-//! `accessibilityChildren` (the lazy start of the tree: what VoiceOver's first query does), walks
-//! the tree, and checks:
+//! It opens, on Slint's winit backend with the *software* renderer by default (no GPU is used, so
+//! a wedged graphics driver does not matter) or with the wgpu-29 GPU renderer when `--gpu` is
+//! passed (matching `apps/mercury-desktop/src/main.rs`), the real `MainWindow` with the HTTP
+//! sign-in sheet and the real `SettingsWindow` on the Passwords section with its edit form, plus a
+//! small window with a std `LineEdit` for a control. Then, in this process, it asks each window's
+//! view for its `accessibilityChildren` (the lazy start of the tree: what VoiceOver's first query
+//! does), walks the tree, and checks:
 //!
 //! - the toolbar buttons, the address field, the page node and the sheet's controls are there by
 //!   role and name;
@@ -26,6 +27,7 @@
 //! windows stay on screen for about a second and take no focus.
 //!
 //! `cargo run --release -p mercury-ui --example a11y_real_adapter`
+//! `cargo run --release -p mercury-ui --example a11y_real_adapter -- --gpu`
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
@@ -256,20 +258,38 @@ mod macos {
     }
 
     pub fn run() -> i32 {
+        let mut gpu = false;
+        for arg in std::env::args().skip(1) {
+            match arg.as_str() {
+                "--gpu" => gpu = true,
+                other => {
+                    eprintln!("unknown argument {other:?} (supported: --gpu)");
+                    return 2;
+                }
+            }
+        }
+
         // As `--background` of the browser: no Dock icon, no activation, no keyboard focus. The
-        // software renderer needs no GPU.
+        // software renderer needs no GPU; `--gpu` uses wgpu-29 as `mercury-desktop` does.
         let mut builder = EventLoop::with_user_event();
         builder
             .with_activation_policy(ActivationPolicy::Accessory)
             .with_activate_ignoring_other_apps(false);
-        let selected = slint::BackendSelector::new()
+        let selector = slint::BackendSelector::new()
             .backend_name("winit".to_owned())
-            .renderer_name("software".to_owned())
             .with_winit_window_attributes_hook(|attributes| attributes.with_active(false))
-            .with_winit_event_loop_builder(builder)
-            .select();
+            .with_winit_event_loop_builder(builder);
+        let selected = if gpu {
+            let settings = slint::wgpu_29::WGPUSettings::default();
+            selector
+                .require_wgpu_29(slint::wgpu_29::WGPUConfiguration::Automatic(settings))
+                .select()
+        } else {
+            selector.renderer_name("software".to_owned()).select()
+        };
         if let Err(error) = selected {
-            eprintln!("no winit backend with the software renderer: {error}");
+            let renderer = if gpu { "wgpu-29 GPU" } else { "software" };
+            eprintln!("no winit backend with the {renderer} renderer: {error}");
             return 2;
         }
 
@@ -319,15 +339,31 @@ mod macos {
         control.show().expect("shows");
 
         let report = Rc::new(RefCell::new(Report::default()));
+        report.borrow_mut().note(if gpu {
+            "renderer: winit + wgpu-29 GPU"
+        } else {
+            "renderer: winit + software"
+        });
         let timers = Rc::new(RefCell::new(Vec::<Timer>::new()));
         let hold = |timer: Timer| timers.borrow_mut().push(timer);
 
-        // 1. The first query: the lazy adapter requests the initial tree, which Slint builds on
-        // its next turn of the event loop.
+        // 1. Draw once (inactive windows on macOS may skip their first GPU frame until drawn,
+        // leaving conditional bindings unevaluated), then run the first query: the lazy adapter
+        // requests the initial tree, which Slint builds on its next turn of the event loop.
         let first = Timer::default();
-        first.start(TimerMode::SingleShot, Duration::from_millis(400), || {
-            for title in ["Mercury Browser", "Settings", "std LineEdit control"] {
-                let _ = tree_of(title);
+        first.start(TimerMode::SingleShot, Duration::from_millis(400), {
+            let main = main.as_weak();
+            let settings = settings.as_weak();
+            move || {
+                if let Some(window) = main.upgrade() {
+                    let _ = window.window().take_snapshot();
+                }
+                if let Some(window) = settings.upgrade() {
+                    let _ = window.window().take_snapshot();
+                }
+                for title in ["Mercury Browser", "Settings", "std LineEdit control"] {
+                    let _ = tree_of(title);
+                }
             }
         });
         hold(first);

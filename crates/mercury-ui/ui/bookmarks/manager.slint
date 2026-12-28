@@ -15,7 +15,7 @@ component ToolButton inherits Button {
 export component BookmarksManager inherits Window {
     in property <ColorScheme> forced-color-scheme: ColorScheme.unknown;
     in property <[BookmarkMenuRow]> folders;
-    in property <int> folder-index: -1;
+    in-out property <int> folder-index: -1;
     in property <[BookmarkMenuRow]> rows;
     in-out property <int> row-index: -1;
     in property <string> heading;
@@ -80,13 +80,62 @@ export component BookmarksManager inherits Window {
         Menu { }
     }
 
+    changed folder-index => {
+        root.reveal-folder(root.folder-index);
+    }
+
+    changed row-index => {
+        root.reveal-row(root.row-index);
+    }
+
+    public function focus-folders() {
+        folders-focus.focus();
+    }
+
     public function focus-list() {
         list-focus.focus();
+    }
+
+    function reveal-folder(index: int) {
+        if index < 0 || index >= root.folders.length || folders-list.visible-height <= 0px {
+            return;
+        }
+        if index * 28px < -folders-list.viewport-y {
+            folders-list.viewport-y = Math.min(0px, -index * 28px);
+        } else if (index + 1) * 28px > folders-list.visible-height - folders-list.viewport-y {
+            folders-list.viewport-y = -Math.max(
+                0,
+                index + 1 - Math.max(1, Math.floor(folders-list.visible-height / 28px)),
+            ) * 28px;
+        }
+    }
+
+    function select-folder(index: int) {
+        if index >= 0 && index < root.folders.length {
+            root.folder-index = index;
+            root.reveal-folder(index);
+            root.folder-selected(index);
+        }
+    }
+
+    function reveal-row(index: int) {
+        if index < 0 || index >= root.rows.length || contents-list.visible-height <= 0px {
+            return;
+        }
+        if index * 30px < -contents-list.viewport-y {
+            contents-list.viewport-y = Math.min(0px, -index * 30px);
+        } else if (index + 1) * 30px > contents-list.visible-height - contents-list.viewport-y {
+            contents-list.viewport-y = -Math.max(
+                0,
+                index + 1 - Math.max(1, Math.floor(contents-list.visible-height / 30px)),
+            ) * 30px;
+        }
     }
 
     function select-row(index: int) {
         if index >= 0 && index < root.rows.length {
             root.row-index = index;
+            root.reveal-row(index);
             root.row-selected(index);
         }
     }
@@ -158,71 +207,117 @@ export component BookmarksManager inherits Window {
             vertical-stretch: 1;
 
             // The folder tree, flattened with indentation.
-            Rectangle {
+            folders-focus := FocusScope {
                 width: 240px;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: ChromePalette.field-border;
-                background: ChromePalette.content-background;
+                min-height: 120px;
+                preferred-height: 240px;
 
-                ListView {
-                    accessible-label: "Folders";
-                    x: 1px;
-                    y: 4px;
-                    width: parent.width - 2px;
-                    height: parent.height - 8px;
+                key-pressed(event) => {
+                    if root.folders.length == 0 {
+                        return reject;
+                    }
+                    if event.text == Key.UpArrow {
+                        root.select-folder(root.folder-index < 0 ? 0 : Math.max(0, root.folder-index - 1));
+                        return accept;
+                    }
+                    if event.text == Key.DownArrow {
+                        root.select-folder(root.folder-index < 0 ? 0 : Math.min(root.folders.length - 1, root.folder-index + 1));
+                        return accept;
+                    }
+                    if event.text == Key.PageUp {
+                        root.select-folder(Math.max(
+                            0,
+                            (root.folder-index < 0 ? 0 : root.folder-index)
+                                - Math.max(1, Math.floor(folders-list.visible-height / 28px)),
+                        ));
+                        return accept;
+                    }
+                    if event.text == Key.PageDown {
+                        root.select-folder(Math.min(
+                            root.folders.length - 1,
+                            (root.folder-index < 0 ? 0 : root.folder-index)
+                                + Math.max(1, Math.floor(folders-list.visible-height / 28px)),
+                        ));
+                        return accept;
+                    }
+                    if event.text == Key.Home {
+                        root.select-folder(0);
+                        return accept;
+                    }
+                    if event.text == Key.End {
+                        root.select-folder(root.folders.length - 1);
+                        return accept;
+                    }
+                    reject
+                }
 
-                    for folder[index] in root.folders: folder-item := Rectangle {
-                        // The selected folder is filled with `item-selected`: what is drawn on it
-                        // takes `item-selected-text` (the ordinary text colours do not read there).
-                        property <bool> is-selected: index == root.folder-index && !root.searching;
+                Rectangle {
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: folders-focus.has-focus ? ChromePalette.accent : ChromePalette.field-border;
+                    background: ChromePalette.content-background;
 
-                        height: 28px;
-                        background: folder-item.is-selected
-                            ? ChromePalette.item-selected
-                            : folder-touch.has-hover ? ChromePalette.item-hover : transparent;
-                        accessible-role: list-item;
-                        accessible-label: folder.title == "" ? "(untitled)" : folder.title;
-                        // The indentation says how deep a folder lies; there is no tree role here.
-                        accessible-description: folder.depth > 0 ? "Level " + (folder.depth + 1) : "";
-                        accessible-item-selectable: true;
-                        // As drawn: while a search shows its results no folder is highlighted.
-                        accessible-item-selected: folder-item.is-selected;
-                        accessible-item-index: index;
-                        accessible-item-count: root.folders.length;
-                        accessible-action-default => {
-                            root.folder-selected(index);
-                        }
+                    folders-list := ListView {
+                        accessible-label: "Folders";
+                        x: 1px;
+                        y: 4px;
+                        width: parent.width - 2px;
+                        height: parent.height - 8px;
 
-                        HorizontalLayout {
-                            padding-left: 8px + folder.depth * 16px;
-                            padding-right: 8px;
-                            spacing: 8px;
+                        for folder[index] in root.folders: folder-item := Rectangle {
+                            // The selected folder is filled with `item-selected`: what is drawn on it
+                            // takes `item-selected-text` (the ordinary text colours do not read there).
+                            property <bool> is-selected: index == root.folder-index && !root.searching;
 
-                            VerticalLayout {
-                                alignment: center;
+                            height: 28px;
+                            background: folder-item.is-selected
+                                ? ChromePalette.item-selected
+                                : folder-touch.has-hover ? ChromePalette.item-hover : transparent;
+                            accessible-role: list-item;
+                            accessible-label: folder.title == "" ? "(untitled)" : folder.title;
+                            // The indentation says how deep a folder lies; there is no tree role here.
+                            accessible-description: folder.depth > 0 ? "Level " + (folder.depth + 1) : "";
+                            accessible-item-selectable: true;
+                            // As drawn: while a search shows its results no folder is highlighted.
+                            accessible-item-selected: folder-item.is-selected;
+                            accessible-item-index: index;
+                            accessible-item-count: root.folders.length;
+                            accessible-action-default => {
+                                folders-focus.focus();
+                                root.select-folder(index);
+                            }
 
-                                BookmarkIcon {
-                                    folder: true;
-                                    stroke: folder-item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text;
+                            HorizontalLayout {
+                                padding-left: 8px + folder.depth * 16px;
+                                padding-right: 8px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    alignment: center;
+
+                                    BookmarkIcon {
+                                        folder: true;
+                                        stroke: folder-item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text;
+                                    }
+                                }
+
+                                Text {
+                                    text: folder.title == "" ? "(untitled)" : folder.title;
+                                    accessible-role: none;
+                                    color: folder-item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text;
+                                    font-size: 13px;
+                                    font-weight: folder.depth == 0 ? 600 : 400;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
                                 }
                             }
 
-                            Text {
-                                text: folder.title == "" ? "(untitled)" : folder.title;
-                                accessible-role: none;
-                                color: folder-item.is-selected ? ChromePalette.item-selected-text : ChromePalette.text;
-                                font-size: 13px;
-                                font-weight: folder.depth == 0 ? 600 : 400;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-                        }
-
-                        folder-touch := TouchArea {
-                            clicked => {
-                                root.folder-selected(index);
+                            folder-touch := TouchArea {
+                                clicked => {
+                                    folders-focus.focus();
+                                    root.select-folder(index);
+                                }
                             }
                         }
                     }
@@ -253,6 +348,7 @@ export component BookmarksManager inherits Window {
                             // Disabled: nothing happens, even if assistive technology presses it.
                             if root.can-move-up {
                                 root.move-up();
+                                root.reveal-row(root.row-index);
                             }
                         }
                     }
@@ -264,6 +360,7 @@ export component BookmarksManager inherits Window {
                             // Disabled: nothing happens, even if assistive technology presses it.
                             if root.can-move-down {
                                 root.move-down();
+                                root.reveal-row(root.row-index);
                             }
                         }
                     }
@@ -287,8 +384,9 @@ export component BookmarksManager inherits Window {
                     }
                 }
 
-                // The contents. Arrows select, Return opens (Cmd/Ctrl+Return in a new tab),
-                // Delete or Backspace deletes, Alt+arrows move.
+                // The contents. Arrows, Page Up/Down, Home and End select and scroll; Return
+                // opens (Cmd/Ctrl+Return in a new tab), Delete or Backspace deletes, Alt+arrows
+                // move.
                 list-focus := FocusScope {
                     vertical-stretch: 1;
                     // Fixed hints: taken from the `ListView`, they would grow with every row it
@@ -299,10 +397,12 @@ export component BookmarksManager inherits Window {
                     key-pressed(event) => {
                         if event.text == Key.UpArrow && event.modifiers.alt {
                             root.move-up();
+                            root.reveal-row(root.row-index);
                             return accept;
                         }
                         if event.text == Key.DownArrow && event.modifiers.alt {
                             root.move-down();
+                            root.reveal-row(root.row-index);
                             return accept;
                         }
                         if event.text == Key.UpArrow {
@@ -311,6 +411,30 @@ export component BookmarksManager inherits Window {
                         }
                         if event.text == Key.DownArrow {
                             root.select-row(Math.min(root.rows.length - 1, root.row-index + 1));
+                            return accept;
+                        }
+                        if event.text == Key.PageUp {
+                            root.select-row(Math.max(
+                                0,
+                                (root.row-index < 0 ? 0 : root.row-index)
+                                    - Math.max(1, Math.floor(contents-list.visible-height / 30px)),
+                            ));
+                            return accept;
+                        }
+                        if event.text == Key.PageDown {
+                            root.select-row(Math.min(
+                                root.rows.length - 1,
+                                (root.row-index < 0 ? 0 : root.row-index)
+                                    + Math.max(1, Math.floor(contents-list.visible-height / 30px)),
+                            ));
+                            return accept;
+                        }
+                        if event.text == Key.Home {
+                            root.select-row(0);
+                            return accept;
+                        }
+                        if event.text == Key.End {
+                            root.select-row(root.rows.length - 1);
                             return accept;
                         }
                         if event.text == Key.Return && root.row-index >= 0 {
@@ -338,7 +462,7 @@ export component BookmarksManager inherits Window {
                             vertical-alignment: center;
                         }
 
-                        ListView {
+                        contents-list := ListView {
                             accessible-label: root.searching ? "Search results" : "Folder contents";
                             x: 1px;
                             y: 4px;

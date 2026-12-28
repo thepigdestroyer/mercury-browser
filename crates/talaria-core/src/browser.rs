@@ -501,6 +501,20 @@ pub enum BrowserEvent {
     // txt-2
     /// A form with a password field was submitted; the `Debug` of the info prints no values.
     PasswordSubmitted(PasswordSubmittedInfo),
+    // notifications
+    /// The page asked to show a web notification (`new Notification(...)`). Queued by the
+    /// controller for `BrowserController::take_notifications`, not kept by the tab's state.
+    NotificationShown(PageNotification),
+}
+
+/// A web notification a page asked to show (`new Notification(...)`), already sanitised and
+/// bounded before crossing from the engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageNotification {
+    pub title: String,
+    pub body: String,
+    pub origin: String,
+    pub tag: String,
 }
 
 /// The type of an editable input, as the engine reports it for the input method.
@@ -1014,6 +1028,8 @@ impl BrowserState {
             }
             // txt-2: read by the controller and the desktop app, not kept by the tab's state.
             BrowserEvent::FieldFocused(_) | BrowserEvent::PasswordSubmitted(_) => {}
+            // notifications: queued by the controller, not kept by the tab's state.
+            BrowserEvent::NotificationShown(_) => {}
         }
     }
 

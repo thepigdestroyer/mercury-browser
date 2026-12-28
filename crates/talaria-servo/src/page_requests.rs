@@ -185,8 +185,9 @@ pub(crate) enum ServoPageRequest {
     Unload(AllowOrDenyRequest),
     Authentication(AuthenticationRequest),
     Permission(PermissionRequest),
-    // clipboard: a page's `navigator.clipboard.readText()`, asked as `PagePermission::ClipboardRead`.
-    ClipboardRead(crate::clipboard::ClipboardReadRequest),
+    // clipboard: a page's `navigator.clipboard.read()` / `readText()`, asked as
+    // `PagePermission::ClipboardRead`.
+    ClipboardRead(crate::clipboard::PendingClipboardRead),
     // site-settings: a page's `registerProtocolHandler` / `unregisterProtocolHandler`.
     ProtocolHandler(AllowOrDenyRequest),
 }

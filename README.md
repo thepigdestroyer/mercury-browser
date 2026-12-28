@@ -33,7 +33,7 @@ Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, an
 > This is a preview. Use a separate profile and avoid sensitive browsing. `master` is the default branch. Some features are still experimental or have only a library implementation.
 
 > [!WARNING]
-> Web pages do run in separate Servo content processes, but none of those processes is sandboxed by the operating system yet. There's also no Apple Developer ID behind the app: it's signed ad hoc, macOS complains the first time you open it, and updates are manual (sorry, hate apple, I do).
+> Web pages run in separate Servo content processes; the macOS Seatbelt content sandbox is implemented and opt-in via `--sandbox` (verified with zero denials on Apple Silicon for standard web browsing, pending full media/capture profile audit before becoming the default). There's also no Apple Developer ID behind the app yet: it's signed ad hoc, so macOS complains the first time you open it (update verification is built in via **About Mercury Browser → Check for Updates…**).
 
 ## Scope
 
@@ -95,7 +95,7 @@ flowchart TB
 | `crates/mercury-site-settings` | What the user decided per site, as data: origin patterns, allow, block and ask with lifetimes, protocol handlers |
 | `crates/mercury-settings` | Settings, search engines and their keywords |
 | `crates/mercury-passwords` | Saved logins in the macOS Keychain, a password generator, CSV import and export |
-| `crates/mercury-passkeys` | Passkeys: Mercury's built-in manager (Keychain storage, a software authenticator), USB security keys and credential-exchange import and export; not connected to the engine yet |
+| `crates/mercury-passkeys` | Passkeys: Mercury's built-in manager (Keychain storage, Touch ID verification, software authenticator), USB security keys and credential-exchange (CXF) import and export, wired into desktop management UI |
 | `crates/mercury-password-manager` | The password manager's logic between the Keychain crate and the Settings window: the list, editing, CSV import and export, the Touch ID gate, manual fill and saving HTTP sign-ins |
 | `crates/mercury-downloads` | The download engine: fetching files, resuming after an interruption, stopping cleanly at quit |
 | `crates/mercury-import` | Reading history and bookmarks from Chromium-based browsers, Firefox and bookmark files |
@@ -128,22 +128,22 @@ The table tracks development areas. An implementation can be present in the work
 | Page dialogs, permission prompts, HTTP sign-in | ✅ Done | Prompts never take the keyboard from you |
 | Site information: padlock and popover, error pages for network and certificate problems, safe display of look-alike host names, HTTPS-only mode | ✅ Done | Typed `http://` addresses try HTTPS first. HTTPS-only is a setting, off by default. No certificate details yet (Servo doesn't give them) |
 | Native drop-down menus, colour picker, macOS file panel, right-click menu | ✅ Done | Pickers open only after a click |
-| macOS menu bar and About window | ✅ Done | |
+| macOS menu bar, Tools menu and About window | ✅ Done | Includes **Tools** menu for Mercury Tools windows and **Check for Updates…** in About |
 | Quitting cleanly from the window, ⌘Q, the Dock, log-out or a terminal signal | ✅ Done | |
 | Audio and video through GStreamer 1.28, bundled with the app | ✅ Done | |
-| Media Source Extensions (MSE): fMP4 and WebM through GStreamer | 🔄 In progress | Off by default. Set `MERCURY_DEV_MSE=1` for development testing. |
+| Media Source Extensions (MSE): fMP4 and WebM through GStreamer | 🔄 In progress | Off by default (`MERCURY_DEV_MSE=1` for development testing). Live macOS Metal window run passes 5/11 pages; 6 pages (`switch`, `remove`, `object-url` HEVC check, `abort`, `underrun`, `quality`) need fixes before enabling by default |
 | Ad and tracker blocking at the network level | ✅ Done | EasyList, EasyPrivacy and Brave lists |
 | Network privacy: third-party cookies blocked, Global Privacy Control sent first, the proxy applied to every hop | ✅ Done | The network policy keeps no record of what a page loads; a request without a partition key counts as third party |
 | System proxy settings and an HTTP disk cache | ✅ Done | |
 | Password storage in the Keychain, profile import, download engine | ✅ Done | Their windows are in the rows below |
-| Passwords in Settings: search, edit, generate, CSV import and export, fill a login by hand, save HTTP sign-ins | ✅ Done | Touch ID or your login password first to show, copy or export one. Nothing is filled or saved on its own yet |
+| Passwords in Settings: search, edit, generate, CSV import and export, fill a login by hand, save HTTP sign-ins | ✅ Done | Touch ID or your login password first to show, copy or export one; copied secrets block script clipboard reads until cleared. Nothing is filled or saved on its own yet |
 | Session restore and reopening closed tabs | ✅ Done | |
-| History window, address-bar suggestions and inline completion | ✅ Done | |
-| Bookmarks bar and manager, import and export | ✅ Done | |
+| History window, address-bar suggestions and inline completion | ✅ Done | Includes keyboard scrolling for screen readers |
+| Bookmarks bar and manager, import and export | ✅ Done | Includes keyboard scrolling for screen readers |
 | Import window for other browsers' data | ✅ Done | Chromium-based browsers and Firefox |
 | Downloads list, saving links and pages | ✅ Done | |
 | Find in page | ✅ Done | |
-| PDF viewer: PDFs open in the tab, drawn from pages that PDFium renders in a helper process | ✅ Done | No forms, no annotations, no screen-reader access to the page text. The first run on Apple Silicon is still to be checked by hand |
+| PDF viewer: PDFs open in the tab, drawn from pages that PDFium renders in a helper process | ✅ Done | No forms, no annotations, no screen-reader access to the page text |
 | Links opened from other apps and a second launch | ✅ Done | |
 | Tab audio indicator, mute, and macOS Now Playing | ✅ Done | |
 | Pinned tabs, dragging to reorder, tab search, duplicate tab, close other tabs | ✅ Done | |
@@ -153,16 +153,17 @@ The table tracks development areas. An implementation can be present in the work
 | ⌥ group switching and the "Switch group" card | ✅ Done | |
 | View source, with highlighting, and a site's images following the network policy | ✅ Done | |
 | HSTS preload list, and the tool that refreshes it | ✅ Done | |
-| Cut, copy and paste in pages | ✅ Done | A page's own clipboard API (`navigator.clipboard`) stays off for now |
+| Cut, copy, paste and Async Clipboard (`navigator.clipboard`) | ✅ Done | Frame-gated and activation-checked; password-manager secrets on the pasteboard refuse script reads automatically |
 | Camera and microphone | ✅ Done | macOS only. Video calls (WebRTC) aren't supported |
-| Location | 🔄 In progress | macOS only, with frame checks and a permission prompt. Automated runs leave the system provider off. |
+| Location | ✅ Done | macOS `CoreLocationSource` with frame checks and permission prompt. Automated runs leave the system provider off |
 | Filter lists as separate files, updated in the background | ✅ Done | |
 | Servo patches: safety checks, frame identity, permissions policy, accessibility tree, network/cookie/cache policy, HSTS, per-host certificate exceptions, site data, printing, view source, MSE, smooth scrolling, CSS counters/ellipsis/line-clamp, form-fill hooks and leave-page prompts | ✅ Done | Carried as vendored patches on Servo 0.9.0 in `third_party/` |
-| Customisable interface | 🔄 In progress | Five selectable themes, two layouts and tab-group controls. Toolbar customisation still needs desktop wiring. |
-| Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Written into the code, covered by automated tests and read back through macOS's accessibility interface by a test program, but not yet tried with VoiceOver by a person, and not yet run with the GPU renderer. In a long list (history, bookmarks manager) a screen reader reaches only the rows on screen until keyboard scrolling is added. Web pages are described in the next row |
-| Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms and damage coalescing) and verified by 80 automated headless Servo page tests; live VoiceOver testing pending |
-| Phishing protection, search suggestions, password breach checks, translation, update checks | 🗓️ Planned | Waiting for decisions on providers and keys |
-| Permissions policy, so location, clipboard and the other gated features can be turned on | 🔄 In progress | |
+| Customisable interface | ✅ Done | Five selectable themes, two layouts, tab-group controls and Toolbar Customisation in Mercury Tools |
+| Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Long-list keyboard scrolling added (history, bookmarks manager), covered by automated snapshots and verified live on macOS with both software and wgpu-29 GPU renderers (`a11y_real_adapter --gpu`: 21/21 pass). Manual VoiceOver walkthrough by a person still pending |
+| Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms, damage coalescing and macOS `MercuryPageAccessibility` graft), verified by 80 headless Servo page tests; manual VoiceOver testing by a person still pending |
+| Signed update verification | ✅ Done | **About Mercury Browser → Check for Updates…** fetches and verifies `update.json` + `update.json.minisig` against embedded minisign public key(s) with multi-key rotation support and version monotonicity |
+| Phishing protection, search suggestions, password breach checks, translation | 🗓️ Planned | Waiting for decisions on external providers and API keys |
+| Permissions policy (location, async clipboard, notifications and gated features) | ✅ Done | Frame and origin policy checks active for geolocation, async clipboard and notifications |
 | Protection panel: what a site tried and what was blocked | ✅ Done | Global and per-site shields, category toggles and weekly tally |
 | Site settings and site data: one place for each site's permissions and data | ✅ Done | Per-site permissions, zoom, sound, autoplay, site-data viewer and forget-on-close |
 | Omnibox: open tabs, recent searches, instant answers, `@` scopes and modifier-Return | ✅ Done | |
@@ -174,54 +175,55 @@ The table tracks development areas. An implementation can be present in the work
 | Private windows | ✅ Done | Temporary profile wiped on exit, dedicated Private palette and private link cleaning |
 | Energy saver: idle tab sleeping, occlusion throttling and Low Power Mode | ✅ Done | |
 | Link cleaning: tracking-parameter stripping and Copy clean link | ✅ Done | |
-| Containers | 🔄 In progress | Core crate (`mercury-containers`) built and tested; desktop UI wiring pending |
-| Workspaces | 🔄 In progress | Core crate (`mercury-workspaces`) built and tested; desktop UI wiring pending |
-| Split view | 🔄 In progress | Core crate (`mercury-panes`) built and tested; desktop UI wiring pending |
-| Autofill | 🔄 In progress | Core crate (`mercury-autofill`) built and tested; desktop UI wiring pending |
-| Backup | 🔄 In progress | Core crate (`mercury-backup`) built and tested; desktop UI wiring pending |
-| Reader mode and reading list | 🔄 In progress | Core storage/extraction built and tested; desktop UI wiring pending |
-| Tab capture and sharing | 🔄 In progress | Core crate (`mercury-capture`) built and tested; desktop UI wiring pending |
-| Toolbar customisation | 🔄 In progress | Core crate (`mercury-toolbar`) built and tested; desktop UI wiring pending |
-| Page extras and boosts | 🔄 In progress | Core crates (`mercury-page-extras`, `mercury-boosts`) built and tested; desktop UI wiring pending |
-| Profiles and web apps | 🔄 In progress | Core crates (`mercury-profiles`, `mercury-app-launcher`) built and tested; desktop UI wiring pending |
-| Notifications | 🔄 In progress | Core permissions/model work in workspace; desktop wiring pending |
-| Passkeys and extensions | 🔄 In progress | Core crates (`mercury-passkeys`, `mercury-extensions`, `mercury-dnr`) built and tested; engine/UI wiring pending |
-| Spotlight integration | 🔄 In progress | Core index model (`mercury-spotlight-model`) built and tested; macOS CoreSpotlight hook pending |
-| macOS disk image and Linux archive | ✅ Done | Published on [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) with SHA-256 checksums and LGPL sources |
-| Release verification | 🔄 In progress | The release workflow requires a signed update manifest and checksums. The browser does not check for updates yet. |
+| Containers | ✅ Done | `mercury-containers` wired into `apps/mercury-desktop` and **Tools → Workspaces & Containers…** |
+| Workspaces | ✅ Done | `mercury-workspaces` wired into `apps/mercury-desktop` and **Tools → Workspaces & Containers…** |
+| Split view | ✅ Done | `mercury-panes` wired into `apps/mercury-desktop/src/split_view.rs` with split/glance state and tab-close cleanup |
+| Autofill | ✅ Done | `mercury-autofill` wired into `apps/mercury-desktop` and **Tools → Autofill Profiles…** |
+| Backup | ✅ Done | Encrypted profile backup/inspect/restore (`mercury-backup`) wired into **Tools → Backup, Profiles & Web Apps…** |
+| Reader mode and reading list | ✅ Done | `mercury-reader` wired into **Tools → Reading List & Reader…** and **Tools → Toggle Reader Mode** |
+| Tab capture and sharing | ✅ Done | `mercury-capture` wired into `apps/mercury-desktop/src/capture.rs` (PNG export, clipboard copy, QR encode/scan, strip stitching) |
+| Toolbar customisation | ✅ Done | `mercury-toolbar` wired into **Tools → Workspaces & Containers…** with show/hide, reorder, reset and undo |
+| Page extras and boosts | ✅ Done | `mercury-boosts` and `mercury-page-extras` (notes, bookmarklets, watches) wired into **Tools → Boosts, Notes & Watches…** with automatic page-load boost injection |
+| Profiles and web apps | ✅ Done | `mercury-profiles` and `mercury-app-launcher` wired into **Tools → Backup, Profiles & Web Apps…** |
+| Notifications | ✅ Done | Web Notifications permission prompt, sanitization/rate-limiting and native macOS/Linux delivery wired into the engine event pump |
+| Passkeys and extensions | 🔄 In progress | Desktop manager UI, Keychain/Touch ID storage, CXF import/export, unpacked/CRX extension loading, DNR rules and automatic content-script injection are wired into **Tools → Passkeys, Extensions & Spotlight…**. Engine-side `navigator.credentials` WebAuthn DOM bridge is still pending in Servo |
+| Spotlight integration | ✅ Done | `mercury-spotlight-model` wired to macOS CoreSpotlight and Handoff delegate via **Tools → Passkeys, Extensions & Spotlight…** |
+| Content process sandbox (macOS Seatbelt) | 🔄 In progress | Opt-in via `--sandbox` (verified live on Apple Silicon with 0 denials on HTTPS pages). Report-mode audit of the 9 `UNVERIFIED` media/capture Mach services in `content.sb` is pending before flipping `CONTENT_SANDBOX_DEFAULT_ON` |
+| macOS disk image and Linux archive | ✅ Done | Published on [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) with SHA-256 checksums, signed `update.json`, artifact attestations and LGPL sources |
+| Release verification | ✅ Done | Release workflow signs `update.json` with minisign and attests build provenance; browser verifies signatures in **About Mercury Browser → Check for Updates…** |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
 
 ## Problems and limits
 
 **From the engine**
 
-- Adaptive streaming is off by default. DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
-- Passkey and extension components still need integration and testing. Camera and microphone capture on macOS does not enable WebRTC video calls.
-- Mercury's engine patches add frame and Permissions Policy checks. A page's own clipboard API (`navigator.clipboard`) stays off.
+- Adaptive streaming (MSE) is off by default (`MERCURY_DEV_MSE=1` enables it for testing while the remaining 6 window-run pages are fixed). DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
+- Desktop passkey management (Keychain/Touch ID + CXF) and extension loading/DNR/content-script injection are wired, while the engine-side `navigator.credentials` WebAuthn DOM bridge is still pending in Servo. Camera and microphone capture on macOS does not enable WebRTC video calls.
+- Mercury's engine patches add frame and Permissions Policy checks; Async Clipboard (`navigator.clipboard`) is frame- and activation-gated and refuses script reads while a password secret is on the pasteboard.
 - Mercury offers a certificate exception only for local addresses without HSTS. It trusts one certificate for one hostname until you remove the exception in **Settings → Site data** or quit Mercury. Public sites have no exception option.
 - "Leave this page?" shows up on reloads and ordinary navigations. Closing a tab skips it.
 - Refuse a navigation while a page is still loading and the page can get stranded in its loading state, because Servo has already stopped it by the time it asks Mercury.
-- The [content sandbox](docs/developer-guide/sandbox.md) is opt-in pending verification on macOS.
+- The [content sandbox](docs/developer-guide/sandbox.md) is opt-in (`--sandbox`) pending full media/capture Mach-service verification on macOS.
 - Site compatibility is whatever Servo implements. Expect the odd page to look or behave differently than it does elsewhere.
 
 **From where Mercury is right now**
 
 - The PDF viewer shows pages, finds and copies text and follows links; it has no forms and no annotations, and a screen reader cannot read the text of a PDF page. PDFium comes as a prebuilt library without V8 and without XFA, so no JavaScript inside a PDF runs.
 - There's no Apple Developer ID yet. Hence the ad hoc signature and the warning on first launch.
-- Updates are manual: the browser has no update check yet. Each release does carry a signed update manifest (`update.json`) for the check that is planned, but nothing reads it today.
-- Releases carry an ad-hoc signed macOS disk image (Apple Silicon only) and a Linux x86-64 archive, with SHA-256 checksums and a build-provenance attestation ([how to check them](docs/user-guide/installation.md#verify-a-download)). Neither is notarised, and neither updates itself. No release has been made yet. An Intel Mac builds the app from source with `make run`; `make app-macos` is Apple Silicon only.
+- Signed update checking is built into **About Mercury Browser → Check for Updates…** (verifying `update.json` and `update.json.minisig` against embedded minisign public key(s) with key-rotation support), and opens the verified release download page; automatic self-updating in place is not built.
+- Releases carry an ad-hoc signed macOS disk image (Apple Silicon only) and a Linux x86-64 archive, with SHA-256 checksums, signed `update.json`, LGPL sources and build-provenance attestations ([how to check them](docs/user-guide/installation.md#verify-a-download)). Neither is notarised. An Intel Mac builds the app from source with `make run`; `make app-macos` is Apple Silicon only.
 - Building is heavy. A cold build compiles the whole of Servo and wants 15–20 GB free while it runs.
 - Saved logins sit in the Keychain and you can fill one in by hand (right-click the password field), but Mercury doesn't fill them in or save the ones you type into a page's sign-in form on its own. That needs engine hooks, which are on the patch list.
 - Camera, microphone and system location access are macOS only.
 
 ## What's still pending
 
-- Connecting the remaining standalone libraries to the desktop application and testing the resulting flows.
-- A ground-up redesign of the interface, with themes, layouts and a toolbar you arrange yourself.
-- Trying web pages and the labels of Mercury's own windows with VoiceOver on a real Mac.
-- The outside services in the table above, once providers and keys are settled.
-- An update check in the browser, using the signed update manifest each release already carries.
-- Developer ID signing and notarisation of the macOS release, once there's a Developer ID.
+- Fixing the 6 remaining MSE window-run pages (`switch`, `remove`, `object-url` HEVC check, `abort`, `underrun`, `quality`) and passing the players + WPT suite so `MSE_ON_BY_DEFAULT` can be turned on.
+- Auditing the 9 `UNVERIFIED` media/capture Mach services in `crates/mercury-sandbox/profiles/content.sb` under report mode and flipping `CONTENT_SANDBOX_DEFAULT_ON` on macOS.
+- Implementing the Servo-side `navigator.credentials` WebAuthn DOM bridge for passkeys.
+- Manual VoiceOver walkthrough on a real Mac for both Mercury's windows and rendered web pages.
+- External service features (phishing protection, search suggestions, password breach checks, translation), once providers and API keys are chosen.
+- Developer ID signing and notarisation of the macOS release, once there is an Apple Developer ID.
 
 ## Quick start
 

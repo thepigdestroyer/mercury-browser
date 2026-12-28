@@ -1,0 +1,831 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+// Reading list panel, Reader Mode banner bar, and the Boosts & Page Extras settings section.
+// All colours come from `ChromePalette` and `Palette`, matching `site-data.slint` and
+// `history-panel.slint`.
+
+import { Button, CheckBox, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// One saved article row in the Reading List panel.
+export struct ReadingListRowUi {
+    url: string,
+    title: string,
+    excerpt: string,
+    read: bool,
+}
+
+// One per-site CSS/JS Boost row in Settings.
+export struct BoostRowUi {
+    host: string,
+    css: string,
+    js: string,
+    enabled: bool,
+}
+
+// One saved page note row.
+export struct PageNoteUi {
+    url: string,
+    title: string,
+    text: string,
+}
+
+// One saved bookmarklet row.
+export struct BookmarkletRowUi {
+    name: string,
+    source: string,
+}
+
+// One watched page row.
+export struct PageWatchRowUi {
+    url: string,
+    title: string,
+    changed: bool,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+component ExtrasButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <string> accessible-name;
+    in property <string> accessible-hint;
+    callback clicked;
+
+    height: 28px;
+    horizontal-stretch: 0;
+    preferred-width: label-text.preferred-width + 20px;
+    min-width: label-text.preferred-width + 20px;
+    border-radius: 6px;
+    border-width: focus.has-focus ? 2px : root.primary ? 0px : 1px;
+    border-color: focus.has-focus ? ChromePalette.focus-ring : ChromePalette.field-border;
+    background: root.primary
+        ? (touch.pressed && root.enabled
+            ? ChromePalette.primary-button-pressed
+            : touch.has-hover && root.enabled
+                ? ChromePalette.primary-button-hover
+                : ChromePalette.primary-button-background)
+        : (touch.pressed && root.enabled
+            ? ChromePalette.item-selected
+            : touch.has-hover && root.enabled ? ChromePalette.item-hover : ChromePalette.field-background);
+    opacity: root.enabled ? 1.0 : 0.4;
+    accessible-role: button;
+    accessible-label: root.accessible-name != "" ? root.accessible-name : root.label;
+    accessible-description: root.accessible-hint;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    label-text := Text {
+        accessible-role: none;
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.label;
+        color: root.primary
+            ? ChromePalette.primary-button-text
+            : touch.pressed && root.enabled
+                ? ChromePalette.item-selected-text
+                : root.danger ? ChromePalette.danger : ChromePalette.text;
+        font-size: 12px;
+        font-weight: root.primary ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    focus := FocusScope {
+        focus-on-click: false;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if root.enabled && (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Reader Mode banner shown above the page while a `mercury-reader:` article is active.
+export component ReaderBar inherits Rectangle {
+    in property <bool> shown: false;
+    in property <string> article-title;
+    in property <int> font-size-px: 18;
+    in property <string> theme-label: "Auto";
+
+    callback decrease-font-size();
+    callback increase-font-size();
+    callback cycle-theme();
+    callback exit-reader-mode();
+
+    visible: root.shown;
+    height: root.shown ? 42px : 0px;
+    background: ChromePalette.info-background;
+    accessible-role: region;
+    accessible-label: "Reader mode";
+
+    if root.shown: HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 6px;
+        padding-bottom: 7px;
+        spacing: 8px;
+
+        Text {
+            text: "Reader Mode";
+            color: ChromePalette.accent;
+            font-size: 12px;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+
+        if root.article-title != "": Text {
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            text: root.article-title;
+            color: ChromePalette.info-text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if root.article-title == "": Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        ExtrasButton {
+            label: "A-";
+            accessible-name: "Decrease reader font size";
+            enabled: root.font-size-px > 12;
+            clicked => {
+                root.decrease-font-size();
+            }
+        }
+
+        Text {
+            min-width: 40px;
+            text: root.font-size-px + " px";
+            color: ChromePalette.info-text;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            accessible-label: "Reader font size " + root.font-size-px + " pixels";
+        }
+
+        ExtrasButton {
+            label: "A+";
+            accessible-name: "Increase reader font size";
+            enabled: root.font-size-px < 32;
+            clicked => {
+                root.increase-font-size();
+            }
+        }
+
+        ExtrasButton {
+            label: "Theme: " + root.theme-label;
+            accessible-name: "Switch reader theme, currently " + root.theme-label;
+            clicked => {
+                root.cycle-theme();
+            }
+        }
+
+        ExtrasButton {
+            label: "Exit Reader Mode";
+            primary: true;
+            accessible-name: "Exit reader mode";
+            clicked => {
+                root.exit-reader-mode();
+            }
+        }
+    }
+
+    if root.shown: Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: ChromePalette.info-border;
+    }
+}
+
+// Reading List panel: filter unread items, add the current page, open, mark read/unread, or remove.
+export component ReadingListPanel inherits FocusScope {
+    in property <[ReadingListRowUi]> items;
+    in-out property <bool> unread-only: false;
+    in property <bool> can-add-current: true;
+    in property <string> status;
+
+    callback toggle-unread-only(bool);
+    callback add-current-page();
+    callback open-item(string);
+    callback toggle-read(string, bool);
+    callback remove-item(string);
+    callback close();
+
+    key-pressed(event) => {
+        if event.text == Key.Escape {
+            root.close();
+            return accept;
+        }
+        reject
+    }
+
+    accessible-role: region;
+    accessible-label: "Reading list";
+
+    Rectangle {
+        background: ChromePalette.content-background;
+
+        // Absorb pointer events over the panel so they do not reach the web view underneath.
+        TouchArea { }
+
+        VerticalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                height: 36px;
+
+                Text {
+                    text: "Reading list";
+                    color: ChromePalette.text;
+                    font-size: 18px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                CheckBox {
+                    text: "Unread only";
+                    accessible-label: "Show unread reading list items only";
+                    checked <=> root.unread-only;
+                    toggled => {
+                        root.toggle-unread-only(self.checked);
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    ExtrasButton {
+                        label: "Add current page";
+                        primary: true;
+                        enabled: root.can-add-current;
+                        accessible-name: "Add current page to reading list";
+                        clicked => {
+                            root.add-current-page();
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    ExtrasButton {
+                        label: "Close";
+                        accessible-name: "Close reading list";
+                        clicked => {
+                            root.close();
+                        }
+                    }
+                }
+            }
+
+            if root.status != "": Hint {
+                text: root.status;
+            }
+
+            if root.items.length == 0: Text {
+                vertical-stretch: 1;
+                text: root.unread-only
+                    ? "No unread items in your reading list."
+                    : "Your reading list is empty. Save pages to read them later.";
+                color: ChromePalette.text-secondary;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+
+            if root.items.length > 0: ListView {
+                vertical-stretch: 1;
+                accessible-role: list;
+                accessible-label: "Saved reading list items";
+
+                for row[index] in root.items: Rectangle {
+                    height: row.excerpt == "" ? 52px : 68px;
+                    border-radius: 7px;
+                    background: row-touch.has-hover ? ChromePalette.item-hover : transparent;
+
+                    row-touch := TouchArea {
+                        clicked => {
+                            root.open-item(row.url);
+                        }
+                    }
+
+                    Rectangle {
+                        accessible-role: list-item;
+                        accessible-label: (row.title == "" ? row.url : row.title)
+                            + (row.read ? ", read" : ", unread");
+                        accessible-description: row.excerpt == "" ? row.url : row.url + ", " + row.excerpt;
+                        accessible-item-index: index;
+                        accessible-item-count: root.items.length;
+                        accessible-action-default => {
+                            root.open-item(row.url);
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 12px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+
+                                Text {
+                                    text: row.title == "" ? row.url : row.title;
+                                    color: row.read ? ChromePalette.text-secondary : ChromePalette.text;
+                                    font-size: 13px;
+                                    font-weight: row.read ? 450 : 600;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+
+                                Text {
+                                    text: row.url;
+                                    color: ChromePalette.text-secondary;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+
+                                if row.excerpt != "": Text {
+                                    text: row.excerpt;
+                                    color: ChromePalette.text-muted;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    accessible-role: none;
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 0;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: end;
+
+                                    ExtrasButton {
+                                        label: "Open";
+                                        accessible-name: "Open " + (row.title == "" ? row.url : row.title);
+                                        clicked => {
+                                            root.open-item(row.url);
+                                        }
+                                    }
+
+                                    ExtrasButton {
+                                        label: row.read ? "Mark unread" : "Mark read";
+                                        accessible-name: (row.read ? "Mark unread: " : "Mark read: ")
+                                            + (row.title == "" ? row.url : row.title);
+                                        clicked => {
+                                            root.toggle-read(row.url, !row.read);
+                                        }
+                                    }
+
+                                    ExtrasButton {
+                                        label: "Remove";
+                                        danger: true;
+                                        accessible-name: "Remove " + (row.title == "" ? row.url : row.title);
+                                        clicked => {
+                                            root.remove-item(row.url);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Settings / side-panel section for Site Boosts, Page Notes, Bookmarklets, and Watched Pages.
+export component BoostsAndExtrasSection inherits VerticalLayout {
+    // Site boosts
+    in property <[BoostRowUi]> boosts;
+    in-out property <string> boost-host;
+    in-out property <string> boost-css;
+    in-out property <string> boost-js;
+    in-out property <bool> boost-enabled: true;
+
+    // Page notes
+    in property <[PageNoteUi]> notes;
+    in-out property <string> note-url;
+    in-out property <string> note-text;
+
+    // Bookmarklets
+    in property <[BookmarkletRowUi]> bookmarklets;
+    in-out property <string> bookmarklet-name;
+    in-out property <string> bookmarklet-source;
+
+    // Watched pages
+    in property <[PageWatchRowUi]> watches;
+    in-out property <string> watch-url;
+    in-out property <string> watch-title;
+
+    in property <string> status;
+
+    callback save-boost(string, string, string, bool);
+    callback edit-boost(int);
+    callback toggle-boost(string, bool);
+    callback remove-boost(string);
+
+    callback save-note(string, string);
+    callback edit-note(int);
+    callback remove-note(string);
+
+    callback add-bookmarklet(string, string);
+    callback run-bookmarklet(string);
+    callback remove-bookmarklet(string);
+
+    callback add-watch(string, string);
+    callback open-watch(string);
+    callback remove-watch(string);
+
+    spacing: 14px;
+    accessible-role: groupbox;
+    accessible-label: "Boosts and page extras";
+
+    // ---- Site Boosts ----
+    SectionTitle {
+        text: "Site boosts (per-site CSS and JavaScript)";
+    }
+
+    Hint {
+        text: "Customise a site with CSS or JavaScript. Use *.example.com to include subdomains.";
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "Boost site host";
+            placeholder-text: "example.com or *.example.com";
+            text <=> root.boost-host;
+        }
+
+        CheckBox {
+            text: "Enabled";
+            accessible-label: "Enable this boost";
+            checked <=> root.boost-enabled;
+        }
+    }
+
+    LineEdit {
+        accessible-label: "Boost custom CSS";
+        placeholder-text: "Custom CSS (e.g. body { max-width: 72ch; })";
+        text <=> root.boost-css;
+    }
+
+    LineEdit {
+        accessible-label: "Boost custom JavaScript";
+        placeholder-text: "Custom JavaScript (optional)";
+        text <=> root.boost-js;
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+
+        Button {
+            text: "Save boost";
+            primary: true;
+            accessible-label: "Save site boost";
+            clicked => {
+                root.save-boost(root.boost-host, root.boost-css, root.boost-js, root.boost-enabled);
+            }
+        }
+    }
+
+    if root.boosts.length == 0: Hint {
+        text: "No site boosts saved.";
+    }
+
+    for row[index] in root.boosts: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        CheckBox {
+            text: row.host;
+            accessible-label: "Toggle boost for " + row.host;
+            checked: row.enabled;
+            horizontal-stretch: 1;
+            toggled => {
+                root.toggle-boost(row.host, self.checked);
+            }
+        }
+
+        Button {
+            text: "Edit";
+            accessible-label: "Edit boost for " + row.host;
+            clicked => {
+                root.boost-host = row.host;
+                root.boost-css = row.css;
+                root.boost-js = row.js;
+                root.boost-enabled = row.enabled;
+                root.edit-boost(index);
+            }
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Remove boost for " + row.host;
+            accessible-description: "Removes the saved boost for " + row.host + ".";
+            clicked => {
+                root.remove-boost(row.host);
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+
+    // ---- Page Notes ----
+    SectionTitle {
+        text: "Page notes";
+    }
+
+    LineEdit {
+        accessible-label: "Page note URL";
+        placeholder-text: "https://example.com/article";
+        text <=> root.note-url;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "Page note text";
+            placeholder-text: "Write a note for this page";
+            text <=> root.note-text;
+        }
+
+        Button {
+            text: "Save note";
+            accessible-label: "Save page note";
+            clicked => {
+                root.save-note(root.note-url, root.note-text);
+            }
+        }
+    }
+
+    if root.notes.length == 0: Hint {
+        text: "No page notes saved.";
+    }
+
+    for row[index] in root.notes: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            text: row.title == "" ? row.url : row.title;
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            font-size: 12px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: row.text;
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            font-size: 12px;
+            color: ChromePalette.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Button {
+            text: "Edit";
+            accessible-label: "Edit note for " + row.url;
+            clicked => {
+                root.note-url = row.url;
+                root.note-text = row.text;
+                root.edit-note(index);
+            }
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Remove note for " + row.url;
+            clicked => {
+                root.remove-note(row.url);
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+
+    // ---- Bookmarklets ----
+    SectionTitle {
+        text: "Bookmarklets";
+    }
+
+    Hint {
+        text: "Bookmarklets run in the active page only when you explicitly click Run.";
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            width: 160px;
+            accessible-label: "Bookmarklet name";
+            placeholder-text: "Name";
+            text <=> root.bookmarklet-name;
+        }
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "Bookmarklet JavaScript source";
+            placeholder-text: "javascript:... or JavaScript expression";
+            text <=> root.bookmarklet-source;
+        }
+
+        Button {
+            text: "Add";
+            accessible-label: "Add bookmarklet";
+            clicked => {
+                root.add-bookmarklet(root.bookmarklet-name, root.bookmarklet-source);
+            }
+        }
+    }
+
+    if root.bookmarklets.length == 0: Hint {
+        text: "No bookmarklets saved.";
+    }
+
+    for row in root.bookmarklets: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            text: row.name;
+            horizontal-stretch: 1;
+            font-size: 12px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Button {
+            text: "Run";
+            accessible-label: "Run bookmarklet " + row.name;
+            accessible-description: "Runs bookmarklet " + row.name + " on the active page.";
+            clicked => {
+                root.run-bookmarklet(row.name);
+            }
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Remove bookmarklet " + row.name;
+            clicked => {
+                root.remove-bookmarklet(row.name);
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+    }
+
+    // ---- Watched Pages ----
+    SectionTitle {
+        text: "Watched pages";
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        LineEdit {
+            horizontal-stretch: 2;
+            accessible-label: "URL to watch for changes";
+            placeholder-text: "https://example.com/status";
+            text <=> root.watch-url;
+        }
+
+        LineEdit {
+            horizontal-stretch: 1;
+            accessible-label: "Watched page title";
+            placeholder-text: "Title (optional)";
+            text <=> root.watch-title;
+        }
+
+        Button {
+            text: "Watch";
+            accessible-label: "Watch page for changes";
+            clicked => {
+                root.add-watch(root.watch-url, root.watch-title);
+            }
+        }
+    }
+
+    if root.watches.length == 0: Hint {
+        text: "No pages are being watched for changes.";
+    }
+
+    for row in root.watches: HorizontalLayout {
+        spacing: 8px;
+        height: 30px;
+
+        Text {
+            text: row.title == "" ? row.url : row.title;
+            horizontal-stretch: 1;
+            preferred-width: 0px;
+            min-width: 0px;
+            font-size: 12px;
+            color: Palette.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        if row.changed: Text {
+            text: "Changed";
+            font-size: 12px;
+            font-weight: 600;
+            color: ChromePalette.accent;
+            vertical-alignment: center;
+        }
+
+        Button {
+            text: "Open";
+            accessible-label: "Open watched page " + (row.title == "" ? row.url : row.title);
+            clicked => {
+                root.open-watch(row.url);
+            }
+        }
+
+        Button {
+            text: "Remove";
+            accessible-label: "Stop watching " + row.url;
+            clicked => {
+                root.remove-watch(row.url);
+            }
+        }
+    }
+
+    if root.status != "": Hint {
+        text: root.status;
+    }
+}

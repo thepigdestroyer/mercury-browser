@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+
+import { Button, CheckBox, Palette } from "std-widgets.slint";
+import { ChromePalette } from "../theme/chrome-palette.slint";
+
+// Saved passkeys, browser extensions, and Spotlight indexing controls for the Settings window.
+
+// One saved passkey shown in PasskeysBlock. Never carries private key material.
+export struct PasskeyRowUi {
+    rp-id: string,
+    user-name: string,
+    display-name: string,
+    created-at: string,
+    credential-id-hex: string,
+}
+
+// One installed extension shown in ExtensionsAndSpotlightSection.
+export struct ExtensionRowUi {
+    id: string,
+    name: string,
+    version: string,
+    description: string,
+    enabled: bool,
+    permissions-note: string,
+}
+
+component SectionTitle inherits Text {
+    font-size: 13px;
+    font-weight: 650;
+    color: Palette.foreground;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: ChromePalette.text-secondary;
+    wrap: word-wrap;
+}
+
+// Saved passkeys list with per-passkey deletion plus CXF import/export actions.
+export component PasskeysBlock inherits VerticalLayout {
+    in property <[PasskeyRowUi]> passkeys;
+    in property <string> storage-note;
+    in property <string> status;
+    callback delete-passkey(string, string);
+    callback export-passkeys();
+    callback import-passkeys();
+
+    spacing: 10px;
+    accessible-role: groupbox;
+    accessible-label: "Passkeys";
+
+    SectionTitle {
+        text: "Passkeys";
+    }
+
+    if root.storage-note != "": Hint {
+        text: root.storage-note;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        Button {
+            text: "Import…";
+            accessible-label: "Import passkeys from a CXF file";
+            accessible-description: "Imports passkeys from a FIDO Credential Exchange Format file without overwriting existing passkeys.";
+            clicked => {
+                root.import-passkeys();
+            }
+        }
+
+        Button {
+            text: "Export…";
+            accessible-label: "Export passkeys to a CXF file";
+            accessible-description: root.passkeys.length > 0
+                ? "Exports saved passkeys to a FIDO Credential Exchange Format file."
+                : "No saved passkeys to export.";
+            enabled: root.passkeys.length > 0;
+            clicked => {
+                // Disabled: nothing happens, even if assistive technology presses it.
+                if root.passkeys.length > 0 {
+                    root.export-passkeys();
+                }
+            }
+        }
+    }
+
+    if root.status != "": Text {
+        text: root.status;
+        font-size: 12px;
+        color: ChromePalette.text;
+        wrap: word-wrap;
+    }
+
+    if root.passkeys.length == 0: Hint {
+        text: "No saved passkeys.";
+    }
+
+    for row in root.passkeys: Rectangle {
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: ChromePalette.field-border;
+        background: ChromePalette.field-background;
+        height: passkey-card.preferred-height;
+
+        passkey-card := HorizontalLayout {
+            padding: 10px;
+            spacing: 10px;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+
+                Text {
+                    text: row.rp-id;
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: ChromePalette.text;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: row.user-name != "" && row.display-name != "" && row.display-name != row.user-name
+                        ? row.user-name + " (" + row.display-name + ")"
+                        : (row.user-name != ""
+                            ? row.user-name
+                            : (row.display-name != "" ? row.display-name : "Unnamed account"));
+                    font-size: 12px;
+                    color: ChromePalette.text-secondary;
+                    overflow: elide;
+                }
+
+                if row.created-at != "": Text {
+                    text: "Created " + row.created-at;
+                    font-size: 11px;
+                    color: ChromePalette.text-muted;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Button {
+                    text: "Delete";
+                    accessible-label: row.user-name != ""
+                        ? "Delete passkey for " + row.rp-id + ", " + row.user-name
+                        : "Delete passkey for " + row.rp-id;
+                    accessible-description: "Permanently deletes this passkey from Mercury Browser.";
+                    clicked => {
+                        root.delete-passkey(row.rp-id, row.credential-id-hex);
+                    }
+                }
+            }
+        }
+    }
+
+    Hint {
+        text: "Exported CXF files hold private passkey keys unencrypted. Keep the file private and remove it once imported.";
+    }
+}
+
+// Settings section for unpacked MV3 extensions and Spotlight indexing.
+export component ExtensionsAndSpotlightSection inherits VerticalLayout {
+    in property <[ExtensionRowUi]> extensions;
+    in property <string> extensions-status;
+    in-out property <bool> spotlight-enabled;
+    in property <bool> spotlight-available: true;
+    in property <string> spotlight-status;
+    callback load-unpacked();
+    callback toggle-extension(string, bool);
+    callback remove-extension(string);
+    callback spotlight-toggled(bool);
+    callback reindex-spotlight();
+
+    spacing: 12px;
+    accessible-role: groupbox;
+    accessible-label: "Extensions and Spotlight";
+
+    // --- Extensions ---
+    SectionTitle {
+        text: "Extensions";
+    }
+
+    Hint {
+        text: "Load unpacked Manifest V3 extensions to apply Declarative Net Request rules and content scripts. Extensions are not loaded in private windows.";
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+
+        Button {
+            text: "Load unpacked extension…";
+            accessible-description: "Choose a folder containing a manifest.json file.";
+            clicked => {
+                root.load-unpacked();
+            }
+        }
+
+        if root.extensions-status != "": Text {
+            text: root.extensions-status;
+            font-size: 12px;
+            color: ChromePalette.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+
+    if root.extensions.length == 0: Hint {
+        text: "No extensions installed.";
+    }
+
+    for ext in root.extensions: Rectangle {
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: ChromePalette.field-border;
+        background: ChromePalette.field-background;
+        height: ext-card.preferred-height;
+
+        ext-card := VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                CheckBox {
+                    text: ext.version != "" ? ext.name + " (" + ext.version + ")" : ext.name;
+                    horizontal-stretch: 1;
+                    checked: ext.enabled;
+                    accessible-label: "Enable extension " + ext.name;
+                    accessible-description: ext.enabled
+                        ? ext.name + " is currently enabled."
+                        : ext.name + " is currently disabled.";
+                    toggled => {
+                        root.toggle-extension(ext.id, self.checked);
+                    }
+                }
+
+                Button {
+                    text: "Remove";
+                    accessible-label: "Remove extension " + ext.name;
+                    accessible-description: "Removes " + ext.name + " from Mercury Browser.";
+                    clicked => {
+                        root.remove-extension(ext.id);
+                    }
+                }
+            }
+
+            if ext.description != "": Text {
+                text: ext.description;
+                font-size: 12px;
+                color: ChromePalette.text;
+                wrap: word-wrap;
+            }
+
+            Hint {
+                text: ext.permissions-note != ""
+                    ? "Permissions: " + ext.permissions-note
+                    : "Permissions: none requested.";
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: ChromePalette.separator;
+        accessible-role: none;
+    }
+
+    // --- Spotlight indexing ---
+    SectionTitle {
+        text: "Spotlight";
+    }
+
+    CheckBox {
+        text: "Index bookmarks and history in Spotlight";
+        checked <=> root.spotlight-enabled;
+        enabled: root.spotlight-available;
+        accessible-description: root.spotlight-available
+            ? "Adds web bookmarks and history to macOS Spotlight search. Turning this off clears Mercury Browser's indexed items."
+            : "Spotlight indexing is not available on this system.";
+        toggled => {
+            if root.spotlight-available {
+                root.spotlight-toggled(self.checked);
+            }
+        }
+    }
+
+    Hint {
+        text: "Only http and https pages without embedded credentials are indexed. Private windows are never indexed, and turning this off removes all indexed items.";
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+
+        Button {
+            text: "Re-index now";
+            enabled: root.spotlight-available && root.spotlight-enabled;
+            accessible-description: root.spotlight-available && root.spotlight-enabled
+                ? "Rebuilds Mercury Browser's Spotlight index from current bookmarks, history, and open tabs."
+                : "Enable Spotlight indexing first.";
+            clicked => {
+                // Disabled: nothing happens, even if assistive technology presses it.
+                if root.spotlight-available && root.spotlight-enabled {
+                    root.reindex-spotlight();
+                }
+            }
+        }
+
+        if root.spotlight-status != "": Text {
+            text: root.spotlight-status;
+            font-size: 12px;
+            color: ChromePalette.text;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}

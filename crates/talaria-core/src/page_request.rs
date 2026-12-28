@@ -92,12 +92,12 @@ pub const GEOLOCATION_OFFERED: bool = GEOLOCATION_FRAME_GATE && cfg!(target_os =
 
 impl PagePermission {
     /// Whether the user is asked. Everything else is denied without a prompt, including any
-    /// variant added later. Persistent storage, camera and microphone do something in Mercury
-    /// today (camera and microphone on macOS only, where `navigator.mediaDevices` exists;
-    /// Mercury's vendored engine refuses them to frames of another origin than the top-level
-    /// page and to workers, so a request for them always names the page that asks), and
+    /// variant added later. Persistent storage, notifications, camera and microphone do something
+    /// in Mercury today (camera and microphone on macOS only, where `navigator.mediaDevices`
+    /// exists; Mercury's vendored engine refuses them to frames of another origin than the
+    /// top-level page and to workers, so a request for them always names the page that asks), and
     /// geolocation while it is offered (`GEOLOCATION_OFFERED`; automated runs keep it off):
-    /// - notifications, push, background sync: no notification or service-worker UI yet;
+    /// - push, background sync: no service-worker push/sync UI yet;
     /// - speaker, device info: no output selection; WebRTC is off;
     /// - MIDI, Bluetooth, gamepad: no device support is built or exposed;
     /// - screen wake lock: its engine preference (`dom_wakelock_enabled`) is off. Add it here
@@ -109,7 +109,7 @@ impl PagePermission {
     /// A page can still name any of these in `navigator.permissions.request()`.
     pub const fn is_promptable(self) -> bool {
         match self {
-            Self::PersistentStorage => true,
+            Self::PersistentStorage | Self::Notifications => true,
             // Only macOS gives pages `navigator.mediaDevices`.
             Self::Camera | Self::Microphone => cfg!(target_os = "macos"),
             Self::Geolocation => GEOLOCATION_OFFERED,
@@ -724,8 +724,7 @@ impl PageRequests {
             PageRequestKind::LeavePage if !self.user_activated => {
                 return Some(PageRequestAnswer::Accept);
             }
-            // Features Mercury does not offer (notifications among them: there is no
-            // notification display yet) are denied without a prompt.
+            // Features Mercury does not offer yet are denied without a prompt.
             PageRequestKind::Permission(permission) if !permission.is_promptable() => {
                 return Some(PageRequestAnswer::Decline);
             }

@@ -76,6 +76,7 @@ export component HistoryPanel inherits FocusScope {
     // Shown instead of the list: why history is unavailable, or that nothing matched.
     in property <string> message;
     in-out property <string> query;
+    in-out property <int> selected-index: -1;
     callback search(string);
     callback search-focus-changed(bool);
     callback open(int, bool);
@@ -94,14 +95,157 @@ export component HistoryPanel inherits FocusScope {
             ? (root.rows.length > 1 ? root.rows[root.rows.length - 2].entry + 1 : 0)
             : root.rows[root.rows.length - 1].entry + 1;
 
+    // Slint's ListView maps viewport-y using its average item height (`viewport-height / rows.length`).
+    property <length> row-step: history-list.viewport-height > 0px && root.rows.length > 0
+        ? history-list.viewport-height / root.rows.length
+        : 44px;
+
     public function focus-search() {
         search-input.focus();
         search-input.select-all();
     }
 
-    key-pressed(event) => {
+    public function focus-list() {
+        list-focus.focus();
+    }
+
+    pure function skip-day-forward(index: int) -> int {
+        if index >= 0 && index < root.rows.length && root.rows[index].is-day {
+            if index + 1 < root.rows.length && !root.rows[index + 1].is-day {
+                return index + 1;
+            }
+        }
+        index
+    }
+
+    pure function skip-day-backward(index: int) -> int {
+        if index >= 0 && index < root.rows.length && root.rows[index].is-day {
+            if index - 1 >= 0 && !root.rows[index - 1].is-day {
+                return index - 1;
+            }
+            if index + 1 < root.rows.length && !root.rows[index + 1].is-day {
+                return index + 1;
+            }
+        }
+        index
+    }
+
+    pure function page-step() -> int {
+        Math.max(1, Math.floor(history-list.visible-height / 44px))
+    }
+
+    function reveal-row(index: int) {
+        if index < 0 || index >= root.rows.length {
+            return;
+        }
+        if index == 0 || (index == 1 && root.rows[0].is-day) {
+            history-list.viewport-y = 0px;
+            return;
+        }
+        if history-list.visible-height <= 0px
+            || history-list.viewport-height <= history-list.visible-height {
+            history-list.viewport-y = 0px;
+            return;
+        }
+        if index * root.row-step < -history-list.viewport-y {
+            history-list.viewport-y = Math.min(0px, -(index * root.row-step + 0.5px));
+        } else if (index + 1) * root.row-step > history-list.visible-height - history-list.viewport-y {
+            // Keep `index` inside the visible window even when rows near `index` are taller
+            // (44px visits or 48px "Show more") than an average lowered by 40px day headings.
+            history-list.viewport-y = Math.min(
+                0px,
+                Math.min(
+                    history-list.visible-height - (index + 1) * root.row-step,
+                    -(Math.max(0, index - Math.max(1, Math.floor((history-list.visible-height - 48px) / 44px))) * root.row-step + 1px),
+                ),
+            );
+        }
+    }
+
+    function select-row(index: int) {
+        if index < 0 || index >= root.rows.length {
+            return;
+        }
+        root.selected-index = index;
+        root.reveal-row(index);
+    }
+
+    capture-key-pressed(event) => {
         if event.text == Key.Escape {
             root.close();
+            return accept;
+        }
+        if root.message != "" || root.rows.length == 0 {
+            return reject;
+        }
+        if event.text == Key.DownArrow {
+            root.select-row(root.skip-day-forward(
+                root.selected-index < 0
+                    ? 0
+                    : Math.min(root.rows.length - 1, root.selected-index + 1)
+            ));
+            return accept;
+        }
+        if event.text == Key.UpArrow {
+            root.select-row(root.skip-day-backward(
+                root.selected-index <= 0
+                    ? 0
+                    : Math.max(0, root.selected-index - 1)
+            ));
+            return accept;
+        }
+        if event.text == Key.PageDown {
+            root.select-row(root.skip-day-forward(
+                Math.min(
+                    root.rows.length - 1,
+                    (root.selected-index < 0 ? 1 : root.selected-index) + root.page-step()
+                )
+            ));
+            return accept;
+        }
+        if event.text == Key.PageUp {
+            root.select-row(root.skip-day-backward(
+                Math.max(
+                    0,
+                    (root.selected-index < 0 ? 0 : root.selected-index) - root.page-step()
+                )
+            ));
+            return accept;
+        }
+        if event.text == Key.Home
+            && !event.modifiers.shift
+            && (!search-input.has-focus || search-input.text == "" || root.selected-index >= 0) {
+            root.select-row(root.skip-day-forward(0));
+            return accept;
+        }
+        if event.text == Key.End
+            && !event.modifiers.shift
+            && (!search-input.has-focus || search-input.text == "" || root.selected-index >= 0) {
+            root.select-row(root.skip-day-backward(root.rows.length - 1));
+            return accept;
+        }
+        if event.text == Key.Return
+            && root.selected-index >= 0
+            && root.selected-index < root.rows.length {
+            if root.rows[root.selected-index].is-more {
+                root.more();
+                return accept;
+            }
+            if !root.rows[root.selected-index].is-day {
+                root.open(
+                    root.rows[root.selected-index].entry,
+                    event.modifiers.control || event.modifiers.meta,
+                );
+                return accept;
+            }
+        }
+        if (event.text == Key.Delete || event.text == Key.Backspace)
+            && !search-input.has-focus
+            && root.selected-index >= 0
+            && root.selected-index < root.rows.length
+            && !root.rows[root.selected-index].is-day
+            && !root.rows[root.selected-index].is-more {
+            root.delete-entry(root.rows[root.selected-index].entry);
             return accept;
         }
         reject
@@ -169,6 +313,8 @@ export component HistoryPanel inherits FocusScope {
                         accessible-label: "Search history";
                         accessible-placeholder-text: "Search history";
                         edited => {
+                            root.selected-index = -1;
+                            history-list.viewport-y = 0px;
                             root.search(self.text);
                         }
                         changed has-focus => {
@@ -200,152 +346,171 @@ export component HistoryPanel inherits FocusScope {
                 }
             }
 
-            if root.message != "": Text {
+            Rectangle {
                 vertical-stretch: 1;
-                text: root.message;
-                color: ChromePalette.text-secondary;
-                font-size: 14px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
 
-            if root.message == "": ListView {
-                vertical-stretch: 1;
-                accessible-role: list;
-                accessible-label: "Visited pages";
+                if root.message != "": Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.message;
+                    color: ChromePalette.text-secondary;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
 
-                for row[index] in root.rows: Rectangle {
-                    height: row.is-day ? 40px : row.is-more ? 48px : 44px;
-                    border-radius: 7px;
-                    background: !row.is-day && !row.is-more && row-touch.has-hover ? ChromePalette.item-hover : transparent;
+                list-focus := FocusScope {
+                    visible: root.message == "";
+                    enabled: root.message == "";
+                    width: parent.width;
+                    height: parent.height;
 
-                    if row.is-more: TextButton {
-                        x: (parent.width - self.width) / 2;
-                        y: 10px;
-                        label: "Show more";
-                        clicked => {
-                            root.more();
-                        }
-                    }
+                    history-list := ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        accessible-role: list;
+                        accessible-label: "Visited pages";
 
-                    if row.is-day: Text {
-                        x: 8px;
-                        y: parent.height - self.height - 6px;
-                        text: row.label;
-                        color: ChromePalette.text;
-                        font-size: 14px;
-                        font-weight: 650;
-                    }
+                        for row[index] in root.rows: Rectangle {
+                            height: row.is-day ? 40px : row.is-more ? 48px : 44px;
+                            border-radius: 7px;
+                            background: !row.is-day && (index == root.selected-index || (!row.is-more && row-touch.has-hover))
+                                ? ChromePalette.item-hover
+                                : transparent;
+                            border-width: !row.is-day && index == root.selected-index ? 1px : 0px;
+                            border-color: ChromePalette.focus-ring;
 
-                    row-touch := TouchArea {
-                        enabled: !row.is-day && !row.is-more;
-                        pointer-event(event) => {
-                            if event.kind == PointerEventKind.up
-                                && event.button == PointerEventButton.middle {
-                                root.open(row.entry, true);
-                            }
-                        }
-                        clicked => {
-                            root.open(row.entry, false);
-                        }
-                    }
-
-                    // a11y-base: a visit is a list item named by its title (or its address when
-                    // it has none) and described by its address and time, holding its three
-                    // buttons. The wrapper fills the row, so nothing moves. Its place counts the
-                    // visits only (not the day headings or "Show more"): `entry` is the visit's
-                    // position, and `visit-count` the number of visits loaded so far.
-                    //
-                    // Limit: a ListView builds only the rows that are on screen, and the
-                    // accessibility tree has only those rows. Slint's adapter answers no scroll
-                    // action, so an assistive technology reaches the rows of the first screenful,
-                    // and the others only after the page is scrolled with the wheel or the trackpad.
-                    // The search field narrows the list. Keyboard scrolling is a follow-up.
-                    if !row.is-day && !row.is-more: Rectangle {
-                        accessible-role: list-item;
-                        accessible-label: row.title == "" ? row.url : row.title;
-                        accessible-description: row.title == "" ? row.time : row.time == "" ? row.url : row.url + ", " + row.time;
-                        accessible-item-index: row.entry;
-                        accessible-item-count: root.visit-count;
-                        accessible-action-default => {
-                            root.open(row.entry, false);
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 14px;
-
-                            Text {
-                                width: 44px;
-                                text: row.time;
-                                color: ChromePalette.text-secondary;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                                accessible-role: none;
+                            if row.is-more: TextButton {
+                                x: (parent.width - self.width) / 2;
+                                y: 10px;
+                                label: "Show more";
+                                clicked => {
+                                    root.more();
+                                }
                             }
 
-                            Text {
-                                horizontal-stretch: 2;
-                                // Column widths come from the stretch alone, the same on every row.
-                                preferred-width: 0px;
-                                min-width: 0px;
-                                text: row.title;
+                            if row.is-day: Text {
+                                x: 8px;
+                                y: parent.height - self.height - 6px;
+                                text: row.label;
                                 color: ChromePalette.text;
-                                font-size: 13px;
-                                overflow: elide;
-                                vertical-alignment: center;
-                                accessible-role: none;
+                                font-size: 14px;
+                                font-weight: 650;
                             }
 
-                            Text {
-                                horizontal-stretch: 1;
-                                preferred-width: 0px;
-                                min-width: 0px;
-                                text: row.url;
-                                color: ChromePalette.text-secondary;
-                                font-size: 12px;
-                                overflow: elide;
-                                vertical-alignment: center;
-                                accessible-role: none;
-                            }
-
-                            HorizontalLayout {
-                                spacing: 4px;
-                                // As wide as its buttons.
-                                horizontal-stretch: 0;
-                                alignment: end;
-
-                                TextButton {
-                                    y: 8px;
-                                    label: "Open in new tab";
-                                    hint: row.title == "" ? row.url : row.title;
-                                    clicked => {
+                            row-touch := TouchArea {
+                                enabled: !row.is-day && !row.is-more;
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.up
+                                        && event.button == PointerEventButton.middle {
                                         root.open(row.entry, true);
                                     }
                                 }
+                                clicked => {
+                                    root.open(row.entry, false);
+                                }
+                            }
 
-                                // Only this host's visits, unlike Firefox's "Forget About
-                                // This Site".
-                                if row.host != "": TextButton {
-                                    y: 8px;
-                                    label: "Delete all visits to " + row.host;
-                                    hint: row.title == "" ? row.url : row.title;
-                                    widest: 300px;
-                                    danger: true;
-                                    clicked => {
-                                        root.delete-site(row.entry);
-                                    }
+                            // a11y-base: a visit is a list item named by its title (or its address when
+                            // it has none) and described by its address and time, holding its three
+                            // buttons. The wrapper fills the row, so nothing moves. Its place counts the
+                            // visits only (not the day headings or "Show more"): `entry` is the visit's
+                            // position, and `visit-count` the number of visits loaded so far.
+                            //
+                            // A ListView builds only the rows that are on screen, so the accessibility
+                            // tree holds the visible window. Keyboard navigation (Up/Down, PageUp/PageDown,
+                            // Home/End) scrolls `history-list.viewport-y` to bring off-screen rows into
+                            // view and into the accessibility tree; Return opens or loads more, and
+                            // Delete/Backspace deletes the focused visit when focus is outside search.
+                            if !row.is-day && !row.is-more: Rectangle {
+                                accessible-role: list-item;
+                                accessible-label: row.title == "" ? row.url : row.title;
+                                accessible-description: row.title == "" ? row.time : row.time == "" ? row.url : row.url + ", " + row.time;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: index == root.selected-index;
+                                accessible-item-index: row.entry;
+                                accessible-item-count: root.visit-count;
+                                accessible-action-default => {
+                                    root.open(row.entry, false);
                                 }
 
-                                TextButton {
-                                    y: 8px;
-                                    label: "Delete";
-                                    hint: row.title == "" ? row.url : row.title;
-                                    danger: true;
-                                    clicked => {
-                                        root.delete-entry(row.entry);
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 14px;
+
+                                    Text {
+                                        width: 44px;
+                                        text: row.time;
+                                        color: ChromePalette.text-secondary;
+                                        font-size: 12px;
+                                        vertical-alignment: center;
+                                        accessible-role: none;
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 2;
+                                        // Column widths come from the stretch alone, the same on every row.
+                                        preferred-width: 0px;
+                                        min-width: 0px;
+                                        text: row.title;
+                                        color: ChromePalette.text;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        accessible-role: none;
+                                    }
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        preferred-width: 0px;
+                                        min-width: 0px;
+                                        text: row.url;
+                                        color: ChromePalette.text-secondary;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        accessible-role: none;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        // As wide as its buttons.
+                                        horizontal-stretch: 0;
+                                        alignment: end;
+
+                                        TextButton {
+                                            y: 8px;
+                                            label: "Open in new tab";
+                                            hint: row.title == "" ? row.url : row.title;
+                                            clicked => {
+                                                root.open(row.entry, true);
+                                            }
+                                        }
+
+                                        // Only this host's visits, unlike Firefox's "Forget About
+                                        // This Site".
+                                        if row.host != "": TextButton {
+                                            y: 8px;
+                                            label: "Delete all visits to " + row.host;
+                                            hint: row.title == "" ? row.url : row.title;
+                                            widest: 300px;
+                                            danger: true;
+                                            clicked => {
+                                                root.delete-site(row.entry);
+                                            }
+                                        }
+
+                                        TextButton {
+                                            y: 8px;
+                                            label: "Delete";
+                                            hint: row.title == "" ? row.url : row.title;
+                                            danger: true;
+                                            clicked => {
+                                                root.delete-entry(row.entry);
+                                            }
+                                        }
                                     }
                                 }
                             }

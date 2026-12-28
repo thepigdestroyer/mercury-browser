@@ -95,6 +95,9 @@ pub struct BrowserController {
     return_to_opener: bool,
     // macos-1: Look Up's selection reads
     selection_reads: crate::selection::SelectionReads,
+    // notifications
+    /// Web notifications pages asked to show since the last call, oldest first.
+    notifications: Vec<(TabId, crate::PageNotification)>,
 }
 
 impl BrowserController {
@@ -127,6 +130,7 @@ impl BrowserController {
             switch_to_new_tab: false,
             return_to_opener: false,
             selection_reads: crate::selection::SelectionReads::default(),
+            notifications: Vec::new(),
         };
         // groups-core: the first tab is the one shown
         controller.activate(initial_tab_id);
@@ -409,6 +413,9 @@ impl BrowserController {
         // openurl
         self.external_link_requests
             .retain(|(request_tab_id, _)| *request_tab_id != tab_id);
+        // notifications
+        self.notifications
+            .retain(|(notification_tab_id, _)| *notification_tab_id != tab_id);
         // macos-1: a closed tab answers no selection read any more
         self.selection_reads.forget(tab_id);
         // groups-core: a group the closed tab was the last of is deleted, its key freed
@@ -829,6 +836,11 @@ impl BrowserController {
             self.external_link_requests.push((tab_id, request));
             return false;
         }
+        // notifications: queued for the desktop notification dispatcher; nothing in the window changes.
+        if let BrowserEvent::NotificationShown(notification) = event {
+            self.notifications.push((tab_id, notification));
+            return false;
+        }
 
         if event.shows_engine_ready() {
             tab.mark_engine_ready();
@@ -1085,6 +1097,12 @@ impl BrowserController {
     /// The pages' requests to open links in other apps, oldest first, each returned once.
     pub fn take_external_link_requests(&mut self) -> Vec<(TabId, ExternalLinkRequest)> {
         std::mem::take(&mut self.external_link_requests)
+    }
+
+    // notifications
+    /// The web notifications pages asked to show since the last call, oldest first, each returned once.
+    pub fn take_notifications(&mut self) -> Vec<(TabId, crate::PageNotification)> {
+        std::mem::take(&mut self.notifications)
     }
 
     // find

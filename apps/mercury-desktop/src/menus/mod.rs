@@ -99,6 +99,7 @@ pub(crate) fn release() {
     #[cfg(target_os = "macos")]
     macos::release();
     about::release();
+    crate::features_ui::main_window_closing();
 }
 
 /// Copies what the menus show from the controller (called whenever the UI syncs).
@@ -263,6 +264,14 @@ fn run_command(
         // The active tab's lines, whether or not the console window was ever opened (m9).
         MenuCommand::ClearConsole => {
             crate::console::clear_tab(controller.borrow().active_tab_id());
+        }
+        MenuCommand::OpenTools(section) => {
+            crate::features_ui::show(section);
+        }
+        MenuCommand::ToggleReaderMode => {
+            crate::engine::toggle_reader_mode_for_active_tab(controller);
+            sync_ui(window, &controller.borrow());
+            window.window().request_redraw();
         }
     }
 }

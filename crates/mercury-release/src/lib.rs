@@ -35,7 +35,10 @@ pub const PRODUCT: &str = "mercury-browser";
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// The largest signature or public key text that is verified (a real one is about 300 bytes).
-const MAX_TEXT_BYTES: usize = 4 * 1024;
+pub const MAX_TEXT_BYTES: usize = 4 * 1024;
+
+/// Maximum JSON nesting depth accepted when reading a verified manifest.
+const MAX_JSON_DEPTH: usize = 32;
 
 /// The longest asset name (the usual file name limit).
 const MAX_NAME_LEN: usize = 255;
@@ -497,6 +500,461 @@ pub fn verify_update(
         )));
     }
     Ok(signed)
+}
+
+/// The verified details of an update manifest for one platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedUpdate {
+    /// The signed release version (`MAJOR.MINOR.PATCH`), strictly newer than the installed one.
+    pub version: String,
+    /// Publication date (`YYYY-MM-DD`), if present and valid in the manifest.
+    pub published: Option<String>,
+    /// The downloadable file for the requested platform, if present and valid in the manifest.
+    pub asset: Option<Asset>,
+}
+
+/// Verifies a signed manifest against a list of trusted public keys (enabling safe key
+/// rotation: a release can ship trusting both the retiring key and the replacement key).
+///
+/// Succeeds with the signed version if **any** trusted key verifies the manifest; fails
+/// closed if the key slice is empty or if every trusted key rejects the signature.
+pub fn verify_signed_manifest_any_key(
+    manifest: &[u8],
+    signature: &str,
+    public_keys: &[&str],
+) -> Result<String, Error> {
+    if public_keys.is_empty() {
+        return Err(Error::Invalid(
+            "at least one trusted public key is required".into(),
+        ));
+    }
+    let mut last_error = None;
+    for key in public_keys {
+        match verify_signed_manifest(manifest, signature, key) {
+            Ok(version) => return Ok(version),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| Error::Signature("signature verification failed".into())))
+}
+
+/// [`verify_update_for_platform`] accepting any key in `public_keys`, for safe signing-key
+/// rotation across releases.
+pub fn verify_update_for_platform_any_key(
+    manifest: &[u8],
+    signature: &str,
+    public_keys: &[&str],
+    current_version: &str,
+    platform: &str,
+) -> Result<VerifiedUpdate, Error> {
+    let version = verify_signed_manifest_any_key(manifest, signature, public_keys)?;
+    if !is_newer(&version, current_version)? {
+        return Err(Error::Invalid(format!(
+            "version {version} is not newer than the installed {current_version}"
+        )));
+    }
+    extract_verified_update(manifest, version, platform)
+}
+
+/// Verifies a signed update manifest and extracts the update details for `platform`.
+///
+/// Calls [`verify_update`] first and fails closed on any signature, key, size, format or
+/// version/downgrade error. Once verified, extracts `published` and `platforms[platform]`
+/// (`asset`, `sha256`, `size`) in a forward-compatible way, ignoring unknown additive JSON
+/// fields so older browsers can still read manifests produced by newer releases.
+pub fn verify_update_for_platform(
+    manifest: &[u8],
+    signature: &str,
+    public_key: &str,
+    current_version: &str,
+    platform: &str,
+) -> Result<VerifiedUpdate, Error> {
+    let version = verify_update(manifest, signature, public_key, current_version)?;
+    extract_verified_update(manifest, version, platform)
+}
+
+fn extract_verified_update(
+    manifest: &[u8],
+    version: String,
+    platform: &str,
+) -> Result<VerifiedUpdate, Error> {
+    let text = std::str::from_utf8(manifest)
+        .map_err(|_| Error::Invalid("the manifest is not valid UTF-8".into()))?;
+    let root = parse_json_object(text)?;
+
+    for (key, value) in &root {
+        if key == "product" && value.as_str() != Some(PRODUCT) {
+            return Err(Error::Invalid(format!(
+                "the manifest has a conflicting product field (expected {PRODUCT})"
+            )));
+        }
+        if key == "version" && value.as_str() != Some(version.as_str()) {
+            return Err(Error::Invalid(format!(
+                "the manifest has a conflicting version field (expected {version})"
+            )));
+        }
+    }
+
+    let published = find_field(&root, "published")
+        .and_then(JsonValue::as_str)
+        .filter(|date| is_date(date))
+        .map(str::to_owned);
+
+    let asset = find_field(&root, "platforms")
+        .and_then(JsonValue::as_object)
+        .and_then(|platforms| find_field(platforms, platform))
+        .and_then(JsonValue::as_object)
+        .and_then(extract_asset);
+
+    Ok(VerifiedUpdate {
+        version,
+        published,
+        asset,
+    })
+}
+
+/// Generates an unencrypted minisign key pair `(public_key, secret_key)` for tests.
+///
+/// Real release keys are always password-protected and created with `mercury-release keygen`.
+pub fn generate_unencrypted_keypair() -> Result<(String, String), Error> {
+    let pair = minisign::KeyPair::generate_unencrypted_keypair().map_err(|e| key_error(&e))?;
+    let public = pair.pk.to_box()?.into_string();
+    let secret = pair
+        .sk
+        .to_box(None)
+        .map_err(|e| key_error(&e))?
+        .into_string();
+    Ok((public, secret))
+}
+
+fn find_field<'a>(fields: &'a [(String, JsonValue)], name: &str) -> Option<&'a JsonValue> {
+    fields
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value)
+}
+
+fn extract_asset(fields: &[(String, JsonValue)]) -> Option<Asset> {
+    let name = find_field(fields, "asset")?.as_str()?.to_owned();
+    let sha256 = find_field(fields, "sha256")?.as_str()?.to_owned();
+    let size = find_field(fields, "size")?.as_u64()?;
+    let asset = Asset { name, sha256, size };
+    asset.validate().ok()?;
+    Some(asset)
+}
+
+/// Minimal RFC 8259 JSON value representation for forward-compatible manifest parsing without
+/// extra crate dependencies.
+enum JsonValue {
+    Object(Vec<(String, JsonValue)>),
+    String(String),
+    Uint(u64),
+    Other,
+}
+
+impl JsonValue {
+    fn as_object(&self) -> Option<&[(String, JsonValue)]> {
+        match self {
+            Self::Object(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Uint(number) => Some(*number),
+            _ => None,
+        }
+    }
+}
+
+struct JsonParser<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+fn parse_json_object(text: &str) -> Result<Vec<(String, JsonValue)>, Error> {
+    let mut parser = JsonParser {
+        text,
+        bytes: text.as_bytes(),
+        pos: 0,
+    };
+    parser.skip_ws();
+    let fields = parser.parse_object(0)?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(Error::Invalid(
+            "unexpected trailing data in manifest JSON".into(),
+        ));
+    }
+    Ok(fields)
+}
+
+impl<'a> JsonParser<'a> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn next(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.pos += 1;
+        Some(byte)
+    }
+
+    fn skip_ws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+
+    fn expect(&mut self, expected: &[u8]) -> Result<(), Error> {
+        if self.bytes[self.pos..].starts_with(expected) {
+            self.pos += expected.len();
+            Ok(())
+        } else {
+            Err(Error::Invalid("unexpected token in manifest JSON".into()))
+        }
+    }
+
+    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, Error> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(Error::Invalid(
+                "manifest JSON exceeds maximum nesting depth".into(),
+            ));
+        }
+        self.skip_ws();
+        match self.peek() {
+            Some(b'{') => self.parse_object(depth + 1).map(JsonValue::Object),
+            Some(b'[') => {
+                self.parse_array(depth + 1)?;
+                Ok(JsonValue::Other)
+            }
+            Some(b'"') => self.parse_string().map(JsonValue::String),
+            Some(b't') => {
+                self.expect(b"true")?;
+                Ok(JsonValue::Other)
+            }
+            Some(b'f') => {
+                self.expect(b"false")?;
+                Ok(JsonValue::Other)
+            }
+            Some(b'n') => {
+                self.expect(b"null")?;
+                Ok(JsonValue::Other)
+            }
+            Some(b'-' | b'0'..=b'9') => self.parse_number(),
+            _ => Err(Error::Invalid("unexpected token in manifest JSON".into())),
+        }
+    }
+
+    fn parse_object(&mut self, depth: usize) -> Result<Vec<(String, JsonValue)>, Error> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(Error::Invalid(
+                "manifest JSON exceeds maximum nesting depth".into(),
+            ));
+        }
+        self.expect(b"{")?;
+        self.skip_ws();
+        let mut fields = Vec::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(fields);
+        }
+        loop {
+            self.skip_ws();
+            let key = self.parse_string()?;
+            self.skip_ws();
+            self.expect(b":")?;
+            let value = self.parse_value(depth)?;
+            fields.push((key, value));
+            self.skip_ws();
+            match self.next() {
+                Some(b',') => continue,
+                Some(b'}') => break,
+                _ => {
+                    return Err(Error::Invalid(
+                        "expected ',' or '}' in manifest JSON object".into(),
+                    ));
+                }
+            }
+        }
+        Ok(fields)
+    }
+
+    fn parse_array(&mut self, depth: usize) -> Result<(), Error> {
+        if depth > MAX_JSON_DEPTH {
+            return Err(Error::Invalid(
+                "manifest JSON exceeds maximum nesting depth".into(),
+            ));
+        }
+        self.expect(b"[")?;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(());
+        }
+        loop {
+            let _ = self.parse_value(depth)?;
+            self.skip_ws();
+            match self.next() {
+                Some(b',') => continue,
+                Some(b']') => break,
+                _ => {
+                    return Err(Error::Invalid(
+                        "expected ',' or ']' in manifest JSON array".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_string(&mut self) -> Result<String, Error> {
+        self.expect(b"\"")?;
+        let mut out = String::new();
+        let mut segment_start = self.pos;
+        while let Some(byte) = self.peek() {
+            match byte {
+                b'"' => {
+                    out.push_str(&self.text[segment_start..self.pos]);
+                    self.pos += 1;
+                    return Ok(out);
+                }
+                b'\\' => {
+                    out.push_str(&self.text[segment_start..self.pos]);
+                    self.pos += 1;
+                    let ch = self.parse_escape()?;
+                    out.push(ch);
+                    segment_start = self.pos;
+                }
+                0x00..=0x1F => {
+                    return Err(Error::Invalid(
+                        "unescaped control character in manifest JSON string".into(),
+                    ));
+                }
+                _ => {
+                    self.pos += 1;
+                }
+            }
+        }
+        Err(Error::Invalid(
+            "unterminated string in manifest JSON".into(),
+        ))
+    }
+
+    fn parse_escape(&mut self) -> Result<char, Error> {
+        match self.next() {
+            Some(b'"') => Ok('"'),
+            Some(b'\\') => Ok('\\'),
+            Some(b'/') => Ok('/'),
+            Some(b'b') => Ok('\u{0008}'),
+            Some(b'f') => Ok('\u{000C}'),
+            Some(b'n') => Ok('\n'),
+            Some(b'r') => Ok('\r'),
+            Some(b't') => Ok('\t'),
+            Some(b'u') => {
+                let code = self.parse_hex4()?;
+                if (0xD800..=0xDBFF).contains(&code) {
+                    self.expect(b"\\u")?;
+                    let low = self.parse_hex4()?;
+                    if !(0xDC00..=0xDFFF).contains(&low) {
+                        return Err(Error::Invalid(
+                            "invalid UTF-16 surrogate pair in manifest JSON".into(),
+                        ));
+                    }
+                    let scalar =
+                        0x10000 + ((u32::from(code) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
+                    char::from_u32(scalar).ok_or_else(|| {
+                        Error::Invalid("invalid Unicode scalar in manifest JSON".into())
+                    })
+                } else if (0xDC00..=0xDFFF).contains(&code) {
+                    Err(Error::Invalid(
+                        "unexpected trailing UTF-16 surrogate in manifest JSON".into(),
+                    ))
+                } else {
+                    char::from_u32(u32::from(code)).ok_or_else(|| {
+                        Error::Invalid("invalid Unicode scalar in manifest JSON".into())
+                    })
+                }
+            }
+            _ => Err(Error::Invalid(
+                "invalid escape sequence in manifest JSON".into(),
+            )),
+        }
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, Error> {
+        if self.pos + 4 > self.bytes.len() {
+            return Err(Error::Invalid(
+                "truncated \\u escape in manifest JSON".into(),
+            ));
+        }
+        let hex = &self.text[self.pos..self.pos + 4];
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::Invalid(
+                "invalid hex digit in \\u escape in manifest JSON".into(),
+            ));
+        }
+        self.pos += 4;
+        u16::from_str_radix(hex, 16)
+            .map_err(|_| Error::Invalid("invalid \\u escape in manifest JSON".into()))
+    }
+
+    fn parse_number(&mut self) -> Result<JsonValue, Error> {
+        let start = self.pos;
+        let negative = self.peek() == Some(b'-');
+        if negative {
+            self.pos += 1;
+        }
+        match self.next() {
+            Some(b'0') => {}
+            Some(b'1'..=b'9') => {
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(Error::Invalid("invalid number in manifest JSON".into())),
+        }
+        let mut is_float = false;
+        if self.peek() == Some(b'.') {
+            is_float = true;
+            self.pos += 1;
+            if !matches!(self.next(), Some(b'0'..=b'9')) {
+                return Err(Error::Invalid("invalid fraction in manifest JSON".into()));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.next(), Some(b'0'..=b'9')) {
+                return Err(Error::Invalid("invalid exponent in manifest JSON".into()));
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if !negative
+            && !is_float
+            && let Ok(number) = self.text[start..self.pos].parse::<u64>()
+        {
+            return Ok(JsonValue::Uint(number));
+        }
+        Ok(JsonValue::Other)
+    }
 }
 
 fn parse_public_key(text: &str) -> Result<minisign::PublicKey, Error> {
@@ -1179,5 +1637,258 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(wrong.contains("the password is wrong"), "{wrong}");
+    }
+
+    #[test]
+    fn verify_update_for_platform_extracts_valid_platform_asset() {
+        let (manifest, signature, public) = signed("0.3.0");
+
+        let mac = verify_update_for_platform(
+            manifest.as_bytes(),
+            &signature,
+            &public,
+            "0.2.0",
+            "macos-arm64",
+        )
+        .unwrap();
+        assert_eq!(
+            mac,
+            VerifiedUpdate {
+                version: "0.3.0".into(),
+                published: Some("2026-12-01".into()),
+                asset: Some(Asset {
+                    name: "Mercury-Browser-0.3.0-macos-arm64.dmg".into(),
+                    sha256: DIGEST_A.into(),
+                    size: 123_456_789,
+                }),
+            }
+        );
+
+        let linux = verify_update_for_platform(
+            manifest.as_bytes(),
+            &signature,
+            &public,
+            "0.2.0",
+            "linux-x86_64",
+        )
+        .unwrap();
+        assert_eq!(
+            linux.asset,
+            Some(Asset {
+                name: "mercury-browser-linux-x86_64.tar.gz".into(),
+                sha256: DIGEST_B.into(),
+                size: 42,
+            })
+        );
+    }
+
+    #[test]
+    fn verify_update_for_platform_handles_missing_platform() {
+        let (manifest, signature, public) = signed("0.3.0");
+
+        let update = verify_update_for_platform(
+            manifest.as_bytes(),
+            &signature,
+            &public,
+            "0.2.0",
+            "windows-x86_64",
+        )
+        .unwrap();
+        assert_eq!(update.version, "0.3.0");
+        assert_eq!(update.published.as_deref(), Some("2026-12-01"));
+        assert_eq!(update.asset, None);
+    }
+
+    #[test]
+    fn verify_update_for_platform_ignores_unknown_additive_fields() {
+        let (public, secret) = key_pair();
+        let future_manifest = format!(
+            "{{\n  \"product\": \"{PRODUCT}\",\n  \"version\": \"0.4.0\",\n  \"channel\": \"stable\",\n  \"rollout\": 0.5,\n  \"delta\": -1,\n  \"required\": false,\n  \"extra_null\": null,\n  \"notes\": \"Includes \\\"quoted\\\" braces {{}} and café \\uD83D\\uDE80\",\n  \"published\": \"2026-12-20\",\n  \"mirrors\": [\"https://mirror.example/1\", {{\"nested\": [1, 2, true]}}],\n  \"platforms\": {{\n    \"macos-arm64\": {{\n      \"min_os\": \"14.0\",\n      \"asset\": \"Mercury-Browser-0.4.0-macos-arm64.dmg\",\n      \"mirrors\": [\"https://cdn.example/a\"],\n      \"sha256\": \"{DIGEST_A}\",\n      \"size\": 987654,\n      \"signature_v2\": {{\"alg\": \"ed25519\"}}\n    }},\n    \"freebsd-x86_64\": {{\n      \"asset\": \"mercury-freebsd.txz\",\n      \"sha256\": \"{DIGEST_B}\",\n      \"size\": 10\n    }}\n  }},\n  \"footer\": {{\"schema\": 2}}\n}}\n"
+        );
+        let signature = sign_raw(&future_manifest, &secret, "mercury-browser update 0.4.0");
+
+        let update = verify_update_for_platform(
+            future_manifest.as_bytes(),
+            &signature,
+            &public,
+            "0.3.0",
+            "macos-arm64",
+        )
+        .unwrap();
+        assert_eq!(update.version, "0.4.0");
+        assert_eq!(update.published.as_deref(), Some("2026-12-20"));
+        assert_eq!(
+            update.asset,
+            Some(Asset {
+                name: "Mercury-Browser-0.4.0-macos-arm64.dmg".into(),
+                sha256: DIGEST_A.into(),
+                size: 987_654,
+            })
+        );
+    }
+
+    #[test]
+    fn verify_update_for_platform_any_key_supports_key_rotation() {
+        let (old_pub, old_sec) = key_pair();
+        let (new_pub, new_sec) = key_pair();
+        let (rogue_pub, _) = key_pair();
+        let manifest = manifest_json(&release()).unwrap();
+        let sig_old = sign_manifest(manifest.as_bytes(), "0.3.0", &old_sec, None).unwrap();
+        let sig_new = sign_manifest(manifest.as_bytes(), "0.3.0", &new_sec, None).unwrap();
+
+        let both = [old_pub.as_str(), new_pub.as_str()];
+        assert_eq!(
+            verify_update_for_platform_any_key(
+                manifest.as_bytes(),
+                &sig_old,
+                &both,
+                "0.2.0",
+                "macos-arm64"
+            )
+            .unwrap()
+            .version,
+            "0.3.0"
+        );
+        assert_eq!(
+            verify_update_for_platform_any_key(
+                manifest.as_bytes(),
+                &sig_new,
+                &both,
+                "0.2.0",
+                "macos-arm64"
+            )
+            .unwrap()
+            .version,
+            "0.3.0"
+        );
+        // Empty key set or untrusted key fails closed.
+        assert!(
+            verify_update_for_platform_any_key(
+                manifest.as_bytes(),
+                &sig_new,
+                &[],
+                "0.2.0",
+                "macos-arm64"
+            )
+            .is_err()
+        );
+        assert!(
+            verify_update_for_platform_any_key(
+                manifest.as_bytes(),
+                &sig_new,
+                &[rogue_pub.as_str()],
+                "0.2.0",
+                "macos-arm64"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn verify_update_for_platform_refuses_downgrade_replay_wrong_key_and_tampering() {
+        let (manifest, signature, public) = signed("0.3.0");
+
+        // Same version and downgrade/replay are refused.
+        for current in ["0.3.0", "0.3.1", "0.4.0", "1.0.0"] {
+            assert!(
+                verify_update_for_platform(
+                    manifest.as_bytes(),
+                    &signature,
+                    &public,
+                    current,
+                    "macos-arm64",
+                )
+                .is_err(),
+                "accepted 0.3.0 over {current}"
+            );
+        }
+
+        // Wrong public key is refused.
+        let (other_public, _) = key_pair();
+        assert!(
+            verify_update_for_platform(
+                manifest.as_bytes(),
+                &signature,
+                &other_public,
+                "0.2.0",
+                "macos-arm64",
+            )
+            .is_err()
+        );
+
+        // Tampered manifest is refused.
+        let tampered = manifest.replace("123456789", "123456788");
+        assert!(
+            verify_update_for_platform(
+                tampered.as_bytes(),
+                &signature,
+                &public,
+                "0.2.0",
+                "macos-arm64",
+            )
+            .is_err()
+        );
+
+        // Tampered signature is refused.
+        let bad_sig = signature.replace("update 0.3.0", "update 0.9.0");
+        assert!(
+            verify_update_for_platform(
+                manifest.as_bytes(),
+                &bad_sig,
+                &public,
+                "0.2.0",
+                "macos-arm64",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn verify_update_for_platform_rejects_conflicting_duplicate_version_and_invalid_asset() {
+        let (public, secret) = key_pair();
+
+        // A second conflicting "version" key in the root object is rejected even if signed.
+        let conflicting = format!(
+            "{{\n  \"product\": \"{PRODUCT}\",\n  \"version\": \"0.4.0\",\n  \"version\": \"0.1.0\",\n  \"published\": \"2026-12-20\",\n  \"platforms\": {{}}\n}}\n"
+        );
+        let sig = sign_raw(&conflicting, &secret, "mercury-browser update 0.4.0");
+        assert!(
+            verify_update_for_platform(
+                conflicting.as_bytes(),
+                &sig,
+                &public,
+                "0.3.0",
+                "macos-arm64"
+            )
+            .is_err()
+        );
+
+        // An invalid asset entry (traversal name) and invalid date never leak unvalidated values.
+        let weird = format!(
+            "{{\n  \"product\": \"{PRODUCT}\",\n  \"version\": \"0.4.0\",\n  \"published\": \"2026-02-31\",\n  \"platforms\": {{\n    \"macos-arm64\": {{\n      \"asset\": \"../evil.dmg\",\n      \"sha256\": \"{DIGEST_A}\",\n      \"size\": 42\n    }}\n  }}\n}}\n"
+        );
+        let sig = sign_raw(&weird, &secret, "mercury-browser update 0.4.0");
+        let update =
+            verify_update_for_platform(weird.as_bytes(), &sig, &public, "0.3.0", "macos-arm64")
+                .unwrap();
+        assert_eq!(update.version, "0.4.0");
+        assert_eq!(update.published, None);
+        assert_eq!(update.asset, None);
+    }
+
+    #[test]
+    fn generated_unencrypted_keypair_signs_and_verifies() {
+        let (public, secret) = generate_unencrypted_keypair().unwrap();
+        let manifest = manifest_json(&release()).unwrap();
+        let signature = sign_manifest(manifest.as_bytes(), "0.3.0", &secret, None).unwrap();
+        let verified = verify_update_for_platform(
+            manifest.as_bytes(),
+            &signature,
+            &public,
+            "0.2.0",
+            "macos-arm64",
+        )
+        .unwrap();
+        assert_eq!(verified.version, "0.3.0");
     }
 }
