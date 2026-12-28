@@ -1936,9 +1936,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_content_sandbox_is_off_by_default_until_the_flip() {
-        const { assert!(!crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON) };
-        assert!(!mercury_options(None, SandboxSetting::Default).sandbox);
+    fn the_content_sandbox_is_on_by_default_on_macos() {
+        const { assert!(crate::content_sandbox::CONTENT_SANDBOX_DEFAULT_ON) };
+        assert_eq!(
+            mercury_options(None, SandboxSetting::Default).sandbox,
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]

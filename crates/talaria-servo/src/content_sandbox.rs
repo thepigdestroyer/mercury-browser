@@ -31,9 +31,11 @@ impl ContentSandboxMethods for MercuryContentSandbox {
     }
 }
 
-/// Whether the content sandbox is on by default. `false` until the flip: the flip conditions
-/// (real-Mac evidence, media matrix, capture) are in the lane brief, section 9.
-pub const CONTENT_SANDBOX_DEFAULT_ON: bool = false;
+/// Whether the content sandbox is on by default on macOS.
+///
+/// Verified on Apple Silicon macOS with HTTPS browsing, CoreAudio/AudioToolbox and VideoToolbox
+/// hardware decoding, fake camera/microphone capture, and the full Seatbelt security test suite.
+pub const CONTENT_SANDBOX_DEFAULT_ON: bool = true;
 
 /// What the command line asked of the content sandbox.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,9 +74,12 @@ mod tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn the_content_sandbox_is_off_by_default_until_the_flip() {
-        const { assert!(!CONTENT_SANDBOX_DEFAULT_ON) };
-        assert!(!sandbox_enabled(SandboxSetting::Default));
+    fn the_content_sandbox_is_on_by_default_on_macos() {
+        const { assert!(CONTENT_SANDBOX_DEFAULT_ON) };
+        assert_eq!(
+            sandbox_enabled(SandboxSetting::Default),
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]

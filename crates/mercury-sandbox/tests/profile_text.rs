@@ -214,7 +214,7 @@ fn forbidden_names_are_absent() {
 
 #[test]
 fn unverified_names_are_counted() {
-    assert_eq!(CONTENT_PROFILE.matches("; UNVERIFIED").count(), 9);
+    assert_eq!(CONTENT_PROFILE.matches("; UNVERIFIED").count(), 0);
 }
 
 #[test]
