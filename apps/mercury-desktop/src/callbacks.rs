@@ -25,6 +25,26 @@ pub(crate) fn connect_ui_callbacks(
         // An address the user typed: a download it leads to was asked for (downloads-ui lane).
         let tab_id = navigate_controller.borrow().active_tab_id();
         crate::downloads::note_typed_navigation(tab_id, address.as_str());
+        if let Some(blocked) = crate::phishing::check_url(address.as_str()) {
+            let Some(window) = navigate_window.upgrade() else {
+                return;
+            };
+            window.invoke_keep_address_draft();
+            navigate_controller.borrow_mut().handle_event(
+                tab_id,
+                BrowserEvent::LoadStateChanged {
+                    state: LoadState::Failed {
+                        message: format!(
+                            "Blocked by Mercury Phishing & Malware Protection ({})",
+                            blocked.matched_entry
+                        ),
+                    },
+                },
+            );
+            sync_ui(&window, &navigate_controller.borrow());
+            window.window().request_redraw();
+            return;
+        }
         let result = navigate_controller
             .borrow_mut()
             .queue_navigation(address.as_str());

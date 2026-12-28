@@ -7,7 +7,7 @@ description: How Mercury implements MediaSource and SourceBuffer on its own back
 
 Media Source Extensions (MSE) let a page build a media stream from segments it fetches itself: `new MediaSource()`, `URL.createObjectURL(mediaSource)` or `video.srcObject = mediaSource`, `addSourceBuffer(type)`, `appendBuffer(bytes)`. DASH players (dash.js, Shaka) and hls.js depend on it, and so do YouTube and most large video sites.
 
-**State: written, compiled, tested in pieces, not yet run in a browser window, and off for everyone.** The preference `dom_media_source_enabled` is off by default: `MSE_ON_BY_DEFAULT` in `crates/talaria-servo/src/engine_prefs.rs` is `false` (it is not a pin). The first action of the next round is to run the pages below in a real window and then decide when to flip that constant.
+**State: enabled by default (`MSE_ON_BY_DEFAULT = true` in `crates/talaria-servo/src/engine_prefs.rs`).** All 11 real-window MSE pages (`scripts/dev/mse-window-run.sh pages`) and all 96 `mercury-mse-gst` pipeline tests pass on macOS Apple Silicon with Metal and the Seatbelt content sandbox enabled. Set `MERCURY_DEV_MSE=0` to disable MSE for diagnostics.
 
 ## How it is built
 

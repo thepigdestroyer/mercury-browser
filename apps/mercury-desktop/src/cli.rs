@@ -794,7 +794,7 @@ mod tests {
         };
 
         assert_eq!(code, 0);
-        assert!(text.contains("Mercury Browser 0.2.0"));
+        assert!(text.contains(&format!("Mercury Browser {}", env!("CARGO_PKG_VERSION"))));
     }
 
     #[test]

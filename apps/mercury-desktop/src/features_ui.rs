@@ -29,6 +29,7 @@ pub(crate) mod section {
     pub(crate) const AUTOFILL: i32 = 3;
     pub(crate) const BACKUP_PROFILES: i32 = 4;
     pub(crate) const PASSKEYS_EXTENSIONS: i32 = 5;
+    pub(crate) const SECURITY_SERVICES: i32 = 6;
 }
 
 struct WindowHost {
@@ -107,6 +108,41 @@ fn fill_all(
     fill_autofill(window);
     fill_backup_and_profiles(window, profile_root);
     fill_passkeys_extensions_spotlight(window);
+    fill_security_and_services(window);
+}
+
+fn fill_security_and_services(window: &FeaturesWindow) {
+    let phish = crate::phishing::status();
+    window.set_phishing_enabled(phish.enabled);
+    window.set_phishing_status(
+        if phish.url_count > 0 {
+            format!(
+                "Loaded {} phishing/malware URL(s) and {} host rule(s) locally.",
+                phish.url_count, phish.host_count
+            )
+        } else {
+            "Local feed cache is empty; click Refresh Feeds to download OpenPhish + URLhaus."
+                .to_owned()
+        }
+        .into(),
+    );
+
+    window.set_search_suggestions_enabled(crate::search_suggestions::setting_enabled());
+    window.set_search_suggestions_status(
+        if crate::search_suggestions::is_enabled() {
+            "DuckDuckGo search suggestions are active for non-URL queries.".to_owned()
+        } else if crate::search_suggestions::setting_enabled() {
+            "Enabled in settings, paused in private/automated windows.".to_owned()
+        } else {
+            "Off by default — no keystrokes leave your device.".to_owned()
+        }
+        .into(),
+    );
+
+    let tcfg = crate::translate::config();
+    window.set_translate_endpoint(tcfg.endpoint.into());
+    window.set_translate_target_lang(tcfg.target_lang.into());
+    window.set_translate_api_key(tcfg.api_key.into());
 }
 
 fn fill_workspaces_and_containers(window: &FeaturesWindow) {
@@ -1126,6 +1162,125 @@ fn connect(
             let snap = crate::spotlight::build_snapshot(&profile_key, &[], &[], &pages);
             crate::spotlight::sync_snapshot(&snap);
             w.set_spotlight_status(format!("Indexed {} item(s) in Spotlight.", pages.len()).into());
+        });
+    }
+
+    // 6: Security & Services (Phishing Protection, Search Suggestions, Breach Check, Translation)
+    {
+        let weak = window.as_weak();
+        window.on_phishing_toggled(move |enabled| {
+            let _slint = InSlintCallback::enter();
+            crate::phishing::set_enabled(enabled);
+            if let Some(w) = weak.upgrade() {
+                fill_security_and_services(&w);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_phishing_refresh(move || {
+            let _slint = InSlintCallback::enter();
+            if let Some(w) = weak.upgrade() {
+                w.set_phishing_status("Refreshing OpenPhish and URLhaus feeds…".into());
+            }
+            let weak_done = weak.clone();
+            crate::phishing::refresh_in_background(move |result| {
+                if let Some(w) = weak_done.upgrade() {
+                    match result {
+                        Ok(count) => {
+                            fill_security_and_services(&w);
+                            w.set_phishing_status(
+                                format!("Updated local feeds ({count} URLs cached).").into(),
+                            );
+                        }
+                        Err(error) => w.set_phishing_status(error.into()),
+                    }
+                }
+            });
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_search_suggestions_toggled(move |enabled| {
+            let _slint = InSlintCallback::enter();
+            crate::search_suggestions::set_enabled(enabled);
+            if let Some(w) = weak.upgrade() {
+                fill_security_and_services(&w);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_breach_check_requested(move |password| {
+            let _slint = InSlintCallback::enter();
+            if let Some(w) = weak.upgrade() {
+                w.set_breach_status("Checking k-anonymity 5-char SHA-1 prefix via HIBP…".into());
+            }
+            let weak_done = weak.clone();
+            crate::breach_check::check_password_async(password.to_string(), move |result| {
+                if let Some(w) = weak_done.upgrade() {
+                    let msg = match result {
+                        crate::breach_check::BreachResult::Safe => {
+                            "Safe: not found in known HIBP password breaches.".to_owned()
+                        }
+                        crate::breach_check::BreachResult::Breached { count } => {
+                            format!(
+                                "Warning: found in {count} known data breach(es). Consider changing this password."
+                            )
+                        }
+                        crate::breach_check::BreachResult::Failed(reason) => {
+                            format!("Breach check failed: {reason}")
+                        }
+                    };
+                    w.set_breach_status(msg.into());
+                }
+            });
+        });
+    }
+    {
+        let weak = window.as_weak();
+        window.on_translate_save_config(move |endpoint, lang, api_key| {
+            let _slint = InSlintCallback::enter();
+            let Some(w) = weak.upgrade() else { return };
+            match crate::translate::save_config(endpoint.as_str(), lang.as_str(), api_key.as_str())
+            {
+                Ok(_) => w.set_translate_status("Saved translation endpoint settings.".into()),
+                Err(error) => w.set_translate_status(error.into()),
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Rc::clone(&controller);
+        window.on_translate_active_page(move || {
+            let _slint = InSlintCallback::enter();
+            if let Some(w) = weak.upgrade() {
+                w.set_translate_status("Translating active page…".into());
+            }
+            let weak_done = weak.clone();
+            crate::engine::translate_active_tab(&ctrl, move |status| {
+                if let Some(w) = weak_done.upgrade() {
+                    w.set_translate_status(status.into());
+                }
+            });
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Rc::clone(&controller);
+        window.on_translate_restore_page(move || {
+            let _slint = InSlintCallback::enter();
+            let restored = crate::engine::restore_active_tab_translation(&ctrl);
+            if let Some(w) = weak.upgrade() {
+                w.set_translate_status(
+                    if restored {
+                        "Restored original page text."
+                    } else {
+                        "No active web page to restore."
+                    }
+                    .into(),
+                );
+            }
         });
     }
 }

@@ -5,7 +5,7 @@ description: The macOS Seatbelt sandbox around Mercury's content processes, its 
 
 # Content sandbox
 
-Every Mercury tab runs in a content process. On macOS that process can confine itself with a Seatbelt profile, so a compromised page cannot read the profile, keys, `~/.ssh`, open sockets or start programs. The mechanism ships **off by default** until it is verified on a real, unlocked Mac with real media and capture; the flip is one constant.
+Every Mercury tab runs in a content process. On macOS that process confines itself with a Seatbelt profile by default (`CONTENT_SANDBOX_DEFAULT_ON = true`), so a compromised page cannot read the profile, keys, `~/.ssh`, open sockets or start programs. `--no-sandbox` disables it for diagnostics.
 
 The profile is `crates/mercury-sandbox/profiles/content.sb`, translated from Chromium's `common.sb` and `renderer.sb` (BSD-3-Clause, The Chromium Authors). It is applied with `sandbox_init_with_parameters`, so paths (a home with `"`, `)` or a newline included) reach the kernel as parameter values and never as profile text.
 
@@ -13,7 +13,7 @@ The profile is `crates/mercury-sandbox/profiles/content.sb`, translated from Chr
 
 | Command line | Effect |
 | --- | --- |
-| (none) | The staged default: off while `CONTENT_SANDBOX_DEFAULT_ON` is `false` |
+| (none) | The default: on for macOS (`CONTENT_SANDBOX_DEFAULT_ON = true`), off elsewhere |
 | `--sandbox` | Confine this run's content processes (macOS only; ignored elsewhere) |
 | `--no-sandbox` | Never confine them; logged once at `warn` |
 

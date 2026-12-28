@@ -738,6 +738,11 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                     None,
                     OpenTools(crate::features_ui::section::PASSKEYS_EXTENSIONS),
                 ),
+                action(
+                    "Security & Services…",
+                    None,
+                    OpenTools(crate::features_ui::section::SECURITY_SERVICES),
+                ),
             ],
         },
         Menu {

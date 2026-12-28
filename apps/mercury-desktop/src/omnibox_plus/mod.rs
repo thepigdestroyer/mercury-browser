@@ -30,7 +30,7 @@ use talaria_core::{
 };
 use url::Url;
 
-use crate::history_ui::suggestions::{Choice, RowKind};
+use crate::history_ui::suggestions::{Choice, Emphasis, Row, RowKind};
 use crate::ui_sync::sync_ui;
 
 /// Connects the omnibox behaviour that is not part of the history lane's field handling: the
@@ -126,7 +126,7 @@ pub(crate) fn extra_rows(text: &str, controller: &BrowserController) -> model::E
     let tabs = open_tabs(controller);
     let recent = cached_recent_searches();
     let context = context();
-    model::extra_rows(
+    let mut extra = model::extra_rows(
         text,
         &model::ExtraInput {
             modes: &modes(),
@@ -134,7 +134,30 @@ pub(crate) fn extra_rows(text: &str, controller: &BrowserController) -> model::E
             recent: &recent,
             context: &context,
         },
-    )
+    );
+    if !extra.replace_suggestions
+        && crate::search_suggestions::is_enabled()
+        && crate::search_suggestions::is_suggestable_query(text)
+    {
+        let cached = crate::search_suggestions::cached_for(text);
+        if cached.is_empty() {
+            crate::search_suggestions::request_async(text.to_owned(), |_, _| {});
+        } else {
+            for term in cached {
+                extra.bottom.push(Row {
+                    is_search: true,
+                    is_bookmark: false,
+                    kind: RowKind::RecentSearch,
+                    can_delete: false,
+                    title: Emphasis::plain(&term),
+                    url: Emphasis::plain("DuckDuckGo suggestion"),
+                    target: term,
+                    typed: false,
+                });
+            }
+        }
+    }
+    extra
 }
 
 // Rows and choices.

@@ -5,10 +5,7 @@ description: How the mercury-passkeys crate stores passkeys in the macOS Keychai
 
 # Passkeys and security keys
 
-`crates/mercury-passkeys` is the Servo-free core of Mercury's passkey support (R14 items EC42, EC43 and EC46). It has no
-interface and is not connected to the engine yet: the engine half (`navigator.credentials` and `PublicKeyCredential`,
-item EC41, lane CRED-1) and the passkey screens are later lanes, and this page records what they call. Third-party
-managers (EC44) sit in front of all this through their browser extensions; phone sign-in (EC45) is later.
+`crates/mercury-passkeys` is the Servo-free core of Mercury's passkey support (R14 items EC42, EC43 and EC46). It is wired into `apps/mercury-desktop/src/passkeys.rs` (Keychain storage, Touch ID verification, CXF import/export, and the **Tools → Passkeys, Extensions & Spotlight…** UI) and connected to secure-context web pages via `apps/mercury-desktop/src/webauthn_bridge.rs` (`navigator.credentials.create/get` and `PublicKeyCredential` with browser-authoritative origin and RP-ID verification). Third-party managers (EC44) sit in front of all this through their browser extensions; phone sign-in (EC45) is later.
 
 Mercury has **no Apple platform passkeys and no iCloud Keychain** (decision O-31): Apple gives them only to apps with a
 request-only entitlement. Mercury's own manager keeps passkeys in the user's login keychain on this Mac.

@@ -249,6 +249,62 @@ pub(crate) fn toggle_reader_mode_for_active_tab(controller: &Rc<RefCell<BrowserC
     );
 }
 
+/// Translates visible text nodes of the active tab on-demand using the configured LibreTranslate
+/// endpoint, invoking `on_status` on the UI thread with the outcome.
+pub(crate) fn translate_active_tab(
+    controller: &Rc<RefCell<BrowserController>>,
+    on_status: impl FnOnce(String) + Send + 'static,
+) {
+    let tab_id = controller.borrow().active_tab_id();
+    let Some(engine) = ENGINE.with(|current| current.borrow().upgrade()) else {
+        on_status("No active web page to translate.".to_owned());
+        return;
+    };
+    let Ok(state) = engine.state.try_borrow() else {
+        on_status("Engine is busy; try again.".to_owned());
+        return;
+    };
+    let Some(web_view) = state.as_ref().and_then(|s| s.web_views.get(&tab_id)) else {
+        on_status("No active web page to translate.".to_owned());
+        return;
+    };
+    let cfg = crate::translate::config();
+    web_view.evaluate_script_string(&crate::translate::extraction_script(), move |raw| {
+        let Some(json) = raw else {
+            on_status("Could not read page text.".to_owned());
+            return;
+        };
+        let segments: Vec<String> = serde_json::from_str(&json).unwrap_or_default();
+        if segments.is_empty() {
+            on_status("No translatable text found on this page.".to_owned());
+            return;
+        }
+        let seg_count = segments.len();
+        crate::translate::translate_segments_async(cfg, segments, move |result| {
+            let message = match result {
+                Ok(translated) => match crate::translate::apply_translation_script(&translated) {
+                    Ok(script) => {
+                        if evaluate_script_in_tab(tab_id, &script) {
+                            format!("Translated {seg_count} text segment(s).")
+                        } else {
+                            "Tab closed before translation completed.".to_owned()
+                        }
+                    }
+                    Err(error) => format!("Translation apply error: {error}"),
+                },
+                Err(error) => format!("Translation failed: {error}"),
+            };
+            on_status(message);
+        });
+    });
+}
+
+/// Restores original text nodes on the active tab after translation.
+pub(crate) fn restore_active_tab_translation(controller: &Rc<RefCell<BrowserController>>) -> bool {
+    let tab_id = controller.borrow().active_tab_id();
+    evaluate_script_in_tab(tab_id, crate::translate::restore_original_script())
+}
+
 /// The window's rendering context, once the renderer has made one (Orbit's tab pictures are
 /// taken through it; before the first frame there is none).
 pub(crate) fn rendering_context() -> Option<Rc<BrowserRenderingContext>> {
@@ -606,6 +662,9 @@ impl EngineState {
             };
             for (tab_id, url) in loaded {
                 if let Some(web_view) = self.web_views.get(&tab_id) {
+                    if crate::webauthn_bridge::is_secure_webauthn_url(&url) {
+                        web_view.evaluate_script(crate::webauthn_bridge::install_script());
+                    }
                     for script in crate::boosts::injection_scripts_for_url(&url) {
                         web_view.evaluate_script(&script);
                     }
@@ -613,6 +672,35 @@ impl EngineState {
                         web_view.evaluate_script(&script);
                     }
                 }
+            }
+        }
+        // WebAuthn DOM bridge: drain queued navigator.credentials requests from the active secure tab.
+        {
+            let (active_tab_id, active_url) = {
+                let c = self.controller.borrow();
+                (c.active_tab_id(), c.active_state().url().to_owned())
+            };
+            if crate::webauthn_bridge::is_secure_webauthn_url(&active_url)
+                && let Some(web_view) = self.web_views.get(&active_tab_id)
+            {
+                let url_for_reply = active_url;
+                web_view.evaluate_script_string(
+                    crate::webauthn_bridge::drain_script(),
+                    move |raw| {
+                        let Some(json) = raw.filter(|s| !s.is_empty()) else {
+                            return;
+                        };
+                        for req in crate::webauthn_bridge::parse_drained_requests(&json) {
+                            let response =
+                                crate::webauthn_bridge::handle_request(&url_for_reply, req);
+                            if let Ok(script) =
+                                crate::webauthn_bridge::deliver_response_script(&response)
+                            {
+                                let _ = evaluate_script_in_tab(active_tab_id, &script);
+                            }
+                        }
+                    },
+                );
             }
         }
         let active_became_ready = !ready_before && {

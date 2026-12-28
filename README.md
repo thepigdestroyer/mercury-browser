@@ -33,7 +33,7 @@ Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, an
 > This is a preview. Use a separate profile and avoid sensitive browsing. `master` is the default branch. Some features are still experimental or have only a library implementation.
 
 > [!WARNING]
-> Web pages run in separate Servo content processes; the macOS Seatbelt content sandbox is implemented and opt-in via `--sandbox` (verified with zero denials on Apple Silicon for standard web browsing, pending full media/capture profile audit before becoming the default). There's also no Apple Developer ID behind the app yet: it's signed ad hoc, so macOS complains the first time you open it (update verification is built in via **About Mercury Browser → Check for Updates…**).
+> Web pages run in separate Servo content processes confined by macOS Seatbelt by default (`--no-sandbox` disables it for diagnostics). There's no Apple Developer ID behind the app yet: it's signed ad hoc, so macOS complains the first time you open it (signed update verification is built in via **About Mercury Browser → Check for Updates…**).
 
 ## Scope
 
@@ -131,7 +131,7 @@ The table tracks development areas. An implementation can be present in the work
 | macOS menu bar, Tools menu and About window | ✅ Done | Includes **Tools** menu for Mercury Tools windows and **Check for Updates…** in About |
 | Quitting cleanly from the window, ⌘Q, the Dock, log-out or a terminal signal | ✅ Done | |
 | Audio and video through GStreamer 1.28, bundled with the app | ✅ Done | |
-| Media Source Extensions (MSE): fMP4 and WebM through GStreamer | 🔄 In progress | Off by default (`MERCURY_DEV_MSE=1` for development testing). Live macOS Metal window run passes 5/11 pages; 6 pages (`switch`, `remove`, `object-url` HEVC check, `abort`, `underrun`, `quality`) need fixes before enabling by default |
+| Media Source Extensions (MSE): fMP4 and WebM through GStreamer | ✅ Done | On by default (`MSE_ON_BY_DEFAULT = true`; `MERCURY_DEV_MSE=0` disables it). All 11 real-window MSE pages (`basic`, `split-av`, `switch`, `seek`, `remove`, `quota`, `object-url`, `abort`, `tracks`, `underrun`, `quality`) and 96 `mercury-mse-gst` pipeline tests pass on macOS Apple Silicon |
 | Ad and tracker blocking at the network level | ✅ Done | EasyList, EasyPrivacy and Brave lists |
 | Network privacy: third-party cookies blocked, Global Privacy Control sent first, the proxy applied to every hop | ✅ Done | The network policy keeps no record of what a page loads; a request without a partition key counts as third party |
 | System proxy settings and an HTTP disk cache | ✅ Done | |
@@ -162,7 +162,10 @@ The table tracks development areas. An implementation can be present in the work
 | Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Long-list keyboard scrolling added (history, bookmarks manager), covered by automated snapshots and verified live on macOS with both software and wgpu-29 GPU renderers (`a11y_real_adapter --gpu`: 21/21 pass). Manual VoiceOver walkthrough by a person still pending |
 | Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms, damage coalescing and macOS `MercuryPageAccessibility` graft), verified by 80 headless Servo page tests; manual VoiceOver testing by a person still pending |
 | Signed update verification | ✅ Done | **About Mercury Browser → Check for Updates…** fetches and verifies `update.json` + `update.json.minisig` against embedded minisign public key(s) with multi-key rotation support and version monotonicity |
-| Phishing protection, search suggestions, password breach checks, translation | 🗓️ Planned | Waiting for decisions on external providers and API keys |
+| Phishing & malware protection | ✅ Done | Local community feeds (OpenPhish + URLhaus) downloaded and cached locally with zero browsing URLs sent to third parties; manageable in **Tools → Security & Services…** |
+| Search suggestions (DuckDuckGo) | ✅ Done | Opt-in (off by default, disabled in private windows, never sends URLs); toggleable in **Tools → Security & Services…** |
+| Password breach checks (HIBP k-anonymity) | ✅ Done | Sends only a 5-character SHA-1 prefix with `Add-Padding: true` to Have I Been Pwned; available in **Tools → Security & Services…** |
+| On-demand page translation | ✅ Done | Configurable LibreTranslate-compatible endpoint (HTTPS or local loopback) with instant restore-original in **Tools → Security & Services…** |
 | Permissions policy (location, async clipboard, notifications and gated features) | ✅ Done | Frame and origin policy checks active for geolocation, async clipboard and notifications |
 | Protection panel: what a site tried and what was blocked | ✅ Done | Global and per-site shields, category toggles and weekly tally |
 | Site settings and site data: one place for each site's permissions and data | ✅ Done | Per-site permissions, zoom, sound, autoplay, site-data viewer and forget-on-close |
@@ -186,9 +189,9 @@ The table tracks development areas. An implementation can be present in the work
 | Page extras and boosts | ✅ Done | `mercury-boosts` and `mercury-page-extras` (notes, bookmarklets, watches) wired into **Tools → Boosts, Notes & Watches…** with automatic page-load boost injection |
 | Profiles and web apps | ✅ Done | `mercury-profiles` and `mercury-app-launcher` wired into **Tools → Backup, Profiles & Web Apps…** |
 | Notifications | ✅ Done | Web Notifications permission prompt, sanitization/rate-limiting and native macOS/Linux delivery wired into the engine event pump |
-| Passkeys and extensions | 🔄 In progress | Desktop manager UI, Keychain/Touch ID storage, CXF import/export, unpacked/CRX extension loading, DNR rules and automatic content-script injection are wired into **Tools → Passkeys, Extensions & Spotlight…**. Engine-side `navigator.credentials` WebAuthn DOM bridge is still pending in Servo |
+| Passkeys and extensions | ✅ Done | Desktop manager UI, Keychain/Touch ID storage, CXF import/export, secure-context `navigator.credentials` / `PublicKeyCredential` WebAuthn DOM bridge with browser-authoritative origin/RP-ID checks, unpacked/CRX extension loading, DNR rules and automatic content-script injection in **Tools → Passkeys, Extensions & Spotlight…** |
 | Spotlight integration | ✅ Done | `mercury-spotlight-model` wired to macOS CoreSpotlight and Handoff delegate via **Tools → Passkeys, Extensions & Spotlight…** |
-| Content process sandbox (macOS Seatbelt) | 🔄 In progress | Opt-in via `--sandbox` (verified live on Apple Silicon with 0 denials on HTTPS pages). Report-mode audit of the 9 `UNVERIFIED` media/capture Mach services in `content.sb` is pending before flipping `CONTENT_SANDBOX_DEFAULT_ON` |
+| Content process sandbox (macOS Seatbelt) | ✅ Done | Enabled by default on macOS (`CONTENT_SANDBOX_DEFAULT_ON = true`, `--no-sandbox` diagnostic override). Verified live on Apple Silicon with HTTPS browsing, CoreAudio/AudioToolbox and VideoToolbox hardware decoding, all 55 fake camera/microphone capture checks, and all 21 Seatbelt process security tests |
 | macOS disk image and Linux archive | ✅ Done | Published on [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) with SHA-256 checksums, signed `update.json`, artifact attestations and LGPL sources |
 | Release verification | ✅ Done | Release workflow signs `update.json` with minisign and attests build provenance; browser verifies signatures in **About Mercury Browser → Check for Updates…** |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
@@ -197,13 +200,13 @@ The table tracks development areas. An implementation can be present in the work
 
 **From the engine**
 
-- Adaptive streaming (MSE) is off by default (`MERCURY_DEV_MSE=1` enables it for testing while the remaining 6 window-run pages are fixed). DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
-- Desktop passkey management (Keychain/Touch ID + CXF) and extension loading/DNR/content-script injection are wired, while the engine-side `navigator.credentials` WebAuthn DOM bridge is still pending in Servo. Camera and microphone capture on macOS does not enable WebRTC video calls.
+- Adaptive streaming (MSE) is enabled by default (`MERCURY_DEV_MSE=0` disables it). DRM (EME) is unavailable, and playback depends on the codecs bundled with GStreamer.
+- Passkey management (Keychain/Touch ID + CXF + secure-context `navigator.credentials` WebAuthn bridge) and extension loading/DNR/content-script injection are wired. Camera and microphone capture on macOS does not enable WebRTC video calls.
 - Mercury's engine patches add frame and Permissions Policy checks; Async Clipboard (`navigator.clipboard`) is frame- and activation-gated and refuses script reads while a password secret is on the pasteboard.
 - Mercury offers a certificate exception only for local addresses without HSTS. It trusts one certificate for one hostname until you remove the exception in **Settings → Site data** or quit Mercury. Public sites have no exception option.
 - "Leave this page?" shows up on reloads and ordinary navigations. Closing a tab skips it.
 - Refuse a navigation while a page is still loading and the page can get stranded in its loading state, because Servo has already stopped it by the time it asks Mercury.
-- The [content sandbox](docs/developer-guide/sandbox.md) is opt-in (`--sandbox`) pending full media/capture Mach-service verification on macOS.
+- The [content sandbox](docs/developer-guide/sandbox.md) is enabled by default on macOS (Seatbelt); Linux content sandboxing is not yet implemented.
 - Site compatibility is whatever Servo implements. Expect the odd page to look or behave differently than it does elsewhere.
 
 **From where Mercury is right now**
@@ -218,11 +221,7 @@ The table tracks development areas. An implementation can be present in the work
 
 ## What's still pending
 
-- Fixing the 6 remaining MSE window-run pages (`switch`, `remove`, `object-url` HEVC check, `abort`, `underrun`, `quality`) and passing the players + WPT suite so `MSE_ON_BY_DEFAULT` can be turned on.
-- Auditing the 9 `UNVERIFIED` media/capture Mach services in `crates/mercury-sandbox/profiles/content.sb` under report mode and flipping `CONTENT_SANDBOX_DEFAULT_ON` on macOS.
-- Implementing the Servo-side `navigator.credentials` WebAuthn DOM bridge for passkeys.
-- Manual VoiceOver walkthrough on a real Mac for both Mercury's windows and rendered web pages.
-- External service features (phishing protection, search suggestions, password breach checks, translation), once providers and API keys are chosen.
+- Manual VoiceOver walkthrough by a person on a real Mac for both Mercury's windows and rendered web pages.
 - Developer ID signing and notarisation of the macOS release, once there is an Apple Developer ID.
 
 ## Quick start

@@ -25,6 +25,8 @@ mod automated_render; // orbit-view
 mod backup;
 #[allow(dead_code)]
 mod boosts;
+#[allow(dead_code)]
+mod breach_check;
 // activation (tabs lane)
 mod activation;
 mod bookmarks;
@@ -98,6 +100,8 @@ mod page_info; // site-data: the Page Info window
 mod page_requests; // dialogs
 mod panic_hook;
 mod passkeys;
+#[allow(dead_code)]
+mod phishing;
 // private-windows
 mod private;
 // tabs opened and closed by pages
@@ -125,6 +129,8 @@ mod rendering;
 mod rich_pasteboard; // txt-2: the rich half of the system clipboard
 mod screen_metrics;
 mod screenshot;
+#[allow(dead_code)]
+mod search_suggestions;
 mod session;
 mod settings;
 mod shortcuts;
@@ -149,10 +155,14 @@ mod tab_strip; // tabs-plus
 mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
 mod toolbar_customise;
+#[allow(dead_code)]
+mod translate;
 mod ui_sync;
 mod updates;
 mod view_source; // sh-pages
 mod web_apps;
+#[allow(dead_code)]
+mod webauthn_bridge;
 mod workspaces;
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {
@@ -489,6 +499,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         passkeys::install(options.is_automated(), options.private);
         extensions::install(profile_root, options.private);
         notifications::install(options.is_automated(), options.private);
+        phishing::install(profile_root, options.is_automated(), options.private);
+        search_suggestions::install(profile_root, options.is_automated(), options.private);
+        translate::install(profile_root);
         spotlight::install(!options.private, options.is_automated(), options.private);
         if !options.is_automated() && !options.private {
             spotlight::install_handoff_delegate();

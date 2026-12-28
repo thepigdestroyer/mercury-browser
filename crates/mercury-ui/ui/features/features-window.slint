@@ -5,7 +5,8 @@
 // Reading List, Boosts & Page Extras, Autofill, Backup & Profiles & Web Apps, and
 // Passkeys & Extensions & Spotlight.
 
-import { ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { SecretField } from "../passwords/secret-field.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import {
     ContainerItemUi,
@@ -224,6 +225,26 @@ export component FeaturesWindow inherits Window {
     callback spotlight-toggled(bool);
     callback reindex-spotlight();
 
+    // 6: Security & Services (Phishing Protection, Search Suggestions, Breach Check, Translation)
+    in-out property <bool> phishing-enabled: true;
+    in property <string> phishing-status;
+    in-out property <bool> search-suggestions-enabled: false;
+    in property <string> search-suggestions-status;
+    in-out property <string> breach-password;
+    in property <string> breach-status;
+    in-out property <string> translate-endpoint: "https://libretranslate.com/translate";
+    in-out property <string> translate-target-lang: "en";
+    in-out property <string> translate-api-key;
+    in property <string> translate-status;
+
+    callback phishing-toggled(bool);
+    callback phishing-refresh();
+    callback search-suggestions-toggled(bool);
+    callback breach-check-requested(string);
+    callback translate-save-config(string, string, string);
+    callback translate-active-page();
+    callback translate-restore-page();
+
     HorizontalLayout {
         Rectangle {
             width: 200px;
@@ -263,6 +284,11 @@ export component FeaturesWindow inherits Window {
                     label: "Passkeys & Extensions";
                     selected: root.section == 5;
                     clicked => { root.section = 5; }
+                }
+                NavRow {
+                    label: "Security & Services";
+                    selected: root.section == 6;
+                    clicked => { root.section = 6; }
                 }
             }
         }
@@ -414,6 +440,135 @@ export component FeaturesWindow inherits Window {
                         remove-extension(id) => { root.remove-extension(id); }
                         spotlight-toggled(en) => { root.spotlight-toggled(en); }
                         reindex-spotlight => { root.reindex-spotlight(); }
+                    }
+                }
+
+                if root.section == 6 : VerticalLayout {
+                    spacing: 16px;
+                    alignment: start;
+
+                    Text {
+                        text: "Phishing & Malware Protection (Local Feeds)";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: ChromePalette.text;
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        CheckBox {
+                            text: "Block known phishing & malware URLs (local OpenPhish + URLhaus feeds)";
+                            checked <=> root.phishing-enabled;
+                            toggled => { root.phishing-toggled(root.phishing-enabled); }
+                        }
+                        Button {
+                            text: "Refresh Feeds";
+                            clicked => { root.phishing-refresh(); }
+                        }
+                    }
+                    if root.phishing-status != "" : Text {
+                        text: root.phishing-status;
+                        font-size: 12px;
+                        color: ChromePalette.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Search Suggestions (DuckDuckGo)";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: ChromePalette.text;
+                    }
+                    CheckBox {
+                        text: "Fetch live DuckDuckGo autocomplete suggestions (off in Private windows; never sends URLs)";
+                        checked <=> root.search-suggestions-enabled;
+                        toggled => { root.search-suggestions-toggled(root.search-suggestions-enabled); }
+                    }
+                    if root.search-suggestions-status != "" : Text {
+                        text: root.search-suggestions-status;
+                        font-size: 12px;
+                        color: ChromePalette.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "Password Breach Check (HIBP k-Anonymity)";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: ChromePalette.text;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SecretField {
+                            horizontal-stretch: 1;
+                            placeholder-text: "Enter password to check (only 5-char SHA-1 prefix is sent)";
+                            accessible-name: "Password to check for breaches";
+                            reveal-name: "the password to check";
+                            text <=> root.breach-password;
+                        }
+                        Button {
+                            text: "Check Breach";
+                            clicked => { root.breach-check-requested(root.breach-password); }
+                        }
+                    }
+                    if root.breach-status != "" : Text {
+                        text: root.breach-status;
+                        font-size: 12px;
+                        color: ChromePalette.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "On-Demand Page Translation (LibreTranslate)";
+                        font-size: 15px;
+                        font-weight: 600;
+                        color: ChromePalette.text;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: "https://libretranslate.com/translate";
+                            text <=> root.translate-endpoint;
+                        }
+                        LineEdit {
+                            width: 72px;
+                            placeholder-text: "en";
+                            text <=> root.translate-target-lang;
+                        }
+                        LineEdit {
+                            width: 150px;
+                            placeholder-text: "API key (optional)";
+                            text <=> root.translate-api-key;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Button {
+                            text: "Save Endpoint";
+                            clicked => {
+                                root.translate-save-config(
+                                    root.translate-endpoint,
+                                    root.translate-target-lang,
+                                    root.translate-api-key,
+                                );
+                            }
+                        }
+                        Button {
+                            text: "Translate Active Page";
+                            clicked => { root.translate-active-page(); }
+                        }
+                        Button {
+                            text: "Restore Original";
+                            clicked => { root.translate-restore-page(); }
+                        }
+                    }
+                    if root.translate-status != "" : Text {
+                        text: root.translate-status;
+                        font-size: 12px;
+                        color: ChromePalette.text-secondary;
+                        wrap: word-wrap;
                     }
                 }
             }
