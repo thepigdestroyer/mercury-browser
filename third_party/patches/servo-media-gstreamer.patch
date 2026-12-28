@@ -267,7 +267,7 @@ diff --git a/player.rs b/player.rs
  use crate::render::GStreamerRender;
  use crate::source::{ServoSrc, register_servo_src};
 
-@@ -157,6 +159,14 @@
+@@ -157,6 +159,17 @@
      enough_data: Arc<AtomicBool>,
      /// To allow teardown to free seek_data that is waiting for the script thread.
      seek_lock: Option<SeekLock>,
@@ -279,10 +279,13 @@ diff --git a/player.rs b/player.rs
 +    /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
 +    #[ignore_malloc_size_of = "Mercury: a callback shared with the player"]
 +    observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
++    /// Mercury: (MED-1b) high-water mark `(total, dropped)` video frames for `getVideoPlaybackQuality()`,
++    /// preserved across `GstPlay`'s stop-on-EOS reset of `video_sink` stats.
++    last_video_quality: Cell<(u64, u64)>,
  }
 
  impl PlayerInner {
-@@ -197,7 +207,8 @@
+@@ -197,7 +210,8 @@
      }
 
      pub fn set_playback_rate(&mut self, playback_rate: f64) -> Result<(), PlayerError> {
@@ -292,7 +295,7 @@ diff --git a/player.rs b/player.rs
              return Err(PlayerError::NonSeekableStream);
          }
 
-@@ -237,6 +248,7 @@
+@@ -237,6 +251,7 @@
          self.paused.set(true);
          self.can_resume.set(false);
          self.last_metadata = None;
@@ -300,7 +303,7 @@ diff --git a/player.rs b/player.rs
          self.source = None;
          Ok(())
      }
-@@ -277,10 +289,14 @@
+@@ -277,10 +292,14 @@
      }
 
      pub fn seek(&mut self, time: f64) -> Result<(), PlayerError> {
@@ -317,7 +320,7 @@ diff --git a/player.rs b/player.rs
              let Some(ref duration) = metadata.duration &&
              duration < &time::Duration::new(time as u64, 0)
          {
-@@ -288,6 +304,25 @@
+@@ -288,6 +307,25 @@
              return Err(PlayerError::SeekOutOfRange);
          }
 
@@ -343,19 +346,31 @@ diff --git a/player.rs b/player.rs
          let time = time * 1_000_000_000.;
          self.player
              .seek(gstreamer::ClockTime::from_nseconds(time as u64));
-@@ -402,7 +437,23 @@
+@@ -402,7 +440,35 @@
              .map_err(|_| PlayerError::SetStreamFailed)
      }
 
 +    /// Mercury: (MED-1b) `(total, dropped)` frames of the video sink (the `stats` of `GstBaseSink`:
 +    /// frames rendered and frames dropped by its QoS), for `getVideoPlaybackQuality()`.
 +    pub fn video_playback_quality(&self) -> Option<(u64, u64)> {
-+        let stats = self
++        let prev = self.last_video_quality.get();
++        let current = self
 +            .video_sink
-+            .property::<Option<gstreamer::Structure>>("stats")?;
-+        let rendered = stats.get::<u64>("rendered").ok()?;
-+        let dropped = stats.get::<u64>("dropped").ok()?;
-+        Some((rendered.saturating_add(dropped), dropped))
++            .property::<Option<gstreamer::Structure>>("stats")
++            .and_then(|stats| {
++                let rendered = stats.get::<u64>("rendered").ok()?;
++                let dropped = stats.get::<u64>("dropped").ok()?;
++                Some((rendered.saturating_add(dropped), dropped))
++            });
++        match current {
++            Some((total, dropped)) => {
++                let best = (prev.0.max(total), prev.1.max(dropped));
++                self.last_video_quality.set(best);
++                Some(best)
++            },
++            None if prev != (0, 0) => Some(prev),
++            None => None,
++        }
 +    }
 +
      fn set_audio_track(&mut self, stream_index: i32, enabled: bool) -> Result<(), PlayerError> {
@@ -367,7 +382,7 @@ diff --git a/player.rs b/player.rs
          self.player
              .set_audio_track(stream_index)
              .map_err(|_| PlayerError::SetTrackFailed)?;
-@@ -411,6 +462,10 @@
+@@ -411,6 +477,10 @@
      }
 
      fn set_video_track(&mut self, stream_index: i32, enabled: bool) -> Result<(), PlayerError> {
@@ -378,7 +393,7 @@ diff --git a/player.rs b/player.rs
          self.player
              .set_video_track(stream_index)
              .map_err(|_| PlayerError::SetTrackFailed)?;
-@@ -419,6 +474,24 @@
+@@ -419,6 +489,24 @@
      }
  }
 
@@ -403,7 +418,7 @@ diff --git a/player.rs b/player.rs
  macro_rules! notify(
      ($observer:expr_2021, $event:expr_2021) => {
          $observer.lock().unwrap().send($event)
-@@ -480,8 +553,13 @@
+@@ -480,8 +568,13 @@
      /// Whether to enable download buffering. This is only enabled heuristically for some media,
      /// because it causes issues in certain situations. See <https://github.com/servo/servo/issues/23241>.
      download_buffering_enabled: AtomicBool,
@@ -417,7 +432,7 @@ diff --git a/player.rs b/player.rs
  /// downloadbuffer keeps the download in the user cache directory and it will
  /// make the whole pipeline fail if it can't be accessed.
  fn ensure_download_directory() -> bool {
-@@ -530,6 +608,7 @@
+@@ -530,6 +623,7 @@
              stream_type,
              render: Arc::new(Mutex::new(GStreamerRender::new(gl_context))),
              download_buffering_enabled: AtomicBool::new(false),
@@ -425,7 +440,7 @@ diff --git a/player.rs b/player.rs
          }
      }
 
-@@ -555,8 +634,17 @@
+@@ -555,8 +649,17 @@
          let signal_adapter = gstreamer_play::PlaySignalAdapter::new_sync_emit(&player);
          let pipeline = player.pipeline();
 
@@ -443,7 +458,7 @@ diff --git a/player.rs b/player.rs
              self.download_buffering_enabled.load(Ordering::Relaxed) &&
              ensure_download_directory()
          {
-@@ -591,9 +679,14 @@
+@@ -591,9 +694,14 @@
          // Set max size for the player buffer.
          pipeline.set_property("buffer-size", MAX_BUFFER_SIZE);
 
@@ -460,7 +475,7 @@ diff --git a/player.rs b/player.rs
          player
              .set_config(config)
              .map_err(|e| PlayerError::Backend(e.to_string()))?;
-@@ -674,6 +767,9 @@
+@@ -674,6 +782,9 @@
                  })?;
                  "servosrc://".to_value()
              },
@@ -470,16 +485,29 @@ diff --git a/player.rs b/player.rs
          };
          player.set_property("uri", &uri);
 
-@@ -700,6 +796,8 @@
+@@ -700,13 +811,21 @@
              cat: gstreamer::DebugCategory::get("servoplayer").unwrap(),
              enough_data: Arc::new(AtomicBool::new(false)),
              seek_lock: None,
 +            seek_hold: SeekHold::new(), // Mercury: (MED-1)
 +            observer: self.observer.clone(),
++            last_video_quality: Cell::new((0, 0)), // Mercury: (MED-1b)
          })));
 
          let inner = self.inner.borrow();
-@@ -723,7 +821,23 @@
+         let inner = inner.as_ref().unwrap();
++        let weak_inner = Arc::downgrade(inner);
+         let observer = self.observer.clone();
+         // Handle `end-of-stream` signal.
+         signal_adapter.connect_end_of_stream(move |_| {
++            // Mercury: (MED-1b) snapshot video sink frame counts before GstPlay stops the pipeline.
++            if let Some(inner_clone) = weak_inner.upgrade() {
++                let _ = inner_clone.lock().unwrap().video_playback_quality();
++            }
+             let _ = notify!(observer, PlayerEvent::EndOfStream);
+         });
+
+@@ -723,7 +842,23 @@
              let Some(inner_clone) = weak_inner.upgrade() else {
                  return;
              };
@@ -504,7 +532,7 @@ diff --git a/player.rs b/player.rs
 
              let state = match play_state {
                  gstreamer_play::PlayState::Buffering => Some(PlaybackState::Buffering),
-@@ -792,6 +906,11 @@
+@@ -792,6 +927,11 @@
                      .is_some_and(|last_metadata| last_metadata.duration != new_duration);
 
              inner.last_metadata = Some(metadata.clone());
@@ -516,7 +544,7 @@ diff --git a/player.rs b/player.rs
              gstreamer::info!(
                  inner.cat,
                  obj = &inner.player,
-@@ -817,6 +936,13 @@
+@@ -817,6 +957,13 @@
              if send_pause_event {
                  let _ = notify!(observer, PlayerEvent::StateChanged(PlaybackState::Paused));
              }
@@ -530,7 +558,7 @@ diff --git a/player.rs b/player.rs
          });
 
          // Handle `duration-changed` signal.
-@@ -995,6 +1121,25 @@
+@@ -995,6 +1142,25 @@
                          });
                          PlayerSource::Stream(media_stream_src)
                      },
@@ -556,7 +584,7 @@ diff --git a/player.rs b/player.rs
                  };
 
                  inner.set_src(source);
-@@ -1102,6 +1247,36 @@
+@@ -1102,6 +1268,36 @@
      fn render_use_gl(&self) -> bool {
          self.render.lock().unwrap().is_gl()
      }

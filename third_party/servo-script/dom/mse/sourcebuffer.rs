@@ -237,19 +237,36 @@ impl SourceBuffer {
     /// the same steps of the range removal algorithm). Ignored when `op` is not the operation that is
     /// pending: it was aborted (and the page may have appended again since) or the buffer removed
     /// while the event was in flight.
-    pub(crate) fn operation_finished(&self, op: OpId) {
-        // Steps 7 to 9: `updating` becomes false, then `update` and `updateend` are queued (nothing
-        // for a stale event).
+    pub(crate) fn operation_finished(&self, cx: &mut JSContext, op: OpId) {
+        // Steps 7 to 9: `updating` becomes false, then `update` and `updateend` fire.
+        // We are already inside a queued media-element task; fire the first event (`update`)
+        // synchronously in this same task so timers cannot observe `updating == false` before
+        // `update` runs, then queue `updateend`.
         let events = self.ops.borrow_mut().finished(op);
-        self.queue_sb_events(events);
+        self.deliver_completion_events(cx, events);
     }
 
     /// <https://w3c.github.io/media-source/#dfn-append-error> steps 2 to 4 (the end of stream with a
     /// decode error, step 5, comes as the backend's `SourceEnded` event).
-    pub(crate) fn operation_failed(&self, op: OpId) {
-        // Step 2. `updating` becomes false. Steps 3 and 4: `error` and `updateend` are queued.
+    pub(crate) fn operation_failed(&self, cx: &mut JSContext, op: OpId) {
+        // Step 2. `updating` becomes false. Steps 3 and 4: `error` and `updateend`.
         let events = self.ops.borrow_mut().failed(op);
-        self.queue_sb_events(events);
+        self.deliver_completion_events(cx, events);
+    }
+
+    /// Fires the first completion event (`update` or `error`) in the current media-element task
+    /// right after `updating` flips to `false`, and queues any trailing event (`updateend`).
+    fn deliver_completion_events(
+        &self,
+        cx: &mut JSContext,
+        events: impl IntoIterator<Item = SbEvent>,
+    ) {
+        let mut iter = events.into_iter();
+        if let Some(first) = iter.next() {
+            self.upcast::<EventTarget>()
+                .fire_event(cx, Atom::from(first.name()));
+        }
+        self.queue_sb_events(iter);
     }
 
     /// The specification tests for removal from `sourceBuffers` in almost every method.

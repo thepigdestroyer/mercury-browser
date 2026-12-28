@@ -139,12 +139,16 @@ if (typeof MediaSource === "undefined") {
     await once(sb, "updateend");
     throws("remove(2, 2) throws TypeError", () => sb.remove(2, 2), "TypeError");
     throws("remove(NaN, 3) throws TypeError", () => sb.remove(NaN, 3), "TypeError");
+    mediaSource.duration = 8;
     throws("remove(100, 200) past the duration throws TypeError", () => sb.remove(100, 200), "TypeError");
     sb.remove(0, 2);
+    throws("abort() while a removal is running throws InvalidStateError", () => sb.abort(), "InvalidStateError");
+    await once(sb, "updateend");
+    sb.appendBuffer(f.segments[0]);
     const aborted = once(sb, "abort", 3000);
     sb.abort();
     await aborted;
-    check("abort() ends a removal: updating is false", sb.updating === false);
+    check("abort() ends an append: updating is false", sb.updating === false);
     check("the media source stays open after abort()", mediaSource.readyState === "open");
     mediaSource.removeSourceBuffer(sb);
     check("removeSourceBuffer empties sourceBuffers", mediaSource.sourceBuffers.length === 0);

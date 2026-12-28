@@ -373,7 +373,7 @@ impl MediaSource {
             // queued before `abort()` or the removal of the buffer).
             MseEvent::AppendDone { id, op } | MseEvent::RemoveDone { id, op } => {
                 if let Some(source_buffer) = self.source_buffer(id) {
-                    source_buffer.operation_finished(op);
+                    source_buffer.operation_finished(cx, op);
                 }
                 self.media_data_changed(cx);
             },
@@ -382,7 +382,7 @@ impl MediaSource {
             MseEvent::AppendError { id, op, kind } => {
                 warn!("An append to MSE source buffer {id} failed: {kind:?}");
                 if let Some(source_buffer) = self.source_buffer(id) {
-                    source_buffer.operation_failed(op);
+                    source_buffer.operation_failed(cx, op);
                 }
             },
             MseEvent::DurationChanged(duration) => {

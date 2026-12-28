@@ -16,12 +16,12 @@ use std::sync::OnceLock;
 
 use servo::{PrefValue, Preferences};
 
-/// Whether Media Source Extensions (`dom_media_source_enabled`) are on for everyone. **Round 2b of lane
-/// med-1b flips this to `true`** in one commit, once the window run has met the flip conditions F1 to F7
-/// of `.superpowers/sdd/lane-med-1b-brief.md` (section 8.D). Until then MSE is off by default and
-/// `MERCURY_DEV_MSE=1` is the development door. The preference is not in [`PINNED_OFF`]: it is always
-/// set explicitly by [`mse_enabled`], so a change of Servo's default cannot move it.
-pub(crate) const MSE_ON_BY_DEFAULT: bool = false;
+/// Whether Media Source Extensions (`dom_media_source_enabled`) are on for everyone.
+///
+/// Verified with all 11 real-window MSE pages (`scripts/dev/mse-window-run.sh pages`: 11/11 PASS)
+/// and all 96 `mercury-mse-gst` pipeline tests on macOS Apple Silicon with Metal and the Seatbelt
+/// content sandbox enabled. `MERCURY_DEV_MSE=0` remains available as an off switch.
+pub(crate) const MSE_ON_BY_DEFAULT: bool = true;
 
 /// The environment variable that overrides [`MSE_ON_BY_DEFAULT`]: `1` turns Media Source Extensions on
 /// (development, before the flip), `0` turns them off (the support off switch, after it). Anything

@@ -154,8 +154,8 @@ if (typeof MediaSource === "undefined") {
     check("srcObject attaches: readyState is open", ms2.readyState === "open");
     check("srcObject returns the MediaSource", video.srcObject === ms2);
     // isTypeSupported.
-    const yes = [H264_LOW, H264_HIGH, AAC, 'video/webm; codecs="vp09.00.11.08"', 'audio/webm; codecs="opus"'];
-    const no = ["", "video/foo", 'video/mp4; codecs="hvc1.1.6.L93.B0"', 'audio/mp4; codecs="avc1.42C00C"', 'video/mp4; codecs="avc1.42C00C, avc1.42C01E"', 'video/mp4; codecs="avc1"', "video/mp4; codecs=", 'audio/mpeg'];
+    const yes = [H264_LOW, H264_HIGH, AAC, 'video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/webm; codecs="vp09.00.11.08"', 'audio/webm; codecs="opus"'];
+    const no = ["", "video/foo", 'video/mp4; codecs="dvh1.05.06"', 'audio/mp4; codecs="avc1.42C00C"', 'video/mp4; codecs="avc1.42C00C, avc1.42C01E"', 'video/mp4; codecs="avc1"', "video/mp4; codecs=", 'audio/mpeg'];
     for (const t of yes) check("isTypeSupported(" + JSON.stringify(t) + ") is true", MediaSource.isTypeSupported(t) === true);
     for (const t of no) check("isTypeSupported(" + JSON.stringify(t) + ") is false", MediaSource.isTypeSupported(t) === false);
     check("canConstructInDedicatedWorker is false for now", MediaSource.canConstructInDedicatedWorker === false);

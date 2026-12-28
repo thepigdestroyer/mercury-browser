@@ -167,6 +167,9 @@ struct PlayerInner {
     /// Mercury: (MED-1) to report `SeekDone` for a seek that cannot be done (an unseekable pipeline).
     #[ignore_malloc_size_of = "Mercury: a callback shared with the player"]
     observer: Arc<Mutex<GenericCallback<PlayerEvent>>>,
+    /// Mercury: (MED-1b) high-water mark `(total, dropped)` video frames for `getVideoPlaybackQuality()`,
+    /// preserved across `GstPlay`'s stop-on-EOS reset of `video_sink` stats.
+    last_video_quality: Cell<(u64, u64)>,
 }
 
 impl PlayerInner {
@@ -440,12 +443,24 @@ impl PlayerInner {
     /// Mercury: (MED-1b) `(total, dropped)` frames of the video sink (the `stats` of `GstBaseSink`:
     /// frames rendered and frames dropped by its QoS), for `getVideoPlaybackQuality()`.
     pub fn video_playback_quality(&self) -> Option<(u64, u64)> {
-        let stats = self
+        let prev = self.last_video_quality.get();
+        let current = self
             .video_sink
-            .property::<Option<gstreamer::Structure>>("stats")?;
-        let rendered = stats.get::<u64>("rendered").ok()?;
-        let dropped = stats.get::<u64>("dropped").ok()?;
-        Some((rendered.saturating_add(dropped), dropped))
+            .property::<Option<gstreamer::Structure>>("stats")
+            .and_then(|stats| {
+                let rendered = stats.get::<u64>("rendered").ok()?;
+                let dropped = stats.get::<u64>("dropped").ok()?;
+                Some((rendered.saturating_add(dropped), dropped))
+            });
+        match current {
+            Some((total, dropped)) => {
+                let best = (prev.0.max(total), prev.1.max(dropped));
+                self.last_video_quality.set(best);
+                Some(best)
+            },
+            None if prev != (0, 0) => Some(prev),
+            None => None,
+        }
     }
 
     fn set_audio_track(&mut self, stream_index: i32, enabled: bool) -> Result<(), PlayerError> {
@@ -798,13 +813,19 @@ impl GStreamerPlayer {
             seek_lock: None,
             seek_hold: SeekHold::new(), // Mercury: (MED-1)
             observer: self.observer.clone(),
+            last_video_quality: Cell::new((0, 0)), // Mercury: (MED-1b)
         })));
 
         let inner = self.inner.borrow();
         let inner = inner.as_ref().unwrap();
+        let weak_inner = Arc::downgrade(inner);
         let observer = self.observer.clone();
         // Handle `end-of-stream` signal.
         signal_adapter.connect_end_of_stream(move |_| {
+            // Mercury: (MED-1b) snapshot video sink frame counts before GstPlay stops the pipeline.
+            if let Some(inner_clone) = weak_inner.upgrade() {
+                let _ = inner_clone.lock().unwrap().video_playback_quality();
+            }
             let _ = notify!(observer, PlayerEvent::EndOfStream);
         });
 

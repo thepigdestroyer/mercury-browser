@@ -2603,6 +2603,18 @@ impl HTMLMediaElement {
             return;
         }
 
+        // Mercury (MED-1b): GStreamer may emit EndOfStream up to one position-update interval
+        // (100 ms) after the last PositionChanged, leaving `current_playback_position` slightly
+        // below `duration`. Snap to a finite duration when advancing forwards so `ended_playback()`
+        // and `HTMLMediaElement.ended` are true when "reaches the end" runs.
+        if self.direction_of_playback() == PlaybackDirection::Forwards {
+            let duration = self.Duration();
+            if duration.is_finite() && self.current_playback_position.get() < duration {
+                self.current_playback_position.set(duration);
+                self.official_playback_position.set(duration);
+            }
+        }
+
         match self.direction_of_playback() {
             PlaybackDirection::Forwards => self.end_of_playback_in_forwards_direction(cx),
             PlaybackDirection::Backwards => self.end_of_playback_in_backwards_direction(),
@@ -2995,6 +3007,16 @@ impl HTMLMediaElement {
     fn playback_position_changed(&self, cx: &mut JSContext, position: f64) {
         // Abort the following steps of the current time update if seeking is in progress.
         if self.seeking.get() {
+            return;
+        }
+
+        // Mercury (MED-1b): GstPlay transitions to Stopped right after EndOfStream and emits a
+        // trailing PositionChanged(0.0). Ignore spurious position resets while the element has
+        // already ended playback forwards (a subsequent seek or play() leaves the ended state).
+        if self.ended_playback(LoopCondition::Included) &&
+            self.direction_of_playback() == PlaybackDirection::Forwards &&
+            position < self.Duration()
+        {
             return;
         }
 

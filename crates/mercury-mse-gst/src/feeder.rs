@@ -159,6 +159,13 @@ impl Feeder {
         })
     }
 
+    fn any_backpressured(&self, state: &State) -> bool {
+        self.tracks.iter().any(|track| {
+            let flags = &state.tracks[index(track.kind)];
+            flags.present && flags.ever_needed && !flags.flushing && !flags.ended && !flags.need
+        })
+    }
+
     /// Blocks until there is something to do; `None` when asked to stop.
     fn wait_for_work(&self) -> Option<Work> {
         let mut state = self.shared.lock();
@@ -172,11 +179,36 @@ impl Feeder {
                     seek: state.seek.take(),
                 });
             }
-            state = self
-                .shared
-                .cond
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.started && self.any_backpressured(&state) {
+                // GStreamer's `appsrc` with `max-time` + `enough-data` can occasionally drain
+                // without re-emitting `need-data`. Wake periodically while backpressured so
+                // `pump` can check the queue's actual fill level and resume or push EOS.
+                let (mut next, timeout) = self
+                    .shared
+                    .cond
+                    .wait_timeout(state, std::time::Duration::from_millis(150))
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if timeout.timed_out() {
+                    for track in &self.tracks {
+                        let flags = &mut next.tracks[index(track.kind)];
+                        if flags.present
+                            && flags.ever_needed
+                            && !flags.flushing
+                            && !flags.ended
+                            && !flags.need
+                        {
+                            flags.waiting_seq = None;
+                        }
+                    }
+                }
+                state = next;
+            } else {
+                state = self
+                    .shared
+                    .cond
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
         }
     }
 
@@ -289,9 +321,23 @@ impl Feeder {
             };
 
             if !need {
+                // If `appsrc` has already drained below its low-water mark (e.g. `max-time` +
+                // `enough-data` did not re-emit `need-data`), resume pumping immediately.
+                let level_time: u64 = appsrc.property("current-level-time");
+                let level_bytes = appsrc.current_level_bytes();
+                let max_bytes = appsrc.max_bytes();
+                let below_time = level_time < 1_500_000_000;
+                let below_bytes = max_bytes == 0 || level_bytes < max_bytes / 2;
+                if below_time && below_bytes {
+                    let mut state = self.shared.lock();
+                    let track = &mut state.tracks[slot];
+                    track.need = true;
+                    track.waiting_seq = None;
+                    continue;
+                }
                 // Backpressure is active (`enough-data` fired), so pull zero frames:
                 // still deliver EOS immediately once the feed ends, avoiding hangs on
-                // GStreamer 1.20 where `max-time` + `enough-data` may not re-emit `need-data`.
+                // GStreamer where `max-time` + `enough-data` may not re-emit `need-data`.
                 let batch = self.feed.pull(kind, 0);
                 if matches!(batch.state, FeedState::Ended) {
                     let _push = self.shared.push_locks[slot]

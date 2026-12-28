@@ -6491,7 +6491,26 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          self.video_renderer.lock().unwrap().reset();
          *self.event_handler.borrow_mut() = None;
 
-@@ -2542,6 +2635,12 @@
+@@ -2510,6 +2603,18 @@
+             return;
+         }
+
++        // Mercury (MED-1b): GStreamer may emit EndOfStream up to one position-update interval
++        // (100 ms) after the last PositionChanged, leaving `current_playback_position` slightly
++        // below `duration`. Snap to a finite duration when advancing forwards so `ended_playback()`
++        // and `HTMLMediaElement.ended` are true when "reaches the end" runs.
++        if self.direction_of_playback() == PlaybackDirection::Forwards {
++            let duration = self.Duration();
++            if duration.is_finite() && self.current_playback_position.get() < duration {
++                self.current_playback_position.set(duration);
++                self.official_playback_position.set(duration);
++            }
++        }
++
+         match self.direction_of_playback() {
+             PlaybackDirection::Forwards => self.end_of_playback_in_forwards_direction(cx),
+             PlaybackDirection::Backwards => self.end_of_playback_in_backwards_direction(),
+@@ -2542,6 +2647,12 @@
          cx: &mut JSContext,
          metadata: &servo_media::player::metadata::Metadata,
      ) {
@@ -6504,7 +6523,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          // The following steps should be run once on the initial `metadata` signal from the media
          // engine.
          if self.ready_state.get() != ReadyState::HaveNothing {
-@@ -2782,6 +2881,12 @@
+@@ -2782,6 +2893,12 @@
      }
 
      fn playback_duration_changed(&self, duration: Option<Duration>) {
@@ -6517,7 +6536,24 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let duration = duration.map_or(f64::INFINITY, |duration| duration.as_secs_f64());
 
          if self.duration.get() == duration {
-@@ -2943,16 +3048,22 @@
+@@ -2893,6 +3010,16 @@
+             return;
+         }
+
++        // Mercury (MED-1b): GstPlay transitions to Stopped right after EndOfStream and emits a
++        // trailing PositionChanged(0.0). Ignore spurious position resets while the element has
++        // already ended playback forwards (a subsequent seek or play() leaves the ended state).
++        if self.ended_playback(LoopCondition::Included) &&
++            self.direction_of_playback() == PlaybackDirection::Forwards &&
++            position < self.Duration()
++        {
++            return;
++        }
++
+         let _ = self
+             .played
+             .borrow_mut()
+@@ -2943,16 +3070,22 @@
 
      fn playback_state_changed(&self, cx: &mut JSContext, state: &PlaybackState) {
          let mut media_session_playback_state = MediaSessionPlaybackState::None_;
@@ -6542,7 +6578,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
                      self.change_ready_state(cx, ReadyState::HaveEnoughData);
                  }
              },
-@@ -2975,6 +3086,11 @@
+@@ -2975,6 +3108,11 @@
      }
 
      fn seekable(&self) -> TimeRangesContainer {
@@ -6554,7 +6590,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          let mut seekable = TimeRangesContainer::default();
          if let Some(ref player) = *self.player.borrow() {
              let ranges = player.lock().unwrap().seekable();
-@@ -3359,19 +3475,23 @@
+@@ -3359,19 +3497,23 @@
      }
 
      /// <https://html.spec.whatwg.org/multipage/#dom-media-srcobject>
@@ -6582,7 +6618,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
          *self.src_object.borrow_mut() = value.map(|value| value.into());
          self.media_element_load_algorithm(cx);
      }
-@@ -3595,7 +3715,12 @@
+@@ -3595,7 +3737,12 @@
      /// <https://html.spec.whatwg.org/multipage/#dom-media-buffered>
      fn Buffered(&self, cx: &mut JSContext) -> DomRoot<TimeRanges> {
          let mut buffered = TimeRangesContainer::default();
@@ -6596,7 +6632,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
              let ranges = player.lock().unwrap().buffered();
              for range in ranges {
                  let _ = buffered.add(range.start, range.end);
-@@ -3872,6 +3997,10 @@
+@@ -3872,6 +4019,10 @@
  enum Resource {
      Object,
      Url(ServoUrl),
@@ -6607,7 +6643,7 @@ diff --git a/dom/html/embedded_content/htmlmediaelement.rs b/dom/html/embedded_c
  }
 
  #[derive(Debug, MallocSizeOf, PartialEq)]
-@@ -4405,7 +4534,11 @@
+@@ -4405,7 +4556,11 @@
              },
              PlayerEvent::NeedData => element.playback_need_data(),
              PlayerEvent::PositionChanged(position) => {
@@ -13689,7 +13725,7 @@ new file mode 100644
 +            // queued before `abort()` or the removal of the buffer).
 +            MseEvent::AppendDone { id, op } | MseEvent::RemoveDone { id, op } => {
 +                if let Some(source_buffer) = self.source_buffer(id) {
-+                    source_buffer.operation_finished(op);
++                    source_buffer.operation_finished(cx, op);
 +                }
 +                self.media_data_changed(cx);
 +            },
@@ -13698,7 +13734,7 @@ new file mode 100644
 +            MseEvent::AppendError { id, op, kind } => {
 +                warn!("An append to MSE source buffer {id} failed: {kind:?}");
 +                if let Some(source_buffer) = self.source_buffer(id) {
-+                    source_buffer.operation_failed(op);
++                    source_buffer.operation_failed(cx, op);
 +                }
 +            },
 +            MseEvent::DurationChanged(duration) => {
@@ -14021,7 +14057,7 @@ diff --git a/dom/mse/sourcebuffer.rs b/dom/mse/sourcebuffer.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mse/sourcebuffer.rs
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,598 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -14261,19 +14297,36 @@ new file mode 100644
 +    /// the same steps of the range removal algorithm). Ignored when `op` is not the operation that is
 +    /// pending: it was aborted (and the page may have appended again since) or the buffer removed
 +    /// while the event was in flight.
-+    pub(crate) fn operation_finished(&self, op: OpId) {
-+        // Steps 7 to 9: `updating` becomes false, then `update` and `updateend` are queued (nothing
-+        // for a stale event).
++    pub(crate) fn operation_finished(&self, cx: &mut JSContext, op: OpId) {
++        // Steps 7 to 9: `updating` becomes false, then `update` and `updateend` fire.
++        // We are already inside a queued media-element task; fire the first event (`update`)
++        // synchronously in this same task so timers cannot observe `updating == false` before
++        // `update` runs, then queue `updateend`.
 +        let events = self.ops.borrow_mut().finished(op);
-+        self.queue_sb_events(events);
++        self.deliver_completion_events(cx, events);
 +    }
 +
 +    /// <https://w3c.github.io/media-source/#dfn-append-error> steps 2 to 4 (the end of stream with a
 +    /// decode error, step 5, comes as the backend's `SourceEnded` event).
-+    pub(crate) fn operation_failed(&self, op: OpId) {
-+        // Step 2. `updating` becomes false. Steps 3 and 4: `error` and `updateend` are queued.
++    pub(crate) fn operation_failed(&self, cx: &mut JSContext, op: OpId) {
++        // Step 2. `updating` becomes false. Steps 3 and 4: `error` and `updateend`.
 +        let events = self.ops.borrow_mut().failed(op);
-+        self.queue_sb_events(events);
++        self.deliver_completion_events(cx, events);
++    }
++
++    /// Fires the first completion event (`update` or `error`) in the current media-element task
++    /// right after `updating` flips to `false`, and queues any trailing event (`updateend`).
++    fn deliver_completion_events(
++        &self,
++        cx: &mut JSContext,
++        events: impl IntoIterator<Item = SbEvent>,
++    ) {
++        let mut iter = events.into_iter();
++        if let Some(first) = iter.next() {
++            self.upcast::<EventTarget>()
++                .fire_event(cx, Atom::from(first.name()));
++        }
++        self.queue_sb_events(iter);
 +    }
 +
 +    /// The specification tests for removal from `sourceBuffers` in almost every method.
