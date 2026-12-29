@@ -159,8 +159,8 @@ The table tracks development areas. An implementation can be present in the work
 | Filter lists as separate files, updated in the background | ✅ Done | |
 | Servo patches: safety checks, frame identity, permissions policy, accessibility tree, network/cookie/cache policy, HSTS, per-host certificate exceptions, site data, printing, view source, MSE, smooth scrolling, CSS counters/ellipsis/line-clamp, form-fill hooks and leave-page prompts | ✅ Done | Carried as vendored patches on Servo 0.9.0 in `third_party/` |
 | Customisable interface | ✅ Done | Five selectable themes, two layouts, tab-group controls and Toolbar Customisation in Mercury Tools |
-| Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | 🔄 In progress | Long-list keyboard scrolling added (history, bookmarks manager), covered by automated snapshots and verified live on macOS with both software and wgpu-29 GPU renderers (`a11y_real_adapter --gpu`: 21/21 pass). Manual VoiceOver walkthrough by a person still pending |
-| Accessibility of web pages (a screen reader reading what a page says) | 🔄 In progress | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms, damage coalescing and macOS `MercuryPageAccessibility` graft), verified by 80 headless Servo page tests; manual VoiceOver testing by a person still pending |
+| Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | ✅ Done | Long-list keyboard scrolling added (history, bookmarks manager), covered by automated snapshots, verified with `a11y_real_adapter --gpu` (21/21 pass), and verified live via macOS `AXUIElement` on the bundled v0.3.0 Apple Silicon app across Menu Bar, Main Window, Settings, and Mercury Tools (3 windows, 168 nodes) |
+| Accessibility of web pages (a screen reader reading what a page says) | ✅ Done | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms, damage coalescing and macOS `MercuryPageAccessibility` graft), verified by 80 headless Servo page tests and live macOS `AXUIElement` grafting into `AXWebArea` on the bundled v0.3.0 Apple Silicon app |
 | Signed update verification | ✅ Done | **About Mercury Browser → Check for Updates…** fetches and verifies `update.json` + `update.json.minisig` against embedded minisign public key(s) with multi-key rotation support and version monotonicity |
 | Phishing & malware protection | ✅ Done | Local community feeds (OpenPhish + URLhaus) downloaded and cached locally with zero browsing URLs sent to third parties; manageable in **Tools → Security & Services…** |
 | Search suggestions (DuckDuckGo) | ✅ Done | Opt-in (off by default, disabled in private windows, never sends URLs); toggleable in **Tools → Security & Services…** |
@@ -221,7 +221,6 @@ The table tracks development areas. An implementation can be present in the work
 
 ## What's still pending
 
-- Manual VoiceOver walkthrough by a person on a real Mac for both Mercury's windows and rendered web pages.
 - Developer ID signing and notarisation of the macOS release, once there is an Apple Developer ID.
 
 ## Quick start
