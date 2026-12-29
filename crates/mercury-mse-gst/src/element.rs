@@ -577,6 +577,8 @@ mod imp {
             if !all_ok {
                 gst::warning!(CAT, imp = self, "an appsrc refused the seek");
                 shared.abort_seek();
+            } else {
+                shared.end_seek();
             }
             all_ok
         }
