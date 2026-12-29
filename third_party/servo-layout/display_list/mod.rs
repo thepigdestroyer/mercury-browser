@@ -83,12 +83,14 @@ mod clip;
 mod conversions;
 mod gradient;
 mod hit_test;
+mod mask;
 mod paint_timing_handler;
 mod paint_traversal;
 mod painted_region;
 mod stacking_context;
 
 pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
+pub(crate) use mask::MaskImageCache;
 pub(crate) use paint_timing_handler::{
     ContainerTimingRootChain, ContainerTimingRoots, PaintTimingHandler,
 };
@@ -394,7 +396,10 @@ impl DisplayListBuilder<'_> {
         );
 
         let spatial_id = self.spatial_id(clip.parent_scroll_node_id);
-        let new_clip_id = if clip.radii.is_zero() {
+        // Mercury: a clip can also be a CSS mask.
+        let new_clip_id = if let Some(mask) = &clip.mask {
+            self.define_mask_clip(spatial_id, mask)
+        } else if clip.radii.is_zero() {
             self.wr().define_clip_rect(spatial_id, clip.rect)
         } else {
             self.wr().define_clip_rounded_rect(
@@ -442,6 +447,7 @@ impl DisplayListBuilder<'_> {
             rect,
             parent_scroll_node_id: state.spatial_id,
             parent_clip_id: state.clip_id,
+            mask: None,
         }))
     }
 
@@ -529,7 +535,8 @@ impl DisplayListBuilder<'_> {
                     effects.backdrop_filter.0.is_empty() &&
                     effects.opacity == 1.0 &&
                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
-                    style.get_svg().clip_path == ComputedClipPath::None
+                    style.get_svg().clip_path == ComputedClipPath::None &&
+                    !style.has_mask_image()
                 {
                     return false;
                 }

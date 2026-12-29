@@ -6525,6 +6525,7 @@ dependencies = [
  "app_units",
  "dpi",
  "euclid",
+ "image",
  "servo",
  "servo-base",
  "servo-default-resources",

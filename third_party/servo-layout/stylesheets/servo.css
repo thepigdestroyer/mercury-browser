@@ -437,13 +437,10 @@ details[open]::details-content {
 }
 
 /*
- * Until servo supports svg properly, make sure to at least prevent svg
- * children from being layed out and rendered like usual html.
- * https://github.com/servo/servo/issues/10646
+ * Mercury: upstream has `svg > * { display: none }` here. An <svg> is always replaced content, so
+ * its children never get boxes anyway, and the rule kept them from having computed styles, which
+ * are copied into the picture that is painted for the <svg>.
  */
-svg > * {
-  display: none;
-}
 
 *|*::-servo-anonymous-box {
   unicode-bidi: inherit;

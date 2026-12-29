@@ -35,6 +35,13 @@ Changes made by lane K0 (engine base, 19 Nov 2026), part of the Stylo preference
 - **Drop when:** stylo publishes name-based setters (none on 19 Nov 2026) or `servo-config` stops needing the list. A new
   stylo that changes `build.rs` heavily may conflict at the two hook lines: re-apply them.
 
+### `layout.css.masking.enabled` is on — `preferences.toml`
+
+- **What:** the default is `true`, so the `mask-*` properties parse.
+- **Why:** Mercury's `servo-layout` paints `mask-image`.
+- **Tested by:** `test_mask_*` in `third_party/servo/tests/mercury_paint.rs`.
+- **Drop when:** upstream turns it on.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

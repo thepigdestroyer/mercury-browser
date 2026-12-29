@@ -167,6 +167,9 @@ impl WebViewDelegateImpl {
                 EmbedderControl::SimpleDialog(..) => Default::default(),
                 EmbedderControl::ContextMenu(context_menu) => context_menu.position(),
                 EmbedderControl::Tooltip(..) => Default::default(),
+                // Mercury: the controls that Mercury adds.
+                EmbedderControl::DateTimePicker(picker) => picker.position(),
+                EmbedderControl::ValidationBubble(bubble) => bubble.position(),
             })
             .unwrap_or_default()
     }

@@ -232,6 +232,15 @@ Changes made by lane sbx-1 (content sandbox, 26 Nov 2026), R14 EC1.
   crate's own API. This crate itself is not compiled by its tests (see the `servo` entry above).
 - **Drop when:** never needed upstream; keep until the content sandbox moves out of Mercury's embedder.
 
+## Changes: paint tests (lane visual-fixes, 30 Dec 2026)
+
+- **What:** new `tests/mercury_paint.rs`, which checks painted pixels for `mask-image` and for page styles on inline SVG.
+- **Also:** `tests/common/mod.rs` handles the two controls that Mercury adds, without which no engine test compiled. The
+  picker tests click like a user does, as a picker needs a user activation, and `reload_bypass` no longer counts the
+  request for `/favicon.ico`.
+- **Tested by:** `make engine-tests` runs it.
+- **Drop when:** the `servo-layout` and `servo-script` changes it covers are dropped.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

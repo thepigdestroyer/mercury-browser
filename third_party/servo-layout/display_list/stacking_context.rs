@@ -871,6 +871,17 @@ impl BoxFragment {
             )
             .or(clip_id);
 
+        // Mercury: `mask-image` clips what `clip-path` leaves.
+        let clip_id = stacking_context_tree
+            .clip_store
+            .add_for_mask(
+                spatial_id.unwrap_or(containing_block.scroll_node_id),
+                clip_id.unwrap_or(containing_block.clip_id),
+                with_style,
+                containing_block.rect.origin,
+            )
+            .or(clip_id);
+
         let containing_block = if clip_id.is_some() || spatial_id.is_some() {
             if let Some(clip_id) = clip_id {
                 self.set_generated_clip_id(clip_id);

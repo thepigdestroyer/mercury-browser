@@ -4715,17 +4715,18 @@ new file mode 100644
 diff --git a/context.rs b/context.rs
 --- a/context.rs
 +++ b/context.rs
-@@ -31,6 +31,9 @@
+@@ -31,6 +31,10 @@
  use webrender_api::ImageKey;
  use webrender_api::units::{DeviceIntSize, DeviceSize};
 
 +// Mercury: ED5 (lane txt-1). The table of the counter pass, `counters.rs`.
 +use crate::counters::CounterTable;
++use crate::display_list::MaskImageCache;
 +
  pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
  pub(crate) struct LayoutContext<'a> {
-@@ -63,9 +66,20 @@
+@@ -63,9 +67,20 @@
 
      /// The device dimensions on which this layout is running, in device pixels.
      pub device_size: Size2D<f32, DevicePixel>,
@@ -4746,6 +4747,31 @@ diff --git a/context.rs b/context.rs
      pub(crate) fn should_parallelize(&self, number_of_jobs: usize) -> bool {
          self.allow_parallel_layout && number_of_jobs >= self.parallelism_job_count_minimum
      }
+@@ -138,6 +153,9 @@
+     // for `background-image` or `content` property) to the final resolved image data.
+     pub resolved_images_cache: Arc<RwLock<HashMap<ServoUrl, CachedImageOrError>>>,
+
++    /// Mercury: the bitmaps made for CSS masks, kept between display lists.
++    pub mask_images: Arc<MaskImageCache>,
++
+     /// The current animation timeline value used to properly initialize animating images.
+     pub animation_timeline_value: f64,
+ }
+@@ -296,9 +314,11 @@
+     }
+
+     pub(crate) fn queue_svg_element_for_serialization(&self, element: ServoLayoutNode<'_>) {
+-        self.pending_svg_elements_for_serialization
+-            .lock()
+-            .push(element.opaque().into())
++        let element = element.opaque().into();
++        let mut pending = self.pending_svg_elements_for_serialization.lock();
++        if !pending.contains(&element) {
++            pending.push(element);
++        }
+     }
+
+     pub(crate) fn resolve_image<'a>(
 diff --git a/counter_styles.rs b/counter_styles.rs
 new file mode 100644
 --- /dev/null
@@ -6983,6 +7009,440 @@ new file mode 100644
 +            })
 +    }
 +}
+diff --git a/display_list/background.rs b/display_list/background.rs
+--- a/display_list/background.rs
++++ b/display_list/background.rs
+@@ -29,6 +29,14 @@
+     pub blend_mode: BackgroundBlendMode,
+ }
+
++/// Mercury: where the tiles of one background or mask layer go.
++pub(super) struct TileLayout {
++    pub bounds: units::LayoutRect,
++    pub tile_size: units::LayoutSize,
++    pub tile_spacing: units::LayoutSize,
++    pub repeat: bool,
++}
++
+ #[derive(Debug)]
+ struct Layout1DResult {
+     repeat: bool,
+@@ -179,6 +187,43 @@
+     let common =
+         painter.common_properties(fragment_builder, builder, state, layer_index, painting_area);
+
++    let b = painter.style.get_background();
++    let TileLayout {
++        bounds,
++        tile_size,
++        tile_spacing,
++        repeat,
++    } = layout_tiles(
++        painting_area,
++        positioning_area,
++        natural_sizes,
++        get_cyclic(&b.background_size.0, layer_index),
++        get_cyclic(&b.background_repeat.0, layer_index),
++        get_cyclic(&b.background_position_x.0, layer_index),
++        get_cyclic(&b.background_position_y.0, layer_index),
++    )?;
++
++    Some(BackgroundLayer {
++        common,
++        bounds,
++        tile_size,
++        tile_spacing,
++        repeat,
++        blend_mode: *get_cyclic(&b.background_blend_mode.0, layer_index),
++    })
++}
++
++/// Mercury: size and position the tiles of a layer. The `mask-*` properties are defined in terms of the
++/// `background-*` ones, so this is shared between the two.
++pub(super) fn layout_tiles(
++    painting_area: units::LayoutRect,
++    positioning_area: units::LayoutRect,
++    natural_sizes: NaturalSizes,
++    size: &Size,
++    RepeatXY(repeat_x, repeat_y): &RepeatXY,
++    position_x: &LengthPercentage,
++    position_y: &LengthPercentage,
++) -> Option<TileLayout> {
+     // https://drafts.csswg.org/css-backgrounds/#background-size
+     enum ContainOrCover {
+         Contain,
+@@ -204,8 +249,7 @@
+         tile_size
+     };
+
+-    let b = painter.style.get_background();
+-    let mut tile_size = match get_cyclic(&b.background_size.0, layer_index) {
++    let mut tile_size = match size {
+         Size::Contain => size_contain_or_cover(ContainOrCover::Contain),
+         Size::Cover => size_contain_or_cover(ContainOrCover::Cover),
+         Size::ExplicitSize { width, height } => {
+@@ -257,11 +301,10 @@
+         return None;
+     }
+
+-    let RepeatXY(repeat_x, repeat_y) = *get_cyclic(&b.background_repeat.0, layer_index);
+     let result_x = layout_1d(
+         &mut tile_size.width,
+-        repeat_x,
+-        get_cyclic(&b.background_position_x.0, layer_index),
++        *repeat_x,
++        position_x,
+         painting_area.min.x - positioning_area.min.x,
+         painting_area.size().width,
+         positioning_area.size().width,
+@@ -268,8 +311,8 @@
+     );
+     let result_y = layout_1d(
+         &mut tile_size.height,
+-        repeat_y,
+-        get_cyclic(&b.background_position_y.0, layer_index),
++        *repeat_y,
++        position_y,
+         painting_area.min.y - positioning_area.min.y,
+         painting_area.size().height,
+         positioning_area.size().height,
+@@ -280,14 +323,11 @@
+     );
+     let tile_spacing = units::LayoutSize::new(result_x.tile_spacing, result_y.tile_spacing);
+
+-    let blend_mode = *get_cyclic(&b.background_blend_mode.0, layer_index);
+-    Some(BackgroundLayer {
+-        common,
++    Some(TileLayout {
+         bounds,
+         tile_size,
+         tile_spacing,
+         repeat: result_x.repeat || result_y.repeat,
+-        blend_mode,
+     })
+ }
+
+diff --git a/display_list/clip.rs b/display_list/clip.rs
+--- a/display_list/clip.rs
++++ b/display_list/clip.rs
+@@ -15,9 +15,11 @@
+ use webrender_api::BorderRadius;
+ use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSideOffsets, LayoutSize};
+
++use super::mask::ClipMask;
+ use super::{BuilderForBoxFragment, compute_margin_box_radius};
+ use crate::fragment_tree::BoxFragmentWithStyle;
+ use crate::geom::PhysicalPoint;
++use crate::style_ext::ComputedValuesExt;
+
+ /// An identifier for a clip used during StackingContextTree construction. This is a simple index in
+ /// a [`ClipStore`]s vector of clips.
+@@ -45,6 +47,9 @@
+     pub rect: LayoutRect,
+     pub parent_scroll_node_id: ScrollTreeNodeId,
+     pub parent_clip_id: ClipId,
++    /// Mercury: set when this clip is a CSS mask rather than a rectangle.
++    #[ignore_malloc_size_of = "The style is shared with the box tree"]
++    pub mask: Option<Box<ClipMask>>,
+ }
+
+ /// A simple vector of [`Clip`] that is built during `StackingContextTree` construction.
+@@ -72,10 +77,34 @@
+             rect,
+             parent_scroll_node_id,
+             parent_clip_id,
++            mask: None,
+         });
+         id
+     }
+
++    /// Mercury: add a clip for the element's `mask-image`, if it has one.
++    pub(super) fn add_for_mask(
++        &mut self,
++        parent_scroll_node_id: ScrollTreeNodeId,
++        parent_clip_id: ClipId,
++        box_fragment: &BoxFragmentWithStyle<'_>,
++        containing_block_origin: PhysicalPoint<Au>,
++    ) -> Option<ClipId> {
++        if !box_fragment.style().has_mask_image() {
++            return None;
++        }
++        let fragment_builder = BuilderForBoxFragment::new(box_fragment, containing_block_origin);
++        let mask = ClipMask::new(&fragment_builder);
++        let id = self.add(
++            BorderRadius::zero(),
++            mask.border_rect,
++            parent_scroll_node_id,
++            parent_clip_id,
++        );
++        self.0[id.0].mask = Some(Box::new(mask));
++        Some(id)
++    }
++
+     pub(super) fn add_for_clip_path(
+         &mut self,
+         clip_path: &ClipPath,
+diff --git a/display_list/gradient.rs b/display_list/gradient.rs
+--- a/display_list/gradient.rs
++++ b/display_list/gradient.rs
+@@ -32,6 +32,132 @@
+     size: Size2D<f32, LayoutPixel>,
+     builder: &mut super::DisplayListBuilder,
+ ) -> WebRenderGradient {
++    let ResolvedGradient {
++        geometry,
++        stops,
++        extend_mode,
++    } = resolve(style, gradient, size);
++    match geometry {
++        GradientGeometry::Linear { start, end } => WebRenderGradient::Linear(
++            builder.wr().create_gradient(start, end, stops, extend_mode),
++        ),
++        GradientGeometry::Radial { center, radii } => WebRenderGradient::Radial(
++            builder
++                .wr()
++                .create_radial_gradient(center, radii, stops, extend_mode),
++        ),
++        GradientGeometry::Conic { center, angle } => WebRenderGradient::Conic(
++            builder
++                .wr()
++                .create_conic_gradient(center, angle, stops, extend_mode),
++        ),
++    }
++}
++
++/// Mercury: a gradient before it is handed to WebRender, so that masks can also evaluate it.
++struct ResolvedGradient {
++    geometry: GradientGeometry,
++    stops: Vec<wr::GradientStop>,
++    extend_mode: ExtendMode,
++}
++
++enum GradientGeometry {
++    Linear {
++        start: units::LayoutPoint,
++        end: units::LayoutPoint,
++    },
++    Radial {
++        center: units::LayoutPoint,
++        radii: units::LayoutSize,
++    },
++    Conic {
++        center: units::LayoutPoint,
++        /// In radians, clockwise from the top.
++        angle: f32,
++    },
++}
++
++/// Mercury: evaluates a gradient at a point, for painting it into a mask.
++pub(super) struct GradientSampler(ResolvedGradient);
++
++impl GradientSampler {
++    pub(super) fn new(
++        style: &ComputedValues,
++        gradient: &Gradient,
++        size: Size2D<f32, LayoutPixel>,
++    ) -> Self {
++        Self(resolve(style, gradient, size))
++    }
++
++    pub(super) fn sample(&self, point: units::LayoutPoint) -> wr::ColorF {
++        let offset = match self.0.geometry {
++            GradientGeometry::Linear { start, end } => {
++                let line = end - start;
++                let length_squared = line.square_length();
++                if length_squared > 0.0 {
++                    (point - start).dot(line) / length_squared
++                } else {
++                    1.0
++                }
++            },
++            GradientGeometry::Radial { center, radii } => {
++                let from_center = point - center;
++                if radii.width > 0.0 && radii.height > 0.0 {
++                    (from_center.x / radii.width).hypot(from_center.y / radii.height)
++                } else {
++                    f32::MAX
++                }
++            },
++            GradientGeometry::Conic { center, angle } => {
++                let from_center = point - center;
++                let from_top = from_center.y.atan2(from_center.x) + std::f32::consts::FRAC_PI_2;
++                ((from_top - angle) / std::f32::consts::TAU).rem_euclid(1.0)
++            },
++        };
++        self.color_at(offset)
++    }
++
++    fn color_at(&self, mut offset: f32) -> wr::ColorF {
++        let stops = &self.0.stops;
++        let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
++            return wr::ColorF::TRANSPARENT;
++        };
++        let range = last.offset - first.offset;
++        if self.0.extend_mode == ExtendMode::Repeat && range > 0.0 {
++            offset = first.offset + (offset - first.offset).rem_euclid(range);
++        }
++
++        let next = stops.partition_point(|stop| stop.offset <= offset);
++        if next == 0 {
++            return first.color;
++        }
++        let Some(end) = stops.get(next) else {
++            return last.color;
++        };
++        let start = &stops[next - 1];
++        let progress = (offset - start.offset) / (end.offset - start.offset);
++
++        // Colors are interpolated premultiplied, so that fading to `transparent` is not grey.
++        let mix = |from: f32, to: f32| from + (to - from) * progress;
++        let (from, to) = (start.color.premultiplied(), end.color.premultiplied());
++        let alpha = mix(from.a, to.a);
++        if alpha <= 0.0 {
++            return wr::ColorF::TRANSPARENT;
++        }
++        wr::ColorF::new(
++            mix(from.r, to.r) / alpha,
++            mix(from.g, to.g) / alpha,
++            mix(from.b, to.b) / alpha,
++            alpha,
++        )
++    }
++}
++
++fn resolve(
++    style: &ComputedValues,
++    gradient: &Gradient,
++    size: Size2D<f32, LayoutPixel>,
++) -> ResolvedGradient {
+     match gradient {
+         Gradient::Linear {
+             items,
+@@ -46,7 +172,6 @@
+             color_interpolation_method,
+             *flags,
+             size,
+-            builder,
+         ),
+         Gradient::Radial {
+             shape,
+@@ -63,7 +188,6 @@
+             color_interpolation_method,
+             *flags,
+             size,
+-            builder,
+         ),
+         Gradient::Conic {
+             angle,
+@@ -79,13 +203,12 @@
+             items,
+             *flags,
+             size,
+-            builder,
+         ),
+     }
+ }
+
+ /// <https://drafts.csswg.org/css-images-3/#linear-gradients>
+-pub(super) fn build_linear(
++fn build_linear(
+     style: &ComputedValues,
+     items: &[GradientItem<Color, LengthPercentage>],
+     line_direction: &LineDirection,
+@@ -92,8 +215,7 @@
+     color_interpolation_method: &ColorInterpolationMethod,
+     flags: GradientFlags,
+     gradient_box: Size2D<f32, LayoutPixel>,
+-    builder: &mut super::DisplayListBuilder,
+-) -> WebRenderGradient {
++) -> ResolvedGradient {
+     use style::values::specified::position::HorizontalPositionKeyword::*;
+     use style::values::specified::position::VerticalPositionKeyword::*;
+     use units::LayoutVector2D as Vec2;
+@@ -181,17 +303,18 @@
+         gradient_items_to_color_stops(style, items, Au::from_f32_px(gradient_line_length));
+     let stops = create_webrender_stops(&mut color_stops, color_interpolation_method, extend_mode);
+
+-    WebRenderGradient::Linear(builder.wr().create_gradient(
+-        start_point,
+-        end_point,
++    ResolvedGradient {
++        geometry: GradientGeometry::Linear {
++            start: start_point,
++            end: end_point,
++        },
+         stops,
+         extend_mode,
+-    ))
++    }
+ }
+
+ /// <https://drafts.csswg.org/css-images-3/#radial-gradients>
+-#[expect(clippy::too_many_arguments)]
+-pub(super) fn build_radial(
++fn build_radial(
+     style: &ComputedValues,
+     items: &[GradientItem<Color, LengthPercentage>],
+     shape: &EndingShape,
+@@ -199,8 +322,7 @@
+     color_interpolation_method: &ColorInterpolationMethod,
+     flags: GradientFlags,
+     gradient_box: Size2D<f32, LayoutPixel>,
+-    builder: &mut super::DisplayListBuilder,
+-) -> WebRenderGradient {
++) -> ResolvedGradient {
+     let center = units::LayoutPoint::new(
+         center
+             .horizontal
+@@ -287,16 +409,14 @@
+         gradient_items_to_color_stops(style, items, Au::from_f32_px(gradient_line_length));
+     let stops = create_webrender_stops(&mut color_stops, color_interpolation_method, extend_mode);
+
+-    WebRenderGradient::Radial(builder.wr().create_radial_gradient(
+-        center,
+-        radii,
++    ResolvedGradient {
++        geometry: GradientGeometry::Radial { center, radii },
+         stops,
+         extend_mode,
+-    ))
++    }
+ }
+
+ /// <https://drafts.csswg.org/css-images-4/#conic-gradients>
+-#[expect(clippy::too_many_arguments)]
+ fn build_conic(
+     style: &ComputedValues,
+     angle: Angle,
+@@ -305,8 +425,7 @@
+     items: &[GradientItem<Color, AngleOrPercentage>],
+     flags: GradientFlags,
+     gradient_box: Size2D<f32, LayoutPixel>,
+-    builder: &mut super::DisplayListBuilder<'_>,
+-) -> WebRenderGradient {
++) -> ResolvedGradient {
+     let center = units::LayoutPoint::new(
+         center
+             .horizontal
+@@ -327,12 +446,14 @@
+     let mut color_stops = conic_gradient_items_to_color_stops(style, items);
+     let stops = create_webrender_stops(&mut color_stops, color_interpolation_method, extend_mode);
+
+-    WebRenderGradient::Conic(builder.wr().create_conic_gradient(
+-        center,
+-        angle.radians(),
++    ResolvedGradient {
++        geometry: GradientGeometry::Conic {
++            center,
++            angle: angle.radians(),
++        },
+         stops,
+         extend_mode,
+-    ))
++    }
+ }
+
+ fn conic_gradient_items_to_color_stops(
 diff --git a/display_list/hit_test.rs b/display_list/hit_test.rs
 --- a/display_list/hit_test.rs
 +++ b/display_list/hit_test.rs
@@ -7110,6 +7570,586 @@ diff --git a/display_list/hit_test.rs b/display_list/hit_test.rs
          };
 
          let (distance, point_in_vertical_bounds) = {
+diff --git a/display_list/mask.rs b/display_list/mask.rs
+new file mode 100644
+--- /dev/null
++++ b/display_list/mask.rs
+@@ -0,0 +1,575 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++//! Mercury: painting of `mask-image`.
++//!
++//! WebRender clips with the red channel of a mask image that covers a rectangle once. CSS masks
++//! have several layers, each tiled and positioned like a background, and use alpha. So the layers
++//! are flattened into a single-channel bitmap the size of the border box, which becomes the clip.
++
++use std::sync::Arc;
++
++use net_traits::image_cache::Image as CachedImage;
++use paint_api::{CrossProcessPaintApi, SerializableImageData};
++use parking_lot::Mutex;
++use pixels::{PixelFormat, RasterImage};
++use servo_arc::Arc as ServoArc;
++use servo_base::generic_channel::GenericSharedMemory;
++use servo_base::id::WebViewId;
++use style::dom::OpaqueNode;
++use style::properties::ComputedValues;
++use style::values::computed::image::Image;
++use webrender_api::units::{DeviceIntSize, LayoutPoint, LayoutRect, LayoutSize};
++use webrender_api::{self as wr, ImageDescriptor, ImageDescriptorFlags, ImageFormat, ImageKey};
++
++use super::background::{TileLayout, get_cyclic, layout_tiles};
++use super::gradient::GradientSampler;
++use super::{BuilderForBoxFragment, DisplayListBuilder};
++use crate::context::ResolvedImage;
++use crate::replaced::NaturalSizes;
++
++/// Bigger masks are stretched by WebRender. They are nearly always gradients, where this does
++/// not show.
++const MAX_BITMAP_SIZE: f32 = 1024.0;
++
++/// The most samples per axis taken from a mask image that is being scaled down.
++const MAX_SAMPLES: f32 = 8.0;
++
++#[derive(Clone)]
++pub(crate) struct ClipMask {
++    pub border_rect: LayoutRect,
++    padding_rect: LayoutRect,
++    content_rect: LayoutRect,
++    style: ServoArc<ComputedValues>,
++    node: Option<OpaqueNode>,
++}
++
++impl ClipMask {
++    pub(super) fn new(builder: &BuilderForBoxFragment<'_>) -> Self {
++        Self {
++            border_rect: builder.border_rect,
++            padding_rect: *builder.padding_rect(),
++            content_rect: *builder.content_rect(),
++            style: builder.fragment.style().clone(),
++            node: builder.fragment.base.tag.map(|tag| tag.node),
++        }
++    }
++}
++
++enum LayerImage {
++    /// Not loaded, broken or `none`: the layer is transparent black.
++    Transparent,
++    Raster(RasterImage),
++    Gradient,
++    Color(wr::ColorF),
++}
++
++/// Everything that the pixels of a mask bitmap depend on.
++struct MaskKey {
++    style: ServoArc<ComputedValues>,
++    size: DeviceIntSize,
++    border_size: LayoutSize,
++    padding_rect: LayoutRect,
++    content_rect: LayoutRect,
++    images: Vec<Option<Arc<Vec<u8>>>>,
++}
++
++impl PartialEq for MaskKey {
++    fn eq(&self, other: &Self) -> bool {
++        if self.size != other.size ||
++            self.border_size != other.border_size ||
++            self.padding_rect != other.padding_rect ||
++            self.content_rect != other.content_rect ||
++            self.images.len() != other.images.len()
++        {
++            return false;
++        }
++        let same_images = self
++            .images
++            .iter()
++            .zip(&other.images)
++            .all(|pair| match pair {
++                (Some(ours), Some(theirs)) => Arc::ptr_eq(ours, theirs),
++                (None, None) => true,
++                _ => false,
++            });
++        if !same_images {
++            return false;
++        }
++        if ServoArc::ptr_eq(&self.style, &other.style) {
++            return true;
++        }
++        let (ours, theirs) = (self.style.get_svg(), other.style.get_svg());
++        ours.mask_image == theirs.mask_image &&
++            ours.mask_mode == theirs.mask_mode &&
++            ours.mask_repeat == theirs.mask_repeat &&
++            ours.mask_position_x == theirs.mask_position_x &&
++            ours.mask_position_y == theirs.mask_position_y &&
++            ours.mask_clip == theirs.mask_clip &&
++            ours.mask_origin == theirs.mask_origin &&
++            ours.mask_size == theirs.mask_size &&
++            ours.mask_composite == theirs.mask_composite &&
++            self.style.get_inherited_text().color == other.style.get_inherited_text().color
++    }
++}
++
++struct CachedMask {
++    key: MaskKey,
++    image_key: ImageKey,
++    last_used: u64,
++}
++
++struct CachedMasks {
++    paint_api: CrossProcessPaintApi,
++    generation: u64,
++    masks: Vec<CachedMask>,
++}
++
++/// The mask bitmaps that have been uploaded for one `Document`.
++pub(crate) struct MaskImageCache {
++    webview_id: WebViewId,
++    cached: Mutex<CachedMasks>,
++}
++
++impl MaskImageCache {
++    pub(crate) fn new(paint_api: CrossProcessPaintApi, webview_id: WebViewId) -> Self {
++        Self {
++            webview_id,
++            cached: Mutex::new(CachedMasks {
++                paint_api,
++                generation: 0,
++                masks: Vec::new(),
++            }),
++        }
++    }
++
++    fn get_or_create(&self, key: MaskKey, draw: impl FnOnce() -> Vec<u8>) -> Option<ImageKey> {
++        let mut cached = self.cached.lock();
++        let generation = cached.generation;
++        if let Some(mask) = cached.masks.iter_mut().find(|mask| mask.key == key) {
++            mask.last_used = generation;
++            return Some(mask.image_key);
++        }
++
++        let image_key = cached
++            .paint_api
++            .generate_image_key_blocking(self.webview_id)?;
++        cached.paint_api.add_image(
++            image_key,
++            ImageDescriptor::new(
++                key.size.width,
++                key.size.height,
++                ImageFormat::R8,
++                ImageDescriptorFlags::empty(),
++            ),
++            SerializableImageData::Raw(GenericSharedMemory::from_bytes(&draw())),
++            false,
++        );
++        cached.masks.push(CachedMask {
++            key,
++            image_key,
++            last_used: generation,
++        });
++        Some(image_key)
++    }
++
++    /// Delete the bitmaps that the display list which was just sent does not use. This has to
++    /// come after sending it, as the one before may still need them.
++    pub(crate) fn delete_unused(&self) {
++        let CachedMasks {
++            paint_api,
++            generation,
++            masks,
++        } = &mut *self.cached.lock();
++        masks.retain(|mask| {
++            let used = mask.last_used == *generation;
++            if !used {
++                paint_api.delete_image(mask.image_key);
++            }
++            used
++        });
++        *generation += 1;
++    }
++}
++
++impl Drop for MaskImageCache {
++    fn drop(&mut self) {
++        let cached = self.cached.get_mut();
++        for mask in &cached.masks {
++            cached.paint_api.delete_image(mask.image_key);
++        }
++    }
++}
++
++impl DisplayListBuilder<'_> {
++    pub(super) fn define_mask_clip(
++        &mut self,
++        spatial_id: wr::SpatialId,
++        mask: &ClipMask,
++    ) -> wr::ClipId {
++        // A reference to an SVG `<mask>` element is not supported. Showing the element without
++        // its mask is better than not showing it at all.
++        if mask
++            .style
++            .get_svg()
++            .mask_image
++            .0
++            .iter()
++            .any(is_mask_element_reference)
++        {
++            let everything =
++                LayoutRect::new(LayoutPoint::splat(-1.0e7), LayoutPoint::splat(1.0e7));
++            return self.wr().define_clip_rect(spatial_id, everything);
++        }
++
++        match self.mask_image_key(mask) {
++            Some(image) => self.wr().define_clip_image_mask(
++                spatial_id,
++                wr::ImageMask {
++                    image,
++                    rect: mask.border_rect,
++                },
++                &[],
++                wr::FillRule::Nonzero,
++            ),
++            None => self.wr().define_clip_rect(spatial_id, LayoutRect::zero()),
++        }
++    }
++
++    /// Returns `None` if the mask hides the whole element.
++    fn mask_image_key(&self, mask: &ClipMask) -> Option<ImageKey> {
++        let border_size = mask.border_rect.size();
++        if border_size.is_empty() {
++            return None;
++        }
++        let ratio = self.device_pixel_ratio.get();
++        let bitmap_length =
++            |length: f32| (length * ratio).ceil().clamp(1.0, MAX_BITMAP_SIZE) as i32;
++        let size = DeviceIntSize::new(
++            bitmap_length(border_size.width),
++            bitmap_length(border_size.height),
++        );
++
++        let to_local = -mask.border_rect.min.to_vector();
++        let border_rect = LayoutRect::from_size(border_size);
++        let padding_rect = mask.padding_rect.translate(to_local);
++        let content_rect = mask.content_rect.translate(to_local);
++
++        let svg = mask.style.get_svg();
++        let mut images = Vec::with_capacity(svg.mask_image.0.len());
++        let mut layouts = Vec::with_capacity(svg.mask_image.0.len());
++        for (index, image) in svg.mask_image.0.iter().enumerate() {
++            use style::computed_values::mask_clip::single_value::T as Clip;
++            use style::computed_values::mask_origin::single_value::T as Origin;
++
++            let painting_area = match get_cyclic(&svg.mask_clip.0, index) {
++                Clip::ContentBox => content_rect,
++                Clip::PaddingBox => padding_rect,
++                _ => border_rect,
++            };
++            let positioning_area = match get_cyclic(&svg.mask_origin.0, index) {
++                Origin::ContentBox => content_rect,
++                Origin::PaddingBox => padding_rect,
++                Origin::BorderBox => border_rect,
++            };
++            let layout = |natural_sizes| {
++                layout_tiles(
++                    painting_area,
++                    positioning_area,
++                    natural_sizes,
++                    get_cyclic(&svg.mask_size.0, index),
++                    get_cyclic(&svg.mask_repeat.0, index),
++                    get_cyclic(&svg.mask_position_x.0, index),
++                    get_cyclic(&svg.mask_position_y.0, index),
++                )
++            };
++
++            let (image, tiles) = match self.image_resolver.resolve_image(mask.node, image) {
++                Ok(ResolvedImage::Image { image, size, .. }) => {
++                    let tiles = layout(NaturalSizes::from_width_and_height(size.width, size.height));
++                    let raster = tiles
++                        .as_ref()
++                        .and_then(|tiles| self.rasterize_mask_image(image, tiles, mask.node));
++                    (
++                        raster.map_or(LayerImage::Transparent, LayerImage::Raster),
++                        tiles,
++                    )
++                },
++                Ok(ResolvedImage::Gradient(_)) => {
++                    (LayerImage::Gradient, layout(NaturalSizes::empty()))
++                },
++                Ok(ResolvedImage::Color(color)) => (
++                    LayerImage::Color(super::rgba(mask.style.resolve_color(color))),
++                    layout(NaturalSizes::empty()),
++                ),
++                Err(_) => (LayerImage::Transparent, None),
++            };
++            images.push(image);
++            layouts.push(tiles.map(|tiles| (painting_area, tiles)));
++        }
++
++        if images
++            .iter()
++            .all(|image| matches!(image, LayerImage::Transparent))
++        {
++            return None;
++        }
++
++        let key = MaskKey {
++            style: mask.style.clone(),
++            size,
++            border_size,
++            padding_rect,
++            content_rect,
++            images: images
++                .iter()
++                .map(|image| match image {
++                    LayerImage::Raster(raster) => Some(raster.bytes.clone()),
++                    _ => None,
++                })
++                .collect(),
++        };
++        self.image_resolver.mask_images.get_or_create(key, || {
++            draw_mask(&mask.style, &images, &layouts, size, border_size)
++        })
++    }
++
++    fn rasterize_mask_image(
++        &self,
++        image: CachedImage,
++        tiles: &TileLayout,
++        node: Option<OpaqueNode>,
++    ) -> Option<RasterImage> {
++        match image {
++            CachedImage::Raster(raster) => Some((*raster).clone()),
++            CachedImage::Vector(vector) => {
++                let size = (tiles.tile_size * self.device_pixel_ratio.get()).ceil();
++                self.image_resolver.rasterize_vector_image(
++                    vector.id,
++                    DeviceIntSize::new(size.width as i32, size.height as i32),
++                    node?,
++                    vector.svg_id,
++                )
++            },
++        }
++    }
++}
++
++/// `mask: url(#id)` parses as an image, resolved against the URL of the document.
++fn is_mask_element_reference(image: &Image) -> bool {
++    let Image::Url(url) = image else {
++        return false;
++    };
++    url.url().is_some_and(|url| {
++        url.scheme() != "data" &&
++            url.fragment().is_some() &&
++            !url.path().to_ascii_lowercase().ends_with(".svg")
++    })
++}
++
++fn draw_mask(
++    style: &ComputedValues,
++    images: &[LayerImage],
++    layouts: &[Option<(LayoutRect, TileLayout)>],
++    size: DeviceIntSize,
++    border_size: LayoutSize,
++) -> Vec<u8> {
++    use style::computed_values::mask_composite::single_value::T as Composite;
++    use style::computed_values::mask_mode::single_value::T as Mode;
++
++    let svg = style.get_svg();
++    let pixel_size = LayoutSize::new(
++        border_size.width / size.width as f32,
++        border_size.height / size.height as f32,
++    );
++    let mut result = vec![0.0f32; (size.width * size.height) as usize];
++
++    // Each layer is composited onto the ones below it, which come after it in the list.
++    for (index, (image, layout)) in images.iter().zip(layouts).enumerate().rev() {
++        let luminance = matches!(get_cyclic(&svg.mask_mode.0, index), Mode::Luminance);
++        let source = layout.as_ref().and_then(|(_, tiles)| {
++            LayerSource::new(style, &svg.mask_image.0[index], image, tiles, luminance)
++        });
++        let composite = if index == images.len() - 1 {
++            Composite::Add
++        } else {
++            *get_cyclic(&svg.mask_composite.0, index)
++        };
++
++        for y in 0..size.height {
++            for x in 0..size.width {
++                let point = LayoutPoint::new(
++                    (x as f32 + 0.5) * pixel_size.width,
++                    (y as f32 + 0.5) * pixel_size.height,
++                );
++                let value = match (&source, layout) {
++                    (Some(source), Some((painting_area, tiles)))
++                        if painting_area.contains(point) =>
++                    {
++                        tiles
++                            .position_in_tile(point)
++                            .map_or(0.0, |point| source.sample(point, pixel_size))
++                    },
++                    _ => 0.0,
++                };
++                let below = &mut result[(y * size.width + x) as usize];
++                *below = match composite {
++                    Composite::Add => value + *below * (1.0 - value),
++                    Composite::Subtract => value * (1.0 - *below),
++                    Composite::Intersect => value * *below,
++                    Composite::Exclude => value * (1.0 - *below) + *below * (1.0 - value),
++                };
++            }
++        }
++    }
++
++    result
++        .into_iter()
++        .map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
++        .collect()
++}
++
++impl TileLayout {
++    fn position_in_tile(&self, point: LayoutPoint) -> Option<LayoutPoint> {
++        if !self.bounds.contains(point) {
++            return None;
++        }
++        let mut position = (point - self.bounds.min).to_point();
++        if self.repeat {
++            position.x %= self.tile_size.width + self.tile_spacing.width;
++            position.y %= self.tile_size.height + self.tile_spacing.height;
++        }
++        (position.x < self.tile_size.width && position.y < self.tile_size.height)
++            .then_some(position)
++    }
++}
++
++fn mask_value(color: wr::ColorF, luminance: bool) -> f32 {
++    if luminance {
++        (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) * color.a
++    } else {
++        color.a
++    }
++}
++
++enum LayerSource {
++    Bitmap {
++        values: Vec<u8>,
++        width: usize,
++        height: usize,
++        tile_size: LayoutSize,
++    },
++    Gradient(GradientSampler, bool),
++    Constant(f32),
++}
++
++impl LayerSource {
++    fn new(
++        style: &ComputedValues,
++        specified: &Image,
++        image: &LayerImage,
++        tiles: &TileLayout,
++        luminance: bool,
++    ) -> Option<Self> {
++        match image {
++            LayerImage::Transparent => None,
++            LayerImage::Color(color) => Some(Self::Constant(mask_value(*color, luminance))),
++            LayerImage::Gradient => {
++                let Image::Gradient(gradient) = specified else {
++                    return None;
++                };
++                Some(Self::Gradient(
++                    GradientSampler::new(style, gradient, tiles.tile_size),
++                    luminance,
++                ))
++            },
++            LayerImage::Raster(raster) => {
++                let frame = raster.first_frame();
++                if frame.width == 0 || frame.height == 0 {
++                    return None;
++                }
++                Some(Self::Bitmap {
++                    values: mask_values(raster.format, frame.bytes, luminance),
++                    width: frame.width as usize,
++                    height: frame.height as usize,
++                    tile_size: tiles.tile_size,
++                })
++            },
++        }
++    }
++
++    fn sample(&self, point: LayoutPoint, pixel_size: LayoutSize) -> f32 {
++        match self {
++            Self::Constant(value) => *value,
++            Self::Gradient(gradient, luminance) => mask_value(gradient.sample(point), *luminance),
++            Self::Bitmap {
++                values,
++                width,
++                height,
++                tile_size,
++            } => {
++                let scale_x = *width as f32 / tile_size.width;
++                let scale_y = *height as f32 / tile_size.height;
++                let step_x = pixel_size.width * scale_x;
++                let step_y = pixel_size.height * scale_y;
++                let samples_x = step_x.round().clamp(1.0, MAX_SAMPLES);
++                let samples_y = step_y.round().clamp(1.0, MAX_SAMPLES);
++
++                let mut total = 0.0;
++                for row in 0..samples_y as usize {
++                    let offset = (row as f32 + 0.5) / samples_y - 0.5;
++                    let y = point.y * scale_y + offset * step_y;
++                    for column in 0..samples_x as usize {
++                        let offset = (column as f32 + 0.5) / samples_x - 0.5;
++                        let x = point.x * scale_x + offset * step_x;
++                        total += bilinear(values, *width, *height, x, y);
++                    }
++                }
++                total / (samples_x * samples_y)
++            },
++        }
++    }
++}
++
++/// The bytes of an image are premultiplied, so the luminance already includes the alpha.
++fn mask_values(format: PixelFormat, bytes: &[u8], luminance: bool) -> Vec<u8> {
++    let luma = |r: u8, g: u8, b: u8| {
++        (0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32).round() as u8
++    };
++    match (format, luminance) {
++        (PixelFormat::K8, true) => bytes.to_vec(),
++        (PixelFormat::K8, false) => vec![255; bytes.len()],
++        (PixelFormat::KA8, true) => bytes.chunks_exact(2).map(|pixel| pixel[0]).collect(),
++        (PixelFormat::KA8, false) => bytes.chunks_exact(2).map(|pixel| pixel[1]).collect(),
++        (PixelFormat::RGB8, true) => bytes
++            .chunks_exact(3)
++            .map(|pixel| luma(pixel[0], pixel[1], pixel[2]))
++            .collect(),
++        (PixelFormat::RGB8, false) => vec![255; bytes.len() / 3],
++        (PixelFormat::RGBA8, true) => bytes
++            .chunks_exact(4)
++            .map(|pixel| luma(pixel[0], pixel[1], pixel[2]))
++            .collect(),
++        (PixelFormat::BGRA8, true) => bytes
++            .chunks_exact(4)
++            .map(|pixel| luma(pixel[2], pixel[1], pixel[0]))
++            .collect(),
++        (PixelFormat::RGBA8 | PixelFormat::BGRA8, false) => {
++            bytes.chunks_exact(4).map(|pixel| pixel[3]).collect()
++        },
++    }
++}
++
++/// `x` and `y` are in pixels of the image, where the center of the first one is at 0.5.
++fn bilinear(values: &[u8], width: usize, height: usize, x: f32, y: f32) -> f32 {
++    let x = (x - 0.5).clamp(0.0, (width - 1) as f32);
++    let y = (y - 0.5).clamp(0.0, (height - 1) as f32);
++    let (left, top) = (x as usize, y as usize);
++    let (right, bottom) = ((left + 1).min(width - 1), (top + 1).min(height - 1));
++    let (x, y) = (x - left as f32, y - top as f32);
++    let at = |x: usize, y: usize| values[y * width + x] as f32 / 255.0;
++    let top = at(left, top) * (1.0 - x) + at(right, top) * x;
++    let bottom = at(left, bottom) * (1.0 - x) + at(right, bottom) * x;
++    top * (1.0 - y) + bottom * y
++}
 diff --git a/display_list/mod.rs b/display_list/mod.rs
 --- a/display_list/mod.rs
 +++ b/display_list/mod.rs
@@ -7147,7 +8187,53 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
  use crate::replaced::NaturalSizes;
  use crate::style_ext::{BorderStyleColor, ComputedValuesExt};
 
-@@ -1041,9 +1049,45 @@
+@@ -75,6 +83,7 @@
+ mod conversions;
+ mod gradient;
+ mod hit_test;
++mod mask;
+ mod paint_timing_handler;
+ mod paint_traversal;
+ mod painted_region;
+@@ -81,6 +90,7 @@
+ mod stacking_context;
+
+ pub(crate) use hit_test::{ClosestFragmentSearch, HitTest};
++pub(crate) use mask::MaskImageCache;
+ pub(crate) use paint_timing_handler::{
+     ContainerTimingRootChain, ContainerTimingRoots, PaintTimingHandler,
+ };
+@@ -386,7 +396,10 @@
+         );
+
+         let spatial_id = self.spatial_id(clip.parent_scroll_node_id);
+-        let new_clip_id = if clip.radii.is_zero() {
++        // Mercury: a clip can also be a CSS mask.
++        let new_clip_id = if let Some(mask) = &clip.mask {
++            self.define_mask_clip(spatial_id, mask)
++        } else if clip.radii.is_zero() {
+             self.wr().define_clip_rect(spatial_id, clip.rect)
+         } else {
+             self.wr().define_clip_rounded_rect(
+@@ -434,6 +447,7 @@
+             rect,
+             parent_scroll_node_id: state.spatial_id,
+             parent_clip_id: state.clip_id,
++            mask: None,
+         }))
+     }
+
+@@ -521,7 +535,8 @@
+                     effects.backdrop_filter.0.is_empty() &&
+                     effects.opacity == 1.0 &&
+                     effects.mix_blend_mode == ComputedMixBlendMode::Normal &&
+-                    style.get_svg().clip_path == ComputedClipPath::None
++                    style.get_svg().clip_path == ComputedClipPath::None &&
++                    !style.has_mask_image()
+                 {
+                     return false;
+                 }
+@@ -1041,7 +1056,43 @@
          if style.get_inherited_box().visibility != Visibility::Visible {
              return;
          }
@@ -7159,8 +8245,8 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            None, // Mercury: lane txt-1 (ED7), the text is not elided
 +        );
-     }
-
++    }
++
 +    // Mercury: lane txt-1 (ED7), `text-overflow` (hand-port of servo/servo#42394). Text that the
 +    // end of the line cuts short: it is painted like any text, but only its kept glyphs. The overflow
 +    // marker is a text fragment of its own and goes through `visit_text`. Needs
@@ -7189,12 +8275,10 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 +            &line_box_rect,
 +            Some(fragment),
 +        );
-+    }
-+
-     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
-         fragment.base.visit_fragment(self);
      }
-@@ -1182,6 +1226,17 @@
+
+     fn visit_positioning(&mut self, _state: &TraversalState, fragment: &Arc<PositioningFragment>) {
+@@ -1182,6 +1233,17 @@
      }
  }
 
@@ -7212,7 +8296,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
  impl Fragment {
      fn build_display_list_for_text_fragment(
          fragment: &TextFragment,
-@@ -1188,6 +1243,8 @@
+@@ -1188,6 +1250,8 @@
          builder: &mut DisplayListBuilder,
          state: &TraversalState,
          line_box_rect: &PhysicalRect<Au>,
@@ -7221,7 +8305,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
      ) {
          // NB: The order of painting text components (CSS Text Decoration Module Level 3) is:
          // shadows, underline, overline, text, text-emphasis, and then line-through.
-@@ -1194,6 +1251,10 @@
+@@ -1194,6 +1258,10 @@
          let rect = fragment.base.rect().translate(state.origin.to_vector());
          let mut baseline_origin = rect.origin;
          baseline_origin.y += fragment.font_metrics.ascent;
@@ -7232,7 +8316,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
 
          let (largest_advance, entirely_white_space) = collect_glyphs(
              &mut builder.glyph_buffer,
-@@ -1202,6 +1263,19 @@
+@@ -1202,6 +1270,19 @@
              fragment.justification_adjustment,
          );
 
@@ -7252,7 +8336,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
          if builder.glyph_buffer.is_empty() && !fragment.is_empty_for_text_cursor {
              return;
          }
-@@ -1234,6 +1308,19 @@
+@@ -1234,6 +1315,19 @@
              );
          }
 
@@ -7272,7 +8356,7 @@ diff --git a/display_list/mod.rs b/display_list/mod.rs
          Self::build_display_list_for_text_selection(fragment, builder, state, line_box_rect);
 
          for decoration in [
-@@ -1317,6 +1404,195 @@
+@@ -1317,6 +1411,195 @@
          if !shadows.0.is_empty() {
              builder.wr().pop_all_shadows();
          }
@@ -7546,6 +8630,24 @@ diff --git a/display_list/stacking_context.rs b/display_list/stacking_context.rs
          }
      }
  }
+@@ -867,6 +871,17 @@
+             )
+             .or(clip_id);
+
++        // Mercury: `mask-image` clips what `clip-path` leaves.
++        let clip_id = stacking_context_tree
++            .clip_store
++            .add_for_mask(
++                spatial_id.unwrap_or(containing_block.scroll_node_id),
++                clip_id.unwrap_or(containing_block.clip_id),
++                with_style,
++                containing_block.rect.origin,
++            )
++            .or(clip_id);
++
+         let containing_block = if clip_id.is_some() || spatial_id.is_some() {
+             if let Some(clip_id) = clip_id {
+                 self.set_generated_clip_id(clip_id);
 diff --git a/dom.rs b/dom.rs
 --- a/dom.rs
 +++ b/dom.rs
@@ -9499,15 +10601,20 @@ diff --git a/layout_impl.rs b/layout_impl.rs
  use script::HTML_INPUT_TYPE_SUBMIT_DEFAULT_VALUE;
  use script::layout_dom::{
      ServoDangerousStyleDocument, ServoDangerousStyleElement, ServoLayoutElement, ServoLayoutNode,
-@@ -94,6 +94,7 @@
-     DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+@@ -91,9 +91,11 @@
+ use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
+ use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
+ use crate::display_list::{
+-    DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
++    DisplayListBuilder, HitTest, MaskImageCache, PaintTimingHandler, StackingContextTree,
++    TopLayerContents,
  };
  use crate::dom::NodeExt;
 +use crate::counter_walk::CounterState; // Mercury: ED5 (lane txt-1)
  use crate::query::{
      BoxAreaInclusion, find_character_offset_in_fragment_descendants, get_the_text_steps,
      process_box_area_request, process_box_areas_request, process_client_rect_request,
-@@ -101,8 +102,10 @@
+@@ -101,8 +103,10 @@
      process_current_css_zoom_query, process_effective_overflow_query,
      process_node_scroll_area_request, process_offset_parent_query, process_padding_request,
      process_resolved_font_style_query, process_resolved_style_request,
@@ -9519,7 +10626,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
  use crate::selection::PositionInInlineFormattingContext;
  use crate::traversal::{RecalcStyle, compute_damage_and_rebuild_box_tree};
  use crate::{BoxTree, FragmentTree};
-@@ -202,9 +205,20 @@
+@@ -202,9 +206,20 @@
      /// The box tree.
      box_tree: RefCell<Option<Arc<BoxTree>>>,
 
@@ -9540,12 +10647,22 @@ diff --git a/layout_impl.rs b/layout_impl.rs
      /// The [`StackingContextTree`] cached from previous layouts.
      stacking_context_tree: RefCell<Option<StackingContextTree>>,
 
-@@ -623,6 +637,18 @@
+@@ -213,6 +228,9 @@
+     // image data, or an error if the image cache failed to load/decode the image.
+     resolved_images_cache: Arc<RwLock<HashMap<ServoUrl, CachedImageOrError>>>,
+
++    /// Mercury: the bitmaps made for CSS masks.
++    mask_images: Arc<MaskImageCache>,
++
+     /// The executors for paint worklets.
+     registered_painters: RegisteredPaintersImpl,
+
+@@ -623,7 +641,19 @@
          })
      }
 
 +    /// Mercury: SCR-1 (ED20).
-+    #[servo_tracing::instrument(skip_all)]
+     #[servo_tracing::instrument(skip_all)]
 +    fn query_scroll_behavior(
 +        &self,
 +        node: Option<TrustedNodeAddress>,
@@ -9556,10 +10673,11 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 +        })
 +    }
 +
-     #[servo_tracing::instrument(skip_all)]
++    #[servo_tracing::instrument(skip_all)]
      fn query_text_index(
          &self,
-@@ -776,6 +802,15 @@
+         node: TrustedNodeAddress,
+@@ -776,6 +806,15 @@
              return;
          };
 
@@ -9575,7 +10693,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let offsets = stacking_context_tree
              .paint_info
              .scroll_tree
-@@ -928,7 +963,10 @@
+@@ -928,8 +967,15 @@
              need_new_display_list: Cell::new(false),
              need_new_stacking_context_tree: Cell::new(false),
              box_tree: Default::default(),
@@ -9584,9 +10702,14 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 +            scroll_anchor_snapshot: Default::default(), // Mercury: SCR-1 (ED21)
 +            suppressed_scrolls: Default::default(),      // Mercury: SCR-1 (ED21)
              stacking_context_tree: Default::default(),
++            mask_images: Arc::new(MaskImageCache::new(
++                config.paint_api.clone(),
++                config.webview_id,
++            )),
              paint_api: config.paint_api,
              stylist: Stylist::new(device, QuirksMode::NoQuirks),
-@@ -1034,6 +1072,11 @@
+             resolved_images_cache: Default::default(),
+@@ -1034,6 +1080,11 @@
      fn handle_update_scroll_node_request(&self, reflow_request: &ReflowRequest) -> bool {
          if let ReflowGoal::UpdateScrollNode(external_scroll_id, offset) = reflow_request.reflow_goal
          {
@@ -9598,7 +10721,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              self.set_scroll_offset_from_script(external_scroll_id, offset)
          } else {
              false
-@@ -1054,7 +1097,8 @@
+@@ -1054,7 +1105,8 @@
          let Some(damage) = accessibility_damage else {
              return false;
          };
@@ -9608,7 +10731,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              return false;
          }
 
-@@ -1076,6 +1120,8 @@
+@@ -1076,6 +1128,8 @@
              stacking_context_tree,
              focused_element: reflow_accessibility.focused_element,
              rooted_nodes_for_integrity_check: reflow_accessibility.rooted_nodes_for_integrity_check,
@@ -9617,7 +10740,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let action_requests = self.pending_accessibility_actions.take();
-@@ -1105,6 +1151,11 @@
+@@ -1105,6 +1159,11 @@
          reflow_statistics.nodes_in_tree_update = counters.nodes_in_tree_update;
 
          self.force_accessibility_update_if_active.set(false);
@@ -9629,7 +10752,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
          *pending_accessibility_actions = accessibility_tree.take_pending_actions();
 
-@@ -1122,6 +1173,15 @@
+@@ -1122,6 +1181,15 @@
      fn handle_reflow(&mut self, mut reflow_request: ReflowRequest) -> Option<ReflowResult> {
          self.maybe_print_reflow_event(&reflow_request);
 
@@ -9645,7 +10768,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if self.can_skip_reflow_request_entirely(&reflow_request) {
              // We can skip layout, but we might need to update a scroll node.
              return self
-@@ -1132,6 +1192,21 @@
+@@ -1132,6 +1200,21 @@
                  });
          }
 
@@ -9667,7 +10790,15 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let document = unsafe { ServoLayoutNode::new(&reflow_request.document) };
          let document = unsafe { document.dangerous_style_node() }
              .as_document()
-@@ -1171,7 +1246,13 @@
+@@ -1145,6 +1228,7 @@
+             origin: reflow_request.origin.clone(),
+             image_cache: self.image_cache.clone(),
+             resolved_images_cache: self.resolved_images_cache.clone(),
++            mask_images: self.mask_images.clone(),
+             pending_images: Mutex::default(),
+             pending_rasterization_images: Mutex::default(),
+             pending_svg_elements_for_serialization: Mutex::default(),
+@@ -1171,7 +1255,13 @@
 
          if self.build_stacking_context_tree_for_reflow(&reflow_request) {
              reflow_phases_run.insert(ReflowPhasesRun::BuiltStackingContextTree);
@@ -9681,7 +10812,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if self.build_display_list(&reflow_request, &image_resolver, &mut reflow_statistics) {
              reflow_phases_run.insert(ReflowPhasesRun::BuiltDisplayList);
          }
-@@ -1382,6 +1463,8 @@
+@@ -1382,6 +1472,8 @@
              parallelism_job_count_minimum: pref!(layout_parallelism_job_count_minimum) as usize,
              parallelism_job_size_minimum: pref!(layout_parallelism_job_size_minimum) as usize,
              device_size: reflow_request.viewport_details.device_size.cast_unit(),
@@ -9690,7 +10821,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          };
 
          let restyle = reflow_request
-@@ -1418,7 +1501,19 @@
+@@ -1418,7 +1510,19 @@
          }
 
          let root_node = root_element.as_node();
@@ -9711,7 +10842,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
              LayoutDamage::Relayout
          } else {
              LayoutDamage::empty()
-@@ -1425,6 +1520,13 @@
+@@ -1425,6 +1529,13 @@
          };
 
          let mut box_tree = self.box_tree.borrow_mut();
@@ -9725,7 +10856,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          let mut layout_roots = Vec::new();
          let damage = {
              let box_tree = &mut *box_tree;
-@@ -1453,15 +1555,6 @@
+@@ -1453,15 +1564,6 @@
              self.need_new_display_list.set(true);
          }
 
@@ -9741,7 +10872,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
          if !damage.contains(LayoutDamage::Relayout) {
              if damage.contains(LayoutDamage::RecalculateOverflow) {
                  assert!(self.need_new_display_list.get());
-@@ -1484,9 +1577,11 @@
+@@ -1484,9 +1586,11 @@
 
              debug_assert!(!layout_roots.is_empty());
 
@@ -9756,7 +10887,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
              if layout_roots
                  .iter()
-@@ -1508,7 +1603,12 @@
+@@ -1508,7 +1612,12 @@
              }
          }
 
@@ -9770,7 +10901,15 @@ diff --git a/layout_impl.rs b/layout_impl.rs
 
          let box_tree = &*box_tree;
          let viewport_size = self.stylist.device().au_viewport_size();
-@@ -1719,6 +1819,37 @@
+@@ -1705,6 +1814,7 @@
+             &stacking_context_tree.paint_info,
+             built_display_list,
+         );
++        self.mask_images.delete_unused();
+
+         let (keys, instance_keys) = self
+             .font_context
+@@ -1719,6 +1829,37 @@
          true
      }
 
@@ -9808,7 +10947,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
      fn set_scroll_offset_from_script(
          &self,
          external_scroll_id: ExternalScrollId,
-@@ -1833,6 +1964,12 @@
+@@ -1833,6 +1974,12 @@
          );
          self.need_containing_block_calculation.set(false)
      }
@@ -9821,7 +10960,7 @@ diff --git a/layout_impl.rs b/layout_impl.rs
  }
 
  fn to_accessibility_damage_map<'dom>(
-@@ -2164,6 +2301,7 @@
+@@ -2164,6 +2311,7 @@
                  QueryMsg::InnerWindowDimensionsQuery |
                  QueryMsg::PaddingQuery |
                  QueryMsg::ResolvedFontStyleQuery |
@@ -10580,6 +11719,83 @@ new file mode 100644
 +        current.y + displacement.y.to_f32_px(),
 +    )
 +}
+diff --git a/style_ext.rs b/style_ext.rs
+--- a/style_ext.rs
++++ b/style_ext.rs
+@@ -357,6 +357,8 @@
+     fn effective_overflow(&self, fragment_flags: FragmentFlags) -> AxesOverflow;
+     fn used_transform_style(&self, fragment_flags: FragmentFlags) -> ComputedTransformStyle;
+     fn establishes_block_formatting_context(&self, fragment_flags: FragmentFlags) -> bool;
++    /// Mercury: whether any layer of `mask-image` is not `none`.
++    fn has_mask_image(&self) -> bool;
+     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool;
+     fn establishes_scroll_container(&self, fragment_flags: FragmentFlags) -> bool;
+     fn establishes_or_extends_3d_rendering_context(&self, fragment_flags: FragmentFlags) -> bool;
+@@ -721,7 +723,7 @@
+         //    used value of the contain property, such as content-visibility:
+         //    hidden.
+         //
+-        // TODO: Support `mask-image`, `mask-border-source`, and `contain`.
++        // TODO: Support `mask-border-source` and `contain`.
+         let effects = self.get_effects();
+         let overflow = self.effective_overflow(fragment_flags);
+         if !matches!(overflow.x, Overflow::Visible | Overflow::Clip) ||
+@@ -730,6 +732,7 @@
+             !effects.filter.0.is_empty() ||
+             !effects.clip.is_auto() ||
+             self.get_svg().clip_path != ClipPath::None ||
++            self.has_mask_image() ||
+             self.get_box().isolation == ComputedIsolation::Isolate ||
+             effects.mix_blend_mode != ComputedMixBlendMode::Normal
+         {
+@@ -788,6 +791,14 @@
+             self.used_transform_style(fragment_flags) == ComputedTransformStyle::Preserve3d
+     }
+
++    fn has_mask_image(&self) -> bool {
++        self.get_svg()
++            .mask_image
++            .0
++            .iter()
++            .any(|image| !matches!(image, ComputedImageLayer::None))
++    }
++
+     /// Returns true if this fragment establishes a new stacking context and false otherwise.
+     fn establishes_stacking_context(&self, fragment_flags: FragmentFlags) -> bool {
+         // From <https://www.w3.org/TR/css-will-change/#valdef-will-change-custom-ident>:
+@@ -885,6 +896,12 @@
+             return true;
+         }
+
++        // From <https://www.w3.org/TR/css-masking-1/#the-mask-image>
++        // > A computed value of other than none results in the creation of a stacking context.
++        if self.has_mask_image() {
++            return true;
++        }
++
+         // From <https://www.w3.org/TR/compositing-1/#isolation>
+         // > For CSS, setting `isolation` to `isolate` will turn the element into a stacking context.
+         // Note `will-change: isolation` is handled above by `STACKING_CONTEXT_UNCONDITIONAL`.
+diff --git a/stylesheets/servo.css b/stylesheets/servo.css
+--- a/stylesheets/servo.css
++++ b/stylesheets/servo.css
+@@ -437,13 +437,10 @@
+ }
+
+ /*
+- * Until servo supports svg properly, make sure to at least prevent svg
+- * children from being layed out and rendered like usual html.
+- * https://github.com/servo/servo/issues/10646
++ * Mercury: upstream has `svg > * { display: none }` here. An <svg> is always replaced content, so
++ * its children never get boxes anyway, and the rule kept them from having computed styles, which
++ * are copied into the picture that is painted for the <svg>.
+  */
+-svg > * {
+-  display: none;
+-}
+
+ *|*::-servo-anonymous-box {
+   unicode-bidi: inherit;
 diff --git a/tests/counter_styles.rs b/tests/counter_styles.rs
 new file mode 100644
 --- /dev/null
@@ -14038,3 +15254,67 @@ new file mode 100644
 +    );
 +    assert_eq!(offset, LayoutVector2D::new(40.0, -200.0));
 +}
+diff --git a/traversal.rs b/traversal.rs
+--- a/traversal.rs
++++ b/traversal.rs
+@@ -8,10 +8,12 @@
+     DangerousStyleElement, DangerousStyleNode, LayoutDamage, LayoutElement, LayoutNode,
+ };
+ use script::layout_dom::ServoLayoutNode;
++use selectors::Element as _;
+ use style::context::{SharedStyleContext, StyleContext};
+ use style::dom::{NodeInfo, TElement, TNode};
+ use style::selector_parser::RestyleDamage;
+ use style::traversal::{DomTraversal, recalc_style_at};
++use web_atoms::ns;
+
+ use crate::BoxTree;
+ use crate::context::LayoutContext;
+@@ -172,6 +174,36 @@
+     damage_for_parent
+ }
+
++/// Mercury: an inline SVG is painted from a serialized copy that has the computed styles baked in,
++/// so restyling anything inside it means that copy has to be made again.
++#[expect(unsafe_code)]
++fn queue_restyled_svg_for_serialization(layout_context: &LayoutContext, node: ServoLayoutNode<'_>) {
++    let is_svg_element = node.as_element().is_some_and(|element| unsafe {
++        element
++            .dangerous_style_element()
++            .has_namespace(&ns!(svg))
++    });
++    if !is_svg_element {
++        return;
++    }
++
++    let mut outer_svg = None;
++    let mut ancestor = Some(node);
++    while let Some(current) = ancestor {
++        if let Some(svg_data) = current.svg_data() {
++            outer_svg = Some((current, svg_data.source.is_some()));
++        }
++        ancestor = unsafe { current.dangerous_flat_tree_parent() };
++    }
++
++    // An SVG that was never serialized is queued when its box is built.
++    if let Some((outer_svg, true)) = outer_svg {
++        layout_context
++            .image_resolver
++            .queue_svg_element_for_serialization(outer_svg);
++    }
++}
++
+ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
+     layout_context: &LayoutContext,
+     node: ServoLayoutNode<'dom>,
+@@ -200,6 +232,10 @@
+         dangerous_style_element.unset_dirty_descendants();
+     };
+
++    if !element_damage.is_empty() {
++        queue_restyled_svg_for_serialization(layout_context, node);
++    }
++
+     if is_display_none {
+         node.unset_all_boxes();
+         return element_damage | damage_from_parent;

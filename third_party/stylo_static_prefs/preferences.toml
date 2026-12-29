@@ -47,7 +47,8 @@
 "layout.css.line-clamp.enabled" = false
 "layout.css.margin-rules.enabled" = false
 "layout.css.marker.restricted" = true
-"layout.css.masking.enabled" = false
+# Mercury: on, as Mercury's servo-layout paints `mask-image`.
+"layout.css.masking.enabled" = true
 "layout.css.math-properties.enabled" = false
 "layout.css.motion-path-url.enabled" = false
 "layout.css.motion-path.enabled" = false

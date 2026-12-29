@@ -208,6 +208,7 @@ The table tracks development areas. An implementation can be present in the work
 - Refuse a navigation while a page is still loading and the page can get stranded in its loading state, because Servo has already stopped it by the time it asks Mercury.
 - The [content sandbox](docs/developer-guide/sandbox.md) is enabled by default on macOS (Seatbelt); Linux content sandboxing is not yet implemented.
 - Site compatibility is whatever Servo implements. Expect the odd page to look or behave differently than it does elsewhere.
+- CSS masks work with images and gradients. A mask that points at an SVG `<mask>` element is ignored, and the element is shown whole.
 
 **From where Mercury is right now**
 

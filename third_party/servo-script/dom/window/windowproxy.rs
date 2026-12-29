@@ -628,8 +628,8 @@ impl WindowProxy {
                 load_data.referrer = referrer;
                 load_data.referrer_policy = referrer_policy;
                 load_data.has_trustworthy_ancestor_origin = has_trustworthy_ancestor_origin;
-                // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
-                // context keeps its inherited Permissions Policy, like a hyperlink.
+                // Mercury: PERM-1 (EC18): a new window keeps the policy that its initial
+                // about:blank document was created with.
                 load_data.policy_container =
                     crate::dom::permissionspolicy::policy_container_for_self_navigation(
                         &target_document.policy_container(),
@@ -653,6 +653,12 @@ impl WindowProxy {
                     target_window.load_data_for_document(url_record, target_window.pipeline_id());
                 load_data.referrer = referrer;
                 load_data.referrer_policy = referrer_policy;
+                // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
+                // context keeps its inherited Permissions Policy, like a hyperlink.
+                load_data.policy_container =
+                    crate::dom::permissionspolicy::policy_container_for_self_navigation(
+                        &target_document.policy_container(),
+                    );
                 navigate(
                     cx,
                     target_window,

@@ -15,9 +15,11 @@ use style::values::generics::position::GenericPositionOrAuto;
 use webrender_api::BorderRadius;
 use webrender_api::units::{LayoutPoint, LayoutRect, LayoutSideOffsets, LayoutSize};
 
+use super::mask::ClipMask;
 use super::{BuilderForBoxFragment, compute_margin_box_radius};
 use crate::fragment_tree::BoxFragmentWithStyle;
 use crate::geom::PhysicalPoint;
+use crate::style_ext::ComputedValuesExt;
 
 /// An identifier for a clip used during StackingContextTree construction. This is a simple index in
 /// a [`ClipStore`]s vector of clips.
@@ -45,6 +47,9 @@ pub(crate) struct Clip {
     pub rect: LayoutRect,
     pub parent_scroll_node_id: ScrollTreeNodeId,
     pub parent_clip_id: ClipId,
+    /// Mercury: set when this clip is a CSS mask rather than a rectangle.
+    #[ignore_malloc_size_of = "The style is shared with the box tree"]
+    pub mask: Option<Box<ClipMask>>,
 }
 
 /// A simple vector of [`Clip`] that is built during `StackingContextTree` construction.
@@ -72,8 +77,32 @@ impl StackingContextTreeClipStore {
             rect,
             parent_scroll_node_id,
             parent_clip_id,
+            mask: None,
         });
         id
+    }
+
+    /// Mercury: add a clip for the element's `mask-image`, if it has one.
+    pub(super) fn add_for_mask(
+        &mut self,
+        parent_scroll_node_id: ScrollTreeNodeId,
+        parent_clip_id: ClipId,
+        box_fragment: &BoxFragmentWithStyle<'_>,
+        containing_block_origin: PhysicalPoint<Au>,
+    ) -> Option<ClipId> {
+        if !box_fragment.style().has_mask_image() {
+            return None;
+        }
+        let fragment_builder = BuilderForBoxFragment::new(box_fragment, containing_block_origin);
+        let mask = ClipMask::new(&fragment_builder);
+        let id = self.add(
+            BorderRadius::zero(),
+            mask.border_rect,
+            parent_scroll_node_id,
+            parent_clip_id,
+        );
+        self.0[id.0].mask = Some(Box::new(mask));
+        Some(id)
     }
 
     pub(super) fn add_for_clip_path(

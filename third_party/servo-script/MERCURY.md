@@ -928,6 +928,36 @@ document and documents same origin with it may use them. The decision is in `mer
 - **Re-port at B1:** the `request_builder` call sites in `event_loop/script_thread.rs` and the `RequestClient` literals.
 - **Drop when:** Servo implements the ancestor-chain SameSite rule.
 
+## Changes: page styles on inline SVG (lane visual-fixes, 30 Dec 2026)
+
+### Computed styles are copied onto the serialized SVG — `dom/svg/svgsvgelement.rs`, `dom/window/window.rs`
+
+- **What:** an inline `<svg>` is rasterized from a serialized clone. `apply_computed_styles` writes the computed `fill`,
+  `stroke`, `color`, font and related values onto that clone as presentation attributes. `serialize_and_cache_subtree`
+  returns whether the result changed, and only then is the element laid out again.
+- **Why:** the clone is a separate document that never sees the page's stylesheets, so icons coloured from CSS came out
+  black, as on GitHub and DuckDuckGo in dark mode. Attributes are used because `style-src` does not apply to them.
+- **Tested by:** `test_inline_svg_*` in `third_party/servo/tests/mercury_paint.rs` (`make engine-tests`).
+- **Drop when:** Servo lays out inline SVG itself.
+
+### A date or time picker's answer reaches the page — `dom/mercury_forms.rs`
+
+- **What:** `sanitise_picker_value` cleans the answer without storing it in the input first.
+- **Why:** the stored answer always equalled the input's value, so `input` and `change` never fired, and an invalid answer
+  emptied the field.
+- **Tested by:** `a_picker_answer_sets_the_value_and_fires_input_then_change` and
+  `a_picker_answer_out_of_range_is_sanitised` in `third_party/servo/tests/mercury_forms.rs` (`make engine-tests`).
+- **Drop when:** the date and time pickers are dropped.
+
+### `window.open` of an existing frame keeps its Permissions Policy — `dom/window/windowproxy.rs`
+
+- **What:** the branch of `window.open` that navigates an existing browsing context (`_self`, or a named frame) now
+  passes on the inherited policy, as a hyperlink does. Only the branch for new windows did.
+- **Why:** a frame that was denied fullscreen, camera, microphone or geolocation could get it back by opening a page in itself.
+- **Tested by:** `permissions_policy_denied_frame_keeps_policy_across_navigations` in
+  `third_party/servo/tests/mercury_permissions_policy.rs` (`make engine-tests`).
+- **Drop when:** the rest of the Permissions Policy change is dropped.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry and this directory once a Servo release
