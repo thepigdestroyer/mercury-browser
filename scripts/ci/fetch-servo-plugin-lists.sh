@@ -29,7 +29,19 @@ esac
 [ "$#" = 1 ] || die "usage: $0 <destination directory>"
 destination="$1"
 
-lock="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)/Cargo.lock"
+repo="$(cd "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+vendored="$repo/third_party/servo/gstreamer_plugin_lists"
+if [ -f "$vendored/common.rs.in" ] && [ -f "$vendored/macos.rs.in" ]; then
+    mkdir -p "$destination"
+    for list in common.rs.in macos.rs.in; do
+        [ -s "$vendored/$list" ] || die "$vendored/$list is empty"
+        cp -- "$vendored/$list" "$destination/$list"
+    done
+    printf '%s\n' "$destination"
+    exit 0
+fi
+
+lock="$repo/Cargo.lock"
 [ -f "$lock" ] || die "$lock does not exist"
 
 # name, version, source and checksum of every package called exactly "servo".

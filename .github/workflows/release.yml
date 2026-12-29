@@ -1586,8 +1586,8 @@ jobs:
               echo "**Linux x86-64:** \`mercury-browser-linux-x86_64.tar.gz\` (glibc 2.35 or newer)."
               echo
               echo "**Update manifest:** \`update.json\` names this version and the SHA-256 and size of"
-              echo "each download; \`update.json.minisig\` is its minisign signature. They are for"
-              echo "Mercury's update check, which is not built yet."
+              echo "each download; \`update.json.minisig\` is its minisign signature, verified by"
+              echo "Mercury Browser via **About Mercury Browser → Check for Updates…**."
               echo
               echo "**LGPL sources:** the macOS app bundles GStreamer, FFmpeg, GLib, proxy-libintl and"
               echo "libnice as replaceable dynamic libraries. Their corresponding source, with the"
