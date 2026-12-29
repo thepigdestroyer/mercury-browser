@@ -153,6 +153,8 @@ export enum WebViewCursor {
 
 component ChromeButton inherits Rectangle {
     in property <string> label;
+    // Drawn in a 16 by 16 box instead of `label` when it is set.
+    in property <string> icon;
     in property <bool> enabled: true;
     in property <string> accessible-name; // a11y-base: what a screen reader says instead of the glyph in `label`
     callback clicked;
@@ -172,7 +174,21 @@ component ChromeButton inherits Rectangle {
     accessible-enabled: root.enabled; // a11y-base
     accessible-action-default => { if root.enabled { root.clicked(); } } // a11y-base
 
-    Text {
+    if root.icon != "": Path {
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: button-area.has-hover && root.enabled ? ChromePalette.button-label-hover : ChromePalette.button-label;
+        stroke-width: 1.75px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    if root.icon == "": Text {
         text: root.label;
         color: button-area.has-hover && root.enabled ? ChromePalette.button-label-hover : ChromePalette.button-label;
         font-size: ChromeMetrics.button-font-size;
@@ -1042,6 +1058,7 @@ export component MainWindow inherits Window {
 
                 back-button := ChromeButton {
                     label: "‹";
+                    icon: "M 10 3 L 5 8 L 10 13";
                     accessible-name: "Back"; // a11y-base
                     enabled: root.can-go-back;
                     clicked => {
@@ -1070,6 +1087,7 @@ export component MainWindow inherits Window {
 
                 forward-button := ChromeButton {
                     label: "›";
+                    icon: "M 6 3 L 11 8 L 6 13";
                     accessible-name: "Forward"; // a11y-base
                     enabled: root.can-go-forward;
                     clicked => {
@@ -1224,6 +1242,15 @@ export component MainWindow inherits Window {
                         }
                     }
 
+                    // Measures the address. The field cannot measure itself, as its size depends on its
+                    // colour, which in turn depends on whether the address fits.
+                    address-measure := Text {
+                        visible: false;
+                        text: root.address;
+                        font-size: ChromeMetrics.address-font-size;
+                        accessible-role: none;
+                    }
+
                     address-input := TextInput {
                         // protections-ui: room for the shield and the site-security indicator
                         x: 14px + (root.security-icon == SiteSecurityIcon.none ? 0px : 22px) + (root.shields-view.available ? shield-button.width + 2px : 0px);
@@ -1231,7 +1258,10 @@ export component MainWindow inherits Window {
                         width: parent.width - self.x - 14px - 30px;
                         height: parent.height;
                         text <=> root.address;
-                        color: ChromePalette.text;
+                        // While nobody is editing it, a long address is drawn by the `Text` below,
+                        // as a `TextInput` cuts it off in the middle of a letter.
+                        property <bool> elided: !self.has-focus && address-measure.preferred-width > self.width;
+                        color: self.elided ? transparent : ChromePalette.text;
                         font-size: ChromeMetrics.address-font-size;
                         vertical-alignment: center;
                         single-line: true;
@@ -1267,6 +1297,21 @@ export component MainWindow inherits Window {
                             }
                             accept
                         }
+                    }
+
+                    // Hidden rather than made with an `if`: that would need the toolbar's layout before
+                    // the buttons after it exist, and the downloads list would lose its place.
+                    Text {
+                        visible: address-input.elided;
+                        x: address-input.x;
+                        width: address-input.width;
+                        height: parent.height;
+                        text: root.address;
+                        color: ChromePalette.text;
+                        font-size: ChromeMetrics.address-font-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none; // the field above has the same text
                     }
 
                     // bookmarks
@@ -1318,9 +1363,13 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // layout-switch: the right-hand spacer of the centred address box
+                // layout-switch: the right-hand spacer of the centred address box. It starts out
+                // as wide as what only the left side has (the window buttons, and two more
+                // buttons), so that the box is centred in the window and not in what is left over.
                 if root.layout == WindowLayout.mercury: Rectangle {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: root.window-controls-inset + 2 * (ChromeMetrics.button-width + ChromeMetrics.toolbar-spacing);
                 }
                 // media-extras: the button that lists every tab playing. Always declared (the
                 // panel below is placed from its position); it takes no room while nothing plays.

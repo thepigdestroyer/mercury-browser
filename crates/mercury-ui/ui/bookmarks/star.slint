@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
 import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 
 // The bookmark popover's content: name, folder and the two buttons. Its own component so that a
@@ -95,9 +96,8 @@ export component BookmarkPopoverContent inherits Rectangle {
                 }
             }
 
-            Button {
+            PrimaryButton {
                 text: "Done";
-                primary: true;
                 clicked => {
                     root.done();
                 }

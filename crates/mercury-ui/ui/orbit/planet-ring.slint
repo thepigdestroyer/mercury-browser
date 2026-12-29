@@ -107,6 +107,18 @@ export component PlanetRing inherits Rectangle {
         root.ring-drag-live(root.drag-source);
     }
 
+    // Hides the orbit's line, which would otherwise run through the text in the middle and show
+    // through the segments that a search fades. It ends just inside the label band's outer edge.
+    Rectangle {
+        property <length> cover-radius: max(root.hole-radius, root.planet.halo-radius - 12px * root.planet.scale);
+        x: root.cx - self.cover-radius;
+        y: root.cy - self.cover-radius;
+        width: 2 * self.cover-radius;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: ChromePalette.window-background;
+    }
+
     // The lit halo (hover): accent at 14 % with a 2 px accent stroke, radius 103 at scale 1.
     Rectangle {
         x: root.cx - root.planet.halo-radius;

@@ -149,7 +149,7 @@ export component NewTabPage inherits Rectangle {
             if root.tiles.length > 0: HorizontalLayout {
                 height: 88px;
                 alignment: center;
-                spacing: 8px;
+                spacing: 5px; // eight tiles are as wide as the search field
 
                 for tile[i] in root.tiles: NewTabTile {
                     data: tile;

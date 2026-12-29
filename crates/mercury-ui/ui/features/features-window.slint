@@ -5,9 +5,10 @@
 // Reading List, Boosts & Page Extras, Autofill, Backup & Profiles & Web Apps, and
 // Passkeys & Extensions & Spotlight.
 
-import { Button, CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { CheckBox } from "../theme/check-box.slint";
 import { SecretField } from "../passwords/secret-field.slint";
-import { ChromePalette } from "../theme/chrome-palette.slint";
+import { ChromePalette, ChromeTheme } from "../theme/chrome-palette.slint";
 import {
     ContainerItemUi,
     ToolbarItemUi,
@@ -94,6 +95,21 @@ export component FeaturesWindow inherits Window {
     min-width: 640px;
     min-height: 460px;
     background: ChromePalette.window-background;
+
+    // The fields and plain buttons take their colours from Slint's `Palette`: give it the scheme
+    // the chrome shows.
+    property <ColorScheme> shown-scheme: ChromePalette.dark ? ColorScheme.dark : ColorScheme.light;
+    property <ChromeTheme> chrome-theme: ChromePalette.theme;
+    init => {
+        if self.chrome-theme == ChromeTheme.system && Palette.color-scheme == ColorScheme.unknown {
+            Palette.color-scheme = ColorScheme.dark;
+        }
+    }
+    changed chrome-theme => {
+        if self.chrome-theme != ChromeTheme.system {
+            Palette.color-scheme = self.shown-scheme;
+        }
+    }
 
     in-out property <int> section: 0;
 

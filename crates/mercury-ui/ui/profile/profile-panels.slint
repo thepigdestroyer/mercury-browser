@@ -6,6 +6,7 @@
 // Colours come solely from `Palette` and `ChromePalette`; secret inputs use `SecretField`.
 
 import { Button, LineEdit, Palette } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { SecretField } from "../passwords/secret-field.slint";
 
@@ -488,9 +489,8 @@ export component AutofillSection inherits VerticalLayout {
                     }
                 }
 
-                Button {
+                PrimaryButton {
                     text: "Save";
-                    primary: true;
                     accessible-label: "Save autofill profile";
                     clicked => {
                         root.save-profile();
@@ -560,9 +560,8 @@ export component BackupAndProfilesSection inherits VerticalLayout {
         alignment: start;
         spacing: 8px;
 
-        Button {
+        PrimaryButton {
             text: "Create encrypted backup…";
-            primary: true;
             enabled: !root.backup-busy;
             accessible-label: "Create encrypted backup";
             accessible-description: "Creates an encrypted backup archive of the current profile.";

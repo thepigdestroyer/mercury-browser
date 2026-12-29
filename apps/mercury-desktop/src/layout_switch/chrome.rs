@@ -81,6 +81,62 @@ fn traffic_light_width() -> Option<f32> {
     (right > 0.0).then_some(right as f32 + 14.0)
 }
 
+/// Centres the traffic lights in the first chrome row, which is taller than the title bar AppKit
+/// lays them out for. AppKit puts them back whenever the window is resized, so this runs again
+/// after every resize.
+#[cfg(target_os = "macos")]
+pub(crate) fn centre_traffic_lights(row_height: f32) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Some(window): Option<objc2::rc::Retained<NSWindow>> = crate::menus::browser_window() else {
+        return;
+    };
+    // In full screen the title bar is a separate strip that slides in from the top.
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else {
+        return;
+    };
+    // SAFETY: on the main thread, and the views are retained while they are used.
+    let container = unsafe {
+        close
+            .superview()
+            .and_then(|title_bar| title_bar.superview())
+    };
+    let Some(container) = container else {
+        return;
+    };
+
+    let button_height = close.frame().size.height;
+    let height = title_bar_height(f64::from(row_height), button_height);
+    let mut frame = container.frame();
+    frame.size.height = height;
+    frame.origin.y = window.frame().size.height - height;
+    container.setFrame(frame);
+
+    for button in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(view) = window.standardWindowButton(button) {
+            let mut origin = view.frame().origin;
+            origin.y = 0.0;
+            view.setFrameOrigin(origin);
+        }
+    }
+}
+
+/// The title bar height that puts buttons standing on its bottom edge in the middle of the row.
+#[cfg(any(target_os = "macos", test))]
+fn title_bar_height(row_height: f64, button_height: f64) -> f64 {
+    ((row_height + button_height) / 2.0).round()
+}
+
 /// Drags the window by its title bar (the drag area of empty chrome).
 pub(crate) fn drag(window: &slint::Window) {
     // The OS may refuse (no title bar, wrong thread): nothing else to do then.
@@ -119,6 +175,13 @@ mod tests {
     fn native_title_bar_env_switches_it_off() {
         assert!(!integrated_title_bar(Platform::MacOs, false, true));
         assert!(!integrated_title_bar(Platform::MacOs, true, true));
+    }
+
+    #[test]
+    fn traffic_lights_are_centred_in_the_row() {
+        let height = title_bar_height(60.0, 14.0);
+        let (above, below) = (height - 14.0, 60.0 - height);
+        assert!((above - below).abs() <= 1.0, "{above} above, {below} below");
     }
 
     #[test]

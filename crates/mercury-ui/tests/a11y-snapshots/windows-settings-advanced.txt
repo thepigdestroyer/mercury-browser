@@ -15,11 +15,8 @@ tab | Tabs | | unselected, item 8 of 10
 tab | Site data | | unselected, item 9 of 10
 text | Advanced | |
 checkbox | Experimental web features | | checked
-text | Experimental web features | |
 checkbox | Draw canvases on the GPU | | checked
-text | Draw canvases on the GPU | |
 checkbox | Swipe with two fingers to go back and forward | | unchecked
-text | Swipe with two fingers to go back and forward | |
 text | These two apply the next time Mercury Browser starts. The command-line options --disable-experimental-web-features and --disable-gpu-canvas turn them off for that run, whatever is chosen here. | |
 text-input | Language | | placeholder "Follow the system (for example en-GB)", value "en-GB"
 text | Kept for later: Mercury Browser is only in English for now. | |

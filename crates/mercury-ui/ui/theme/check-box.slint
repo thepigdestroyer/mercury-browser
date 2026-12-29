@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+import { ChromePalette } from "chrome-palette.slint";
+
+// A check box in the theme's accent colour. The one of std-widgets is always blue. It has the same
+// properties, so that a window only changes its import.
+export component CheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    in-out property <bool> checked;
+    out property <bool> has-focus: focus.has-focus;
+    callback toggled;
+
+    function toggle() {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    min-height: Math.max(20px, content.min-height);
+    vertical-stretch: 0;
+    forward-focus: focus;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.toggle();
+    }
+
+    content := HorizontalLayout {
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border-width: root.checked ? 0px : 1px;
+                border-color: root.enabled ? ChromePalette.text-secondary : ChromePalette.disabled-text;
+                background: !root.checked
+                    ? (touch.has-hover && root.enabled ? ChromePalette.item-hover : ChromePalette.field-background)
+                    : root.enabled ? ChromePalette.accent : ChromePalette.disabled-text;
+
+                if root.checked: Path {
+                    width: 12px;
+                    height: 12px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    commands: "M 2 6.5 L 4.8 9.2 L 10 3.2";
+                    stroke: ChromePalette.primary-button-text;
+                    stroke-width: 1.75px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+            }
+        }
+
+        if root.text != "": Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.enabled ? ChromePalette.text : ChromePalette.disabled-text;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.toggle();
+        }
+    }
+
+    focus := FocusScope {
+        x: 0;
+        width: 0; // a click does not focus it
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.toggle();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus: Rectangle {
+        x: -3px;
+        y: -1px;
+        width: parent.width + 6px;
+        height: parent.height + 2px;
+        border-radius: 5px;
+        border-width: 2px;
+        border-color: ChromePalette.accent;
+    }
+}

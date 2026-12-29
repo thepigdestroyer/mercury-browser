@@ -32,6 +32,7 @@ component TextButton inherits Rectangle {
     callback clicked;
 
     height: 28px;
+    horizontal-stretch: 0;
     preferred-width: label-text.preferred-width + 20px;
     min-width: Math.min(label-text.preferred-width + 20px, root.widest);
     max-width: root.widest;
@@ -324,7 +325,7 @@ export component HistoryPanel inherits FocusScope {
                 }
 
                 Rectangle {
-                    horizontal-stretch: 0.01;
+                    horizontal-stretch: 1;
                 }
 
                 TextButton {
@@ -476,8 +477,8 @@ export component HistoryPanel inherits FocusScope {
 
                                     HorizontalLayout {
                                         spacing: 4px;
-                                        // As wide as its buttons.
-                                        horizontal-stretch: 0;
+                                        // The same on every row, so that the addresses line up.
+                                        width: 390px;
                                         alignment: end;
 
                                         TextButton {
@@ -495,7 +496,7 @@ export component HistoryPanel inherits FocusScope {
                                             y: 8px;
                                             label: "Delete all visits to " + row.host;
                                             hint: row.title == "" ? row.url : row.title;
-                                            widest: 300px;
+                                            widest: 210px;
                                             danger: true;
                                             clicked => {
                                                 root.delete-site(row.entry);

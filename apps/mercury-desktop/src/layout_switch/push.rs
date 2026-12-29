@@ -7,6 +7,13 @@
 use mercury_ui::MainWindow;
 use mercury_ui::window_layout::{ChromePlan, WindowFeed};
 
+/// The height of the chrome row that the traffic lights are in.
+#[cfg(target_os = "macos")]
+pub(super) fn toolbar_height(window: &MainWindow) -> f32 {
+    use slint::Global as _;
+    mercury_ui::ChromeMetrics::get(window).get_toolbar_height()
+}
+
 /// Writes `chrome` into the window and the feed.
 pub(crate) fn push(window: &MainWindow, feed: &WindowFeed, chrome: &ChromePlan) {
     window.set_layout(chrome.layout.to_slint());
@@ -20,6 +27,10 @@ pub(crate) fn push(window: &MainWindow, feed: &WindowFeed, chrome: &ChromePlan) 
     } else {
         0.0
     });
+    #[cfg(target_os = "macos")]
+    if chrome.integrated_title_bar {
+        super::chrome::centre_traffic_lights(toolbar_height(window));
+    }
     feed.set_plan(window, chrome);
     // The dock's initial band (the session value) is settled at once; later changes animate
     // through the driver's timer.

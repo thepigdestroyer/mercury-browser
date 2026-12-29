@@ -7,6 +7,7 @@
 // so the window says that text cannot be selected.
 
 import { Button, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 
 // One page of the print, as a thumbnail.
@@ -298,9 +299,8 @@ export component PrintWindow inherits Window {
                     }
                 }
 
-                Button {
+                PrimaryButton {
                     text: root.primary-label;
-                    primary: true;
                     enabled: root.can-print;
                     accessible-description: root.can-print ? "" : (root.preparing ? "The pages are being prepared." : "There are no pages to print.");
                     clicked => {

@@ -79,13 +79,18 @@ export component DatePicker inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "Previous month";
                 accessible-action-default => { root.previous-month(); }
-                Text {
-                    text: "‹";
-                    color: root.colors.text;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                Path {
+                    width: 14px;
+                    height: 14px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M 10 3 L 5 8 L 10 13";
+                    stroke: root.colors.text;
+                    stroke-width: 1.75px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
                 }
                 previous-touch := TouchArea {
                     clicked => { root.previous-month(); }
@@ -107,13 +112,18 @@ export component DatePicker inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "Next month";
                 accessible-action-default => { root.next-month(); }
-                Text {
-                    text: "›";
-                    color: root.colors.text;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                Path {
+                    width: 14px;
+                    height: 14px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M 6 3 L 11 8 L 6 13";
+                    stroke: root.colors.text;
+                    stroke-width: 1.75px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
                 }
                 next-touch := TouchArea {
                     clicked => { root.next-month(); }

@@ -18,7 +18,6 @@ combobox | On start-up, open | | collapsed, value "A new tab"
 text-input | Home page | | placeholder "https://example.com/ (empty for none)", value "https://example.org/"
 combobox | Default page zoom | | collapsed, value "100%"
 checkbox | Open Mercury Browser at login | | unchecked
-text | Open Mercury Browser at login | |
 text | Search | |
 combobox | Search engine | | collapsed, value "DuckDuckGo"
 text | Type a keyword before your search in the address bar to use another engine, for example "@wikipedia rust". | |
@@ -32,5 +31,4 @@ button | Edit Rust docs | |
 button | Remove Rust docs | |
 button | Add search engine… | |
 checkbox | Show search suggestions while typing | | disabled, unchecked
-text | Show search suggestions while typing | |
 text | Off: suggestions would send everything you type in the address bar to the search engine. | |

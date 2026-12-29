@@ -214,8 +214,24 @@ export component BookmarkMenuList inherits Rectangle {
                     }
                 }
 
+                if row.kind == BookmarkRowKind.back: VerticalLayout {
+                    alignment: center;
+
+                    Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: "M 10 3 L 5 8 L 10 13";
+                        stroke: ChromePalette.text;
+                        stroke-width: 1.5px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
+                }
+
                 Text {
-                    text: row.kind == BookmarkRowKind.back ? "‹  " + row.title : row.title == "" ? "(untitled)" : row.title;
+                    text: row.title == "" ? "(untitled)" : row.title;
                     color: row.kind == BookmarkRowKind.empty ? ChromePalette.text-secondary : ChromePalette.text;
                     font-size: 13px;
                     font-weight: row.kind == BookmarkRowKind.back ? 600 : 400;
@@ -225,12 +241,20 @@ export component BookmarkMenuList inherits Rectangle {
                     accessible-role: none;
                 }
 
-                if row.kind == BookmarkRowKind.folder: Text {
-                    text: "›";
-                    color: ChromePalette.text-secondary;
-                    font-size: 14px;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                if row.kind == BookmarkRowKind.folder: VerticalLayout {
+                    alignment: center;
+
+                    Path {
+                        width: 12px;
+                        height: 12px;
+                        viewbox-width: 16;
+                        viewbox-height: 16;
+                        commands: "M 6 3 L 11 8 L 6 13";
+                        stroke: ChromePalette.text-secondary;
+                        stroke-width: 1.5px;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                    }
                 }
             }
 

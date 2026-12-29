@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
-import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
+import { CheckBox } from "../theme/check-box.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { PasswordsSection } from "../passwords/passwords-section.slint";
 import { FilterListsGroup } from "filter-lists.slint";
@@ -441,6 +443,7 @@ export component SettingsWindow inherits Window {
 
                     // General
                     if root.section == 0: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         LabelledRow {
@@ -675,9 +678,8 @@ export component SettingsWindow inherits Window {
                                         }
                                     }
 
-                                    Button {
+                                    PrimaryButton {
                                         text: "Save";
-                                        primary: true;
                                         clicked => {
                                             root.save-engine();
                                         }
@@ -771,6 +773,7 @@ export component SettingsWindow inherits Window {
 
                     // Privacy and security
                     if root.section == 3: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         CheckBox {
@@ -903,6 +906,7 @@ export component SettingsWindow inherits Window {
 
                     // Downloads
                     if root.section == 4: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         LabelledRow {
@@ -1041,6 +1045,7 @@ export component SettingsWindow inherits Window {
 
                     // Passwords
                     if root.section == 5: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         CheckBox {
@@ -1116,6 +1121,7 @@ export component SettingsWindow inherits Window {
 
                     // Advanced
                     if root.section == 7: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         CheckBox {
@@ -1222,6 +1228,7 @@ export component SettingsWindow inherits Window {
 
                     // tab-organise-1: the Tabs section (appended last so no section moves)
                     if root.section == 8: VerticalLayout {
+                        alignment: start;
                         spacing: 12px;
 
                         LabelledRow {

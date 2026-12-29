@@ -279,7 +279,8 @@ component DockPillName inherits Rectangle {
         text: root.pill.group.name;
         font-size: 13px * root.s;
         font-weight: 600;
-        color: root.pill.group.deep;
+        // On the pill's tint, where the group's own deep colour can be too close to read.
+        color: ChromePalette.text;
         vertical-alignment: center;
         visible: root.fits;
         accessible-role: AccessibleRole.none;

@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use mercury_ui::window_layout::{ChromePlan, WindowChrome, WindowFeed};
-use mercury_ui::{MainWindow, settings_sections::TAB_GROUP_INTERFACE_LIVE};
+use mercury_ui::{MainWindow, WindowLayout, settings_sections::TAB_GROUP_INTERFACE_LIVE};
 use slint::ComponentHandle;
 use talaria_core::BrowserController;
 
@@ -272,6 +272,16 @@ pub(crate) fn sync_rows(window: &MainWindow) {
     };
     let rows = switch.rows.window_rows(window, &controller);
     switch.feed.set_rows(window, &rows);
+}
+
+/// Puts what is placed from the window's size back in its place after a resize: the dock, and the
+/// traffic lights, which AppKit moves to where its own title bar would have them.
+pub(crate) fn window_resized(window: &MainWindow) {
+    sync_rows(window);
+    #[cfg(target_os = "macos")]
+    if window.get_window_controls_inset() > 0.0 && window.get_layout() == WindowLayout::Mercury {
+        chrome::centre_traffic_lights(push::toolbar_height(window));
+    }
 }
 
 /// The caption of the fanned dial for a hovered tab, from the fan the feed built.

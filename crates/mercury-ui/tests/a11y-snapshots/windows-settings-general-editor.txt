@@ -19,7 +19,6 @@ text-input | Home page | | placeholder "https://example.com/ (empty for none)", 
 text | Enter an http, https, file or about address, without a user name or password. | |
 combobox | Default page zoom | | collapsed, value "100%"
 checkbox | Open Mercury Browser at login | | unchecked
-text | Open Mercury Browser at login | |
 text | Search | |
 combobox | Search engine | | collapsed, value "DuckDuckGo"
 text | Type a keyword before your search in the address bar to use another engine, for example "@wikipedia rust". | |
@@ -40,5 +39,4 @@ text | The template has no {searchTerms}. | |
 button | Cancel | |
 button | Save | |
 checkbox | Show search suggestions while typing | | disabled, unchecked
-text | Show search suggestions while typing | |
 text | Off: suggestions would send everything you type in the address bar to the search engine. | |

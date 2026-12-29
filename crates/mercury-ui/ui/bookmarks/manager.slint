@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
 import { Button, ComboBox, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { BookmarkIcon, BookmarkMenuRow, BookmarkRowKind } from "bar.slint";
 
@@ -630,9 +631,9 @@ export component BookmarksManager inherits Window {
                             }
                         }
 
-                        ToolButton {
+                        PrimaryButton {
+                            height: 30px;
                             text: "Save";
-                            primary: true;
                             clicked => {
                                 root.save-edits();
                             }

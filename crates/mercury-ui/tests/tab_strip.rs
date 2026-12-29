@@ -218,8 +218,8 @@ fn render_pinned_tabs(theme: ChromeTheme, name: &str) {
 }
 
 /// A strip of eight tabs with `runs` group runs of two tabs each, rendered for `theme`, saved as
-/// `tab-strip-groups-{runs}-{name}.png`. The chip is drawn at the group's colour in front of the
-/// run's first tab, and the run's 3 px line under its last tab.
+/// `tab-strip-groups-{runs}-{name}.png`. The chip is drawn on the group's tint in front of the
+/// run's first tab, and the run's 3 px line in the group's colour under both.
 fn render_group_runs(theme: ChromeTheme, name: &str, runs: usize) {
     let groups = run_groups(runs);
     let window = window_with(theme, grouped_strip(&groups), 0);

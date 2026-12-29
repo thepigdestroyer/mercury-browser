@@ -81,6 +81,8 @@ pub(crate) fn show(target_section: i32) {
         let profile_root = host.profile_root.clone();
         drop(borrow);
 
+        // Its own copy of `ChromePalette`. Set each time it is shown, as the setting may have changed.
+        crate::settings::apply_chrome_theme(&window);
         window.set_section(target_section);
         fill_all(&window, &controller.borrow(), profile_root.as_deref());
         let _ = window.show();

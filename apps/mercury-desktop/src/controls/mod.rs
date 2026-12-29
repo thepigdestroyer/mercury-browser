@@ -175,11 +175,17 @@ pub(crate) fn connect_controls(window: &MainWindow, controller: Rc<RefCell<Brows
     });
     // The page area moved or changed size: popups and the input-method area follow. Deferred,
     // because Slint reports the change while it lays out, possibly inside a state update.
-    window.on_controls_page_changed(|| {
+    // The dock and the window buttons are placed from the window's size, so they follow too.
+    let weak = window.as_weak();
+    window.on_controls_page_changed(move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
-        slint::Timer::single_shot(Duration::ZERO, || {
+        let weak = weak.clone();
+        slint::Timer::single_shot(Duration::ZERO, move || {
             let _slint = crate::callback_scope::InSlintCallback::enter();
             with_controls(Controls::relayout);
+            if let Some(window) = weak.upgrade() {
+                crate::layout_switch::window_resized(&window);
+            }
         });
     });
 }
