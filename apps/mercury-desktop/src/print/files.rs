@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use super::FilePicker;
+use super::{FilePicker, PanelOwner};
+use crate::controls::file_panel::FileChosen;
 
 /// A temporary PDF older than this is left from an earlier run and removed.
 const STALE_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -93,35 +94,82 @@ pub(crate) fn write_private(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf
     Ok(path)
 }
 
-/// The system's save panel for a print's file: an `NSSavePanel`, run modally on the main
-/// thread. (The print window's own sheet would need the flow to wait for it; the panel is
-/// modal instead, and the user's answer is the return value.)
-pub(crate) struct SystemFilePicker;
+/// The system's save panel for a print's file: an `NSSavePanel`, a sheet on the window the file is
+/// saved from.
+///
+/// The event loop opens it, not [`FilePicker::save`] itself: the controller is pumped while the
+/// browser window draws a frame, and making a panel can run an event loop of its own, which would
+/// draw that window again. Not a timer either: Slint panics if a timer's callback runs an event
+/// loop.
+#[derive(Default)]
+pub(crate) struct SystemFilePicker {
+    /// The Print window's panel, while it is open.
+    #[cfg(target_os = "macos")]
+    print_panel:
+        std::rc::Rc<std::cell::RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSSavePanel>>>>,
+}
 
 #[cfg(target_os = "macos")]
 impl FilePicker for SystemFilePicker {
-    fn save(&self, suggested: &str, dir: &Path) -> Option<PathBuf> {
-        use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+    fn save(&self, owner: PanelOwner, suggested: &str, dir: &Path, done: FileChosen) {
+        use objc2_app_kit::NSSavePanel;
         use objc2_foundation::{MainThreadMarker, NSString, NSURL};
 
-        let main_thread = MainThreadMarker::new()?;
-        let panel = NSSavePanel::savePanel(main_thread);
-        panel.setNameFieldStringValue(&NSString::from_str(suggested));
-        let directory = NSURL::fileURLWithPath(&NSString::from_str(&dir.display().to_string()));
-        panel.setDirectoryURL(Some(&directory));
-        if panel.runModal() != NSModalResponseOK {
-            return None;
+        let suggested = suggested.to_owned();
+        let dir = dir.to_owned();
+        let print_panel = std::rc::Rc::clone(&self.print_panel);
+        let opened = slint::spawn_local(async move {
+            let _slint = crate::callback_scope::InSlintCallback::enter();
+            let open_panel = std::rc::Rc::clone(&print_panel);
+            let answered = move |path| {
+                if owner == PanelOwner::PrintWindow {
+                    open_panel.take();
+                }
+                done(path);
+                // The next pump uses the answer, and a covered window would put that off.
+                crate::engine::request_engine_pump();
+            };
+            let window = match owner {
+                PanelOwner::Browser => crate::menus::browser_window(),
+                PanelOwner::PrintWindow => super::window::print_ns_window(),
+            };
+            let (Some(main_thread), Some(window)) = (MainThreadMarker::new(), window) else {
+                log::warn!("print: there is no window to attach the save panel to");
+                answered(None);
+                return;
+            };
+            let panel = NSSavePanel::savePanel(main_thread);
+            panel.setNameFieldStringValue(&NSString::from_str(&suggested));
+            let directory = NSURL::fileURLWithPath(&NSString::from_str(&dir.display().to_string()));
+            panel.setDirectoryURL(Some(&directory));
+            if owner == PanelOwner::PrintWindow {
+                print_panel.replace(Some(panel.clone()));
+            }
+            crate::controls::file_panel::run_file_sheet(&window, panel, Box::new(answered));
+        });
+        if let Err(error) = opened {
+            log::warn!("print: could not open the save panel: {error}");
         }
-        panel.URL()?.to_file_path()
+    }
+
+    fn dismiss(&self) {
+        let Some(panel) = self.print_panel.take() else {
+            return;
+        };
+        if let Some(window) = panel.sheetParent() {
+            window.endSheet(&panel);
+        }
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 impl FilePicker for SystemFilePicker {
-    fn save(&self, _suggested: &str, _dir: &Path) -> Option<PathBuf> {
+    fn save(&self, _owner: PanelOwner, _suggested: &str, _dir: &Path, done: FileChosen) {
         log::warn!("print: no save panel on this platform yet");
-        None
+        done(None);
     }
+
+    fn dismiss(&self) {}
 
     fn available(&self) -> bool {
         false

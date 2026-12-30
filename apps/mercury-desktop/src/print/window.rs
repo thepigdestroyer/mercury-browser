@@ -379,7 +379,7 @@ fn with_session(action: impl FnOnce(&mut PrintSession)) {
         if slot.is_none() {
             *slot = Some(PrintSession {
                 controller: PrintController::new(
-                    Box::new(SystemFilePicker),
+                    Box::<SystemFilePicker>::default(),
                     crate::print::window::default_printing(),
                     setup(),
                     temp_dir(),
@@ -519,6 +519,16 @@ pub(crate) fn pump(
         session.controller.pump(&mut host);
         session.window.apply(&session.controller);
     });
+}
+
+/// The Print window's `NSWindow`, once it is open: "Save as PDF…" attaches its panel to it.
+#[cfg(target_os = "macos")]
+pub(super) fn print_ns_window() -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    PRINT.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let window = slot.as_ref()?.window.window.as_ref()?;
+        crate::controls::file_panel::ns_window(window.window())
+    })
 }
 
 /// Whether a capture is changing a tab's view right now.

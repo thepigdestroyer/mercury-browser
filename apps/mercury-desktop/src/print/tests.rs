@@ -15,8 +15,10 @@ use mercury_print::ranges::PageSelection;
 use mercury_print::setup::PageSetup;
 use talaria_core::TabId;
 
+use crate::controls::file_panel::FileChosen;
 use crate::print::{
-    FilePicker, PageInfo, PanelOutcome, PrintController, PrintHost, Printing, assemble_screenshot,
+    FilePicker, PageInfo, PanelOutcome, PanelOwner, PrintController, PrintHost, Printing,
+    assemble_screenshot,
 };
 
 const TAB: TabId = TabId::new(7);
@@ -121,14 +123,43 @@ impl PrintHost for FakeHost {
 struct FakePicker {
     suggested: RefCell<Vec<String>>,
     path: Option<PathBuf>,
+    /// The panels the test answers itself. Without it every panel answers `path` at once.
+    open: Option<OpenPanels>,
     /// The platform has no save panel (the non-macOS stub).
     unsupported: bool,
 }
 
+/// The save panels that are open, shared with the test.
+#[derive(Clone, Default)]
+struct OpenPanels(Rc<RefCell<Vec<(PanelOwner, FileChosen)>>>);
+
+impl OpenPanels {
+    fn owners(&self) -> Vec<PanelOwner> {
+        self.0.borrow().iter().map(|(owner, _)| *owner).collect()
+    }
+
+    /// Answers the panel that was opened first.
+    fn answer(&self, path: Option<PathBuf>) {
+        let (_, done) = self.0.borrow_mut().remove(0);
+        done(path);
+    }
+}
+
 impl FilePicker for FakePicker {
-    fn save(&self, suggested: &str, _dir: &Path) -> Option<PathBuf> {
+    fn save(&self, owner: PanelOwner, suggested: &str, _dir: &Path, done: FileChosen) {
         self.suggested.borrow_mut().push(suggested.to_owned());
-        self.path.clone()
+        match &self.open {
+            Some(open) => open.0.borrow_mut().push((owner, done)),
+            None => done(self.path.clone()),
+        }
+    }
+
+    fn dismiss(&self) {
+        if let Some(open) = &self.open {
+            open.0
+                .borrow_mut()
+                .retain(|(owner, _)| *owner != PanelOwner::PrintWindow);
+        }
     }
 
     fn available(&self) -> bool {
@@ -260,6 +291,7 @@ fn save_as_writes_a_valid_pdf_to_the_chosen_path() {
     });
     controller.pump(&mut host);
     controller.primary();
+    controller.pump(&mut host); // the panel's answer arrives
     assert_eq!(
         controller.state(),
         &FlowState::Idle,
@@ -281,7 +313,53 @@ fn unwritable_target_shows_an_error_and_keeps_the_window() {
     });
     controller.pump(&mut host);
     controller.primary();
+    controller.pump(&mut host);
     assert!(matches!(controller.state(), FlowState::Failed(_)));
+}
+
+#[test]
+fn save_as_waits_for_the_panel() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.pdf");
+    let open = OpenPanels::default();
+    let (mut controller, mut host, _printing, _temp) = ready_controller(FakePicker {
+        open: Some(open.clone()),
+        ..FakePicker::default()
+    });
+    controller.primary();
+    controller.primary();
+    controller.pump(&mut host);
+    assert_eq!(open.owners(), [PanelOwner::PrintWindow], "one panel only");
+    assert_eq!(controller.state(), &FlowState::Ready);
+
+    open.answer(None);
+    controller.pump(&mut host);
+    assert_eq!(
+        controller.state(),
+        &FlowState::Ready,
+        "cancelling the panel keeps the window"
+    );
+
+    controller.primary();
+    open.answer(Some(path.clone()));
+    controller.pump(&mut host);
+    assert_eq!(controller.state(), &FlowState::Idle);
+    assert!(path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_print_that_ends_takes_its_save_panel_down() {
+    let open = OpenPanels::default();
+    let (mut controller, _host, _printing, _dir) = ready_controller(FakePicker {
+        open: Some(open.clone()),
+        ..FakePicker::default()
+    });
+    controller.primary();
+    controller.tab_closed(TAB);
+    assert_eq!(controller.state(), &FlowState::Idle);
+    assert!(open.owners().is_empty());
 }
 
 #[test]
@@ -380,6 +458,27 @@ fn a_screenshot_uses_the_tabs_own_width_and_no_print_events() {
         config.max_height_device_px,
         mercury_print::setup::MAX_SCREENSHOT_DEVICE_PX
     );
+}
+
+#[test]
+fn a_screenshot_is_written_once_its_panel_is_answered() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("page.png");
+    let open = OpenPanels::default();
+    let (mut controller, mut host, _printing, _temp) = new_controller(FakePicker {
+        open: Some(open.clone()),
+        ..FakePicker::default()
+    });
+    controller.request(TAB, Source::Screenshot);
+    controller.pump(&mut host); // starts the capture
+    controller.pump(&mut host); // the rows arrive
+    assert_eq!(open.owners(), [PanelOwner::Browser]);
+    assert!(!path.exists());
+
+    open.answer(Some(path.clone()));
+    assert!(path.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

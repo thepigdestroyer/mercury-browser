@@ -59,6 +59,19 @@ Changes made by lane a11y-1 (21 Nov 2026). The hook lines in the existing files 
   tests (compile the backend with the feature on). **The graft through the real adapter has not been run** (it opens a window).
 - **Drop when:** Slint offers a foreign-subtree API (to be asked upstream), and `accesskit_consumer` fixes the host-focus panic.
 
+### A window is not drawn while it is being drawn — `winitwindowadapter.rs`
+
+- **What:** `WinitWindowAdapter::draw` returns at once when it is called while it already runs for the same window (the
+  new `drawing` field). It leaves `pending_redraw` as it is, so a redraw asked for in the meantime follows the frame.
+- **Why:** a rendering notifier can run an event loop of its own, for example by opening a system panel. The macOS
+  display link keeps ticking in that loop and draws the window again while its frame still holds the surface's image.
+  `wgpu` then reports "Surface image is already acquired", which ends the process. A test build closed this way when the
+  save panel of a full-page screenshot opened.
+- **Rebase cost on a Slint upgrade:** the field, its start value and the check at the top of `draw`.
+- **Tested by:** nothing automated (it takes a window, a GPU and a system panel). Mercury opens that panel from the event
+  loop now, see `apps/mercury-desktop/src/print/files.rs`; this check covers every other panel.
+- **Drop when:** Slint guards `draw` itself.
+
 ## Removing this directory
 
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in

@@ -690,7 +690,16 @@ new file mode 100644
 diff --git a/winitwindowadapter.rs b/winitwindowadapter.rs
 --- a/winitwindowadapter.rs
 +++ b/winitwindowadapter.rs
-@@ -355,6 +355,10 @@
+@@ -320,6 +320,8 @@
+     window: corelib::api::Window,
+     pub(crate) self_weak: Weak<Self>,
+     pending_redraw: Cell<bool>,
++    /// Mercury: true while [`Self::draw`] runs, so that it never runs inside itself.
++    drawing: Cell<bool>,
+     constraints: Cell<corelib::window::LayoutConstraints>,
+     /// Indicates if the window is shown, from the perspective of the API user.
+     shown: Cell<WindowVisibility>,
+@@ -355,6 +357,10 @@
      winit_window_or_none: RefCell<WinitWindowOrNone>,
      window_existence_wakers: RefCell<Vec<core::task::Waker>>,
 
@@ -701,7 +710,16 @@ diff --git a/winitwindowadapter.rs b/winitwindowadapter.rs
      #[cfg(target_os = "macos")]
      macos_color_observer: OnceCell<
          objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2::runtime::NSObjectProtocol>>,
-@@ -406,6 +410,8 @@
+@@ -388,6 +394,8 @@
+             window: corelib::api::Window::new(self_weak.clone() as _),
+             self_weak: self_weak.clone(),
+             pending_redraw: Default::default(),
++            // Mercury: see the field.
++            drawing: Default::default(),
+             constraints: Default::default(),
+             shown: Default::default(),
+             window_level: Default::default(),
+@@ -406,6 +414,8 @@
              #[cfg(any(enable_accesskit, muda))]
              event_loop_proxy: proxy,
              window_event_filter: Cell::new(None),
@@ -710,7 +728,7 @@ diff --git a/winitwindowadapter.rs b/winitwindowadapter.rs
              #[cfg(target_os = "macos")]
              macos_color_observer: OnceCell::new(),
              #[cfg(muda)]
-@@ -547,6 +553,7 @@
+@@ -547,6 +557,7 @@
                  active_event_loop,
                  &winit_window,
                  self.event_loop_proxy.clone(),
@@ -718,3 +736,19 @@ diff --git a/winitwindowadapter.rs b/winitwindowadapter.rs
              )
              .into(),
              #[cfg(muda)]
+@@ -693,6 +704,15 @@
+             return Ok(()); // caller bug, doesn't make sense to call draw() when not shown
+         }
+
++        // Mercury: a rendering notifier can run an event loop of its own (a system panel), and the
++        // display link then draws this window again while its frame is still open. The surface
++        // has only one image, and asking for a second one ends the process. `pending_redraw`
++        // stays as it is, so a redraw asked for in the meantime follows this frame.
++        if self.drawing.replace(true) {
++            return Ok(());
++        }
++        let _drawing = scopeguard::guard(&self.drawing, |drawing| drawing.set(false));
++
+         self.pending_redraw.set(false);
+
+         if let Some(winit_window) = self.winit_window_or_none.borrow().as_window() {

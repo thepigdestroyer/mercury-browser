@@ -320,6 +320,8 @@ pub struct WinitWindowAdapter {
     window: corelib::api::Window,
     pub(crate) self_weak: Weak<Self>,
     pending_redraw: Cell<bool>,
+    /// Mercury: true while [`Self::draw`] runs, so that it never runs inside itself.
+    drawing: Cell<bool>,
     constraints: Cell<corelib::window::LayoutConstraints>,
     /// Indicates if the window is shown, from the perspective of the API user.
     shown: Cell<WindowVisibility>,
@@ -392,6 +394,8 @@ impl WinitWindowAdapter {
             window: corelib::api::Window::new(self_weak.clone() as _),
             self_weak: self_weak.clone(),
             pending_redraw: Default::default(),
+            // Mercury: see the field.
+            drawing: Default::default(),
             constraints: Default::default(),
             shown: Default::default(),
             window_level: Default::default(),
@@ -699,6 +703,15 @@ impl WinitWindowAdapter {
         if matches!(self.shown.get(), WindowVisibility::Hidden) {
             return Ok(()); // caller bug, doesn't make sense to call draw() when not shown
         }
+
+        // Mercury: a rendering notifier can run an event loop of its own (a system panel), and the
+        // display link then draws this window again while its frame is still open. The surface
+        // has only one image, and asking for a second one ends the process. `pending_redraw`
+        // stays as it is, so a redraw asked for in the meantime follows this frame.
+        if self.drawing.replace(true) {
+            return Ok(());
+        }
+        let _drawing = scopeguard::guard(&self.drawing, |drawing| drawing.set(false));
 
         self.pending_redraw.set(false);
 
