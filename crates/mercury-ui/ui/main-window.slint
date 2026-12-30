@@ -404,6 +404,7 @@ export component MainWindow inherits Window {
     in property <[DateCell]> controls-date-days;
     in property <int> controls-date-selected: -1;
     in property <bool> controls-date-show-calendar: true;
+    in property <bool> controls-date-show-months: false;
     in property <bool> controls-date-show-time: false;
     in property <int> controls-date-hour;
     in property <int> controls-date-minute;
@@ -1949,6 +1950,7 @@ export component MainWindow inherits Window {
         days: root.controls-date-days;
         selected: root.controls-date-selected;
         show-calendar: root.controls-date-show-calendar;
+        show-months: root.controls-date-show-months;
         show-time: root.controls-date-show-time;
         hour: root.controls-date-hour;
         minute: root.controls-date-minute;

@@ -22,6 +22,19 @@ pub enum PickerKind {
     DatetimeLocal,
 }
 
+/// The popover's width in logical pixels.
+pub const POPUP_WIDTH: f32 = 280.0;
+
+/// The popover's height in logical pixels: what `ui/controls/date-picker.slint` needs for `kind`.
+pub const fn popup_height(kind: PickerKind) -> f32 {
+    match kind {
+        PickerKind::Date | PickerKind::Week => 314.0,
+        PickerKind::Month => 252.0,
+        PickerKind::Time => 104.0,
+        PickerKind::DatetimeLocal => 350.0,
+    }
+}
+
 /// A civil date and time, as the picker edits it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DateTime {
@@ -277,6 +290,26 @@ pub fn month_grid(
         .collect()
 }
 
+/// The twelve months of `year`, for the month kind: each cell is the first day of its month.
+pub fn year_grid(year: i32, min: Option<DateTime>, max: Option<DateTime>) -> Vec<GridDay> {
+    (1..=12)
+        .map(|month| {
+            let date = DateTime {
+                year,
+                month,
+                day: 1,
+                ..DateTime::default()
+            };
+            GridDay {
+                date,
+                in_month: true,
+                disabled: is_outside(date, min, max),
+                week: iso_week(date),
+            }
+        })
+        .collect()
+}
+
 /// Whether `date` is before `min` or after `max` (either optional). The time is compared only
 /// when both sides carry one (the date kinds keep midnight).
 pub fn is_outside(date: DateTime, min: Option<DateTime>, max: Option<DateTime>) -> bool {
@@ -314,15 +347,29 @@ pub fn today() -> DateTime {
     }
 }
 
+/// `date` moved by `months`; a day the new month does not have becomes its last day.
+fn add_months(date: DateTime, months: i32) -> DateTime {
+    let total = date.year * 12 + date.month as i32 - 1 + months;
+    let year = total.div_euclid(12);
+    let month = total.rem_euclid(12) as u32 + 1;
+    DateTime {
+        year,
+        month,
+        day: date.day.min(days_in_month(year, month)),
+        ..date
+    }
+}
+
 /// The date after a key press in the popover: arrows move by a day or a week, PageUp/PageDown by a
-/// month (a day in the time kind).
+/// month. In the month kind they move by a month, a row of three months and a year; in the time
+/// kind Up/Down move by a minute, and the other keys by an hour.
 pub fn navigate(kind: PickerKind, current: DateTime, key: NavKey) -> DateTime {
     if kind == PickerKind::Time {
         let minutes: i64 = match key {
             NavKey::Up => 1,
             NavKey::Down => -1,
-            NavKey::Left | NavKey::PageUp => -60,
-            NavKey::Right | NavKey::PageDown => 60,
+            NavKey::Left | NavKey::PageDown => -60,
+            NavKey::Right | NavKey::PageUp => 60,
         };
         let total =
             (current.hour as i64 * 60 + current.minute as i64 + minutes).rem_euclid(24 * 60);
@@ -332,13 +379,23 @@ pub fn navigate(kind: PickerKind, current: DateTime, key: NavKey) -> DateTime {
             ..current
         };
     }
-    let days: i64 = match key {
-        NavKey::Left => -1,
-        NavKey::Right => 1,
-        NavKey::Up => -7,
-        NavKey::Down => 7,
-        NavKey::PageUp => -(days_in_month(current.year, current.month) as i64),
-        NavKey::PageDown => days_in_month(current.year, current.month) as i64,
-    };
-    add_days(current, days)
+    if kind == PickerKind::Month {
+        let months = match key {
+            NavKey::Left => -1,
+            NavKey::Right => 1,
+            NavKey::Up => -3,
+            NavKey::Down => 3,
+            NavKey::PageUp => -12,
+            NavKey::PageDown => 12,
+        };
+        return add_months(current, months);
+    }
+    match key {
+        NavKey::Left => add_days(current, -1),
+        NavKey::Right => add_days(current, 1),
+        NavKey::Up => add_days(current, -7),
+        NavKey::Down => add_days(current, 7),
+        NavKey::PageUp => add_months(current, -1),
+        NavKey::PageDown => add_months(current, 1),
+    }
 }

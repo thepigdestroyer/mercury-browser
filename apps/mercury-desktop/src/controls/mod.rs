@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use mercury_ui::date_picker::PickerKind;
+use mercury_ui::date_picker::{self, PickerKind};
 use mercury_ui::{ContextMenuRow, DateCell, MainWindow, SelectPopupRow};
 use slint::winit_030::WinitWindowAccessor;
 use slint::winit_030::winit::dpi::{LogicalPosition, LogicalSize};
@@ -73,10 +73,6 @@ const SELECT_MAX_WIDTH: f32 = 480.0;
 const SELECT_MAX_HEIGHT: f32 = 360.0;
 const COLOR_PICKER_WIDTH: f32 = 232.0;
 const COLOR_PICKER_HEIGHT: f32 = 282.0;
-const DATE_PICKER_WIDTH: f32 = 280.0;
-const DATE_PICKER_CALENDAR_HEIGHT: f32 = 336.0;
-const DATE_PICKER_TIME_HEIGHT: f32 = 110.0;
-const DATE_PICKER_DATETIME_HEIGHT: f32 = 372.0;
 const VALIDATION_WIDTH: f32 = 240.0;
 const VALIDATION_HEIGHT: f32 = 44.0;
 const MENU_WIDTH: f32 = 220.0;
@@ -175,7 +171,7 @@ pub(crate) fn connect_controls(window: &MainWindow, controller: Rc<RefCell<Brows
     });
     // The page area moved or changed size: popups and the input-method area follow. Deferred,
     // because Slint reports the change while it lays out, possibly inside a state update.
-    // The dock and the window buttons are placed from the window's size, so they follow too.
+    // The tab bar and the window buttons are placed from the window's size, so they follow too.
     let weak = window.as_weak();
     window.on_controls_page_changed(move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
@@ -1071,6 +1067,7 @@ fn refresh_date(window: &MainWindow, model: &DateModel) {
     )));
     window.set_controls_date_selected(model.selected() as i32);
     window.set_controls_date_show_calendar(model.shows_calendar());
+    window.set_controls_date_show_months(model.shows_months());
     window.set_controls_date_show_time(model.shows_time());
     window.set_controls_date_hour(model.hour() as i32);
     window.set_controls_date_minute(model.minute() as i32);
@@ -1160,16 +1157,15 @@ fn show_popup(window: &MainWindow, popup: &Popup, page: Rect, zoom: u16, opened:
         }
         Popup::DateTime { model, anchor } => {
             let element = element_in_window(*anchor, page, zoom);
-            let height = match model.kind() {
-                PickerKind::Time => DATE_PICKER_TIME_HEIGHT,
-                PickerKind::DatetimeLocal => DATE_PICKER_DATETIME_HEIGHT,
-                PickerKind::Date | PickerKind::Month | PickerKind::Week => {
-                    DATE_PICKER_CALENDAR_HEIGHT
-                }
-            };
+            let height = date_picker::popup_height(model.kind());
             (
                 POPUP_DATE_TIME,
-                Some(place_beside(element, DATE_PICKER_WIDTH, height, page)),
+                Some(place_beside(
+                    element,
+                    date_picker::POPUP_WIDTH,
+                    height,
+                    page,
+                )),
             )
         }
         Popup::Validation { anchor } => {

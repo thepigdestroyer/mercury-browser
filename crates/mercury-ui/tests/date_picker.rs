@@ -132,16 +132,29 @@ fn keyboard_navigation_moves_by_day_week_month() {
         navigate(PickerKind::Date, start, NavKey::Down),
         date(2026, 11, 29)
     );
-    // PageDown moves by November's 30 days, into December.
+    // PageUp and PageDown keep the day of the month.
     assert_eq!(
         navigate(PickerKind::Date, start, NavKey::PageDown),
         date(2026, 12, 22)
     );
     assert_eq!(
         navigate(PickerKind::Date, start, NavKey::PageUp),
-        date(2026, 10, 23)
+        date(2026, 10, 22)
     );
-    // The time kind moves by minutes and wraps at midnight.
+    assert_eq!(
+        navigate(PickerKind::Date, date(2027, 3, 1), NavKey::PageUp),
+        date(2027, 2, 1)
+    );
+    // A day the other month does not have becomes its last day.
+    assert_eq!(
+        navigate(PickerKind::Date, date(2027, 1, 31), NavKey::PageDown),
+        date(2027, 2, 28)
+    );
+    assert_eq!(
+        navigate(PickerKind::Date, date(2026, 12, 31), NavKey::PageDown),
+        date(2027, 1, 31)
+    );
+    // The time kind moves by minutes and hours, and wraps at midnight.
     let time = DateTime {
         hour: 23,
         minute: 59,
