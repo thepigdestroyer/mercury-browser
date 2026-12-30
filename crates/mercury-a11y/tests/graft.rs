@@ -783,7 +783,7 @@ fn removing_the_graft_from_the_page_node_forgets_the_tree_and_a_new_graft_revive
 
 #[test]
 fn a_page_node_that_left_and_came_back_needs_a_first_tree_again() {
-    // Orbit covers the page: the page node leaves the window's tree and the graft is forgotten
+    // The page is covered: the page node leaves the window's tree and the graft is forgotten
     // (the test above). When it comes back, the engine does not resend a tree it already sent:
     // an incremental update cannot revive it, so the shell must deactivate and activate the tab
     // (`Bridge::suspend` / `Bridge::resume`) for a first tree with a new id to arrive.

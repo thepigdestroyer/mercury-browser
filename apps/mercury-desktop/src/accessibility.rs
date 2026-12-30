@@ -42,9 +42,7 @@ use talaria_servo::{ServoRuntime, ServoWebView};
 
 /// The page node's role and label: what `main-window.slint` gives `web-view-focus`, and what the
 /// window looks for. `crates/mercury-ui/tests/a11y_page_node.rs` pins that exactly one such node
-/// exists in every state of the window where the page is in the tree. While Orbit covers the page
-/// (slice B) the node leaves the tree on purpose; [`page_covered`] stops the tab's tree then and
-/// restarts it when the node returns, because the window forgets a graft whose node went away.
+/// exists in every state of the window.
 pub(crate) const PAGE_ROLE: Role = Role::Main;
 pub(crate) const PAGE_LABEL: &str = "Page content";
 
@@ -109,11 +107,6 @@ pub(crate) fn install(window: &MainWindow) {
         }
     });
 
-    window.on_orbit_open_changed(move |open| {
-        let _slint = crate::callback_scope::InSlintCallback::enter();
-        page_covered(open);
-    });
-
     let delivered = Rc::downgrade(&shell);
     let installed = crate::engine::with_runtime(|runtime| {
         runtime.set_accessibility_sink(Rc::new(move |tab, update| {
@@ -154,15 +147,6 @@ pub(crate) fn tab_closed(web_views: &HashMap<TabId, ServoWebView>, tab: TabId) {
     });
 }
 
-/// Orbit covers the page or stops covering it (`main-window.slint`'s `orbit-open-changed`).
-/// While it is open the page node is out of the window's tree, so the window forgets the grafted
-/// page tree and every later update would be dropped as malformed. The shown tab is deactivated
-/// while it is covered and activated again when the node returns: the engine answers with a new
-/// full tree, which the window grafts.
-pub(crate) fn page_covered(covered: bool) {
-    with_shell(|shell| shell.page_covered(covered));
-}
-
 /// Executes what the window asked for since the last pump (assistive technology attached or
 /// detached). Cheap when there is nothing.
 pub(crate) fn run_pending(
@@ -189,24 +173,6 @@ impl Shell {
         };
         self.queue(commands);
         // The pump executes them; ask for one, as the window may be covered.
-        crate::engine::request_pump();
-    }
-
-    /// The page node left (`covered`) or came back: the tab's tree is stopped while it is gone
-    /// and restarted (a new full tree) when it returns. The commands run in the next pump.
-    fn page_covered(&self, covered: bool) {
-        let commands = {
-            let mut bridge = self.bridge.borrow_mut();
-            if covered {
-                bridge.suspend()
-            } else {
-                bridge.resume()
-            }
-        };
-        if commands.is_empty() {
-            return;
-        }
-        self.queue(commands);
         crate::engine::request_pump();
     }
 
@@ -379,46 +345,6 @@ mod tests {
             .map(|n| NodeId(n as u64))
             .collect();
         assert_eq!(retained, expected);
-    }
-
-    #[test]
-    fn page_covered_queues_suspend_and_resume_commands_only_when_attached() {
-        let shell = test_shell();
-        let tab = 7u64;
-
-        // While detached and without an active tab, covering or uncovering queues nothing.
-        shell.page_covered(true);
-        shell.page_covered(false);
-        assert!(shell.pending.borrow().is_empty());
-
-        // Attach assistive technology and activate tab 7.
-        {
-            let mut bridge = shell.bridge.borrow_mut();
-            let _ = bridge.tab_shown(tab);
-            let _ = bridge.attach();
-            let _ = bridge.activated(tab, Some(tree_id(70)));
-        }
-
-        // Covering suspends the active tab and clears its graft; a second cover is a no-op.
-        shell.page_covered(true);
-        let queued: Vec<Command> = shell.pending.borrow_mut().drain(..).collect();
-        assert_eq!(queued, [Command::Deactivate(tab), Command::Graft(None)]);
-        assert_eq!(shell.bridge.borrow().active_tab(), None);
-        assert_eq!(shell.bridge.borrow().shown_tab(), Some(tab));
-
-        shell.page_covered(true);
-        assert!(shell.pending.borrow().is_empty());
-
-        // Uncovering resumes by re-activating the shown tab from scratch.
-        shell.page_covered(false);
-        let queued: Vec<Command> = shell.pending.borrow_mut().drain(..).collect();
-        assert_eq!(queued, [Command::Activate(tab)]);
-        assert_eq!(shell.bridge.borrow().active_tab(), Some(tab));
-
-        // Once assistive technology detaches, uncovering does not restart the tab.
-        let _ = shell.bridge.borrow_mut().detach();
-        shell.page_covered(false);
-        assert!(shell.pending.borrow().is_empty());
     }
 
     #[test]

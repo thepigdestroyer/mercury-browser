@@ -14,6 +14,6 @@ license.workspace = true
 # result through the `mercury-reader:` protocol in `talaria-servo`.
 #
 # No dependencies: the parser is the subset a browser's serialised HTML needs,
-# written here so the crate stays pure and light like `mercury-tab-snapshots`.
+# written here so the crate stays pure and light.
 # See `.superpowers/sdd/plans/reading-spec.md` section 6 for the licence check of
 # the readability ports this replaces.

@@ -25,7 +25,7 @@
 //! (version 1 files written before them load with their defaults and no repairs). A layout or
 //! palette id from a later version needs none either, because they are validated strings, not
 //! enums: an older reader repairs a layout it does not know and keeps a palette id it does not
-//! know. A new variant of `DockStart`, `DialCorner` or `KeyCapture` does need a bump, as a new
+//! know. A new variant of `DockStart` or `KeyCapture` does need a bump, as a new
 //! `Theme` would.
 
 use std::io;

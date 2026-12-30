@@ -6441,7 +6441,6 @@ dependencies = [
  "mercury-site-settings",
  "mercury-spotlight-model",
  "mercury-store",
- "mercury-tab-snapshots",
  "mercury-toolbar",
  "mercury-ui",
  "mercury-url-clean",
@@ -6878,10 +6877,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mercury-tab-snapshots"
-version = "0.3.0"
-
-[[package]]
 name = "mercury-toolbar"
 version = "0.3.0"
 dependencies = [
@@ -6901,7 +6896,6 @@ dependencies = [
  "mercury-settings",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
- "serde_json",
  "slint",
  "slint-build",
  "talaria-core",

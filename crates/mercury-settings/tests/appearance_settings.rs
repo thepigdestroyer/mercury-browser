@@ -7,17 +7,14 @@ use std::path::{Path, PathBuf};
 
 use mercury_settings::{
     AppearanceSettings, DEFAULT_KEY_HOLD_MS, DEFAULT_KEY_SEQUENCE, DEFAULT_LAYOUT, DEFAULT_PALETTE,
-    DEFAULT_SNAPSHOT_CAP_MB, DialCorner, DockStart, GroupKeySettings, KeyCapture, LAYOUT_CLASSIC,
-    LAYOUT_IDS, LAYOUT_MERCURY, Loaded, MAX_KEY_HOLD_MS, MAX_KEY_SEQUENCE_LEN,
-    MAX_PALETTE_ID_BYTES, MAX_QUOTED_BYTES, MAX_SNAPSHOT_CAP_MB, MIN_KEY_HOLD_MS,
-    MIN_SNAPSHOT_CAP_MB, Repair, SETTINGS_FORMAT_VERSION, Settings, SettingsStore,
-    TabGroupSettings, Theme,
+    DockStart, GroupKeySettings, KeyCapture, LAYOUT_CLASSIC, LAYOUT_IDS, LAYOUT_MERCURY, Loaded,
+    MAX_KEY_HOLD_MS, MAX_KEY_SEQUENCE_LEN, MAX_PALETTE_ID_BYTES, MAX_QUOTED_BYTES, MIN_KEY_HOLD_MS,
+    Repair, SETTINGS_FORMAT_VERSION, Settings, SettingsStore, TabGroupSettings, Theme,
 };
 
 const LAYOUT: &str = "appearance.layout";
 const PALETTE_LIGHT: &str = "appearance.palette_light";
 const PALETTE_DARK: &str = "appearance.palette_dark";
-const SNAPSHOT_CAP: &str = "appearance.tab_groups.snapshot_cap_mb";
 const KEY_HOLD: &str = "appearance.tab_groups.keys.hold_ms";
 const KEY_SEQUENCE: &str = "appearance.tab_groups.keys.default_sequence";
 
@@ -152,14 +149,6 @@ fn the_constants_are_the_documented_ones() {
         (MIN_KEY_HOLD_MS, DEFAULT_KEY_HOLD_MS, MAX_KEY_HOLD_MS),
         (250, 400, 1000)
     );
-    assert_eq!(
-        (
-            MIN_SNAPSHOT_CAP_MB,
-            DEFAULT_SNAPSHOT_CAP_MB,
-            MAX_SNAPSHOT_CAP_MB
-        ),
-        (32, 128, 1024)
-    );
     assert_eq!(DEFAULT_KEY_SEQUENCE, "ASDFGHJKL");
     assert_eq!(MAX_KEY_SEQUENCE_LEN, 26);
 }
@@ -176,15 +165,9 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(appearance.palette_dark, "signal");
 
     let groups = &appearance.tab_groups;
-    assert!(groups.dock, "the group dock is on in the Mercury layout");
-    assert!(!groups.dock_in_classic, "Classic's dock is optional: off");
+    assert!(groups.dock, "the tab pill is on in the Mercury layout");
+    assert!(!groups.dock_in_classic, "Classic has its tab strip: off");
     assert_eq!(groups.dock_starts, DockStart::Open);
-    assert!(groups.ring, "the hub ring is on");
-    assert!(groups.orbit, "Orbit is on");
-    assert!(groups.orbit_pinch, "pinch to open Orbit is on");
-    assert!(groups.dial, "the corner dial is on (owner decision)");
-    assert_eq!(groups.dial_corner, DialCorner::BottomRight);
-    assert_eq!(groups.snapshot_cap_mb, 128);
 
     let keys = &groups.keys;
     assert!(keys.enabled, "the option-key group keys are on");
@@ -212,7 +195,6 @@ fn the_defaults_need_no_repairs_and_are_their_own_repaired_form() {
     // Every default sits inside its own rule, so repairing never changes a default.
     assert!(LAYOUT_IDS.contains(&DEFAULT_LAYOUT));
     assert!((MIN_KEY_HOLD_MS..=MAX_KEY_HOLD_MS).contains(&DEFAULT_KEY_HOLD_MS));
-    assert!((MIN_SNAPSHOT_CAP_MB..=MAX_SNAPSHOT_CAP_MB).contains(&DEFAULT_SNAPSHOT_CAP_MB));
     assert!(DEFAULT_KEY_SEQUENCE.len() <= MAX_KEY_SEQUENCE_LEN);
     assert!(DEFAULT_PALETTE.len() <= MAX_PALETTE_ID_BYTES);
 }
@@ -479,47 +461,8 @@ fn a_malformed_palette_id_in_a_file_is_repaired_not_damaging() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The preview cap and the key hold
+// The key hold
 // ---------------------------------------------------------------------------------------------
-
-#[test]
-fn a_snapshot_cap_outside_32_to_1024_becomes_128() {
-    for (cap, expected) in [
-        (0, 128),
-        (1, 128),
-        (31, 128),
-        (32, 32),
-        (33, 33),
-        (128, 128),
-        (1023, 1023),
-        (1024, 1024),
-        (1025, 128),
-        (2048, 128),
-        (u16::MAX, 128),
-    ] {
-        let (appearance, repairs) = validate(|a| a.tab_groups.snapshot_cap_mb = cap);
-
-        assert_eq!(appearance.tab_groups.snapshot_cap_mb, expected, "{cap}");
-        let expected_fields = if cap == expected {
-            Vec::new()
-        } else {
-            vec![SNAPSHOT_CAP]
-        };
-        assert_eq!(fields(&repairs), expected_fields, "{cap}");
-        assert_stable(&appearance);
-    }
-}
-
-#[test]
-fn a_snapshot_cap_repair_says_what_was_wrong() {
-    let (_, repairs) = validate(|a| a.tab_groups.snapshot_cap_mb = 31);
-
-    assert_eq!(repairs.len(), 1);
-    assert_eq!(
-        repairs[0].reason, "31 is outside 32-1024; using 128",
-        "the zoom wording"
-    );
-}
 
 #[test]
 fn a_key_hold_outside_250_to_1000_becomes_400() {
@@ -562,16 +505,14 @@ fn a_value_too_big_for_its_integer_type_damages_the_file_while_one_in_the_type_i
     // 1001 fits in a u16 and is repaired; 65536 does not, and serde refuses the whole file
     // (exactly like a zoom of 70000 today).
     let (value, repairs) = load_ok(
-        r#"{"format_version": 1, "appearance": {"tab_groups": {"snapshot_cap_mb": 2000,
-            "keys": {"hold_ms": 1001}}}}"#,
+        r#"{"format_version": 1, "appearance": {"tab_groups": {"keys": {"hold_ms": 1001}}}}"#,
     );
     assert_eq!(value, Settings::default());
-    assert_eq!(fields(&repairs), vec![SNAPSHOT_CAP, KEY_HOLD]);
+    assert_eq!(fields(&repairs), vec![KEY_HOLD]);
 
     for body in [
         r#""appearance": {"tab_groups": {"keys": {"hold_ms": 65536}}}"#,
-        r#""appearance": {"tab_groups": {"snapshot_cap_mb": 65536}}"#,
-        r#""appearance": {"tab_groups": {"snapshot_cap_mb": -1}}"#,
+        r#""appearance": {"tab_groups": {"keys": {"hold_ms": -1}}}"#,
         r#""appearance": {"tab_groups": {"keys": {"hold_ms": "400"}}}"#,
     ] {
         let (dir, loaded) = load_text(&format!(r#"{{"format_version": 1, {body}}}"#));
@@ -704,7 +645,6 @@ fn everything_wrong(appearance: &mut AppearanceSettings) {
     appearance.layout = "sidebar".to_owned();
     appearance.palette_light = "Light Palette".to_owned();
     appearance.palette_dark = String::new();
-    appearance.tab_groups.snapshot_cap_mb = 0;
     appearance.tab_groups.keys.hold_ms = 0;
     appearance.tab_groups.keys.default_sequence = "123".to_owned();
 }
@@ -715,14 +655,7 @@ fn repairs_come_in_field_order_at_most_one_per_field_and_leave_the_defaults() {
 
     assert_eq!(
         fields(&repairs),
-        vec![
-            LAYOUT,
-            PALETTE_LIGHT,
-            PALETTE_DARK,
-            SNAPSHOT_CAP,
-            KEY_HOLD,
-            KEY_SEQUENCE,
-        ]
+        vec![LAYOUT, PALETTE_LIGHT, PALETTE_DARK, KEY_HOLD, KEY_SEQUENCE,]
     );
     assert!(repairs.iter().all(|repair| !repair.reason.is_empty()));
     assert_eq!(appearance, AppearanceSettings::default());
@@ -750,7 +683,6 @@ fn the_appearance_repairs_follow_the_zoom_and_come_before_the_privacy_lists() {
             LAYOUT,
             PALETTE_LIGHT,
             PALETTE_DARK,
-            SNAPSHOT_CAP,
             KEY_HOLD,
             KEY_SEQUENCE,
             "passwords.never_save_origins",
@@ -768,7 +700,7 @@ fn one_wrong_field_does_not_disturb_the_others() {
         palette_light: "paper".to_owned(),
         palette_dark: "ink".to_owned(),
         tab_groups: TabGroupSettings {
-            snapshot_cap_mb: 512,
+            dock_in_classic: true,
             keys: GroupKeySettings {
                 hold_ms: 700,
                 default_sequence: "QWERTY".to_owned(),
@@ -779,7 +711,7 @@ fn one_wrong_field_does_not_disturb_the_others() {
         ..AppearanceSettings::default()
     };
     // The field, a change that breaks it, and the change the repair makes.
-    let table: [(&str, Change, Change); 6] = [
+    let table: [(&str, Change, Change); 5] = [
         (
             LAYOUT,
             |a| a.layout = "x".to_owned(),
@@ -794,11 +726,6 @@ fn one_wrong_field_does_not_disturb_the_others() {
             PALETTE_DARK,
             |a| a.palette_dark = "X".to_owned(),
             |a| a.palette_dark = "signal".to_owned(),
-        ),
-        (
-            SNAPSHOT_CAP,
-            |a| a.tab_groups.snapshot_cap_mb = 1,
-            |a| a.tab_groups.snapshot_cap_mb = 128,
         ),
         (
             KEY_HOLD,
@@ -831,10 +758,8 @@ fn valid_non_default_values_need_no_repairs() {
         a.layout = "classic".to_owned();
         a.palette_light = "later-palette".to_owned();
         a.palette_dark = "0-dark".to_owned();
-        a.tab_groups.snapshot_cap_mb = MAX_SNAPSHOT_CAP_MB;
         a.tab_groups.keys.hold_ms = MIN_KEY_HOLD_MS;
         a.tab_groups.keys.default_sequence = "QWERTY".to_owned();
-        a.tab_groups.dial_corner = DialCorner::TopLeft;
         a.tab_groups.dock_starts = DockStart::Shrunk;
         a.tab_groups.keys.capture = KeyCapture::Always;
     });
@@ -843,7 +768,6 @@ fn valid_non_default_values_need_no_repairs() {
     assert_eq!(appearance.layout, "classic");
     assert_eq!(appearance.palette_light, "later-palette");
     assert_eq!(appearance.palette_dark, "0-dark");
-    assert_eq!(appearance.tab_groups.snapshot_cap_mb, 1024);
     assert_eq!(appearance.tab_groups.keys.hold_ms, 250);
     assert_eq!(appearance.tab_groups.keys.default_sequence, "QWERTY");
 }
@@ -886,7 +810,7 @@ fn repair_messages_quote_only_a_short_piece_of_the_file() {
 // ---------------------------------------------------------------------------------------------
 
 /// Every stored field of the new settings, each changed from its default on its own.
-fn single_changes() -> [(&'static str, Change); 17] {
+fn single_changes() -> [(&'static str, Change); 11] {
     [
         ("layout", |a| a.layout = "classic".to_owned()),
         ("palette_light", |a| a.palette_light = "paper".to_owned()),
@@ -896,14 +820,6 @@ fn single_changes() -> [(&'static str, Change); 17] {
         ("dock_starts", |a| {
             a.tab_groups.dock_starts = DockStart::Shrunk;
         }),
-        ("ring", |a| a.tab_groups.ring = false),
-        ("orbit", |a| a.tab_groups.orbit = false),
-        ("orbit_pinch", |a| a.tab_groups.orbit_pinch = false),
-        ("dial", |a| a.tab_groups.dial = false),
-        ("dial_corner", |a| {
-            a.tab_groups.dial_corner = DialCorner::TopLeft;
-        }),
-        ("snapshot_cap_mb", |a| a.tab_groups.snapshot_cap_mb = 512),
         ("keys.enabled", |a| a.tab_groups.keys.enabled = false),
         ("keys.capture", |a| {
             a.tab_groups.keys.capture = KeyCapture::Always;
@@ -959,12 +875,6 @@ fn every_non_default_value_survives_a_save_and_a_load_together() {
             dock: false,
             dock_in_classic: true,
             dock_starts: DockStart::Shrunk,
-            ring: false,
-            orbit: false,
-            orbit_pinch: false,
-            dial: false,
-            dial_corner: DialCorner::TopLeft,
-            snapshot_cap_mb: 512,
             keys: GroupKeySettings {
                 enabled: false,
                 capture: KeyCapture::Always,
@@ -988,31 +898,23 @@ fn every_non_default_value_survives_a_save_and_a_load_together() {
 #[test]
 fn every_variant_of_the_closed_sets_survives_a_save_and_a_load() {
     for dock_starts in [DockStart::Open, DockStart::Shrunk] {
-        for dial_corner in [
-            DialCorner::TopLeft,
-            DialCorner::TopRight,
-            DialCorner::BottomLeft,
-            DialCorner::BottomRight,
+        for capture in [
+            KeyCapture::OutsideTextOrHold,
+            KeyCapture::OutsideText,
+            KeyCapture::Always,
         ] {
-            for capture in [
-                KeyCapture::OutsideTextOrHold,
-                KeyCapture::OutsideText,
-                KeyCapture::Always,
-            ] {
-                let settings = with_appearance(|a| {
-                    a.tab_groups.dock_starts = dock_starts;
-                    a.tab_groups.dial_corner = dial_corner;
-                    a.tab_groups.keys.capture = capture;
-                });
-                assert_eq!(
-                    round_trip(&settings),
-                    Loaded::Ok {
-                        value: settings,
-                        repairs: Vec::new()
-                    },
-                    "{dock_starts:?} {dial_corner:?} {capture:?}"
-                );
-            }
+            let settings = with_appearance(|a| {
+                a.tab_groups.dock_starts = dock_starts;
+                a.tab_groups.keys.capture = capture;
+            });
+            assert_eq!(
+                round_trip(&settings),
+                Loaded::Ok {
+                    value: settings,
+                    repairs: Vec::new()
+                },
+                "{dock_starts:?} {capture:?}"
+            );
         }
     }
 }
@@ -1022,7 +924,6 @@ fn the_closed_sets_are_written_with_their_names_forever() {
     // These strings are an API: a file written today is read by every later Mercury.
     let settings = with_appearance(|a| {
         a.tab_groups.dock_starts = DockStart::Shrunk;
-        a.tab_groups.dial_corner = DialCorner::BottomLeft;
         a.tab_groups.keys.capture = KeyCapture::OutsideText;
     });
     let dir = profile();
@@ -1034,7 +935,6 @@ fn the_closed_sets_are_written_with_their_names_forever() {
         serde_json::from_slice(&fs::read(settings_path(dir.path())).expect("read")).expect("json");
     let groups = &written["appearance"]["tab_groups"];
     assert_eq!(groups["dock_starts"], "shrunk");
-    assert_eq!(groups["dial_corner"], "bottom_left");
     assert_eq!(groups["keys"]["capture"], "outside_text");
     assert_eq!(written["format_version"], SETTINGS_FORMAT_VERSION);
     assert_eq!(
@@ -1042,18 +942,6 @@ fn the_closed_sets_are_written_with_their_names_forever() {
         "the new fields are additive: no bump"
     );
 
-    for (variant, name) in [
-        (DialCorner::TopLeft, "top_left"),
-        (DialCorner::TopRight, "top_right"),
-        (DialCorner::BottomLeft, "bottom_left"),
-        (DialCorner::BottomRight, "bottom_right"),
-    ] {
-        assert_eq!(
-            serde_json::to_value(variant).expect("serialise"),
-            name,
-            "{variant:?}"
-        );
-    }
     for (variant, name) in [(DockStart::Open, "open"), (DockStart::Shrunk, "shrunk")] {
         assert_eq!(serde_json::to_value(variant).expect("serialise"), name);
     }
@@ -1091,10 +979,10 @@ fn saving_repairs_the_new_fields_before_writing() {
 #[test]
 fn a_partial_tab_groups_object_keeps_what_it_has_and_defaults_the_rest() {
     // No `format_version`: a hand-written (version 0) document.
-    let (value, repairs) = load_ok(r#"{"appearance":{"tab_groups":{"dial":false}}}"#);
+    let (value, repairs) = load_ok(r#"{"appearance":{"tab_groups":{"dock":false}}}"#);
 
     let mut expected = Settings::default();
-    expected.appearance.tab_groups.dial = false;
+    expected.appearance.tab_groups.dock = false;
     assert_eq!(value, expected);
     assert_eq!(repairs, Vec::new());
 
@@ -1159,7 +1047,7 @@ fn the_old_file_keeps_its_own_choices_and_gains_the_new_fields_on_the_next_save(
     assert_eq!(written["format_version"], 1);
     assert_eq!(written["appearance"]["layout"], "mercury");
     assert_eq!(written["appearance"]["palette_light"], "signal");
-    assert_eq!(written["appearance"]["tab_groups"]["dial"], true);
+    assert_eq!(written["appearance"]["tab_groups"]["dock"], true);
     assert_eq!(written["appearance"]["theme"], "dark");
 }
 
@@ -1168,14 +1056,31 @@ fn unknown_fields_are_ignored_at_every_level_of_the_new_settings() {
     let (value, repairs) = load_ok(
         r#"{"format_version": 1, "future_top_level": [1, 2, 3],
             "appearance": {"accent": "lavender", "layout": "classic",
-              "tab_groups": {"orbit": false, "future_gizmo": {"a": 1}, "dial_scale": 1.5,
+              "tab_groups": {"dock": false, "future_gizmo": {"a": 1}, "bar_scale": 1.5,
                 "keys": {"hold_ms": 500, "future_key": "x", "sound": null}}}}"#,
     );
 
     let mut expected = Settings::default();
     expected.appearance.layout = "classic".to_owned();
-    expected.appearance.tab_groups.orbit = false;
+    expected.appearance.tab_groups.dock = false;
     expected.appearance.tab_groups.keys.hold_ms = 500;
+    assert_eq!(value, expected);
+    assert_eq!(repairs, Vec::new());
+}
+
+#[test]
+fn a_file_with_the_settings_of_the_old_switchers_still_loads() {
+    // Mercury 0.3.0 wrote these: the ring, Orbit, the corner dial and Orbit's previews.
+    let (value, repairs) = load_ok(
+        r#"{"format_version": 1, "appearance": {"tab_groups": {
+            "dock": true, "dock_in_classic": true, "dock_starts": "shrunk",
+            "ring": false, "orbit": true, "orbit_pinch": false,
+            "dial": true, "dial_corner": "top_left", "snapshot_cap_mb": 512}}}"#,
+    );
+
+    let mut expected = Settings::default();
+    expected.appearance.tab_groups.dock_in_classic = true;
+    expected.appearance.tab_groups.dock_starts = DockStart::Shrunk;
     assert_eq!(value, expected);
     assert_eq!(repairs, Vec::new());
 }
@@ -1187,12 +1092,11 @@ fn a_value_of_a_closed_set_that_this_version_does_not_know_damages_the_file() {
     // moves the file aside rather than guess. Layout and palette ids are strings for the
     // opposite reason.
     let bodies = [
-        r#""appearance": {"tab_groups": {"dial_corner": "centre"}}"#,
         r#""appearance": {"tab_groups": {"dock_starts": "hidden"}}"#,
         r#""appearance": {"tab_groups": {"keys": {"capture": "sometimes"}}}"#,
         r#""appearance": {"theme": "sepia"}"#,
         r#""appearance": {"layout": 3}"#,
-        r#""appearance": {"tab_groups": {"dial": "yes"}}"#,
+        r#""appearance": {"tab_groups": {"dock": "yes"}}"#,
         r#""appearance": {"tab_groups": "everything"}"#,
     ];
     for body in bodies {

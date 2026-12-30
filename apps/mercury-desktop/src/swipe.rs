@@ -120,7 +120,7 @@ fn reduce_motion() -> bool {
 pub(crate) struct GuardInputs {
     /// `web.swipe_navigation`.
     pub(crate) enabled: bool,
-    /// Orbit and any other full cover hide the page.
+    /// Something covers the whole page.
     pub(crate) web_view_visible: bool,
     /// The pointer is over the page, not over the tab strip or another panel.
     pub(crate) web_view_hovered: bool,

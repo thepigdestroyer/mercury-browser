@@ -305,14 +305,6 @@ pub(crate) fn restore_active_tab_translation(controller: &Rc<RefCell<BrowserCont
     evaluate_script_in_tab(tab_id, crate::translate::restore_original_script())
 }
 
-/// The window's rendering context, once the renderer has made one (Orbit's tab pictures are
-/// taken through it; before the first frame there is none).
-pub(crate) fn rendering_context() -> Option<Rc<BrowserRenderingContext>> {
-    let engine = ENGINE.with(|current| current.borrow().upgrade())?;
-    let state = engine.state.try_borrow().ok()?;
-    state.as_ref()?.rendering_context.clone()
-}
-
 /// Shuts the engine down in order. Call once, after the event loop has ended and before the
 /// window is dropped: otherwise the engine is dropped with the rendering notifier, from inside
 /// the renderer's own destruction, after the device Servo renders through has gone.
@@ -739,7 +731,6 @@ impl EngineState {
             .filter(|tab_id| !tab_ids.contains(tab_id))
         {
             crate::activation::forget_tab(*closed);
-            crate::tab_snapshots::forget_tab(*closed); // tab-snapshots
             crate::page_tabs::forget_tab(*closed);
             crate::site_settings::forget_tab(*closed); // site-settings
             crate::print::tab_closed(*closed); // print
@@ -765,7 +756,6 @@ impl EngineState {
         };
         for tab_id in unloaded {
             crate::activation::forget_tab(tab_id);
-            crate::tab_snapshots::forget_tab(tab_id);
             crate::page_tabs::forget_tab(tab_id);
             crate::accessibility::tab_closed(&self.web_views, tab_id);
             self.web_views.remove(&tab_id);
@@ -833,7 +823,6 @@ impl EngineState {
             queue_leaving_tab(&mut self.controller.borrow_mut(), previous_tab_id);
         }
         if active_tab_changed {
-            crate::tab_snapshots::before_tab_switch(&rendering_context, self.visible_tab_id); // tab-snapshots
             if let Some(previous_tab_id) = self.visible_tab_id
                 && let Some(previous_web_view) = self.web_views.get_mut(&previous_tab_id)
             {
@@ -972,7 +961,6 @@ impl EngineState {
                 window.set_web_view_texture(image);
                 // tabs: the new tab's frame is up
                 self.tab_switch_frame.frame_shown();
-                crate::tab_snapshots::frame_presented(rendering_context, visible_tab_id); // tab-snapshots
             }
             Err(error) => {
                 if self.frame_import_errors.first(&error) {

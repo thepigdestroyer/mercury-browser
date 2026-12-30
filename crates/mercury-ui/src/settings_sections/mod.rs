@@ -8,12 +8,9 @@
 pub mod appearance;
 pub mod tab_groups;
 
-/// Whether the tab-group interface (the dock, the ring, Orbit, the corner dial, the ⌥ group keys
-/// and the two layouts) is in the browser. While it is `false` both sections show the note of
-/// brief decision D4: the choices are saved but change nothing you can see.
-///
-/// Lane `layout-switch` (lane 14) sets it to `true` when the interface is in: the Mercury and
-/// Classic layouts, the hub ring, the dock, the corner dial, Orbit, the ⌥ group keys.
+/// Whether the tab-group interface (the tab pill, the ⌥ group keys and the two layouts) is in the
+/// browser. While it is `false` both sections show the note of brief decision D4: the choices are
+/// saved but change nothing you can see.
 pub const TAB_GROUP_INTERFACE_LIVE: bool = true;
 
 /// The settings window's sections by their place in the sidebar (`SettingsWindow.section`). The

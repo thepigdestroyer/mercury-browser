@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
-//! The collapse state of a window's tab groups (W3-3): one set shared by the tab strip, the hub
-//! ring, the group dock and Orbit, and the rules for what a collapsed group shows.
+//! The collapse state of a window's tab groups (W3-3): one set for every surface that lists them,
+//! and the rules for what a collapsed group shows.
 //!
 //! Two kinds of "collapse" exist in the interface and only one is kept here:
 //!
@@ -10,10 +10,8 @@
 //!   being listed one by one. [`GroupCollapse`] holds it, keyed by [`GroupId`], so every surface
 //!   reads the same answer and a group that is closed, moved or restored keeps or loses it with
 //!   its id.
-//! - **Automatic folding** is a surface running out of room: the dock's fit tiers fold pills into
-//!   slivers, the hub ring merges beads and Orbit shrinks its planets. Each surface computes that
-//!   from its own width and never writes it here, so widening a window restores the user's choice
-//!   exactly.
+//! - **Automatic folding** is a surface running out of room. Each surface computes that from its
+//!   own width and never writes it here, so widening a window restores the user's choice exactly.
 //!
 //! A collapsed group shows a preview instead of its tabs: up to [`PEEK_TABS`] tab marks and a count
 //! of the rest ([`peek_tabs`]). The active tab is always among the marks, so a collapsed group is

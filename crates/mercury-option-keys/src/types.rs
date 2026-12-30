@@ -250,7 +250,7 @@ impl Outcome {
     };
 }
 
-/// What the card, the dock and the ring show: the card's visibility is their "⌥ held".
+/// What the tab bar shows: the card's visibility is its "⌥ held".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CardView {
     /// The card is up.

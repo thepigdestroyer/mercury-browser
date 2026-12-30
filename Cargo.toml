@@ -46,7 +46,6 @@ members = [
     "crates/mercury-site-settings",
     "crates/mercury-spotlight-model",
     "crates/mercury-store",
-    "crates/mercury-tab-snapshots",
     "crates/mercury-toolbar",
     "crates/mercury-ui",
     "crates/mercury-url-clean",
@@ -61,6 +60,7 @@ members = [
 # manifest (`make test-servo-net`), as gaol's do; servo-storage's and servo-storage-traits' too
 # (`make test-servo-storage`, which also runs the traits crate's unit tests).
 exclude = [
+    "third_party/accesskit_macos",
     "third_party/gaol",
     "third_party/servo-layout-api",
     "third_party/servo-net",

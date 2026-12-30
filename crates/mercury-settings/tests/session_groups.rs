@@ -4,9 +4,8 @@
 //! groups-core brief (section 7) and `pop_closed_run`.
 
 use mercury_settings::{
-    ClosedTab, DialCorner, GroupSnapshot, MAX_CLOSED_TABS, MAX_GROUP_NAME_BYTES,
-    MAX_GROUPS_PER_WINDOW, MAX_RESTORED_TABS, PreviousSession, SessionSnapshot, SessionStore,
-    TabSnapshot, WindowSnapshot,
+    ClosedTab, GroupSnapshot, MAX_CLOSED_TABS, MAX_GROUP_NAME_BYTES, MAX_GROUPS_PER_WINDOW,
+    MAX_RESTORED_TABS, PreviousSession, SessionSnapshot, SessionStore, TabSnapshot, WindowSnapshot,
 };
 
 /// The largest group id the interface can carry (`i32::MAX`); the session keeps the counter
@@ -142,7 +141,6 @@ fn groups_survive_a_serde_round_trip() {
             groups: vec![keyed(7, "Research", "KeyA"), shared.clone()],
             next_group_id: 10,
             dock_shrunk: Some(true),
-            dial_corner: Some("bottom_left".to_owned()),
             ..WindowSnapshot::default()
         }],
         closed_tabs: vec![ClosedTab {
@@ -173,7 +171,6 @@ fn the_file_names_the_new_fields() {
         groups: vec![keyed(7, "Research", "KeyA")],
         next_group_id: 8,
         dock_shrunk: Some(false),
-        dial_corner: Some("top_right".to_owned()),
         ..WindowSnapshot::default()
     }]);
 
@@ -187,7 +184,6 @@ fn the_file_names_the_new_fields() {
     assert_eq!(window["groups"][0]["key"], "KeyA");
     assert_eq!(window["next_group_id"], 8);
     assert_eq!(window["dock_shrunk"], false);
-    assert_eq!(window["dial_corner"], "top_right");
 }
 
 #[test]
@@ -203,13 +199,7 @@ fn a_snapshot_without_groups_writes_none_of_the_new_fields() {
 
     let json = serde_json::to_string(&session).expect("serialise");
 
-    for field in [
-        "group",
-        "groups",
-        "next_group_id",
-        "dock_shrunk",
-        "dial_corner",
-    ] {
+    for field in ["group", "groups", "next_group_id", "dock_shrunk"] {
         assert!(
             !json.contains(&format!("\"{field}\"")),
             "{field} is written only when it says something: {json}"
@@ -243,7 +233,6 @@ fn an_old_file_loads_without_groups() {
     assert!(window.groups.is_empty());
     assert_eq!(window.next_group_id, 0);
     assert_eq!(window.dock_shrunk, None);
-    assert_eq!(window.dial_corner, None);
     assert_eq!(tab_groups(window), vec![None, None]);
     assert_eq!(session.closed_tabs[0].group, None);
     assert_eq!(session.closed_tabs[0].tab.group, None);
@@ -648,7 +637,7 @@ fn an_invalid_key_does_not_take_up_a_valid_one() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Rule 7 and 8: the id counter, the dial corner
+// Rule 7: the id counter
 
 fn counter(next_group_id: u64, groups: Vec<GroupSnapshot>, tabs: Vec<TabSnapshot>) -> u64 {
     settled(WindowSnapshot {
@@ -714,102 +703,14 @@ fn the_id_counter_never_passes_i32_max() {
 }
 
 #[test]
-fn the_dial_corner_is_one_of_four_names_or_nothing() {
-    let corner = |raw: Option<&str>| {
-        settled(WindowSnapshot {
-            tabs: vec![tab(1)],
-            dial_corner: raw.map(str::to_owned),
-            ..WindowSnapshot::default()
-        })
-        .dial_corner
-    };
-
-    for name in ["top_left", "top_right", "bottom_left", "bottom_right"] {
-        assert_eq!(corner(Some(name)).as_deref(), Some(name));
-    }
-    assert_eq!(corner(None), None);
-    for bad in [
-        "",
-        "center",
-        "TopLeft",
-        "top-left",
-        "TOP_LEFT",
-        "top_left ",
-        "left",
-    ] {
-        assert_eq!(corner(Some(bad)), None, "{bad:?}");
-    }
-    assert_eq!(corner(Some(&"t".repeat(1024 * 1024))), None);
-}
-
-/// The dial's corner names are written in two places: the variants of `DialCorner`, the corner the
-/// user chose in `settings.json`, and the names the session file keeps for the corner a window's
-/// dial was dragged to (`DIAL_CORNERS`, kept private to the session). A corner that one file can
-/// name and the other cannot would be lost when it moves from one to the other, so the two sets
-/// are pinned together: every `DialCorner` name survives the session file, and every name the
-/// session file keeps reads back as that same `DialCorner`.
-#[test]
-fn the_session_keeps_the_name_of_every_settings_corner_and_the_settings_read_it_back() {
-    // An exhaustive match, so that a fifth corner does not compile until it is listed here, and
-    // so reaches the session file's list and the checks below.
-    fn position(corner: DialCorner) -> usize {
-        match corner {
-            DialCorner::TopLeft => 0,
-            DialCorner::TopRight => 1,
-            DialCorner::BottomLeft => 2,
-            DialCorner::BottomRight => 3,
-        }
-    }
-    let all = [
-        DialCorner::TopLeft,
-        DialCorner::TopRight,
-        DialCorner::BottomLeft,
-        DialCorner::BottomRight,
-    ];
-
-    let mut names = Vec::new();
-    for (index, corner) in all.into_iter().enumerate() {
-        assert_eq!(position(corner), index, "{corner:?} is out of order here");
-        let name = match serde_json::to_value(corner).expect("serialise") {
-            serde_json::Value::String(name) => name,
-            other => panic!("{corner:?} is written as {other}, not as a string"),
-        };
-        let kept = settled(WindowSnapshot {
-            tabs: vec![tab(1)],
-            dial_corner: Some(name.clone()),
-            ..WindowSnapshot::default()
-        })
-        .dial_corner;
-        assert_eq!(
-            kept.as_deref(),
-            Some(name.as_str()),
-            "the session file drops the corner {corner:?} that the settings call {name:?}"
-        );
-        let read: DialCorner = serde_json::from_value(serde_json::Value::String(name.clone()))
-            .expect("the settings read the name the session keeps");
-        assert_eq!(read, corner, "{name:?}");
-        names.push(name);
-    }
-    names.sort();
-    names.dedup();
-    assert_eq!(
-        names.len(),
-        all.len(),
-        "two corners share a name: {names:?}"
-    );
-}
-
-#[test]
-fn the_dock_flag_and_the_corner_are_carried_through_unchanged() {
+fn the_tab_pills_size_is_carried_through_unchanged() {
     for shrunk in [None, Some(false), Some(true)] {
         let window = settled(WindowSnapshot {
             tabs: vec![tab(1)],
             dock_shrunk: shrunk,
-            dial_corner: Some("bottom_right".to_owned()),
             ..WindowSnapshot::default()
         });
         assert_eq!(window.dock_shrunk, shrunk);
-        assert_eq!(window.dial_corner.as_deref(), Some("bottom_right"));
     }
 }
 
@@ -873,7 +774,6 @@ fn messy() -> SessionSnapshot {
                 ],
                 next_group_id: 2,
                 dock_shrunk: Some(true),
-                dial_corner: Some("Middle".to_owned()),
                 ..WindowSnapshot::default()
             },
             WindowSnapshot {
@@ -1204,7 +1104,6 @@ fn the_store_saves_and_restores_groups() {
             ],
             next_group_id: 12,
             dock_shrunk: Some(true),
-            dial_corner: Some("top_left".to_owned()),
             ..WindowSnapshot::default()
         }],
         closed_tabs: vec![closed_in(5, Some(keyed(4, "Research", "KeyA")), 1, 1_000)],
@@ -1259,7 +1158,6 @@ fn the_store_sanitizes_the_groups_of_a_file_it_reads() {
     assert_eq!(window.groups[0].colour, "blue");
     assert_eq!(tab_groups(window), vec![Some(1), None]);
     assert_eq!(window.next_group_id, 2);
-    assert_eq!(window.dial_corner, None);
 }
 
 // ---------------------------------------------------------------------------------------------

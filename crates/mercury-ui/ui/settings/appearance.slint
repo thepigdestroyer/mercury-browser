@@ -51,33 +51,21 @@ export global AppearanceUi {
     // Layout: 0 Mercury, 1 Classic.
     in-out property <int> layout-index;
 
-    // Group dock: the switch of the chosen layout (`dock` or `dock_in_classic`), its note, and where it starts
-    // (0 open, 1 shrunk).
+    // Tab bar: the switch of the chosen layout (`dock` or `dock_in_classic`), its note, and how it starts
+    // (0 full size, 1 small).
     in-out property <bool> dock;
     in property <string> dock-note;
     in-out property <int> dock-starts-index;
 
-    in-out property <bool> ring;
-    in-out property <bool> orbit;
-    // Pinch to open Orbit; only usable while Orbit is on.
-    in-out property <bool> orbit-pinch;
-    in property <bool> orbit-pinch-enabled: true;
     // Group keys (⌥ + letter): `keys.enabled`.
     in-out property <bool> keys;
-    in-out property <bool> dial;
-    // The dial's corner: 0 top left, 1 top right, 2 bottom left, 3 bottom right; only usable while the dial is on.
-    in-out property <int> dial-corner-index;
-    in property <bool> dial-corner-enabled: true;
-    // Memory for Orbit previews: the choices as text ("128 MB") and the chosen one.
-    in property <[string]> snapshot-cap-choices;
-    in-out property <int> snapshot-cap-index;
 
     // The one note that says the tab-group interface is not in yet; empty when it is.
     in property <string> note;
 
-    // A switch: "dock", "ring", "orbit", "orbit-pinch", "keys", "dial", and its new state.
+    // A switch: "dock" or "keys", and its new state.
     callback toggled(string, bool);
-    // A list: "layout", "dock-starts", "dial-corner", "snapshot-cap", "palette", and the chosen index.
+    // A list: "layout", "dock-starts" or "palette", and the chosen index.
     callback chosen(string, int);
 }
 
@@ -113,19 +101,14 @@ component FocusRing inherits Rectangle {
 }
 
 // A small drawing of one layout: the window's bars as plain shapes, no image file. Mercury has the toolbar on
-// top with the hub and the group dock at the bottom; Classic has the tab strip with group labels above the
-// toolbar and no dock. Decorative: hidden from assistive technology (the card says it in words).
+// top and the tab bar over the page; Classic has the tab strip with group labels above the toolbar.
+// Decorative: hidden from assistive technology (the card says it in words).
 component LayoutDrawing inherits Rectangle {
     in property <bool> classic;
 
     property <length> strip: root.classic ? 15px : 0px;
     property <length> toolbar: 17px;
-    property <[color]> chips: [
-        ChromePalette.accent,
-        ChromePalette.text-secondary,
-        ChromePalette.info-border,
-        ChromePalette.field-border,
-    ];
+    property <[color]> planets: [#b9562a, #a79c8b, #d9a553, #2f86dd];
 
     background: ChromePalette.window-background;
     border-radius: 5px;
@@ -173,7 +156,7 @@ component LayoutDrawing inherits Rectangle {
         }
     }
 
-    // The toolbar: the buttons, the hub (Mercury only) and the address field.
+    // The toolbar: the buttons and the address field.
     Rectangle {
         y: root.strip;
         width: parent.width;
@@ -189,17 +172,8 @@ component LayoutDrawing inherits Rectangle {
             background: ChromePalette.button-label;
         }
 
-        if !root.classic: Rectangle {
-            x: 34px;
-            y: (parent.height - 8px) / 2;
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            background: ChromePalette.accent;
-        }
-
         Rectangle {
-            x: root.classic ? 34px : 48px;
+            x: 34px;
             y: (parent.height - 10px) / 2;
             width: parent.width - self.x - 12px;
             height: 10px;
@@ -255,24 +229,24 @@ component LayoutDrawing inherits Rectangle {
             background: ChromePalette.field-background;
         }
 
-        // Mercury: the group dock, a capsule at the bottom with a chip for each group.
+        // Mercury: the tab bar, a pill over the page with a planet for each group.
         if !root.classic: Rectangle {
-            width: parent.width * 0.62;
-            height: 13px;
+            width: 58px;
+            height: 15px;
             x: (parent.width - self.width) / 2;
-            y: parent.height - self.height - 5px;
-            border-radius: 6.5px;
+            y: parent.height - self.height - 6px;
+            border-radius: 7.5px;
             border-width: 1px;
             border-color: ChromePalette.toolbar-divider;
             background: ChromePalette.toolbar-background;
 
-            for chip[index] in root.chips: Rectangle {
-                x: 8px + index * (parent.width - 16px) / 4;
-                y: (parent.height - 5px) / 2;
-                width: (parent.width - 16px) / 4 - 4px;
-                height: 5px;
-                border-radius: 2.5px;
-                background: chip;
+            for planet[index] in root.planets: Rectangle {
+                x: 7px + index * 12px;
+                y: (parent.height - 8px) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: planet;
             }
         }
     }
@@ -414,7 +388,7 @@ component LayoutCards inherits Rectangle {
         width: root.wide ? (root.width - root.gap) / 2 : root.width;
         height: root.card-height;
         label: "Mercury (default)";
-        description: "Toolbar on top, group dock at the bottom";
+        description: "Toolbar on top, tab bar over the page";
         classic: false;
         index: 0;
         count: 2;
@@ -722,13 +696,12 @@ component PaletteCards inherits Rectangle {
 
 // A switch with its label and a note under it. The switch is an outline when off and accent-filled when on; its knob
 // is the primary button's text colour on the accent. Pressing it from assistive technology does what a click does,
-// and nothing while it is disabled. A dependent control is `indented`, under the text of its parent.
+// and nothing while it is disabled.
 component SwitchRow inherits Rectangle {
     in property <string> label;
     in property <string> note;
     in-out property <bool> checked;
     in property <bool> enabled: true;
-    in property <bool> indented: false;
     callback toggled(bool);
 
     height: row.preferred-height;
@@ -752,7 +725,6 @@ component SwitchRow inherits Rectangle {
     }
 
     row := HorizontalLayout {
-        padding-left: root.indented ? 52px : 0px;
         padding-top: 1px;
         padding-bottom: 1px;
         spacing: 12px;
@@ -820,8 +792,8 @@ component SwitchRow inherits Rectangle {
     }
 
     if focus.has-focus: FocusRing {
-        x: root.indented ? 52px - self.outset : -self.outset;
-        target-width: parent.width - (root.indented ? 52px : 0px);
+        x: -self.outset;
+        target-width: parent.width;
         target-height: parent.height;
         outset: 4px;
         corner: 8px;
@@ -922,7 +894,7 @@ export component AppearanceSection inherits VerticalLayout {
     }
 
     SwitchRow {
-        label: "Group dock";
+        label: "Tab bar";
         note: AppearanceUi.dock-note;
         checked <=> AppearanceUi.dock;
         toggled(on) => {
@@ -932,41 +904,12 @@ export component AppearanceSection inherits VerticalLayout {
 
     SubChoiceRow {
         label: "Starts";
-        control-label: "Dock starts";
-        model: ["Open", "Shrunk"];
+        control-label: "Tab bar starts";
+        model: ["Full size", "Small"];
         enabled: AppearanceUi.dock;
         current-index <=> AppearanceUi.dock-starts-index;
         selected(index) => {
             AppearanceUi.chosen("dock-starts", index);
-        }
-    }
-
-    SwitchRow {
-        label: "Ring from the toolbar hub";
-        note: "Click the hub or hold Control-Tab. Search, status flags and ⌥ keys.";
-        checked <=> AppearanceUi.ring;
-        toggled(on) => {
-            AppearanceUi.toggled("ring", on);
-        }
-    }
-
-    SwitchRow {
-        label: "Orbit overview";
-        note: "⌥⌘E, or “See everything” in the ring.";
-        checked <=> AppearanceUi.orbit;
-        toggled(on) => {
-            AppearanceUi.toggled("orbit", on);
-        }
-    }
-
-    SwitchRow {
-        indented: true;
-        label: "Pinch to open Orbit";
-        note: "Pinch in on a page at 100% zoom.";
-        enabled: AppearanceUi.orbit-pinch-enabled;
-        checked <=> AppearanceUi.orbit-pinch;
-        toggled(on) => {
-            AppearanceUi.toggled("orbit-pinch", on);
         }
     }
 
@@ -979,67 +922,7 @@ export component AppearanceSection inherits VerticalLayout {
         }
     }
 
-    SwitchRow {
-        label: "Corner dial";
-        note: "Group colour and page loading in a corner; fans out into the ring.";
-        checked <=> AppearanceUi.dial;
-        toggled(on) => {
-            AppearanceUi.toggled("dial", on);
-        }
-    }
-
-    SubChoiceRow {
-        label: "Corner";
-        control-label: "Dial corner";
-        model: ["Top left", "Top right", "Bottom left", "Bottom right"];
-        enabled: AppearanceUi.dial-corner-enabled;
-        current-index <=> AppearanceUi.dial-corner-index;
-        selected(index) => {
-            AppearanceUi.chosen("dial-corner", index);
-        }
-    }
-
-    // Memory for Orbit previews: a title and note on the left, the sizes on the right.
-    HorizontalLayout {
-        spacing: 12px;
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            spacing: 2px;
-
-            Text {
-                text: "Memory for Orbit previews";
-                color: Palette.foreground;
-                font-size: 13px;
-                font-weight: 600;
-                wrap: word-wrap;
-                accessible-role: none;
-            }
-
-            Note {
-                text: "The most memory Orbit's tab previews may use.";
-                accessible-role: none;
-            }
-        }
-
-        VerticalLayout {
-            alignment: start;
-
-            ComboBox {
-                width: 130px;
-                accessible-label: "Memory for Orbit previews";
-                accessible-description: "The most memory Orbit's tab previews may use.";
-                model: AppearanceUi.snapshot-cap-choices;
-                current-index <=> AppearanceUi.snapshot-cap-index;
-                selected => {
-                    AppearanceUi.chosen("snapshot-cap", self.current-index);
-                }
-            }
-        }
-    }
-
     Note {
-        text: "Classic keeps every control above: the hub, the ring, Orbit and group keys all work there too. The dock has its own switch in each layout.";
+        text: "Group keys work in both layouts. The tab bar has its own switch in each.";
     }
 }

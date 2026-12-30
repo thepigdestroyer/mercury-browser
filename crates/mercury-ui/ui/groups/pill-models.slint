@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The rows of the tab pill. `src/tab_pill.rs` fills them in.
+
+// What the panel above the bar shows: the current group's tabs, a group's menu or a tab's menu.
+export enum PillPanel { closed, tabs, group, tab }
+
+export enum PillCommand { new-group, move-to-group, leave-group, duplicate, close-tab, ungroup, close-group }
+
+// A planet of the bar: a tab group or, with the id -1, the tabs that are in no group.
+export struct PillPlanet {
+    id: int,
+    name: string,
+    // Drawn for the screen's own pixels, for the full bar and for the small one.
+    picture: image,
+    small-picture: image,
+    size: length,
+    active: bool,
+    audible: bool,
+    // The letter that goes to the group, while the keys show.
+    key: string,
+    label: string,
+}
+
+export struct PillTab {
+    id: int,
+    title: string,
+    host: string,
+    favicon: image,
+    // Stand in for a page without an icon.
+    letter: string,
+    shade: color,
+    active: bool,
+    loading: bool,
+    audible: bool,
+    muted: bool,
+    // The digit that goes to the tab, while the keys show.
+    key: string,
+    label: string,
+}
+
+// A line of a menu. `target` is the group that `move-to-group` moves the tab to.
+export struct PillAction {
+    command: PillCommand,
+    target: int,
+    label: string,
+    picture: image,
+    danger: bool,
+    separator-before: bool,
+}
+
+// A colour a group can have, shown as its planet.
+export struct PillSwatch {
+    id: int,
+    name: string,
+    picture: image,
+    chosen: bool,
+}

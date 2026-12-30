@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 
-//! F6 and ⇧F6: the focus-region order (lane brief `lane-input-hooks-brief.md` D20; SPEC §5
-//! "Group dock: F6 reaches it"; R12 §7 item 4).
+//! F6 and ⇧F6: the focus-region order.
 //!
 //! F6 moves the keyboard focus through the regions of the window in the order of [`Region`]:
-//! address field, toolbar, tab strip, dock, page; ⇧F6 goes the other way. This module decides
+//! address field, tab strip, tab pill, page; ⇧F6 goes the other way. This module decides
 //! *which key* and *which region*; the `FocusHost` (layout-switch) knows what is on screen and
 //! how to focus it. Everything here takes plain values, so it is tested without a window.
 //!
-//! The hook in `keyboard.rs` passes F6 on unchanged when no host is registered, Orbit is open, a
-//! sheet or popup has the keys, or an IME composition is open (D20); this module has no opinion on
+//! The hook in `keyboard.rs` passes F6 on unchanged when no host is registered, a sheet or popup
+//! has the keys, or an IME composition is open; this module has no opinion on
 //! those, the hook checks them before calling [`run`].
 
 use slint::winit_030::winit;
@@ -41,7 +40,7 @@ pub(crate) fn f6_key(
 /// The region F6 moves to. `available` is what the host reports; `current` is where the focus is.
 ///
 /// Regions are visited in [`Region`] order and wrap around. When `current` is not in `available`
-/// (a popup has the focus, or the dock just vanished under it) the move continues from where
+/// (a popup has the focus, or the tab pill just vanished under it) the move continues from where
 /// `current` would sit in the order: the next available region after it going forward, the
 /// previous one going backwards; with no `current` it goes to the first (forward) or the last
 /// (backwards) region. A single available region is its own successor; an empty list gives `None`.
@@ -144,13 +143,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [Region; 5] = [
-        Region::Address,
-        Region::Toolbar,
-        Region::Tabs,
-        Region::Dock,
-        Region::Page,
-    ];
+    const ALL: [Region; 4] = [Region::Address, Region::Tabs, Region::Pill, Region::Page];
 
     fn f6() -> PhysicalKey {
         PhysicalKey::Code(KeyCode::F6)
@@ -175,7 +168,7 @@ mod tests {
             .collect()
     }
 
-    /// The straight-line model: walk the five regions one step at a time, wrapping, until one is
+    /// The straight-line model: walk the regions one step at a time, wrapping, until one is
     /// available; written without any of `next_region`'s comparisons.
     fn model(available: &[Region], current: Option<Region>, backwards: bool) -> Option<Region> {
         if available.is_empty() {
@@ -191,14 +184,15 @@ mod tests {
             return order.into_iter().find(|region| listed(*region));
         };
         let start = ALL.iter().position(|region| *region == current).unwrap();
-        for step in 1..=5i32 {
+        let count = ALL.len() as i32;
+        for step in 1..=count {
             let offset = if backwards { -step } else { step };
-            let at = (start as i32 + offset).rem_euclid(5) as usize;
+            let at = (start as i32 + offset).rem_euclid(count) as usize;
             if listed(ALL[at]) {
                 return Some(ALL[at]);
             }
         }
-        unreachable!("a non-empty list has an available region within five steps")
+        unreachable!("a non-empty list has an available region within one round")
     }
 
     // ---- f6_key -------------------------------------------------------------------------
@@ -294,11 +288,11 @@ mod tests {
     #[test]
     fn next_region_matches_the_straight_line_model_for_every_subset_current_and_direction() {
         let mut checked = 0;
-        for mask in 1..32u32 {
+        for mask in 1..16u32 {
             let available = subset(mask);
             let mut currents: Vec<Option<Region>> = ALL.iter().map(|r| Some(*r)).collect();
             currents.push(None);
-            assert_eq!(currents.len(), 6);
+            assert_eq!(currents.len(), 5);
             for current in currents {
                 for backwards in [false, true] {
                     assert_eq!(
@@ -310,7 +304,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, 31 * 6 * 2);
+        assert_eq!(checked, 15 * 5 * 2);
     }
 
     #[test]
@@ -319,25 +313,25 @@ mod tests {
         let all = ALL.to_vec();
         assert_eq!(
             model(&all, Some(Region::Address), false),
-            Some(Region::Toolbar)
+            Some(Region::Tabs)
         );
         assert_eq!(model(&all, Some(Region::Address), true), Some(Region::Page));
         assert_eq!(
             model(&all, Some(Region::Page), false),
             Some(Region::Address)
         );
-        let no_tabs = vec![Region::Address, Region::Toolbar, Region::Dock, Region::Page];
+        let no_tabs = vec![Region::Address, Region::Pill, Region::Page];
         assert_eq!(
-            model(&no_tabs, Some(Region::Toolbar), false),
-            Some(Region::Dock)
+            model(&no_tabs, Some(Region::Address), false),
+            Some(Region::Pill)
         );
         assert_eq!(
             model(&no_tabs, Some(Region::Tabs), false),
-            Some(Region::Dock)
+            Some(Region::Pill)
         );
         assert_eq!(
             model(&no_tabs, Some(Region::Tabs), true),
-            Some(Region::Toolbar)
+            Some(Region::Address)
         );
     }
 
@@ -347,10 +341,10 @@ mod tests {
             next_region(&ALL, Some(Region::Page), false),
             Some(Region::Address)
         );
-        let some = [Region::Toolbar, Region::Dock];
+        let some = [Region::Tabs, Region::Pill];
         assert_eq!(
-            next_region(&some, Some(Region::Dock), false),
-            Some(Region::Toolbar)
+            next_region(&some, Some(Region::Pill), false),
+            Some(Region::Tabs)
         );
     }
 
@@ -360,23 +354,23 @@ mod tests {
             next_region(&ALL, Some(Region::Address), true),
             Some(Region::Page)
         );
-        let some = [Region::Toolbar, Region::Dock];
+        let some = [Region::Tabs, Region::Pill];
         assert_eq!(
-            next_region(&some, Some(Region::Toolbar), true),
-            Some(Region::Dock)
+            next_region(&some, Some(Region::Tabs), true),
+            Some(Region::Pill)
         );
     }
 
     #[test]
     fn unavailable_regions_are_skipped() {
-        let no_tabs = [Region::Address, Region::Toolbar, Region::Dock, Region::Page];
+        let no_tabs = [Region::Address, Region::Pill, Region::Page];
         assert_eq!(
-            next_region(&no_tabs, Some(Region::Toolbar), false),
-            Some(Region::Dock)
+            next_region(&no_tabs, Some(Region::Address), false),
+            Some(Region::Pill)
         );
         assert_eq!(
-            next_region(&no_tabs, Some(Region::Dock), true),
-            Some(Region::Toolbar)
+            next_region(&no_tabs, Some(Region::Pill), true),
+            Some(Region::Address)
         );
     }
 
@@ -404,32 +398,32 @@ mod tests {
     fn with_no_current_region_forward_goes_to_the_first_and_backwards_to_the_last() {
         assert_eq!(next_region(&ALL, None, false), Some(Region::Address));
         assert_eq!(next_region(&ALL, None, true), Some(Region::Page));
-        let some = [Region::Toolbar, Region::Tabs, Region::Dock];
-        assert_eq!(next_region(&some, None, false), Some(Region::Toolbar));
-        assert_eq!(next_region(&some, None, true), Some(Region::Dock));
+        let some = [Region::Tabs, Region::Pill];
+        assert_eq!(next_region(&some, None, false), Some(Region::Tabs));
+        assert_eq!(next_region(&some, None, true), Some(Region::Pill));
     }
 
     #[test]
     fn a_current_region_that_is_not_listed_continues_from_its_place_in_the_order() {
-        // the Dock was focused and has just gone (shrunk away, layout changed)
-        let no_dock = [Region::Address, Region::Toolbar, Region::Tabs, Region::Page];
+        // the pill was focused and has just gone (the layout changed)
+        let no_pill = [Region::Address, Region::Tabs, Region::Page];
         assert_eq!(
-            next_region(&no_dock, Some(Region::Dock), false),
+            next_region(&no_pill, Some(Region::Pill), false),
             Some(Region::Page),
-            "forward: the first available region after the Dock"
+            "forward: the first available region after the pill"
         );
         assert_eq!(
-            next_region(&no_dock, Some(Region::Dock), true),
+            next_region(&no_pill, Some(Region::Pill), true),
             Some(Region::Tabs),
-            "backwards: the last available region before the Dock"
+            "backwards: the last available region before the pill"
         );
         // past either end the move wraps
-        let only_early = [Region::Address, Region::Toolbar];
+        let only_early = [Region::Address, Region::Tabs];
         assert_eq!(
             next_region(&only_early, Some(Region::Page), false),
             Some(Region::Address)
         );
-        let only_late = [Region::Dock, Region::Page];
+        let only_late = [Region::Pill, Region::Page];
         assert_eq!(
             next_region(&only_late, Some(Region::Address), true),
             Some(Region::Page)
@@ -439,12 +433,12 @@ mod tests {
     #[test]
     fn an_unsorted_or_repeated_list_gives_the_same_answer_as_a_sorted_one() {
         // the host promises Region order; the function does not depend on it
-        let messy = [Region::Page, Region::Toolbar, Region::Page, Region::Address];
-        let sorted = [Region::Address, Region::Toolbar, Region::Page];
+        let messy = [Region::Page, Region::Tabs, Region::Page, Region::Address];
+        let sorted = [Region::Address, Region::Tabs, Region::Page];
         for current in [
             None,
             Some(Region::Address),
-            Some(Region::Tabs),
+            Some(Region::Pill),
             Some(Region::Page),
         ] {
             for backwards in [false, true] {
@@ -488,37 +482,23 @@ mod tests {
     }
 
     #[test]
-    fn run_walks_through_all_five_regions_forward_and_wraps_in_ten_steps() {
+    fn run_walks_through_every_region_forward_and_wraps() {
         let host = FakeFocus::new(&ALL, Some(Region::Address));
-        for _ in 0..10 {
+        for _ in 0..8 {
             assert!(run(&host, false));
         }
-        let expected: Vec<Region> = [
-            Region::Toolbar,
-            Region::Tabs,
-            Region::Dock,
-            Region::Page,
-            Region::Address,
-        ]
-        .repeat(2);
+        let expected = [Region::Tabs, Region::Pill, Region::Page, Region::Address].repeat(2);
         assert_eq!(*host.focused.borrow(), expected);
         assert_eq!(host.current(), Some(Region::Address));
     }
 
     #[test]
-    fn run_walks_through_all_five_regions_backwards_and_wraps_in_ten_steps() {
+    fn run_walks_through_every_region_backwards_and_wraps() {
         let host = FakeFocus::new(&ALL, Some(Region::Address));
-        for _ in 0..10 {
+        for _ in 0..8 {
             assert!(run(&host, true));
         }
-        let expected: Vec<Region> = [
-            Region::Page,
-            Region::Dock,
-            Region::Tabs,
-            Region::Toolbar,
-            Region::Address,
-        ]
-        .repeat(2);
+        let expected = [Region::Page, Region::Pill, Region::Tabs, Region::Address].repeat(2);
         assert_eq!(*host.focused.borrow(), expected);
     }
 
@@ -549,16 +529,14 @@ mod tests {
 
     #[test]
     fn run_skips_what_the_host_does_not_have() {
-        let host = FakeFocus::new(
-            &[Region::Address, Region::Toolbar, Region::Dock, Region::Page],
-            Some(Region::Toolbar),
-        );
+        let regions = [Region::Address, Region::Pill, Region::Page];
+        let host = FakeFocus::new(&regions, Some(Region::Address));
         assert!(run(&host, false));
         assert!(run(&host, false));
         assert!(run(&host, true));
         assert_eq!(
             *host.focused.borrow(),
-            vec![Region::Dock, Region::Page, Region::Dock]
+            vec![Region::Pill, Region::Page, Region::Pill]
         );
     }
 

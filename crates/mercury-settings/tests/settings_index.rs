@@ -173,7 +173,7 @@ fn matching_ignores_case() {
 #[test]
 fn every_word_must_match() {
     assert!(settings_index::search("home https").is_empty());
-    assert!(settings_index::search("cookies orbit dial").is_empty());
+    assert!(settings_index::search("cookies palette zoom").is_empty());
 }
 
 #[test]
@@ -206,11 +206,11 @@ fn a_title_match_ranks_above_a_keyword_match() {
 #[test]
 fn the_fields_rank_title_then_keyword_then_section_then_id() {
     // Each query matches its row through one field only: theme's title, a keyword of the
-    // suggestions row, the Privacy section title, and snapshot-cap's id part.
+    // suggestions row, the Privacy section title, and auto-close-after's id part.
     let title = first("theme").score;
     let keyword = first("autocomplete").score;
     let section = first("privacy").score;
-    let id = first("snapshot").score;
+    let id = first("after").score;
     assert!(title > keyword, "title {title} <= keyword {keyword}");
     assert!(keyword > section, "keyword {keyword} <= section {section}");
     assert!(section > id, "section {section} <= id {id}");
@@ -254,10 +254,10 @@ fn an_id_word_finds_its_rows() {
 
 #[test]
 fn an_id_part_matches_alone() {
-    // "snapshot" is in snapshot-cap's id only: not its title, keywords or section. A query
+    // "after" is in auto-close-after's id only: not its title, keywords or section. A query
     // that also matched a keyword would stay green with the id branch removed.
-    assert_eq!(ids("snapshot"), ["snapshot-cap"]);
-    assert_eq!(ids("snap"), ["snapshot-cap"]);
+    assert_eq!(ids("after"), ["auto-close-after"]);
+    assert_eq!(ids("aft"), ["auto-close-after"]);
 }
 
 #[test]
@@ -289,10 +289,10 @@ fn hits_are_ordered_by_score_and_capped() {
             "new-tab-becomes-active",
             "warn-before-quitting",
             "palette",
-            "ring",
-            "orbit",
-            "orbit-pinch",
             "keys",
+            "show-beside-names",
+            "capture",
+            "hold",
         ]
     );
     assert!(hits.windows(2).all(|pair| pair[0].score >= pair[1].score));

@@ -3,8 +3,8 @@
 
 //! The ⌥ hook: what `keyboard.rs` calls so that the `mercury-option-keys` machine gets every key
 //! and modifier change, the focus, the groups and the settings, and its answer decides
-//! `PreventDefault`, a switch of group or tab, and the "Switch group" card (lane input-hooks,
-//! brief `lane-input-hooks-brief.md` D1, D2, D4, D5, D9 to D11, D15, D16).
+//! `PreventDefault`, a switch of group or tab, and what the tab pill shows of the
+//! groups' keys (`input_hooks::CardHost`, "the card" below).
 //!
 //! # API for the winit closure (item 3)
 //!
@@ -12,10 +12,9 @@
 //!
 //! | Call | When | Answer |
 //! | --- | --- | --- |
-//! | [`key`] | every `KeyboardInput`, first in the arm (D7) | `true`: `PreventDefault` |
+//! | [`key_parts`] | every `KeyboardInput`, first in the arm (D7) | `true`: `PreventDefault` |
 //! | [`modifiers`] | every `ModifiersChanged` | nothing (modifier changes are never consumed) |
 //! | [`reset`] | `Focused(false)`, `CloseRequested`, `Occluded(true)` (D4) | nothing |
-//! | [`card_event`] | what the card's Slint callbacks do (`input_hooks::card_*`) | nothing |
 //! | [`set_settings`], [`settings`] | `input_hooks::follow_settings` | the current [`HookSettings`] |
 //!
 //! A tab change that the hook did not cause also resets the machine (D4): every call above
@@ -40,12 +39,12 @@ use mercury_option_keys::{
     Target,
 };
 use mercury_settings::Settings;
-use mercury_ui::{MainWindow, orbit_view};
+use mercury_ui::MainWindow;
 use slint::winit_030::winit;
 use slint::{ComponentHandle, Timer, TimerMode};
 use talaria_core::{BrowserController, GroupId, TabId};
-use winit::event::{ElementState, KeyEvent};
-use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::event::ElementState;
+use winit::keyboard::{ModifiersState, PhysicalKey};
 
 use crate::option_keys::{clock_now, event_from_parts, mods_from_winit, poll_delay, with_machine};
 
@@ -60,10 +59,6 @@ pub(crate) struct HookSettings {
     /// The machine's configuration as the settings give it. The hook turns `enabled` off while
     /// no `CardHost` is registered (D5).
     pub(crate) config: Config,
-    /// `tab_groups.orbit_pinch`: a pinch that closes on an unzoomed page opens Orbit.
-    pub(crate) orbit_pinch: bool,
-    /// `tab_groups.orbit`.
-    pub(crate) orbit: bool,
 }
 
 impl Default for HookSettings {
@@ -71,8 +66,6 @@ impl Default for HookSettings {
     fn default() -> Self {
         Self {
             config: Config::default(),
-            orbit_pinch: true,
-            orbit: true,
         }
     }
 }
@@ -82,8 +75,6 @@ impl HookSettings {
         let groups = &settings.appearance.tab_groups;
         Self {
             config: Config::from(&groups.keys),
-            orbit_pinch: groups.orbit_pinch,
-            orbit: groups.orbit,
         }
     }
 }
@@ -354,39 +345,6 @@ pub(crate) fn next_timer_delay(deadline: Option<Duration>, now: Duration) -> Opt
     poll_delay(deadline, now)
 }
 
-/// Orbit's key for a winit logical key (D11): `Escape`, `Enter`, the arrows, `n` and `N` as `N`,
-/// `/` as `Slash`, every other single printable character as `Char`, anything else `None`.
-/// A control character is not printable: it never starts a search.
-pub(crate) fn orbit_key_from_winit(key: &Key) -> Option<orbit_view::Key> {
-    match key {
-        Key::Named(NamedKey::Escape) => Some(orbit_view::Key::Escape),
-        Key::Named(NamedKey::Enter) => Some(orbit_view::Key::Enter),
-        Key::Named(NamedKey::ArrowUp) => Some(orbit_view::Key::Up),
-        Key::Named(NamedKey::ArrowDown) => Some(orbit_view::Key::Down),
-        Key::Named(NamedKey::ArrowLeft) => Some(orbit_view::Key::Left),
-        Key::Named(NamedKey::ArrowRight) => Some(orbit_view::Key::Right),
-        Key::Character(text) => {
-            let mut chars = text.chars();
-            match (chars.next(), chars.next()) {
-                (Some('n' | 'N'), None) => Some(orbit_view::Key::N),
-                (Some('/'), None) => Some(orbit_view::Key::Slash),
-                (Some(c), None) if !c.is_control() => Some(orbit_view::Key::Char(c)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn orbit_mods_from_winit(state: ModifiersState) -> orbit_view::Mods {
-    orbit_view::Mods {
-        command: state.super_key(),
-        shift: state.shift_key(),
-        alt: state.alt_key(),
-        control: state.control_key(),
-    }
-}
-
 /// What the hook reads from a controller. `inputs` is `(text_input_focused, web_view_focused)`
 /// when the caller knows the focus; the groups are read only when asked (they cost a pass over the
 /// tabs).
@@ -545,29 +503,9 @@ fn read_world(
     }
 }
 
-/// A key event. `true` consumes it (`PreventDefault`): it is neither forwarded to the page nor to
-/// Slint. A synthetic event (winit replaying held keys at focus gain) is never consumed.
-pub(crate) fn key(
-    window: &MainWindow,
-    controller: &Rc<RefCell<BrowserController>>,
-    web_view_focused: bool,
-    event: &KeyEvent,
-    modifiers: ModifiersState,
-    is_synthetic: bool,
-) -> bool {
-    key_parts(
-        window,
-        controller,
-        web_view_focused,
-        &event.physical_key,
-        event.state,
-        event.repeat,
-        modifiers,
-        is_synthetic,
-    )
-}
-
-/// [`key`] over the parts of a winit key event (one cannot be built in a test).
+/// A key event, in parts (winit's own cannot be built in a test). `true` consumes it
+/// (`PreventDefault`): it is neither forwarded to the page nor to Slint. A synthetic event (winit
+/// replaying held keys at focus gain) is never consumed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn key_parts(
     window: &MainWindow,
@@ -621,22 +559,6 @@ pub(crate) fn reset(window: &MainWindow, controller: &Rc<RefCell<BrowserControll
     reset_with(&mut LiveHost { window, controller }, clock_now(), &world);
 }
 
-/// An event from the card (a click, "Change keys…", the backdrop). The card callbacks of
-/// `input_hooks` call this; they have no key or focus to report.
-pub(crate) fn card_event(
-    window: &MainWindow,
-    controller: &Rc<RefCell<BrowserController>>,
-    event: Event,
-) {
-    let world = read_world(controller, None, true);
-    dispatch(
-        &mut LiveHost { window, controller },
-        clock_now(),
-        &world,
-        event,
-    );
-}
-
 /// Follows a changed setting: the machine gets the new configuration through `run` (D1).
 pub(crate) fn set_settings(settings: HookSettings) {
     set_settings_with(&mut DetachedHost, clock_now(), settings);
@@ -661,7 +583,7 @@ mod tests {
 
     use talaria_core::{GroupKey, TabActivation};
     use winit::event::ElementState;
-    use winit::keyboard::{KeyCode, NativeKey, PhysicalKey};
+    use winit::keyboard::{KeyCode, PhysicalKey};
 
     use super::*;
     use crate::option_keys::event_from_parts;
@@ -1222,7 +1144,6 @@ mod tests {
                     enabled: false,
                     ..Config::default()
                 },
-                ..HookSettings::default()
             },
         );
 
@@ -1555,26 +1476,6 @@ mod tests {
         assert_eq!(host.active(), host.controller.group_tabs(host.work)[1]);
     }
 
-    #[test]
-    fn a_chip_click_on_the_card_opens_that_tab() {
-        let _guard = test_guard();
-        let mut host = TestHost::new();
-        host.alt_down(0);
-        host.tick(400);
-        host.press(500, KeyCode::KeyS, ALT);
-
-        host.event(600, Event::ChipClicked { index: 2 });
-
-        assert_eq!(
-            host.activations(),
-            vec![Target::Tab {
-                group: host.work.value(),
-                index: 2
-            }]
-        );
-        assert_eq!(host.cards().last(), Some(&CardChange::Hide));
-    }
-
     // ---- focus_inputs (D2) ----------------------------------------------------------------
 
     #[test]
@@ -1897,20 +1798,16 @@ mod tests {
         let defaults = HookSettings::from_settings(&Settings::default());
         assert_eq!(defaults, HookSettings::default());
         assert_eq!(defaults.config, Config::default());
-        assert!(defaults.orbit && defaults.orbit_pinch);
 
         let mut settings = Settings::default();
         let groups = &mut settings.appearance.tab_groups;
         groups.keys.enabled = false;
         groups.keys.capture = mercury_option_keys::KeyCapture::Always;
         groups.keys.hold_ms = 700;
-        groups.orbit = false;
-        groups.orbit_pinch = false;
         let hook = HookSettings::from_settings(&settings);
         assert!(!hook.config.enabled);
         assert_eq!(hook.config.capture, mercury_option_keys::KeyCapture::Always);
         assert_eq!(hook.config.hold, ms(700));
-        assert!(!hook.orbit && !hook.orbit_pinch);
     }
 
     #[test]
@@ -1923,7 +1820,6 @@ mod tests {
             ms(10),
             HookSettings {
                 config: Config::new(true, Default::default(), ms(900)),
-                ..HookSettings::default()
             },
         );
         assert_eq!(settings().config.hold, ms(900));
@@ -1948,77 +1844,9 @@ mod tests {
                     enabled: false,
                     ..Config::default()
                 },
-                ..HookSettings::default()
             },
         );
 
         assert_eq!(host.cards(), vec![CardChange::Show, CardChange::Hide]);
-    }
-
-    // ---- Orbit's keys (D11) ---------------------------------------------------------------
-
-    #[test]
-    fn orbit_keys_from_winit() {
-        use orbit_view::Key as Orbit;
-        let named = Key::Named;
-        let character = |text: &str| Key::Character(text.into());
-        let table: Vec<(&str, Key, Option<Orbit>)> = vec![
-            ("Escape", named(NamedKey::Escape), Some(Orbit::Escape)),
-            ("Enter", named(NamedKey::Enter), Some(Orbit::Enter)),
-            ("Up", named(NamedKey::ArrowUp), Some(Orbit::Up)),
-            ("Down", named(NamedKey::ArrowDown), Some(Orbit::Down)),
-            ("Left", named(NamedKey::ArrowLeft), Some(Orbit::Left)),
-            ("Right", named(NamedKey::ArrowRight), Some(Orbit::Right)),
-            ("n", character("n"), Some(Orbit::N)),
-            ("N", character("N"), Some(Orbit::N)),
-            ("/", character("/"), Some(Orbit::Slash)),
-            ("a", character("a"), Some(Orbit::Char('a'))),
-            ("é", character("é"), Some(Orbit::Char('é'))),
-            ("F1", named(NamedKey::F1), None),
-            ("Dead", Key::Dead(Some('`')), None),
-            ("Dead(none)", Key::Dead(None), None),
-            ("Space", named(NamedKey::Space), None),
-            ("Tab", named(NamedKey::Tab), None),
-            (
-                "Unidentified",
-                Key::Unidentified(NativeKey::Unidentified),
-                None,
-            ),
-            ("two characters", character("ab"), None),
-            ("empty", character(""), None),
-            ("a control character", character("\u{3}"), None),
-        ];
-        for (name, key, expected) in table {
-            assert_eq!(orbit_key_from_winit(&key), expected, "{name}");
-        }
-    }
-
-    #[test]
-    fn orbit_mods_from_winit_maps_each_modifier() {
-        for bits in 0u8..16 {
-            let mut state = ModifiersState::empty();
-            if bits & 1 != 0 {
-                state |= ModifiersState::SUPER;
-            }
-            if bits & 2 != 0 {
-                state |= ModifiersState::SHIFT;
-            }
-            if bits & 4 != 0 {
-                state |= ModifiersState::ALT;
-            }
-            if bits & 8 != 0 {
-                state |= ModifiersState::CONTROL;
-            }
-            assert_eq!(
-                orbit_mods_from_winit(state),
-                orbit_view::Mods {
-                    command: bits & 1 != 0,
-                    shift: bits & 2 != 0,
-                    alt: bits & 4 != 0,
-                    control: bits & 8 != 0,
-                },
-                "bits {bits:04b}"
-            );
-        }
     }
 }

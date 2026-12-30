@@ -10,7 +10,7 @@ use mercury_appearance::palette::{Role, Scheme};
 use mercury_appearance::palettes::{self, hermes, mercury_b2, signal};
 use mercury_appearance::resolve::{AppearanceSettings, Layout, Repair, Resolved, resolve};
 use mercury_settings::{
-    DEFAULT_KEY_SEQUENCE, DEFAULT_PALETTE, DialCorner, DockStart, KeyCapture, LAYOUT_IDS, Settings,
+    DEFAULT_KEY_SEQUENCE, DEFAULT_PALETTE, DockStart, KeyCapture, LAYOUT_IDS, Settings,
 };
 
 /// Settings with this much changed from the defaults.
@@ -72,7 +72,7 @@ fn only_the_exact_ids_are_layouts() {
 // --- The defaults ---
 
 #[test]
-fn the_defaults_resolve_to_signal_with_the_dock_and_the_dial() {
+fn the_defaults_resolve_to_signal_with_the_tab_pill() {
     let resolved = clean(&AppearanceSettings::default());
     assert_eq!(resolved.layout, Layout::Mercury);
     assert_eq!(resolved.palette_light.id, signal::ID);
@@ -83,13 +83,7 @@ fn the_defaults_resolve_to_signal_with_the_dock_and_the_dial() {
     assert!(groups.dock);
     assert!(!groups.dock_in_classic);
     assert_eq!(groups.dock_starts, DockStart::Open);
-    assert!(groups.ring);
-    assert!(groups.orbit);
-    assert!(groups.orbit_pinch);
-    assert!(groups.dial);
-    assert_eq!(groups.dial_corner, DialCorner::BottomRight);
     assert_eq!(groups.key_hold, Duration::from_millis(400));
-    assert_eq!(groups.snapshot_cap_bytes, 128 * 1024 * 1024);
     let keys = &groups.keys;
     assert!(keys.enabled);
     assert_eq!(keys.capture, KeyCapture::OutsideTextOrHold);
@@ -114,7 +108,7 @@ fn the_default_settings_file_resolves_without_notes_and_its_colours_are_the_sign
     }
 }
 
-// --- The dock ---
+// --- The tab bar ---
 
 #[test]
 fn the_mercury_layout_follows_dock_and_the_classic_layout_follows_dock_in_classic() {
@@ -185,12 +179,6 @@ fn every_tab_group_setting_arrives_in_the_policy() {
         groups.dock = false;
         groups.dock_in_classic = true;
         groups.dock_starts = DockStart::Shrunk;
-        groups.ring = false;
-        groups.orbit = false;
-        groups.orbit_pinch = false;
-        groups.dial = false;
-        groups.dial_corner = DialCorner::TopLeft;
-        groups.snapshot_cap_mb = 512;
         groups.keys.enabled = false;
         groups.keys.capture = KeyCapture::Always;
         groups.keys.hold_ms = 750;
@@ -201,12 +189,6 @@ fn every_tab_group_setting_arrives_in_the_policy() {
     assert!(!policy.dock);
     assert!(policy.dock_in_classic);
     assert_eq!(policy.dock_starts, DockStart::Shrunk);
-    assert!(!policy.ring);
-    assert!(!policy.orbit);
-    assert!(!policy.orbit_pinch);
-    assert!(!policy.dial);
-    assert_eq!(policy.dial_corner, DialCorner::TopLeft);
-    assert_eq!(policy.snapshot_cap_bytes, 512 * 1024 * 1024);
     assert_eq!(policy.key_hold, Duration::from_millis(750));
     assert!(!policy.keys.enabled);
     assert_eq!(policy.keys.capture, KeyCapture::Always);
@@ -215,11 +197,7 @@ fn every_tab_group_setting_arrives_in_the_policy() {
 }
 
 #[test]
-fn the_edges_of_the_ranges_convert_exactly() {
-    for (mb, bytes) in [(32_u16, 33_554_432_u64), (1024, 1_073_741_824)] {
-        let appearance = settings(|a| a.tab_groups.snapshot_cap_mb = mb);
-        assert_eq!(clean(&appearance).tab_groups.snapshot_cap_bytes, bytes);
-    }
+fn the_edges_of_the_key_holds_range_convert_exactly() {
     for ms in [250_u16, 1000] {
         let appearance = settings(|a| a.tab_groups.keys.hold_ms = ms);
         assert_eq!(
@@ -450,21 +428,11 @@ fn an_unvalidated_layout_resolves_to_mercury_with_one_repair() {
 }
 
 #[test]
-fn out_of_range_numbers_resolve_to_the_defaults_with_one_repair_each_in_field_order() {
-    let appearance = settings(|a| {
-        a.tab_groups.snapshot_cap_mb = 31;
-        a.tab_groups.keys.hold_ms = 5000;
-    });
+fn an_out_of_range_key_hold_resolves_to_the_default_with_one_repair() {
+    let appearance = settings(|a| a.tab_groups.keys.hold_ms = 5000);
     let (resolved, repairs) = resolve(&appearance);
-    assert_eq!(resolved.tab_groups.snapshot_cap_bytes, 128 * 1024 * 1024);
     assert_eq!(resolved.tab_groups.key_hold, Duration::from_millis(400));
-    assert_eq!(
-        fields(&repairs),
-        [
-            "appearance.tab_groups.snapshot_cap_mb",
-            "appearance.tab_groups.keys.hold_ms"
-        ]
-    );
+    assert_eq!(fields(&repairs), ["appearance.tab_groups.keys.hold_ms"]);
 }
 
 #[test]
@@ -498,7 +466,6 @@ fn hostile_values_give_short_notes_and_a_usable_result() {
         a.layout = huge.clone();
         a.palette_light = huge.clone();
         a.palette_dark = format!("{huge}-");
-        a.tab_groups.snapshot_cap_mb = u16::MAX;
         a.tab_groups.keys.hold_ms = u16::MAX;
         a.tab_groups.keys.default_sequence = huge.clone();
     });
@@ -506,7 +473,7 @@ fn hostile_values_give_short_notes_and_a_usable_result() {
     assert_eq!(resolved.layout, Layout::Mercury);
     assert_eq!(resolved.palette_light.id, DEFAULT_PALETTE);
     assert_eq!(resolved.palette_dark.id, DEFAULT_PALETTE);
-    assert_eq!(repairs.len(), 6);
+    assert_eq!(repairs.len(), 5);
     for repair in &repairs {
         assert!(
             repair.reason.len() < 400,

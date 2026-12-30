@@ -157,7 +157,7 @@ impl OptionKeys {
         }
     }
 
-    /// What the card, the dock and the ring show now.
+    /// What the tab bar shows now.
     pub fn view(&self) -> CardView {
         match self.state {
             State::Overlay { group, tab } => CardView {

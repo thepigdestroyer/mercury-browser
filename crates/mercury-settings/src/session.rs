@@ -42,8 +42,6 @@ pub const MAX_GROUP_NAME_BYTES: usize = 64;
 /// The largest value the saved group-id counter may have: the interface carries group ids as
 /// `i32`.
 const MAX_GROUP_COUNTER: u64 = i32::MAX as u64;
-/// The corners the dial may sit in, as saved.
-const DIAL_CORNERS: [&str; 4] = ["top_left", "top_right", "bottom_left", "bottom_right"];
 
 /// Everything needed to put the windows and tabs back.
 ///
@@ -104,14 +102,9 @@ pub struct WindowSnapshot {
     /// a different group later. Zero in a file without groups.
     #[serde(skip_serializing_if = "is_zero")]
     pub next_group_id: u64,
-    /// Whether the group dock was shrunk. Saved and restored, not interpreted by this crate.
+    /// Whether the tab pill was kept small. Saved and restored, not interpreted by this crate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dock_shrunk: Option<bool>,
-    /// The corner the group dial sat in: `top_left`, `top_right`, `bottom_left` or
-    /// `bottom_right`. Saved and restored, not interpreted by this crate; any other value is
-    /// dropped by [`SessionSnapshot::sanitized`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dial_corner: Option<String>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -255,9 +248,7 @@ impl SessionSnapshot {
     ///      another one with the same key;
     ///   7. `next_group_id` becomes the largest of itself and one above the highest id of the
     ///      groups kept, but at most `i32::MAX` (the interface carries ids as `i32`); a window
-    ///      without groups keeps its value, within that limit;
-    ///   8. `dial_corner` is kept only if it is `top_left`, `top_right`, `bottom_left` or
-    ///      `bottom_right`.
+    ///      without groups keeps its value, within that limit.
     /// - A closed tab's group follows rules 4 to 6, an empty name becoming `Group 1`; the closed
     ///   tab's own [`TabSnapshot::group`] is set to the group's id, or to none when the closed
     ///   tab has no group or was pinned (a pinned tab is never in a group).
@@ -485,10 +476,6 @@ impl WindowSnapshot {
             .next_group_id
             .max(above_every_id)
             .min(MAX_GROUP_COUNTER);
-        // Rule 8.
-        self.dial_corner = self
-            .dial_corner
-            .filter(|corner| DIAL_CORNERS.contains(&corner.as_str()));
         self
     }
 }
