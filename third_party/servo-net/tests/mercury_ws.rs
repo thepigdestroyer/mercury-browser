@@ -16,7 +16,7 @@
 //!   `async_tungstenite::tokio::accept_hdr_async`) shows what the server received, whether the socket went
 //!   through the proxy, and which `Set-Cookie` of the answer was stored.
 //!
-//! The proxy preferences are global to the process. The tests that set them hold [`PROXY_PREFS`], and the
+//! The proxy preferences are global to the process. The tests that set them hold [`lock_preferences`], and the
 //! `connect_tcp` tests read them when the function is **called** (so the window in which another test could
 //! notice them is as short as the call) and put them back. The fake proxy forwards any `CONNECT`, so a test
 //! that happens to build an HTTP client in that window is still served.
@@ -59,14 +59,12 @@ use tungstenite::handshake::server::{
     ErrorResponse, Request as HandshakeRequest, Response as HandshakeResponse,
 };
 
-use crate::{create_http_state, new_fetch_context};
+use crate::{create_http_state, lock_preferences, new_fetch_context};
 
 // ---- the proxy preferences -------------------------------------------------------------------------------
 
-static PROXY_PREFS: StdMutex<()> = StdMutex::new(());
-
-/// The proxy preferences, set until the guard is dropped (which puts the old ones back). Holds
-/// [`PROXY_PREFS`], so two such guards never overlap.
+/// The proxy preferences, set until the guard is dropped (which puts the old ones back). Holds the
+/// lock of [`lock_preferences`], so two such guards never overlap.
 struct ProxyPrefsGuard {
     saved: Preferences,
     _lock: MutexGuard<'static, ()>,
@@ -74,9 +72,7 @@ struct ProxyPrefsGuard {
 
 impl ProxyPrefsGuard {
     fn set(http: &str, https: &str, no_proxy: &str) -> ProxyPrefsGuard {
-        let lock = PROXY_PREFS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let lock = lock_preferences();
         // The read guard of `get()` is a temporary of this statement: `set` below takes the write lock.
         let saved = prefs::get().clone();
         let mut changed = saved.clone();

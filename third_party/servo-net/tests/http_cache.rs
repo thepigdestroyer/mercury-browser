@@ -229,6 +229,7 @@ async fn test_stale_while_revalidate_not_used_when_request_demands_revalidation(
 
 #[tokio::test]
 async fn http_cache_get_items() {
+    let _lock = crate::lock_preferences(); // Mercury: see there.
     servo_config::prefs::set(Preferences {
         network_http_cache_size: 4,
         ..Default::default()
@@ -263,6 +264,7 @@ async fn http_cache_get_items() {
 
 #[tokio::test]
 async fn http_cache_size() {
+    let _lock = crate::lock_preferences(); // Mercury: see there.
     servo_config::prefs::set(Preferences {
         network_http_cache_size: 4,
         ..Default::default()
@@ -295,6 +297,7 @@ async fn http_cache_size() {
 
 #[tokio::test]
 async fn http_cache_do_not_evict_unfinished_requests() {
+    let _lock = crate::lock_preferences(); // Mercury: see there.
     servo_config::prefs::set(Preferences {
         network_http_cache_size: 4,
         ..Default::default()
@@ -351,9 +354,6 @@ async fn http_cache_do_not_evict_unfinished_requests() {
 }
 
 // Mercury: persist the HTTP cache at exit and clear it per site (net-2, EF11/EC11).
-/// The disk-cache tests share the process-wide preferences, so they run one at a time.
-static DISK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn disk_preferences(path: &std::path::Path) -> Preferences {
     Preferences {
         network_http_cache_size: 4,
@@ -396,9 +396,7 @@ fn request_for(url: &str) -> net_traits::request::Request {
 
 #[tokio::test]
 async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_them() {
-    let _lock = DISK_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+    let _lock = crate::lock_preferences();
     let tmp_dir = tempfile::tempdir().unwrap();
     let path = tmp_dir.path().join("cache.sqlite3");
     servo_config::prefs::set(disk_preferences(&path));
@@ -418,9 +416,7 @@ async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_the
 
 #[tokio::test]
 async fn persist_with_no_disk_cache_is_a_no_op() {
-    let _lock = DISK_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+    let _lock = crate::lock_preferences();
     servo_config::prefs::set(Preferences {
         network_http_cache_size: 4,
         ..Default::default()
@@ -436,9 +432,7 @@ async fn persist_with_no_disk_cache_is_a_no_op() {
 
 #[tokio::test]
 async fn persist_with_an_empty_cache_writes_nothing() {
-    let _lock = DISK_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+    let _lock = crate::lock_preferences();
     let tmp_dir = tempfile::tempdir().unwrap();
     let path = tmp_dir.path().join("cache.sqlite3");
     servo_config::prefs::set(disk_preferences(&path));
@@ -457,9 +451,7 @@ async fn persist_with_an_empty_cache_writes_nothing() {
 
 #[tokio::test]
 async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
-    let _lock = DISK_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+    let _lock = crate::lock_preferences();
     let tmp_dir = tempfile::tempdir().unwrap();
     let path = tmp_dir.path().join("cache.sqlite3");
     servo_config::prefs::set(disk_preferences(&path));
