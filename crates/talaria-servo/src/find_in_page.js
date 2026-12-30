@@ -204,15 +204,33 @@
             return "sel;" + token + ";" + text;
         }
 
+        // Whether the page's selection is a match of `query`.
+        function selectedMatches(query, how) {
+            var whole = new RegExpConstructor("^" + pattern(query) + "$", how);
+            return apply(regExpExec, whole, [selectedText()]) !== null;
+        }
+
+        // Leaves a caret (a collapsed selection) for the next search to go on from.
+        function leaveCaret(node, offset) {
+            try {
+                var caret = apply(createRange, doc, []);
+                apply(setStart, caret, [node, offset]);
+                apply(setEnd, caret, [node, offset]);
+                apply(removeAllRanges, selection, []);
+                apply(addRange, selection, [caret]);
+            } catch (error) {
+                // Only the place to go on from is lost.
+            }
+        }
+
         // Puts back the page's own selection, but only while the page still has a match of the
         // query selected (otherwise the user or the page has moved on).
         function end() {
             if (typeof request.query !== "string" || request.query.length === 0) {
                 return "end;0";
             }
-            var whole = new RegExpConstructor("^" + pattern(request.query) + "$", flags());
-            var matchSelected = apply(regExpExec, whole, [selectedText()]) !== null;
-            // The caret an explicit search left where it stopped is a collapsed selection.
+            var matchSelected = selectedMatches(request.query, flags());
+            // The caret a search left is a collapsed selection.
             var range = currentRange();
             var caret = request.caretLeft === true && range !== null &&
                 apply(startContainer, range, []) === apply(endContainer, range, []) &&
@@ -636,18 +654,15 @@
                     // An explicit search that found nothing before a limit leaves a caret where the
                     // walk stopped (the end of what the forward walk read, else the top of the
                     // document, which the backward walk did not reach), so the next search goes on
-                    // from there. Searches made while typing leave the page's selection alone.
-                    try {
-                        var caret = apply(createRange, doc, []);
-                        var caretNode = forwardCut && lastNode !== null ? lastNode : root;
-                        var caretOffset = forwardCut && lastNode !== null ? lastOffset : 0;
-                        apply(setStart, caret, [caretNode, caretOffset]);
-                        apply(setEnd, caret, [caretNode, caretOffset]);
-                        apply(removeAllRanges, selection, []);
-                        apply(addRange, selection, [caret]);
-                    } catch (error) {
-                        // Only the continuation is lost.
-                    }
+                    // from there. One cut short while typing leaves the page's selection alone.
+                    var cut = forwardCut && lastNode !== null;
+                    leaveCaret(cut ? lastNode : root, cut ? lastOffset : 0);
+                } else if (!truncated && typeof request.previous === "string" &&
+                    selectedMatches(request.previous, "iu")) {
+                    // The page still has the match of the query before this one selected, and that is
+                    // no match any more: only its place stays. "Match case" may have been off for it.
+                    // A selection the user made is not touched.
+                    leaveCaret(anchorNode, anchorOffset);
                 }
                 return "ok;0;-1;" + (truncated ? 1 : 0) + ";0";
             }

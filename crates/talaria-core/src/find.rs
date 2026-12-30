@@ -33,6 +33,9 @@ pub struct FindRequest {
     pub thorough: bool,
     /// The current match as last reported, for when the page's selection no longer marks it.
     pub current: Option<usize>,
+    /// The query whose match the page has selected, if any. When nothing matches the new query,
+    /// that match does not stay selected.
+    pub previous: Option<String>,
 }
 
 /// Sent when the bar closes after it searched.
@@ -123,6 +126,7 @@ pub struct FindState {
     awaited_search: Option<u64>,
     /// Whether the awaited search was explicit (and so may leave a caret and be continued).
     awaited_thorough: bool,
+    awaited_query: String,
     awaited_selection: Option<u64>,
     /// The link read in flight, if any (one at a time).
     awaited_link: Option<u64>,
@@ -130,7 +134,10 @@ pub struct FindState {
     link_to_open: Option<String>,
     /// Automatic continuations sent since the user's last search.
     continuation_rounds: u8,
+    /// The script left a caret, and nothing has been selected since.
     caret_left: bool,
+    /// The query whose match the page has selected.
+    selected_query: Option<String>,
     pending: Option<PendingSearch>,
     /// The query or page changed since the last search, so the next one starts `Here`.
     search_due: bool,
@@ -272,6 +279,7 @@ impl FindState {
         self.forget_answers();
         let restore_selection = self.saved_selection.take();
         let caret_left = std::mem::take(&mut self.caret_left);
+        self.selected_query = None;
         std::mem::take(&mut self.searched_since_open).then(|| {
             BrowserCommand::EndFind(EndFindRequest {
                 query: self.query.clone(),
@@ -287,6 +295,7 @@ impl FindState {
             return;
         }
         self.awaited_search = None;
+        let query = std::mem::take(&mut self.awaited_query);
         let nothing_found_yet = matches!(
             outcome,
             FindOutcome::Matches(FindMatches {
@@ -295,8 +304,22 @@ impl FindState {
                 ..
             })
         );
-        // Only explicit searches leave a caret (the script decides the same way).
-        self.caret_left = self.awaited_thorough && nothing_found_yet;
+        let unfinished = self.awaited_thorough && nothing_found_yet;
+        match &outcome {
+            // The script leaves a caret where an explicit search stopped, and in the place of a
+            // match that is none any more.
+            FindOutcome::Matches(FindMatches { count: 0, .. }) => {
+                if unfinished || (!nothing_found_yet && self.selected_query.is_some()) {
+                    self.selected_query = None;
+                    self.caret_left = true;
+                }
+            }
+            FindOutcome::Matches(_) => {
+                self.selected_query = Some(query);
+                self.caret_left = false;
+            }
+            FindOutcome::Failed => {}
+        }
         self.status = match outcome {
             FindOutcome::Matches(matches) => FindStatus::Matches(matches),
             FindOutcome::Failed => FindStatus::Failed,
@@ -312,7 +335,7 @@ impl FindState {
                 let repeat = u32::try_from(count.unsigned_abs()).unwrap_or(u32::MAX);
                 self.search(step, repeat, true)
             }
-            None if self.caret_left && self.continuation_rounds < CONTINUATION_ROUNDS => {
+            None if unfinished && self.continuation_rounds < CONTINUATION_ROUNDS => {
                 // Go on from the caret by ourselves, giving the page's thread a break between
                 // rounds, instead of making the user press Return again.
                 let rounds = self.continuation_rounds + 1;
@@ -385,6 +408,7 @@ impl FindState {
         self.status = FindStatus::Idle;
         self.forget_answers();
         self.caret_left = false;
+        self.selected_query = None;
         self.saved_selection = None;
         self.search_due = true;
         self.query_from_other_page = !self.query.is_empty();
@@ -436,6 +460,7 @@ impl FindState {
         let id = self.next_id();
         self.awaited_search = Some(id);
         self.awaited_thorough = thorough;
+        self.awaited_query.clone_from(&self.query);
         // A continuation sets the count again after this.
         self.continuation_rounds = 0;
         self.searched_since_open = true;
@@ -447,6 +472,7 @@ impl FindState {
             repeat,
             thorough,
             current: self.status.current(),
+            previous: self.selected_query.clone(),
         }))
     }
 

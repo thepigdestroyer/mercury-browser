@@ -626,6 +626,7 @@ fn find_commands_reach_the_web_view() {
         repeat: 2,
         thorough: true,
         current: Some(3),
+        previous: None,
     };
     let end = EndFindRequest {
         query: "needle".to_owned(),

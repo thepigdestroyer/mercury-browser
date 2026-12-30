@@ -100,6 +100,8 @@ cases! {
     setting_up_the_walk_does_not_run_through_every_sibling_of_the_start => "setting up the walk does not run through every sibling of the start",
     a_match_that_runs_across_the_start_point_is_found => "a match that runs across the start point is found",
     only_an_explicit_search_leaves_a_caret_where_it_stopped => "only an explicit search leaves a caret where it stopped",
+    a_query_without_matches_unmarks_the_match_before_it => "a query without matches unmarks the match before it",
+    a_selection_the_user_made_stays_when_nothing_matches => "a selection the user made stays when nothing matches",
     closing_after_a_caret_puts_the_page_s_own_selection_back => "closing after a caret puts the page's own selection back",
     in_a_tall_element_the_place_is_estimated_from_the_offset_in_the_whole_element => "in a tall element the place is estimated from the offset in the whole element",
     a_page_that_wraps_regexp_and_reflect_apply_sees_the_query_as_the_header_says => "a page that wraps RegExp and Reflect.apply sees the query, as the header says",

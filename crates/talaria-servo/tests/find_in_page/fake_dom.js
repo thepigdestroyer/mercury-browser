@@ -340,6 +340,7 @@ function find(document, query, step = "here", options = {}) {
         repeat: options.repeat ?? 1,
         thorough: options.thorough ?? false,
         current: options.current ?? -1,
+        previous: options.previous ?? null,
         restore: null,
     }, options.prepare, options.clock, options.window);
 }

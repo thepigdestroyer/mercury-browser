@@ -41,6 +41,7 @@ fn search(id: u64, query: &str, step: FindStep, current: Option<usize>) -> Brows
         repeat: 1,
         thorough: false,
         current,
+        previous: current.map(|_| query.to_owned()),
     })
 }
 
@@ -64,7 +65,17 @@ fn explicit_repeat(
         repeat,
         thorough: true,
         current,
+        previous: current.map(|_| query.to_owned()),
     })
+}
+
+/// The same search while the page has a match of the query `previous` selected.
+fn after(previous: &str, command: BrowserCommand) -> BrowserCommand {
+    let BrowserCommand::Find(mut request) = command else {
+        panic!("only a search has a query before it");
+    };
+    request.previous = Some(previous.to_owned());
+    BrowserCommand::Find(request)
 }
 
 fn answer(
@@ -222,7 +233,7 @@ fn typing_is_searched_only_when_the_debounce_fires() {
     controller.run_due_find();
     assert_eq!(
         drain(&mut controller),
-        vec![search(3, "need", FindStep::Here, Some(0))]
+        vec![after("ne", search(3, "need", FindStep::Here, Some(0)))]
     );
 }
 
@@ -262,7 +273,7 @@ fn return_before_the_debounce_searches_the_new_query_from_here() {
 
     assert_eq!(
         drain(&mut controller),
-        vec![explicit(3, "ab", FindStep::Here, Some(0))]
+        vec![after("a", explicit(3, "ab", FindStep::Here, Some(0)))]
     );
     controller.run_due_find();
     assert_eq!(drain(&mut controller), vec![], "nothing left to debounce");
@@ -336,7 +347,7 @@ fn a_query_typed_meanwhile_is_searched_after_the_answer() {
 
     assert_eq!(
         drain(&mut controller),
-        vec![search(first + 1, "xy", FindStep::Here, Some(0))]
+        vec![after("x", search(first + 1, "xy", FindStep::Here, Some(0)))]
     );
 }
 
@@ -369,7 +380,7 @@ fn a_page_that_does_not_answer_is_reported_and_gets_nothing_more() {
     answer(&mut controller, tab_id, first, matches(1, Some(0)));
     assert_eq!(
         drain(&mut controller),
-        vec![search(first + 1, "xy", FindStep::Here, Some(0))]
+        vec![after("x", search(first + 1, "xy", FindStep::Here, Some(0)))]
     );
 }
 
@@ -456,6 +467,7 @@ fn toggling_match_case_searches_again_from_here() {
             repeat: 1,
             thorough: true,
             current: Some(1),
+            previous: Some("X".to_owned()),
         })]
     );
 }
@@ -902,7 +914,10 @@ fn a_step_merged_into_a_waiting_typed_search_takes_the_larger_budget() {
 
     assert_eq!(
         drain(&mut controller),
-        vec![explicit(first + 1, "xy", FindStep::Here, Some(0))]
+        vec![after(
+            "x",
+            explicit(first + 1, "xy", FindStep::Here, Some(0))
+        )]
     );
 }
 
@@ -1027,6 +1042,41 @@ fn closing_after_a_caret_was_left_says_so() {
         drain(&mut controller),
         vec![BrowserCommand::EndFind(EndFindRequest {
             query: "x".to_owned(),
+            match_case: false,
+            restore_selection: None,
+            caret_left: true,
+        })]
+    );
+}
+
+#[test]
+fn a_query_without_matches_leaves_only_the_place_of_the_match_before_it() {
+    let (mut controller, tab_id) = ready_controller();
+    let first = open_and_search(&mut controller, tab_id, "t");
+    answer(&mut controller, tab_id, first, matches(2, Some(0)));
+    controller.set_find_query("tx");
+    controller.run_due_find();
+    assert_eq!(
+        drain(&mut controller),
+        vec![after("t", search(first + 1, "tx", FindStep::Here, Some(0)))]
+    );
+    answer(&mut controller, tab_id, first + 1, matches(0, None));
+
+    // Nothing is selected any more, so the next search has no match to unmark.
+    controller.set_find_query("txt");
+    controller.run_due_find();
+    assert_eq!(
+        drain(&mut controller),
+        vec![search(first + 2, "txt", FindStep::Here, None)]
+    );
+    answer(&mut controller, tab_id, first + 2, matches(0, None));
+
+    controller.close_find();
+
+    assert_eq!(
+        drain(&mut controller),
+        vec![BrowserCommand::EndFind(EndFindRequest {
+            query: "txt".to_owned(),
             match_case: false,
             restore_selection: None,
             caret_left: true,
