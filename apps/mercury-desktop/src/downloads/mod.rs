@@ -55,7 +55,7 @@ use mercury_downloads::{DownloadManager, ResumeFrom, remove_partial_file};
 use mercury_ui::{DownloadAction, DownloadRow, MainWindow};
 use slint::winit_030::winit;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use talaria_core::{BrowserCommand, BrowserController, DownloadOffer, DownloadSignal, TabId};
+use talaria_core::{BrowserController, DownloadOffer, DownloadSignal, TabId};
 use url::Url;
 
 use self::model::{DownloadList, FileFacts, NewItem, RecordOp, file_still_matches};
@@ -818,18 +818,10 @@ impl Downloads {
         // is known to have started can be refused without a word.
         let audible = user_started || !known;
         let silent = offers::is_silent(&decision, user_started, known);
-        let went_back = !silent && {
-            let mut controller = controller.borrow_mut();
-            let on_offer = controller.tabs().any(|candidate| {
-                candidate.id() == tab
-                    && candidate.state().url() == offer.url
-                    && candidate.state().can_go_back()
-            });
-            if on_offer {
-                controller.queue_command_for(tab, BrowserCommand::GoBack);
-            }
-            on_offer
-        };
+        let went_back = !silent
+            && controller
+                .borrow_mut()
+                .page_became_download(tab, &offer.url);
         // A tab a page opened only for this file (no page before it) is closed once the file is
         // on its way, or once its bar has been answered.
         let only_for_the_file = !went_back

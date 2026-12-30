@@ -32,6 +32,10 @@ pub struct BackList {
     entries: Vec<HistoryEntry>,
     current: usize,
     titles: HashMap<String, String>,
+    /// The page that last turned out to be a download, if any.
+    download: Option<String>,
+    /// The engine's list ends with that page, and `entries` leaves it out.
+    download_left_out: bool,
 }
 
 impl BackList {
@@ -41,6 +45,12 @@ impl BackList {
     pub fn set_entries(&mut self, urls: Vec<String>, current: usize) {
         let len = urls.len();
         let current = current.min(len.saturating_sub(1));
+        // Going to the address again asks the site again, and it may be a page this time.
+        if urls.get(current) == self.download.as_ref()
+            && self.entries.get(self.current).map(|entry| &entry.url) != self.download.as_ref()
+        {
+            self.download = None;
+        }
         let start = if len <= MAX_ENTRIES {
             0
         } else {
@@ -58,6 +68,12 @@ impl BackList {
             })
             .collect();
         self.current = current - start;
+        // The engine still lists a download's page after the tab went back from it.
+        self.download_left_out = self.can_go_forward()
+            && self.entries.last().map(|entry| &entry.url) == self.download.as_ref();
+        if self.download_left_out {
+            self.entries.pop();
+        }
         // Addresses gone from the list must not keep their titles for the rest of the run.
         let entries = &self.entries;
         self.titles
@@ -82,6 +98,24 @@ impl BackList {
             }
         }
         entry.title = title;
+    }
+
+    /// The page at `url` turned out to be a download: once the tab has gone back from it, it is
+    /// not a page to go forward to.
+    pub fn set_download(&mut self, url: String) {
+        self.download = Some(url);
+    }
+
+    /// Whether the one page ahead in the engine's list is a download, so that Forward leads
+    /// nowhere.
+    pub fn download_is_next(&self) -> bool {
+        self.download_left_out && !self.can_go_forward()
+    }
+
+    /// The address one step back.
+    pub fn page_before(&self) -> Option<&str> {
+        let index = self.current.checked_sub(1)?;
+        self.entries.get(index).map(|entry| entry.url.as_str())
     }
 
     pub fn entries(&self) -> &[HistoryEntry] {

@@ -39,6 +39,7 @@ use talaria_core::{
 
 use self::color::{ColorKey, ColorModel, SWATCHES, from_hue_lightness, hue_lightness};
 use self::context_menu::with_copy_clean_link; // url-clean
+use self::context_menu::with_forward; // nav-basics
 use self::context_menu::with_media_actions; // media-extras
 use self::context_menu::{
     ContextEnv, ContextRun, ContextTarget, MenuCommand, MenuKey, MenuModel, MenuOutcome, MenuRow,
@@ -405,6 +406,7 @@ impl Controls {
                             state.url(),
                             PageMenuExtras {
                                 password_field: state.password_field_menu(),
+                                forward: state.can_go_forward(),
                                 view_source: crate::view_source::can_view_source(controller),
                                 media_playing: state
                                     .media()
@@ -882,6 +884,8 @@ impl Controls {
 struct PageMenuExtras {
     // passwords-ui: the focused password field, if the menu can fill a login.
     password_field: Option<ControlId>,
+    // nav-basics: there is a page to go forward to.
+    forward: bool,
     // sh-pages: the page has a source to view.
     view_source: bool,
     // media-extras: Some when the tab has media, and whether it is playing.
@@ -957,13 +961,14 @@ fn open_popup(
             let login = extras
                 .password_field
                 .and_then(|field| crate::passwords::fill_menu(tab_id, field, page_url));
+            let page_menu = MenuModel::new(build_menu(
+                entries,
+                link_url.as_deref(),
+                image_url.as_deref(),
+                page_url,
+            ));
             let base = with_media_actions(
-                MenuModel::new(build_menu(
-                    entries,
-                    link_url.as_deref(),
-                    image_url.as_deref(),
-                    page_url,
-                )),
+                with_forward(page_menu, extras.forward),
                 extras.media_playing,
             );
             let base_rows = with_copy_clean_link(base, link_url.as_deref())

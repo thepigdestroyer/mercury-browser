@@ -708,13 +708,18 @@ impl BrowserState {
         self.can_go_back
     }
     pub fn can_go_forward(&self) -> bool {
-        self.can_go_forward
+        // The engine still counts the page of a download that the tab went back from.
+        self.can_go_forward && !self.back_list.download_is_next()
     }
     pub fn zoom_percent(&self) -> u16 {
         self.zoom_percent
     }
 
     // nav-basics
+    pub(crate) fn back_list_mut(&mut self) -> &mut BackList {
+        &mut self.back_list
+    }
+
     pub fn back_list(&self) -> &BackList {
         &self.back_list
     }

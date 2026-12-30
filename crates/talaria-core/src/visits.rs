@@ -32,6 +32,8 @@
 //!   and the replaced entries after it, until a user origin or a commit that pushes a new entry
 //!   (the same flag will serve private tabs). User names and passwords are removed from
 //!   recorded URLs.
+//! - **Downloads.** A page the engine could not show and that became a download is taken back
+//!   (`Forget`): nobody saw a page there.
 //! - **Titles** come with the URL the web view showed when the title was reported, which is not
 //!   always the title's own document: Servo sends titles and commits on different channels.
 //!   Measured on Servo 0.8: a new document announces itself with a `None` title, and its titles
@@ -112,7 +114,7 @@ pub enum VisitUpdate {
     },
     /// The page at `url`, the tab's current visit, has this title.
     Title { url: String, title: String },
-    /// The visit turned out to be an error page, or its entry was replaced.
+    /// The visit turned out to be an error page or a download, or its entry was replaced.
     Forget { key: VisitKey },
 }
 
@@ -254,6 +256,46 @@ impl VisitTracker {
             } => self.loaded(tab_id),
             _ => {}
         }
+    }
+
+    /// Takes back the tab's current visit if it is the one to `url`, which became a download.
+    pub(crate) fn became_download(&mut self, tab_id: TabId, url: &str) {
+        let current = self.tabs.get(&tab_id).and_then(|tab| tab.current.as_ref());
+        if current.is_some_and(|current| recordable_url(url).as_ref() == Some(&current.url)) {
+            self.take_back_current(tab_id);
+        }
+    }
+
+    /// Forgets the tab's current visit: its page was never shown.
+    fn take_back_current(&mut self, tab_id: TabId) {
+        let Some(tab) = self.tabs.get_mut(&tab_id) else {
+            return;
+        };
+        let Some(current) = tab.current.take() else {
+            return;
+        };
+        self.updates.push(VisitUpdate::Forget { key: current.key });
+        // The same URL loaded again (a "proceed anyway", a retry) is a visit.
+        tab.committed_url = None;
+        // An entry this page replaced was seen: it is recorded again (as of now).
+        let Some(mut old) = current.replaced else {
+            return;
+        };
+        let key = VisitKey(self.next_key);
+        self.next_key += 1;
+        self.updates.push(VisitUpdate::Visit {
+            key,
+            url: old.url.clone(),
+            origin: old.origin,
+        });
+        if let Some(title) = old.title.clone().or_else(|| old.provisional.take()) {
+            self.updates.push(VisitUpdate::Title {
+                url: old.url.clone(),
+                title,
+            });
+        }
+        old.key = key;
+        tab.current = Some(*old);
     }
 
     fn new_key(&mut self) -> VisitKey {
@@ -461,28 +503,7 @@ impl VisitTracker {
         };
         current.provisional = None;
         if current.title.is_none() && is_error {
-            self.updates.push(VisitUpdate::Forget { key: current.key });
-            // The same URL loaded again (a "proceed anyway", a retry) is a visit.
-            tab.committed_url = None;
-            // An entry this error page replaced was seen: it is recorded again (as of now).
-            let restored = tab.current.take().and_then(|current| current.replaced);
-            if let Some(mut old) = restored {
-                let key = VisitKey(self.next_key);
-                self.next_key += 1;
-                self.updates.push(VisitUpdate::Visit {
-                    key,
-                    url: old.url.clone(),
-                    origin: old.origin,
-                });
-                if let Some(title) = old.title.clone().or_else(|| old.provisional.take()) {
-                    self.updates.push(VisitUpdate::Title {
-                        url: old.url.clone(),
-                        title,
-                    });
-                }
-                old.key = key;
-                tab.current = Some(*old);
-            }
+            self.take_back_current(tab_id);
             return;
         }
         current.replaced = None;
