@@ -62,6 +62,7 @@ members = [
 exclude = [
     "third_party/accesskit_macos",
     "third_party/gaol",
+    "third_party/sea-query-rusqlite",
     "third_party/servo-layout-api",
     "third_party/servo-net",
     "third_party/servo-net-traits",
@@ -197,6 +198,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 accesskit_macos = { path = "third_party/accesskit_macos" }
 gaol = { path = "third_party/gaol" }
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
+sea-query-rusqlite = { path = "third_party/sea-query-rusqlite" }
 servo = { path = "third_party/servo" }
 servo-canvas = { path = "third_party/servo-canvas" }
 servo-config = { path = "third_party/servo-config" }
