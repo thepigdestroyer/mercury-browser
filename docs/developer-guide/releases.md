@@ -5,7 +5,7 @@ description: Build and publish the Mercury Browser macOS disk image and Linux pr
 
 # Releases
 
-Each GitHub Release carries a macOS (Apple Silicon) disk image holding `Mercury Browser.app`, built on a GitHub-hosted Apple Silicon runner and signed ad hoc (see [Package for macOS](#package-for-macos)), and a Linux preview archive built on Ubuntu 22.04, a portable test artifact rather than a signed installer. Next to them go the source of the bundled LGPL libraries ([LGPL sources and credits](#lgpl-sources-and-credits)), a signed update manifest ([The update manifest](#the-update-manifest)) and SHA-256 checksums with a build-provenance attestation ([Publish a tagged release](#publish-a-tagged-release)). Nothing is notarised yet; Mercury Browser verifies `update.json` and `update.json.minisig` from **About Mercury Browser → Check for Updates…** against the public key(s) compiled into the app.
+Each GitHub Release carries a macOS (Apple Silicon) disk image holding `Mercury Browser.app`, built on a GitHub-hosted Apple Silicon runner and signed ad hoc (see [Package for macOS](#package-for-macos)), and a Linux preview archive built on Ubuntu 22.04, a portable test artifact rather than a signed installer. Next to them go the source of the bundled LGPL libraries ([LGPL sources and credits](#lgpl-sources-and-credits)), a signed update manifest ([The update manifest](#the-update-manifest)) and SHA-256 checksums with a build-provenance attestation ([Publish a tagged release](#publish-a-tagged-release)). Nothing is notarised yet; Mercury Browser verifies `update.json` and `update.json.minisig` from **About Mercury Browser → Check for updates** against the public key(s) compiled into the app.
 
 Before the first tag is pushed, the owner has one-time set-up to do: see [Before the first public release](#before-the-first-public-release).
 
@@ -237,7 +237,7 @@ SHA256SUMS                                   the two downloads, the sources and 
 
 Each `.sha256` file holds one line for its own file; `SHA256SUMS` holds four, for the Linux archive, the disk image, the LGPL sources and `update.json`. It does not list the `.sha256` files, `update.json.minisig` or itself. Users check downloads as described in [Verify a download](../user-guide/installation.md#verify-a-download).
 
-The release notes start with the licence ("source-available, free for non-commercial use") and the names of the two downloads. For macOS they give a short version of the first-launch steps, with a link to [Install Mercury](../user-guide/installation.md#the-first-launch-allowing-mercury-past-gatekeeper), when the disk image is not notarised (and say it is signed with a Developer ID and notarised when it is). They then say that `update.json` and its signature are for an update check that is not built yet, give the LGPL source offer and the Independent JPEG Group credit, and are followed by GitHub's generated notes.
+The release notes start with the licence ("source-available, free for non-commercial use") and the names of the two downloads. For macOS they give a short version of the first-launch steps, with a link to [Install Mercury](../user-guide/installation.md#the-first-launch-allowing-mercury-past-gatekeeper), when the disk image is not notarised (and say it is signed with a Developer ID and notarised when it is). They then say that `update.json` names the version and the SHA-256 and size of each download, and that **Check for updates** in the About window verifies its signature, give the LGPL source offer and the Independent JPEG Group credit, and are followed by GitHub's generated notes.
 
 The publishing job writes `SHA256SUMS` only after it has checked that exactly the expected files arrived and that each matches the digest recorded by the job that made it. It then attests build provenance (`actions/attest`, `subject-checksums: dist/SHA256SUMS`), so the four files `SHA256SUMS` lists are attested subjects, and `gh attestation verify` can check them. The `.sha256` files, `update.json.minisig` and `SHA256SUMS` itself are not. Attestations need a public repository or GitHub Enterprise Cloud ([Public versus private](continuous-integration.md#the-release-environment)). The release is created as a draft, every file is uploaded, and only then is it published; a release that is already published is refused, not changed.
 
@@ -272,7 +272,7 @@ The owner does these once. Nothing here can be done by an agent or by CI, and un
 
 ### The update manifest
 
-Every release carries `update.json` and its signature `update.json.minisig`, made for Mercury's update check. **That check is not built yet.** The browser does not fetch, read or verify either file, no public key is compiled into it, and the README lists update checks as planned. What exists is the signing side: the manifest format, the `mercury-release` tool and the release job that signs the manifest and checks its own signature against the committed public key. The check is planned to fetch both files from `https://github.com/thepigdestroyer/mercury-browser/releases/latest/download/`, verify them with `mercury_release::verify_update` against the public key built into the browser (`apps/mercury-desktop/resources/update-key.pub`) and the browser's own version, and ignore the manifest on any error. `published` is the UTC date on which the signing job ran. The manifest looks like this:
+Every release carries `update.json` and its signature `update.json.minisig`, made for Mercury's update check. **Check for updates** in the About window fetches both files from `https://github.com/thepigdestroyer/mercury-browser/releases/latest/download/`, verifies them with `mercury_release::verify_update` against the public key built into the browser (`apps/mercury-desktop/resources/update-key.pub`) and the browser's own version, and ignores the manifest on any error. It runs only when the user asks for it, and it opens the download page rather than installing anything. `published` is the UTC date on which the signing job ran. The manifest looks like this:
 
 ```json
 {
@@ -313,11 +313,11 @@ In the workflow, the "Update-manifest signer (build)" job builds and tests the t
 
 ### The update signing key
 
-The owner does this once, by hand, on their own Mac (Apple Silicon or Intel) with a clone of the repository on the `mercury` branch, signed in to GitHub with `gh auth login` if they use the GitHub CLI. **Agents and CI never handle the secret key.** No agent generates it, reads it or sets the secrets; the only place a workflow ever receives it is the signing step of "Sign the update manifest", from the `release` environment.
+The owner does this once, by hand, on their own Mac (Apple Silicon or Intel) with a clone of the repository on the `master` branch, signed in to GitHub with `gh auth login` if they use the GitHub CLI. **Agents and CI never handle the secret key.** No agent generates it, reads it or sets the secrets; the only place a workflow ever receives it is the signing step of "Sign the update manifest", from the `release` environment.
 
 Until `apps/mercury-desktop/resources/update-key.pub` is committed and both secrets exist in the `release` environment, pushing a `v*` tag fails. That is intentional: a release without a signed manifest is never published, and nothing is published by a failed run. Without the public key, "Check the version" fails in the first minute. Without the secrets, "Sign the update manifest" fails, and it runs only after both builds have finished. The release workflow also fails if a tracked file looks like a minisign secret key, so a key committed by mistake stops the release instead of going out; if one is ever committed, treat the key as leaked (see below).
 
-What the key does today: it signs `update.json` for each release, and the release job and `mercury-release verify` check that signature. The browser verifies nothing yet, so no installed copy depends on the key.
+What the key does: it signs `update.json` for each release. The release job and `mercury-release verify` check that signature, and so does an installed copy on **About Mercury Browser → Check for updates**. A copy accepts only releases signed with a key it was built with, so read **Rotating the key** below before changing it.
 
 1. **Build the signer** once, and run that file for every step below instead of `cargo run`, so that cargo never runs with the secret key in its environment (a build script of a dependency could read it). It needs only the Rust toolchain that `rust-toolchain.toml` pins, not Servo or GStreamer:
 
@@ -360,7 +360,7 @@ What the key does today: it signs `update.json` for each release, and the releas
     scripts/ci/check-license-headers.sh
     git add apps/mercury-desktop/resources/update-key.pub REUSE.toml
     git commit -m "chore(release): add the update signing public key"
-    git push origin mercury
+    git push origin master
     ```
 
     The check prints `licence headers: every file has one`. Tag a commit that contains the file: "Check the version" and "Sign the update manifest" both check that it is in the tagged checkout.

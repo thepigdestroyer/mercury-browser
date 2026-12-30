@@ -20,7 +20,7 @@
 
 Mercury is a desktop web browser written in Rust. [Servo](https://servo.org/) renders the pages. [Slint](https://slint.dev/) draws everything around them: windows, menus, dialogs. What we're after is a complete everyday browser for the Mac with no Chromium and no WebKit anywhere underneath.
 
-It began life as a fork of [Hermes Browser](https://github.com/KaykCaputo/hermes-browser) written by Kayk Caputo, and some Hermes code is still here. Most of what you'll find was rewritten or added after the fork; the platform changed, the engine is newer (Servo 0.9 with Mercury's own patches), and the interface has been rebuilt with five themes, a layout switcher (Classic and Modern with a hub ring, group dock, corner dial and Orbit overview), and dedicated Settings, Protections, Site Data, Print and Import windows. Think of it as a separate project with Hermes as an ancestor rather than a Hermes variant. [Origins](#origins) details what came from where.
+It began life as a fork of [Hermes Browser](https://github.com/KaykCaputo/hermes-browser) written by Kayk Caputo, and some Hermes code is still here. Most of what you'll find was rewritten or added after the fork; the platform changed, the engine is newer (Servo 0.9 with Mercury's own patches), and the interface has been rebuilt with five themes, two layouts (Mercury, with a tab bar that floats over the page, and Classic, with a tab strip), and dedicated Settings, Protections, Site Data, Print and Import windows. Think of it as a separate project with Hermes as an ancestor rather than a Hermes variant. [Origins](#origins) details what came from where.
 
 Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, and the browser core is called **Talaria** after his winged sandals.
 
@@ -33,7 +33,7 @@ Why the name? Well, Mercury was the Roman name for Hermes, the messenger god, an
 > This is a preview. Use a separate profile and avoid sensitive browsing. `master` is the default branch. Some features are still experimental or have only a library implementation.
 
 > [!WARNING]
-> Web pages run in separate Servo content processes confined by macOS Seatbelt by default (`--no-sandbox` disables it for diagnostics). There's no Apple Developer ID behind the app yet: it's signed ad hoc, so macOS complains the first time you open it (signed update verification is built in via **About Mercury Browser → Check for Updates…**).
+> Web pages run in separate Servo content processes confined by macOS Seatbelt by default (`--no-sandbox` disables it for diagnostics). There's no Apple Developer ID behind the app yet: it's signed ad hoc, so macOS complains the first time you open it (signed update verification is built in via **About Mercury Browser → Check for updates**).
 
 ## Scope
 
@@ -107,8 +107,7 @@ flowchart TB
 | `crates/mercury-pdfium` | The PDFium backend of the PDF viewer and the helper process's entry point (`mercury-browser --pdf-worker`); PDFium is loaded at run time from a prebuilt library, not linked |
 | `crates/mercury-credits` | A build tool: writes `credits.html`, the licence texts of every crate built into the app, and checks that every crate can be credited (`make credits-check`) |
 | `crates/mercury-proxy` | Which proxy Mercury uses, with no engine inside: the system's proxy settings, the choice between them and the `http_proxy`, `https_proxy` and `no_proxy` variables, and the one function that gives any other HTTP client (downloads, the PDF viewer's fetch) the same proxy as Servo |
-| `crates/mercury-tab-snapshots` | Small pictures of the open tabs, for the Orbit view, with no engine inside: shrinking a frame to at most 480 by 300 pixels, a store kept in memory under a 128 MB cap, and the rules for when a picture is taken |
-| `crates/mercury-option-keys` | The ⌥ group-key state machine with no engine inside: from the keys, the focus and the groups it says whether a key goes to the page, which group or tab to switch to, and when the "Switch group" card shows; time is passed in, so it is tested without a clock |
+| `crates/mercury-option-keys` | The ⌥ group-key state machine with no engine inside: from the keys, the focus and the groups it says whether a key goes to the page, which group or tab to switch to, and when the tab bar shows the groups' keys; time is passed in, so it is tested without a clock |
 | `crates/mercury-toolbar` | The toolbar's items and their order, as data: the item kinds and their `settings.json` ids, the leading and trailing regions around the address field with the rules that keep them valid and repair a damaged or newer file, and customise-mode undo; no engine and no Slint |
 | `crates/mercury-iconset` | A build tool: renders the app icon's SVG into the macOS iconset (`scripts/macos/make-icns.sh`) |
 | `crates/mercury-release` | A release tool: writes and signs the update manifest (`update.json`) published with each release |
@@ -128,7 +127,7 @@ The table tracks development areas. An implementation can be present in the work
 | Page dialogs, permission prompts, HTTP sign-in | ✅ Done | Prompts never take the keyboard from you |
 | Site information: padlock and popover, error pages for network and certificate problems, safe display of look-alike host names, HTTPS-only mode | ✅ Done | Typed `http://` addresses try HTTPS first. HTTPS-only is a setting, off by default. No certificate details yet (Servo doesn't give them) |
 | Native drop-down menus, colour picker, macOS file panel, right-click menu | ✅ Done | Pickers open only after a click |
-| macOS menu bar, Tools menu and About window | ✅ Done | Includes **Tools** menu for Mercury Tools windows and **Check for Updates…** in About |
+| macOS menu bar, Tools menu and About window | ✅ Done | Includes **Tools** menu for Mercury Tools windows and **Check for updates** in About |
 | Quitting cleanly from the window, ⌘Q, the Dock, log-out or a terminal signal | ✅ Done | |
 | Audio and video through GStreamer 1.28, bundled with the app | ✅ Done | |
 | Media Source Extensions (MSE): fMP4 and WebM through GStreamer | ✅ Done | On by default (`MSE_ON_BY_DEFAULT = true`; `MERCURY_DEV_MSE=0` disables it). All 11 real-window MSE pages (`basic`, `split-av`, `switch`, `seek`, `remove`, `quota`, `object-url`, `abort`, `tracks`, `underrun`, `quality`) and 96 `mercury-mse-gst` pipeline tests pass on macOS Apple Silicon |
@@ -147,10 +146,10 @@ The table tracks development areas. An implementation can be present in the work
 | Links opened from other apps and a second launch | ✅ Done | |
 | Tab audio indicator, mute, and macOS Now Playing | ✅ Done | |
 | Pinned tabs, dragging to reorder, tab search, duplicate tab, close other tabs | ✅ Done | |
-| Tab groups: ring bands, the hub ring, the group dock and the corner dial | ✅ Done | The tab-group interface of the redesign |
+| Tab groups: the floating tab bar, with a planet for each group | ✅ Done | Switch, make, rename, recolour and close groups, and move tabs between them |
 | Themes: Signal (default), Forest, Abyss, Glacier and Ember, light and dark, plus the Private palette | ✅ Done | Applies across the redesigned interface, windows and layout switcher |
 | Text input: IME composition, marked text, clauses and replacement ranges | ✅ Done | macOS input methods and `contenteditable` |
-| ⌥ group switching and the "Switch group" card | ✅ Done | |
+| ⌥ group switching, with the groups' keys shown on the tab bar | ✅ Done | |
 | View source, with highlighting, and a site's images following the network policy | ✅ Done | |
 | HSTS preload list, and the tool that refreshes it | ✅ Done | |
 | Cut, copy, paste and Async Clipboard (`navigator.clipboard`) | ✅ Done | Frame-gated and activation-checked; password-manager secrets on the pasteboard refuse script reads automatically |
@@ -161,7 +160,7 @@ The table tracks development areas. An implementation can be present in the work
 | Customisable interface | ✅ Done | Five selectable themes, two layouts, tab-group controls and Toolbar Customisation in Mercury Tools |
 | Screen-reader labels for Mercury's own windows (toolbar, tabs, address bar, menus, dialogs, Settings and the other windows) | ✅ Done | Long-list keyboard scrolling added (history, bookmarks manager), covered by automated snapshots, verified with `a11y_real_adapter --gpu` (21/21 pass), and verified live via macOS `AXUIElement` on the bundled v0.3.0 Apple Silicon app across Menu Bar, Main Window, Settings, and Mercury Tools (3 windows, 168 nodes) |
 | Accessibility of web pages (a screen reader reading what a page says) | ✅ Done | Implemented (roles, names, states, values, actions, iframes, character/line text runs, caret and text selection, live regions and `ariaNotify`, tables, geometry/scroll transforms, damage coalescing and macOS `MercuryPageAccessibility` graft), verified by 80 headless Servo page tests and live macOS `AXUIElement` grafting into `AXWebArea` on the bundled v0.3.0 Apple Silicon app |
-| Signed update verification | ✅ Done | **About Mercury Browser → Check for Updates…** fetches and verifies `update.json` + `update.json.minisig` against embedded minisign public key(s) with multi-key rotation support and version monotonicity |
+| Signed update verification | ✅ Done | **About Mercury Browser → Check for updates** fetches and verifies `update.json` + `update.json.minisig` against embedded minisign public key(s) with multi-key rotation support and version monotonicity |
 | Phishing & malware protection | ✅ Done | Local community feeds (OpenPhish + URLhaus) downloaded and cached locally with zero browsing URLs sent to third parties; manageable in **Tools → Security & Services…** |
 | Search suggestions (DuckDuckGo) | ✅ Done | Opt-in (off by default, disabled in private windows, never sends URLs); toggleable in **Tools → Security & Services…** |
 | Password breach checks (HIBP k-anonymity) | ✅ Done | Sends only a 5-character SHA-1 prefix with `Add-Padding: true` to Have I Been Pwned; available in **Tools → Security & Services…** |
@@ -172,28 +171,28 @@ The table tracks development areas. An implementation can be present in the work
 | Omnibox: open tabs, recent searches, instant answers, `@` scopes and modifier-Return | ✅ Done | |
 | Printing and full-page screenshots | ✅ Done | macOS print panel, Linux CUPS, original PDF printing and full-page PNG capture |
 | Developer tools: per-tab console window and remote debugging server | ✅ Done | Optional remote debugging via `servo-devtools` 0.9 |
-| Tab organisation, gestures, navigation basics and download safety | ✅ Done | Multi-select tabs, saved group presets, idle auto-close, trackpad swipe and pinch to Orbit, history popups, Open File, quit warning and per-file-type download rules |
+| Tab organisation, gestures, navigation basics and download safety | ✅ Done | Multi-select tabs, saved group presets, idle auto-close, trackpad swipe, history popups, Open File, quit warning and per-file-type download rules |
 | macOS integration: Share sheet, Services and Open at Login | ✅ Done | |
 | Media extras: video context-menu actions and save video frame | ✅ Done | |
 | Private windows | ✅ Done | Temporary profile wiped on exit, dedicated Private palette and private link cleaning |
 | Energy saver: idle tab sleeping, occlusion throttling and Low Power Mode | ✅ Done | |
 | Link cleaning: tracking-parameter stripping and Copy clean link | ✅ Done | |
-| Containers | ✅ Done | `mercury-containers` wired into `apps/mercury-desktop` and **Tools → Workspaces & Containers…** |
-| Workspaces | ✅ Done | `mercury-workspaces` wired into `apps/mercury-desktop` and **Tools → Workspaces & Containers…** |
-| Split view | ✅ Done | `mercury-panes` wired into `apps/mercury-desktop/src/split_view.rs` with split/glance state and tab-close cleanup |
-| Autofill | ✅ Done | `mercury-autofill` wired into `apps/mercury-desktop` and **Tools → Autofill Profiles…** |
+| Containers | 🟡 Partly | Containers and tabs opened in one are in **Tools → Workspaces & Containers…**. A container only labels its tabs so far: they share cookies and sign-ins with every other tab |
+| Workspaces | 🟡 Partly | Workspaces are made, switched and deleted in **Tools → Workspaces & Containers…** (`mercury-workspaces`). Switching does not change which tabs are shown yet |
+| Split view | 🟡 Partly | The panes are modelled in `mercury-panes`; nothing in the interface opens a split yet |
+| Autofill | 🟡 Partly | Address and card profiles are kept in **Tools → Autofill Profiles…**; Mercury does not fill them into pages yet |
 | Backup | ✅ Done | Encrypted profile backup/inspect/restore (`mercury-backup`) wired into **Tools → Backup, Profiles & Web Apps…** |
 | Reader mode and reading list | ✅ Done | `mercury-reader` wired into **Tools → Reading List & Reader…** and **Tools → Toggle Reader Mode** |
-| Tab capture and sharing | ✅ Done | `mercury-capture` wired into `apps/mercury-desktop/src/capture.rs` (PNG export, clipboard copy, QR encode/scan, strip stitching) |
-| Toolbar customisation | ✅ Done | `mercury-toolbar` wired into **Tools → Workspaces & Containers…** with show/hide, reorder, reset and undo |
-| Page extras and boosts | ✅ Done | `mercury-boosts` and `mercury-page-extras` (notes, bookmarklets, watches) wired into **Tools → Boosts, Notes & Watches…** with automatic page-load boost injection |
+| Tab capture and sharing | 🟡 Partly | Full-page screenshots are in the File menu. Capturing part of a page and QR codes are in `mercury-capture`, with no way to start them yet |
+| Toolbar customisation | 🟡 Partly | Which buttons show and in what order is chosen in **Tools → Workspaces & Containers…** and saved (`mercury-toolbar`). The toolbar does not follow it yet |
+| Page extras and boosts | 🟡 Partly | Boosts, notes and bookmarklets work in **Tools → Boosts, Notes & Watches…** (`mercury-boosts`, `mercury-page-extras`). Watched pages are listed there but not checked for changes yet |
 | Profiles and web apps | ✅ Done | `mercury-profiles` and `mercury-app-launcher` wired into **Tools → Backup, Profiles & Web Apps…** |
 | Notifications | ✅ Done | Web Notifications permission prompt, sanitization/rate-limiting and native macOS/Linux delivery wired into the engine event pump |
 | Passkeys and extensions | ✅ Done | Desktop manager UI, Keychain/Touch ID storage, CXF import/export, secure-context `navigator.credentials` / `PublicKeyCredential` WebAuthn DOM bridge with browser-authoritative origin/RP-ID checks, unpacked/CRX extension loading, DNR rules and automatic content-script injection in **Tools → Passkeys, Extensions & Spotlight…** |
 | Spotlight integration | ✅ Done | `mercury-spotlight-model` wired to macOS CoreSpotlight and Handoff delegate via **Tools → Passkeys, Extensions & Spotlight…** |
 | Content process sandbox (macOS Seatbelt) | ✅ Done | Enabled by default on macOS (`CONTENT_SANDBOX_DEFAULT_ON = true`, `--no-sandbox` diagnostic override). Verified live on Apple Silicon with HTTPS browsing, CoreAudio/AudioToolbox and VideoToolbox hardware decoding, all 55 fake camera/microphone capture checks, and all 21 Seatbelt process security tests |
 | macOS disk image and Linux archive | ✅ Done | Published on [GitHub Releases](https://github.com/thepigdestroyer/mercury-browser/releases) with SHA-256 checksums, signed `update.json`, artifact attestations and LGPL sources |
-| Release verification | ✅ Done | Release workflow signs `update.json` with minisign and attests build provenance; browser verifies signatures in **About Mercury Browser → Check for Updates…** |
+| Release verification | ✅ Done | Release workflow signs `update.json` with minisign and attests build provenance; browser verifies signatures in **About Mercury Browser → Check for updates** |
 | macOS releases signed with a Developer ID and notarised | 🗓️ Planned | Needs an Apple Developer ID |
 
 ## Problems and limits
@@ -214,7 +213,7 @@ The table tracks development areas. An implementation can be present in the work
 
 - The PDF viewer shows pages, finds and copies text and follows links; it has no forms and no annotations, and a screen reader cannot read the text of a PDF page. PDFium comes as a prebuilt library without V8 and without XFA, so no JavaScript inside a PDF runs.
 - There's no Apple Developer ID yet. Hence the ad hoc signature and the warning on first launch.
-- Signed update checking is built into **About Mercury Browser → Check for Updates…** (verifying `update.json` and `update.json.minisig` against embedded minisign public key(s) with key-rotation support), and opens the verified release download page; automatic self-updating in place is not built.
+- Signed update checking is built into **About Mercury Browser → Check for updates** (verifying `update.json` and `update.json.minisig` against embedded minisign public key(s) with key-rotation support), and opens the verified release download page; automatic self-updating in place is not built.
 - Releases carry an ad-hoc signed macOS disk image (Apple Silicon only) and a Linux x86-64 archive, with SHA-256 checksums, signed `update.json`, LGPL sources and build-provenance attestations ([how to check them](docs/user-guide/installation.md#verify-a-download)). Neither is notarised. An Intel Mac builds the app from source with `make run`; `make app-macos` is Apple Silicon only.
 - Building is heavy. A cold build compiles the whole of Servo and wants 15–20 GB free while it runs.
 - Saved logins sit in the Keychain and you can fill one in by hand (right-click the password field), but Mercury doesn't fill them in or save the ones you type into a page's sign-in form on its own. That needs engine hooks, which are on the patch list.
@@ -222,6 +221,10 @@ The table tracks development areas. An implementation can be present in the work
 
 ## What's still pending
 
+- Separate cookies and storage for the tabs of a container.
+- A way to open a split view, to capture part of a page and to show an address as a QR code.
+- Filling saved address and card profiles into pages.
+- Showing only the tabs of the current workspace, a toolbar that follows the chosen layout, and checking watched pages for changes.
 - Developer ID signing and notarisation of the macOS release, once there is an Apple Developer ID.
 
 ## Quick start
@@ -302,7 +305,7 @@ On other distributions, install the equivalent compiler, Fontconfig, X11, Waylan
 | `⌘R` / `⇧⌘R` | Reload / reload bypassing the cache |
 | `⌘P` / `⌘I` | Print / Page Info |
 | `⇧⌘N` | New private window |
-| `⌥⌘E` / `⌘E` | Toggle Orbit / use selection for Find |
+| `⌥⌘E` / `⌘E` | Open or close the tab bar's list / use selection for Find |
 | `⌘[` or `⌘←` / `⌘]` or `⌘→` | Back / forward |
 | `⌃Tab` or `⇧⌘]` / `⌃⇧Tab` or `⇧⌘[` | Next tab / previous tab |
 | `⌘1` … `⌘8`, `⌘9` | Go to a tab, go to the last tab |

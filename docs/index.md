@@ -99,7 +99,7 @@ hide:
     <article class="mercury-card">
       <span class="mercury-card__number">06</span>
       <h3>Audio and video</h3>
-      <p>MP4 (H.264, AAC), WebM (VP9, Opus), MP3 and WAV, decoded by the GStreamer copy inside the app. Sites that stream through Media Source Extensions may not play. A tab that is playing sound shows a speaker you can click to mute it.</p>
+      <p>MP4 (H.264, AAC), WebM (VP9, Opus), MP3 and WAV, decoded by the GStreamer copy inside the app. Video sites that stream in chunks (MSE) work too; DRM-protected video does not. A tab that is playing sound shows a speaker you can click to mute it.</p>
     </article>
     <article class="mercury-card">
       <span class="mercury-card__number">07</span>
@@ -129,7 +129,7 @@ hide:
     <article class="mercury-card">
       <span class="mercury-card__number">12</span>
       <h3>Clipboard</h3>
-      <p>Cut, copy and paste work in pages. A page can't read or change your clipboard on its own: <code>navigator.clipboard</code> is off for now, so a site's own Copy button may not work.</p>
+      <p>Cut, copy and paste work in pages, and so do a site's own Copy buttons. A page can use the clipboard only right after you click or type in it, and it can't read a password that a password manager put there.</p>
     </article>
   </div>
 </section>
@@ -156,7 +156,7 @@ hide:
   <img class="mercury-preview__mark" src="assets/mercury-browser.svg" alt="Mercury Browser logo">
   <div>
     <h2>Mercury is a preview.</h2>
-    <p>Pages run in separate Servo content processes, but the operating system does not sandbox those processes yet. The app is signed ad hoc, not with an Apple Developer ID, and there is no update check yet, so you update by downloading a new version. Use known sites and data you don't mind losing.</p>
+    <p>Pages run in separate Servo content processes. macOS sandboxes those processes; on Linux nothing does yet. The app is signed ad hoc, not with an Apple Developer ID, and it does not update itself: Check for updates in the About window tells you about a new version, and you download it. Use known sites and data you don't mind losing.</p>
   </div>
   <a href="user-guide/privacy-and-security/">Read about privacy and security →</a>
 </aside>

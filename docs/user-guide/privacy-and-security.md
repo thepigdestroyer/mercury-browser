@@ -9,8 +9,8 @@ Mercury blocks ads and trackers by default, contacts no outside service except t
 
 ## Do not use Mercury for sensitive browsing yet
 
-!!! danger "Content processes are not sandboxed"
-    Each page runs in a separate Servo content process, but the operating system does not restrict what those processes can do. A page that exploits a bug in the engine could act with your user account's permissions. Until that changes, don't use Mercury for passwords, payments, banking, private documents or account recovery.
+!!! danger "On Linux, content processes are not sandboxed"
+    Each page runs in a separate Servo content process. macOS restricts what those processes can do. On Linux nothing does yet: a page that exploits a bug in the engine could act with your user account's permissions. The engine is young on both, so don't use Mercury for passwords, payments, banking, private documents or account recovery.
 
 Servo's option to confine content processes (`sandbox`) is off on every platform. Turning it on, and testing that navigation, rendering, input, media and quitting still work with it, is open work.
 
@@ -80,7 +80,7 @@ The same rule applies to the colour picker and the file panel: a page cannot ope
 
 ## Permissions
 
-When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. With **Remember for this visit** ticked, the answer also applies to later requests from the same site until you leave it. A longer answer is not offered for this permission: Servo 0.8 does not say which frame asked, so an answer given to an embedded frame would otherwise be kept for the whole site; the prompt says what the answer applies to instead.
+When a page asks to **store data permanently on this device**, a prompt appears under the address bar with **Block** and **Allow**. It never takes the keyboard from you; use the mouse, or ++tab++ to reach the buttons. With **Remember for this visit** ticked, the answer also applies to later requests from the same site until you leave it. A longer answer is not offered for this permission: Servo does not say which frame asked, so an answer given to an embedded frame would otherwise be kept for the whole site; the prompt says what the answer applies to instead.
 
 On macOS, a page that asks to use your **camera** or **microphone** gets a prompt too, with **Block** and **Allow**; see [Camera and microphone](camera-and-microphone.md). On other systems those requests are refused.
 
@@ -175,7 +175,7 @@ They are cleared when Mercury quits, or at the next start if Mercury did not qui
 
 Mercury can put your bookmarks and the most relevant history pages into Spotlight, so you find them from Spotlight and open them in a Mercury tab. It is off by default; one setting, **Include browsing history and bookmarks in Spotlight**, turns it on. Only `http` and `https` addresses are indexed, never an address with a user name or password, never a private window or a temporary profile. Each profile has its own index and domain, so two profiles never see or delete each other's items. A new visit, a title change or a deleted history entry, site or bookmark is mirrored, and turning the setting off deletes everything Mercury indexed for that profile.
 
-In this preview the model that decides what is indexed and how the index changes is in the code; the setting and the macOS indexing code are not in the interface yet.
+The setting is in **Tools → Passkeys, Extensions & Spotlight…**, on macOS only.
 
 ## Private windows
 
@@ -183,7 +183,7 @@ In this preview the model that decides what is indexed and how the index changes
 
 A private window hides what is kept on this computer, not your activity from your network, your internet provider or the sites you visit, and it is not Tor. Downloads and files you upload are saved outside the private profile.
 
-In this preview none of private windows is available yet: the private mode rules and the fixed palette are in the code, and the `--private` option, the second-process launch and the Dock menu entry are still being built.
+To start Mercury with a private window, run it with `--private`.
 
 ### Site data, and per-site rules
 
@@ -196,9 +196,16 @@ An entry is an origin (`https://example.com`) and covers its host, its subdomain
 
 ## Outside services
 
-Mercury sends nothing to any server of its own: no crash reports, no usage statistics, no update checks for the app, no search suggestions. The requests are the ones you cause (the pages you open, and your search engine when you search from the address bar) and the filter-list updates: with **Update filter lists automatically** on, Mercury asks easylist.to and GitHub (raw.githubusercontent.com) for newer versions of the filter lists, as described under [Content blocking](#content-blocking). Turn that setting off and Mercury contacts them only when you press **Update now**. **Help** opens this documentation site in a tab.
+Mercury has no server of its own, and it sends no crash reports and no usage statistics. The requests are the ones you cause (the pages you open, and your search engine when you search from the address bar) and these:
 
-The setting for search suggestions is greyed out because that feature isn't there yet. Phishing protection, password breach checks, translation and update checks are planned; each will say which service it uses and can be turned off.
+- **Filter lists.** With **Update filter lists automatically** on, Mercury asks easylist.to and GitHub (raw.githubusercontent.com) for newer versions, as described under [Content blocking](#content-blocking). Turn that setting off and Mercury contacts them only when you press **Update now**.
+- **Phishing and malware lists.** Mercury downloads the OpenPhish and URLhaus lists, at most every 12 hours, and compares addresses with them on your computer. It sends none of the addresses you open.
+- **Search suggestions** are off until you turn them on. DuckDuckGo then gets what you type in the address bar, but never an address.
+- **Password breach checks** run when you ask for one. Have I Been Pwned gets the first five characters of the password's SHA-1 hash.
+- **Translation** runs when you ask for it, and sends the text to the LibreTranslate server that you set.
+- **Check for updates** in the About window asks GitHub for the newest version when you press it.
+
+The phishing lists, suggestions, breach checks and translation are in **Tools → Security & Services…**. **Help** opens this documentation site in a tab.
 
 ## Saved passwords
 
@@ -213,22 +220,18 @@ Mercury keeps saved logins in your login keychain. Open **Settings > Passwords**
 
 ## Passkeys
 
-A passkey is a sign-in credential a site creates for your account in place of a password: the site keeps the public half, and Mercury (or a USB security key) keeps the private half and signs in for you after you approve. Mercury's own manager keeps passkeys in your login keychain on this Mac, one Keychain item each, and not in iCloud Keychain: Mercury has no Apple platform passkeys. Approving a passkey is meant to mean Touch ID or your Mac's login password, the same check as for a saved password; that prompt is not built yet.
+A passkey is a sign-in credential a site creates for your account in place of a password: the site keeps the public half, and Mercury (or a USB security key) keeps the private half and signs in for you after you approve. Mercury's own manager keeps passkeys in your login keychain on this Mac, one Keychain item each, and not in iCloud Keychain: Mercury has no Apple platform passkeys. You approve a passkey with Touch ID or your Mac's login password, the same check as for a saved password.
 
 - **Creating one:** a site offers to create a passkey; Mercury makes one with its built-in authenticator or on a plugged-in security key. It creates ES256 passkeys only, so a site that accepts only another algorithm gets a "not supported" error. A passkey a site says already exists is refused instead of being overwritten, and a second passkey for the same account does not replace the first.
 - **Using one:** the site's sign-in prompt asks for a passkey; Mercury lists the ones it holds for that site, or asks you to choose one when several match, and signs in after your approval. A USB security key asks for its touch (and PIN) instead.
 - **Removing one:** passkeys can be listed and removed per site, or all at once, and the removal needs the same approval. Removing one here does not remove the site's copy of the account: do that on the site as well.
 - **Limits:** there is no sync, so a passkey exists only on this Mac (and in whatever backup of your keychain you keep). Import and export use the FIDO Credential Exchange Format, and an export contains the private keys in clear text (in a file only you can read), so treat it like a password. Security keys work on macOS only, and phone sign-in and an encrypted export are not there yet. A site sees no attestation and an all-zero AAGUID, so it cannot tell which model of security key you used.
 
-In this preview the passkey storage, the built-in authenticator and the security-key code are in the code; the pages' passkey API, the approval prompt and the screens that list, remove, import and export passkeys are not in the interface yet.
+**Tools → Passkeys, Extensions & Spotlight…** lists your passkeys, and removes, imports and exports them.
 
 ## Autofill
 
-When you sign in to a site with a password form, Mercury can offer to save it: a prompt under the toolbar names the site and shows the user name and a masked password, with **Save**, **Never for this site** and **Not now**. With a saved login for the page, the key icon in the address bar lists them and fills the one you pick. On a sign-up form Mercury can offer to generate a strong password; it also remembers what you type into ordinary form fields (and can forget it), and fills saved addresses (from Contacts) and cards into their fields.
-
-Nothing is filled on its own: Mercury fills only when you pick an entry, and only into the page whose origin the entry belongs to. A field inside a frame from another site names that frame's origin, and fills only after you pick.
-
-In this preview the field classification and candidate ranking are in the code; the save prompt, the key icon, the address and card menus and the new Settings rows are not in the interface yet.
+Mercury does not fill in forms yet, and it does not offer to save the logins you type into a page. You can already keep address and card profiles in **Tools → Autofill Profiles…**. The code that recognises form fields and ranks what could fill them is there, but no page uses it yet.
 
 ## Clipboard
 

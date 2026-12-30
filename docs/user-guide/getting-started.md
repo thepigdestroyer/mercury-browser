@@ -122,7 +122,7 @@ Open the settings window with ++cmd+comma++, from **Mercury Browser → Settings
 | Appearance | Theme (Follow the system, Light or Dark) for Mercury's own windows and the colour scheme pages are told to use; the home button; the bookmarks bar; the layout (Mercury or Classic) and the tab-group controls (see below) |
 | Tab groups | The letter of each tab group, and when ⌥ plus a letter switches groups (see below) |
 | Privacy and security | Blocking ads and trackers, and whether the filter lists update themselves (**Update now** checks at once); blocking pop-up windows; loading pages over HTTPS only; what to clear when Mercury quits (browsing and download history, cookies and site data, cached files), and the **Clear browsing data…** button |
-| Downloads | A folder and a question about where to save; neither does anything yet (see below) |
+| Downloads | The folder that downloads are saved in, and when finished ones leave the list. **Ask where to save each download** does nothing yet (see below) |
 | Passwords | Whether Mercury offers to save passwords, the sites it never offers for, and the saved logins themselves |
 | Site data | Every site with stored cookies or web storage (search and remove one, or all), the HSTS hosts, this session's certificate exceptions, and the two per-site rules: keep at exit, forget when the last tab closes |
 | Advanced | Experimental web features and drawing canvases on the GPU; both take effect at the next start; **Reset All Settings…** puts every setting back to its default (tabs, bookmarks, history, passwords and saved sessions are kept) |
@@ -131,16 +131,10 @@ When Mercury did not close properly, the bar under the toolbar also offers any c
 
 ### Layout, tab groups and their keys
 
-**The tab-group interface is not in this version yet.** The choices in **Appearance → Layout** and **Tab group controls**, and everything in **Tab groups**, are saved, but until the interface they control arrives in a later version they change nothing you can see. Both sections say so in a note at the top of their own settings (in Appearance, just above **Layout**).
+**Appearance** shows two layouts to choose from, **Mercury (default)** (the toolbar on top and a [tab bar](browsing.md#the-tab-bar) over the page) and **Classic** (tabs in the title strip, with group labels). Below them, in this order:
 
-**Appearance** shows two layouts to choose from, **Mercury (default)** (the toolbar on top and a group dock at the bottom) and **Classic** (tabs in the title strip, with group labels). Below them, in this order:
-
-- **Group dock**, with where it **Starts** (open or shrunk). Each layout remembers its own choice: in Classic the dock is optional and off unless you turn it on.
-- **Ring from the toolbar hub**.
-- **Orbit overview**, and **Pinch to open Orbit**, which is greyed while Orbit is off and keeps its setting.
+- **Tab bar**, and how it **starts** (full size or small). Each layout remembers its own choice: in Classic the tab bar is optional and off unless you turn it on.
 - **Group keys (⌥ + letter)**.
-- **Corner dial**, and its **Corner**, which is greyed while the dial is off and keeps its setting.
-- **Memory for Orbit previews**, from 32 MB to 1 GB (128 MB unless you change it).
 
 **Tab groups** lists the groups of the window with a key for each:
 
@@ -154,8 +148,7 @@ If group keys are switched off in Appearance, the Tab groups section says so; yo
 
 Some settings are already in the window but do nothing yet, because the feature behind them is not there yet. Their notes say so:
 
-- **Layout**, **Tab group controls** and **Tab groups**, as described above;
-- the **Downloads** section, **Save downloads in** and **Ask where to save each download**: files go to your Downloads folder without asking;
+- **Ask where to save each download** in the **Downloads** section: files go to your download folder without asking;
 - **Show search suggestions while typing**, which is greyed out;
 - **Language**: Mercury is only in English for now.
 
@@ -169,12 +162,12 @@ A profile is a named, coloured identity with its own data directory: history, bo
 
 Saved passwords are not separated per profile: they stay in the one login keychain.
 
-In this preview the profile registry and the web-app bundle model are in the code; the profile picker and manager, guest windows, Dock apps and web-app installation are not in the interface yet.
+**Tools → Backup, Profiles & Web Apps…** makes, opens and deletes profiles, and installs and removes web apps. Guest windows are not in the interface yet.
 
 ## Backing up and restoring
 
 Mercury can write your profile to one file and restore it later. A backup holds a consistent copy of `places.sqlite` (history, bookmarks, downloads), `settings.json` and the session files. Saved logins are included only when you set a backup password; with one, the whole file is encrypted (Argon2id for the key, AES-256-GCM for the data), and a wrong password or a damaged, truncated or reordered file is refused instead of half-restored. Cookies, site data and caches are not part of a backup. A restore writes into a new or empty profile only, after checking the file.
 
-In this preview the backup and restore crate is in the code; the Settings section that schedules a backup and the restore flow at first run are not in the interface yet.
+**Tools → Backup, Profiles & Web Apps…** makes a backup and restores one. Mercury does not make backups on a schedule yet.
 
 Crash reports are kept in the profile's `crash-reports` folder: at most ten text files of at most 256 KiB each, written when Mercury crashes or panics, and never sent anywhere. The next start offers them in the bar under the toolbar, where you can read one or discard them; nothing is uploaded.
