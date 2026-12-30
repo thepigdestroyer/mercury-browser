@@ -377,13 +377,14 @@ hand; Mercury compiles it as it is and does not edit it. The generated parser ca
 
 ## Vendored crates (`third_party/`)
 
-Mercury Browser carries 26 crates in `third_party/`. Each is the crate exactly as published on
+Mercury Browser carries 29 crates in `third_party/`. Each is the crate exactly as published on
 crates.io plus Mercury's changes in `third_party/patches/<name>.patch`; `third_party/vendor.toml`
 records, for each, the upstream repository, commit and path, and its `MERCURY.md` says what was
 changed and why. They keep their own licences, and `make servo-patches-check` fails when a
 directory and its patch disagree. The credits page (see "Rust crates" below) lists every one of
 them with its licence text and a pointer to its source.
 
+- `accesskit_macos` 0.26.3 — https://github.com/AccessKit/accesskit, commit `c88605b96d04431f9c3c792464a0f2f253480e94`, path `platforms/macos` — MIT OR Apache-2.0, used under the MIT licence (Copyright (c) the AccessKit authors); the texts are in the repository's `LICENSE-MIT` and `LICENSE-APACHE`.
 - `gaol` 0.2.1 — https://github.com/servo/gaol, commit `4544946c5c922ee619a932ae5c3fd1d26f143384` — MIT/Apache-2.0, used under the MIT licence (Copyright (c) 2012-2013 Mozilla Foundation); the texts are in `third_party/gaol/LICENSE-MIT` and `third_party/gaol/LICENSE-APACHE`.
 - `surfman` 0.14.0 — https://github.com/servo/surfman, commit `ca64434fb50cab45d9eda38a00f01fa0ddc43fe4` — MIT OR Apache-2.0 OR MPL-2.0, used under the MIT licence (Copyright (c) 2010 The Rust Project Developers) or the Apache-2.0 licence; the texts are in `third_party/surfman/LICENSE-MIT`, `LICENSE-APACHE` and `LICENSE-MPL`.
 - `i-slint-backend-winit` 1.17.1 — https://github.com/slint-ui/slint, commit `cf62c975c311e7036d599ed8ed0b7e6a8386a934`, path `internal/backends/winit` — offered under `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`, used under the Slint Royalty-free Desktop, Mobile and Web Applications License 2.0 like the rest of Slint (see "Slint" below). Mercury's changes to its existing files stay under that licence; its one new file, `mercury_graft.rs`, copies no Slint source and is PolyForm. Its `LICENSES/` directory is kept as published; `third_party/i-slint-backend-winit/MERCURY.md` has the conditions every change must keep.

@@ -76,8 +76,6 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.26.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -6305,7 +6303,11 @@ dependencies = [
  "a11y-dom",
  "accesskit",
  "accesskit_consumer",
+ "accesskit_macos",
  "accname",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
  "unicode-segmentation",
 ]
 

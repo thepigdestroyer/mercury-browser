@@ -194,6 +194,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Never make them workspace members or path dependencies: `cargo fmt --all` formats both, and
 # clippy lints members. `make servo-patches-check` fails if either happens.
 [patch.crates-io]
+accesskit_macos = { path = "third_party/accesskit_macos" }
 gaol = { path = "third_party/gaol" }
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 servo = { path = "third_party/servo" }
