@@ -183,6 +183,7 @@ fn follow_frame(view: &objc2_app_kit::NSView) {
     let block = RcBlock::new(|_notification: NonNull<AnyObject>| {
         if !PLACING.get() && !SCHEDULED.replace(true) {
             slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                let _slint = crate::callback_scope::InSlintCallback::enter();
                 SCHEDULED.set(false);
                 place_traffic_lights();
             });
