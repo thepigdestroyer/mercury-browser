@@ -541,25 +541,34 @@ Made by lane net-2 (2026-12-10, decision N2-D11 in `.superpowers/sdd/plans/net-2
   turns the first red.
 - **Drop when:** Servo implements the ancestor-chain SameSite rule.
 
+### 12. rusqlite 0.41 (`Cargo.toml`)
+
+- **What:** the crate asks for `rusqlite` 0.41 instead of 0.38. No source file changes for it.
+- **Why:** the SQLite that 0.38 bundles can deadlock when two connections close at the same moment. See
+  `third_party/sea-query-rusqlite/MERCURY.md`.
+- **Tested by:** `crates/mercury-store/tests/close_together.rs`, and this crate's disk cache tests.
+- **Drop when:** Servo uses `rusqlite` 0.41 or later.
+
 ## Running the tests
 
-`servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the
-workspace root does not work (cargo refuses a package that is not a workspace member). The root `Cargo.toml`
-lists `third_party/servo-net` under `exclude`, as it does `third_party/gaol`, so cargo accepts the crate's own
-manifest, and `make test-servo-net` runs the crate's whole `main` target on its own `Cargo.lock`, against the
-published sibling crates, **except `servo-net-traits` and `servo-embedder-traits`**, which the Makefile patches in
-from `third_party/` with `--config 'patch.crates-io.<crate>.path=...'` (net-1: the lane's code uses the document cookie
-messages, the request fields and the rewrite type that Mercury adds to them; `Cargo.lock` of `servo-net` records the two
-path packages). It is not Mercury's `Cargo.lock`: the other crates it links against are byte-identical to the published
-ones, except `servo-default-resources`, which Mercury patches only to stop it registering the default resource reader, and
-the tests need that reader registered). `make test` runs it, so do the full gates, and the
-CI job "Vendored servo-net tests" does. Two tests fail on the unpatched crate as well and are skipped by
-name: `fetch::test_file` (it reads `../../components/net/tests/test.css`, which exists only in Servo's
-repository) and `filemanager_thread::test_filemanager` (it panics on the process-wide async runtime when it
-runs with the others). The tests of the `main` target share one process and so its preferences: a test that sets them
-holds `lock_preferences()` (`tests/main.rs`) until it ends. Without it a disk-cache test could start with the preferences
-of another test, get a cache without a disk part and fail now and then. To run only this change's tests, from the
-repository root (the tests need the `devtools` feature as well as `test-util`):
+`servo-net` is a vendored dependency with dev-dependencies, so `cargo test -p servo-net` from the workspace root does
+not work (cargo refuses a package that is not a workspace member). The root `Cargo.toml` lists `third_party/servo-net`
+under `exclude`, as it does `third_party/gaol`, so cargo accepts the crate's own manifest, and `make test-servo-net`
+runs the crate's whole `main` target on its own `Cargo.lock`, against the published sibling crates, **except
+`servo-net-traits`, `servo-embedder-traits` and `sea-query-rusqlite`**, which the Makefile patches in from
+`third_party/` with `--config 'patch.crates-io.<crate>.path=...'` (net-1: the lane's code uses the document cookie
+messages, the request fields and the rewrite type that Mercury adds to the first two; the third is there for its
+`rusqlite` version, see 12; `Cargo.lock` of `servo-net` records the three path packages). It is not Mercury's
+`Cargo.lock`: the other crates it links against are byte-identical to the published ones, except
+`servo-default-resources`, which Mercury patches only to stop it registering the default resource reader, and the tests
+need that reader registered). `make test` runs it, so do the full gates, and the CI job "Vendored servo-net tests" does.
+Two tests fail on the unpatched crate as well and are skipped by name: `fetch::test_file` (it reads
+`../../components/net/tests/test.css`, which exists only in Servo's repository) and
+`filemanager_thread::test_filemanager` (it panics on the process-wide async runtime when it runs with the others). The
+tests of the `main` target share one process and so its preferences: a test that sets them holds `lock_preferences()`
+(`tests/main.rs`) until it ends. Without it a disk-cache test could start with the preferences of another test, get a
+cache without a disk part and fail now and then. To run only this change's tests, from the repository root (the tests
+need the `devtools` feature as well as `test-util`):
 
 ```bash
 MERCURY_SLOT_POOL=light ~/mercury-browser/.superpowers/tools/guarded.sh "$PWD" \

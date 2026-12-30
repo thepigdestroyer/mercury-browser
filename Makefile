@@ -289,26 +289,28 @@ test-servo-net-traits:
 # servo-net's own tests (third_party/servo-net/tests/main.rs, 450 tests run, the certificate-exception ones and the 30 unit tests of
 # Mercury's two lib files among them), part of `make test` and run by their own CI job. The crate is vendored, has dev-dependencies and is
 # excluded from the workspace (Cargo.toml), so cargo runs it on its own manifest and its own Cargo.lock,
-# like gaol: against the published sibling crates, except servo-net-traits and servo-embedder-traits,
-# which are patched in from third_party/ because servo-net's Mercury code uses the messages and request
-# fields they add (net-1: the document cookie messages, the frame identity and rewrite types). `fonts/bundled_freetype`
-# builds FreeType from source, as the root build does, because Ubuntu 22.04's is too old for freetype-sys (it does nothing
-# on macOS). Two tests fail without any Mercury change and are skipped by name: `fetch::test_file` reads a path that
-# exists only in Servo's repository, and `filemanager_thread::test_filemanager` panics on the process-wide async runtime
-# when it runs with the others. No GStreamer and no window; the first build takes about 11 minutes on 12 threads, the
-# tests a few seconds. Set RUST_TEST_THREADS=2 on a shared machine.
+# like gaol: against the published sibling crates, except servo-net-traits, servo-embedder-traits and sea-query-rusqlite,
+# which are patched in from third_party/: servo-net's Mercury code uses the messages and request fields that the first two
+# add (net-1: the document cookie messages, the frame identity and rewrite types), and the third brings a newer SQLite.
+# `fonts/bundled_freetype` builds FreeType from source, as the root build does, because Ubuntu 22.04's is too old for
+# freetype-sys (it does nothing on macOS). Two tests fail without any Mercury change and are skipped by name:
+# `fetch::test_file` reads a path that exists only in Servo's repository, and `filemanager_thread::test_filemanager`
+# panics on the process-wide async runtime when it runs with the others. No GStreamer and no window; the first build
+# takes about 11 minutes on 12 threads, the tests a few seconds. Set RUST_TEST_THREADS=2 on a shared machine.
 test-servo-net:
 	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-net/Cargo.toml \
 		--config 'patch.crates-io.servo-net-traits.path="third_party/servo-net-traits"' \
 		--config 'patch.crates-io.servo-embedder-traits.path="third_party/servo-embedder-traits"' \
+		--config 'patch.crates-io.sea-query-rusqlite.path="third_party/sea-query-rusqlite"' \
 		--features aws-lc-rs,test-util,devtools,fonts/bundled_freetype --test main -- \
 		--exact --skip fetch::test_file --skip filemanager_thread::test_filemanager
 
 # servo-storage's own tests (its unit tests, third_party/servo-storage/tests/main.rs: Web Locks, the IndexedDB schema facts, web
 # storage, cache storage, and tests/weblocks_ipc.rs: Web Locks over a real IPC channel), run like servo-net's: the crate has dev-dependencies and is excluded from the workspace,
 # so cargo runs it on its own manifest and Cargo.lock, against the published sibling crates except
-# servo-storage-traits, which is patched in from third_party/ (the Web Locks messages are Mercury's, net-1).
+# servo-storage-traits (the Web Locks messages are Mercury's, net-1) and sea-query-rusqlite (a newer SQLite), which are
+# patched in from third_party/.
 # No GStreamer, no window.
 # The traits crate's own unit tests (record_hash, key order) are in a vendored path crate that
 # servo-storage only uses as a dependency: cargo does not run them from the servo-storage line.
@@ -316,6 +318,7 @@ test-servo-storage:
 	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-storage/Cargo.toml \
 		--config 'patch.crates-io.servo-storage-traits.path="third_party/servo-storage-traits"' \
+		--config 'patch.crates-io.sea-query-rusqlite.path="third_party/sea-query-rusqlite"' \
 		--lib --tests
 	"$(CARGO)" test --locked $(CARGO_FLAGS) --target-dir "$(VENDOR_TARGET)" \
 		--manifest-path third_party/servo-storage-traits/Cargo.toml --lib

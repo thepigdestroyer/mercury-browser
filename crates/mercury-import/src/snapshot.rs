@@ -2,7 +2,7 @@
 // Adapted from Zephium, https://github.com/zephium-browser/Zephium, commit
 // 9026a1fffad74d6e201ef97fe8c02c1b01403cd2, crates/zephium-import/src/snapshot.rs (lines 1-45),
 // licensed under MPL-2.0: copying the database with its `-wal` and `-journal` to a temporary
-// directory and opening the copy with `query_only`. Ported to rusqlite 0.38 and Mercury's
+// directory and opening the copy with `query_only`. Ported to a newer rusqlite and Mercury's
 // errors. New in Mercury: the private directory and file modes, the retry until a copy is taken
 // while nothing changed (`stamps`, `wal_header`, `copy_settled`, `copy_once`), the
 // `quick_check`, `require` and `rows`.

@@ -1,3 +1,17 @@
 # Mercury's changes to sea-query-rusqlite 0.8.0, against the crate as published on crates.io
 # (SHA-256 1ec6038023c8517c623e5bf9606b3c54d40bc8296bb6b2986040428dd84deddd). Written by `mercury-servo-patches export`; do not edit by hand.
 # The changed files stay under the licence of sea-query-rusqlite.
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -66,8 +66,9 @@
+ name = "sea_query_rusqlite"
+ path = "src/lib.rs"
+
++# Mercury: 0.41 instead of 0.38. The SQLite that 0.38 bundles (3.51.1) can deadlock when two connections close at once.
+ [dependencies.rusqlite]
+-version = "0.38"
++version = "0.41"
+ features = ["fallible_uint"]
+
+ [dependencies.sea-query]

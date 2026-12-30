@@ -65,8 +65,8 @@ pub(crate) fn fts_query(query: &str) -> Option<String> {
 /// Whether FTS5's `unicode61` tokenizer, as the tables use it (default options), keeps `c` as
 /// part of a token rather than treating it as a separator.
 ///
-/// The tokenizer keeps the Unicode categories `L*`, `N*` and `Co` (`sqlite3.c` 3.51.1, line
-/// 262484, `zCat = "L* N* Co"`). Rust's standard library has no general-category lookup, so this
+/// The tokenizer keeps the Unicode categories `L*`, `N*` and `Co` (`sqlite3.c` 3.54.1, line
+/// 267667, `zCat = "L* N* Co"`). Rust's standard library has no general-category lookup, so this
 /// approximates it: letters and numbers, without the combining-mark blocks (which Rust counts
 /// as alphabetic when they are `Other_Alphabetic`, such as U+0345), plus the private-use areas.
 /// A word the approximation keeps but the tokenizer drops becomes an empty phrase, which FTS5

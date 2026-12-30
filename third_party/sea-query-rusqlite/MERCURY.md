@@ -12,8 +12,21 @@ a `Mercury:` comment at every change; `make servo-patches-check` fails without o
 
 ## Changes
 
-None yet. For each change, say what it does, why Mercury needs it, the upstream
-file and line it changes, how it is tested and when it can be dropped.
+### rusqlite 0.41 (`Cargo.toml`)
+
+- **What:** the crate asks for `rusqlite` 0.41 instead of 0.38. Its source is unchanged.
+- **Why:** `rusqlite` 0.38 bundles SQLite 3.51.1, which can deadlock when two connections to one WAL
+  database close at the same moment. One connection holds the lock of the file and waits for SQLite's
+  global lock, the other holds the global lock and waits for the lock of the file. After that every
+  SQLite call in the process that needs the global lock waits too. IndexedDB opens a connection for
+  every transaction, so a page can reach this. SQLite fixed it in 3.51.2. 3.51.1 also has
+  RUSTSEC-2026-0459, fixed in 3.54.0. `rusqlite` 0.41 bundles SQLite 3.54.1.
+- **Why the crate is vendored for it:** a program can link only one `libsqlite3-sys`, so Mercury,
+  `servo-net`, `servo-storage` and this crate must agree on one `rusqlite`. 0.8.0 is the newest
+  release of this crate and asks for 0.38.
+- **Tested by:** `crates/mercury-store/tests/close_together.rs` (it deadlocks with SQLite 3.51.1),
+  `make test-servo-net` and `make test-servo-storage`.
+- **Drop when:** a release of `sea-query-rusqlite` accepts `rusqlite` 0.41 or later.
 
 ## Removing this directory
 

@@ -138,7 +138,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "h
 # ext-4 (declarativeNetRequest `regexFilter`): every pattern is compiled with a size limit.
 regex = "1.13"
 resvg = { version = "0.50", default-features = false }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 security-framework = "3.7"
 serde = "1"
