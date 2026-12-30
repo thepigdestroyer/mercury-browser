@@ -325,7 +325,8 @@ fn start_capture(browser: &Browser, tab: TabId) -> (FullPageCapture, Rc<RefCell<
 fn finish_capture(browser: &Browser, capture: &mut FullPageCapture) -> CaptureOutcome {
     let start = Instant::now();
     loop {
-        browser.pump();
+        // Only the capture paints while it runs, as in the app.
+        browser.runtime.spin_event_loop();
         match capture.pump() {
             CaptureStatus::Finished(outcome) => return outcome,
             CaptureStatus::Running => {}

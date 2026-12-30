@@ -29,6 +29,7 @@ use mercury_print::capture::{
 };
 use servo::{JSValue, WebViewRect};
 
+use crate::frame_ready::FrameReadySignal;
 use crate::web_view::ServoWebView;
 
 /// How long one step may wait for the engine before the capture gives up.
@@ -55,6 +56,9 @@ struct Viewport {
 
 /// What the driver can do to the engine. The real one is [`WebViewApi`]; the tests fake it.
 trait EngineApi {
+    /// Paints a new frame if there is one. The engine takes its screenshots at the end of a paint,
+    /// and the window does not paint while a capture runs.
+    fn paint_if_ready(&self);
     fn evaluate(&self, script: String, callback: Box<dyn FnOnce(Result<f64, String>)>);
     fn set_viewport(&self, viewport: Viewport);
     fn settle(&self, callback: Box<dyn FnOnce()>);
@@ -108,6 +112,9 @@ impl<A: EngineApi> CaptureDriver<A> {
     /// Advances the capture: delivers the engine's answers, runs what the machine asks, and
     /// gives up on a step that took longer than [`STEP_TIMEOUT`].
     fn pump_at(&mut self, now: Instant) -> CaptureStatus {
+        if self.outcome.is_none() {
+            self.api.paint_if_ready();
+        }
         if self.cancel_requested {
             self.cancel_requested = false;
             self.in_flight = None;
@@ -296,7 +303,12 @@ pub struct FullPageCapture {
 impl FullPageCapture {
     /// Advances one step: call it once per engine pump. Does nothing once finished.
     pub fn pump(&mut self) -> CaptureStatus {
-        self.driver.pump_at(Instant::now())
+        let status = self.driver.pump_at(Instant::now());
+        if matches!(status, CaptureStatus::Finished(_)) {
+            // The capture painted the last frame, and the window has yet to show it.
+            self.driver.api.frame_ready.mark_ready();
+        }
+        status
     }
 
     /// Stops the capture: the next pump restores the view and finishes with `Cancelled`.
@@ -321,6 +333,7 @@ impl ServoWebView {
     ) -> FullPageCapture {
         let api = WebViewApi {
             web_view: self.engine_web_view().clone(),
+            frame_ready: self.frame_ready_signal(),
         };
         FullPageCapture {
             driver: CaptureDriver::new(api, config, sink),
@@ -331,9 +344,16 @@ impl ServoWebView {
 /// [`EngineApi`] on a real Servo [`servo::WebView`].
 struct WebViewApi {
     web_view: servo::WebView,
+    frame_ready: FrameReadySignal,
 }
 
 impl EngineApi for WebViewApi {
+    fn paint_if_ready(&self) {
+        if self.frame_ready.take_ready() {
+            self.web_view.paint();
+        }
+    }
+
     fn evaluate(&self, script: String, callback: Box<dyn FnOnce(Result<f64, String>)>) {
         self.web_view.evaluate_javascript(script, move |result| {
             let answer = match result {
@@ -444,6 +464,8 @@ mod tests {
     }
 
     impl EngineApi for FakeEngine {
+        fn paint_if_ready(&self) {}
+
         fn evaluate(&self, script: String, callback: Box<dyn FnOnce(Result<f64, String>)>) {
             self.log.borrow_mut().push(format!("evaluate({script})"));
             let value = self.answer(&script);
@@ -471,6 +493,34 @@ mod tests {
                 "screenshot".to_owned(),
                 Box::new(move || callback(Ok(image))),
             );
+        }
+    }
+
+    /// Answers like Servo: a script at once, a settle and a screenshot at the end of a paint.
+    struct PaintingEngine(FakeEngine);
+
+    impl EngineApi for PaintingEngine {
+        fn paint_if_ready(&self) {
+            let due = std::mem::take(&mut *self.0.held.borrow_mut());
+            for (_, answer) in due {
+                answer();
+            }
+        }
+
+        fn evaluate(&self, script: String, callback: Box<dyn FnOnce(Result<f64, String>)>) {
+            callback(Ok(self.0.answer(&script)));
+        }
+
+        fn set_viewport(&self, viewport: Viewport) {
+            self.0.set_viewport(viewport);
+        }
+
+        fn settle(&self, callback: Box<dyn FnOnce()>) {
+            self.0.settle(callback);
+        }
+
+        fn screenshot(&self, callback: Box<dyn FnOnce(Result<RgbaImage, String>)>) {
+            self.0.screenshot(callback);
         }
     }
 
@@ -566,6 +616,19 @@ mod tests {
                 format!("evaluate({})", scroll_script(0.0)),
                 "evaluate(window.dispatchEvent(new Event('afterprint')); 0)".to_owned(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_capture_paints_because_the_engine_answers_in_a_paint() {
+        let engine = PaintingEngine(FakeEngine::new(3000.0).hold_answers());
+        let mut driver = CaptureDriver::new(engine, config(), Box::new(NullSink));
+        assert_eq!(
+            drive(&mut driver),
+            CaptureOutcome::Done {
+                rows: 6000,
+                truncated: false
+            }
         );
     }
 

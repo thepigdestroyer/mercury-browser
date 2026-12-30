@@ -34,6 +34,7 @@ pub(crate) const MAX_COMMANDS_PER_FRAME: usize = 128;
 /// How long the window may go without its first render before one is forced offscreen.
 const GRAPHICS_BOOTSTRAP_DELAY: Duration = Duration::from_millis(300);
 const GRAPHICS_BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const CAPTURE_PUMP_INTERVAL: Duration = Duration::from_millis(30);
 
 thread_local! {
     /// Lets Servo's waker, whose callback must be `Send`, reach the engine on the main thread.
@@ -79,6 +80,8 @@ struct EngineState {
     frame_import_errors: ReportOncePerKind<RenderingBridgeError>,
     /// energy-1: hides the visible page while the window is covered or minimised.
     energy: EnergyGovernor,
+    /// print: pumps again while a capture runs.
+    capture_timer: Timer,
 }
 
 /// The parts of `EngineState` that are released in order.
@@ -139,6 +142,7 @@ pub(crate) fn connect_servo_runtime(
             screen_metrics: None,
             tab_switch_frame: TabSwitchFrame::default(),
             frame_import_errors: ReportOncePerKind::default(),
+            capture_timer: Timer::default(),
             // energy-1: a change of Low Power Mode asks for a pump from whichever thread it is on
             energy: EnergyGovernor::new(
                 power,
@@ -885,14 +889,19 @@ impl EngineState {
         }
 
         // energy-1: the visible page is hidden while the window is covered or minimised.
-        let cover = window_cover(
-            WINDOW_OCCLUDED.get(),
-            window
-                .window()
-                .with_winit_window(|winit_window| winit_window.is_minimized())
-                .flatten()
-                .unwrap_or(false),
-        );
+        // print: a page that is being captured must go on painting, also under the print window.
+        let cover = if crate::print::capture_active() {
+            WindowCover::Uncovered
+        } else {
+            window_cover(
+                WINDOW_OCCLUDED.get(),
+                window
+                    .window()
+                    .with_winit_window(|winit_window| winit_window.is_minimized())
+                    .flatten()
+                    .unwrap_or(false),
+            )
+        };
         let hide_due = self.energy.after_pump(
             &self.controller.borrow(),
             cover,
@@ -905,6 +914,14 @@ impl EngineState {
             // Looks again when the grace period ends, even if nothing else wakes the engine.
             let delay = hide_due.saturating_duration_since(Instant::now());
             Timer::single_shot(delay, pump_after_wake);
+        }
+        // print: a capture moves on, and gives up, only in a pump, and an idle page causes none.
+        if crate::print::capture_active() {
+            self.capture_timer.start(
+                slint::TimerMode::SingleShot,
+                CAPTURE_PUMP_INTERVAL,
+                pump_after_wake,
+            );
         }
 
         // media-session lane: `runtime` is the `&ServoRuntime` taken from `self.runtime` at the
