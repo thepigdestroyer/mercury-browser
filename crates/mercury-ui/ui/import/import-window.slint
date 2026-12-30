@@ -380,7 +380,7 @@ export component ImportWindow inherits Window {
                 }
 
                 Note {
-                    text: "Mercury Browser looked for Firefox, Chrome, Chromium, Edge, Brave, Vivaldi, Arc, LibreWolf, Waterfox, Floorp and Zen, and found no profile with bookmarks or history. You can still import bookmarks that another browser saved to a file.";
+                    text: "Mercury Browser looked for Firefox, Chrome, Chromium, Edge, Brave, Vivaldi, Arc, LibreWolf, Waterfox, Floorp and Zen, and found no profile with bookmarks or history." + (root.can-import-from-file ? " You can still import bookmarks that another browser saved to a file." : "");
                 }
 
                 Note {

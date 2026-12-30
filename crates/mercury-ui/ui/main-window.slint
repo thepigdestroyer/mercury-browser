@@ -237,8 +237,13 @@ export component MainWindow inherits Window {
     out property <float> web-view-pointer-x: web-view-input.mouse-x / 1px;
     out property <float> web-view-pointer-y: web-view-input.mouse-y / 1px;
     property <bool> new-tab-search-focused: false;
-    // The window's colour scheme as Slint determined it, used when winit reports none.
+    // The window's colour scheme as Slint determined it, used when winit reports none, or the one
+    // that `show-color-scheme` set.
     out property <ColorScheme> system-color-scheme: Palette.color-scheme;
+    // A window with a theme of its own does not tell Slint, so the browser does.
+    public function show-color-scheme(scheme: ColorScheme) {
+        Palette.color-scheme = scheme;
+    }
     // --- history lane ---
     // Suggestions under the address field.
     in property <[SuggestionRow]> suggestions;
@@ -1061,7 +1066,8 @@ export component MainWindow inherits Window {
                 }
 
                 ChromeButton {
-                    label: root.is-loading ? "✕" : "↻";
+                    label: "↻";
+                    icon: root.is-loading ? "M 4 4 L 12 12 M 12 4 L 4 12" : "";
                     accessible-name: root.is-loading ? "Stop loading" : "Reload page"; // a11y-base
                     accessible-description: root.is-loading ? "The page is loading" : ""; // a11y-base
                     clicked => {

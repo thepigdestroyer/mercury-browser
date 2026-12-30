@@ -220,7 +220,7 @@ pub(crate) fn connect_native_keyboard_input(
                         .borrow_mut()
                         .set_color_scheme(color_scheme_from_winit(*theme));
                     // settings-ui: the settings window follows the system under "Follow the system".
-                    crate::settings::system_theme_changed();
+                    crate::settings::system_theme_changed(*theme);
                     window.window().request_redraw();
                 }
                 // settings-ui: the settings window closes with the browser window, so the

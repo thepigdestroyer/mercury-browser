@@ -58,7 +58,7 @@ impl SmAppService {
     /// Why the login item cannot be used here, if it cannot.
     fn unavailable() -> Option<&'static str> {
         if app_bundle_path(&std::env::current_exe().ok()?).is_none() {
-            return Some("only the installed application can open at login");
+            return Some("Only the installed application can open at login.");
         }
         None
     }
@@ -67,7 +67,7 @@ impl SmAppService {
         if let Some(reason) = Self::unavailable() {
             return Err(reason);
         }
-        let class = sm_app_service_class().ok_or("needs macOS 13")?;
+        let class = sm_app_service_class().ok_or("This needs macOS 13 or later.")?;
         // SAFETY: `mainAppService` is a class method that returns the app's service.
         let service: Retained<AnyObject> = unsafe { msg_send![class, mainAppService] };
         Ok(service)

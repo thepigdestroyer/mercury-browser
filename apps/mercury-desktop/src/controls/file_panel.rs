@@ -196,7 +196,7 @@ fn run_bookmark_sheet(
         return;
     }
     let Some(ns_window) = ns_window(window) else {
-        log::error!("the bookmarks manager has no AppKit window to attach a panel to");
+        log::error!("there is no AppKit window to attach the bookmarks panel to");
         done(None);
         return;
     };

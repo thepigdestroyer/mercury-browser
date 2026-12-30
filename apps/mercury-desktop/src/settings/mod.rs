@@ -75,6 +75,9 @@ pub(crate) struct SettingsHandle {
     /// The theme last given to the native window.
     window_theme: Cell<Option<Theme>>,
     window_theme_timer: Timer,
+    /// The system's colour scheme, once the browser window was given one of its own: from then on
+    /// it does not follow the system by itself.
+    system_scheme: Cell<Option<slint::language::ColorScheme>>,
     /// The engine's switches (content blocking, what to clear at quit); the engine reads them
     /// when it acts, so setting them never waits for it.
     switches: RefCell<Option<EngineSwitches>>,
@@ -124,6 +127,7 @@ impl SettingsHandle {
             window: window::SettingsWindowSlot::default(),
             window_theme: Cell::new(None),
             window_theme_timer: Timer::default(),
+            system_scheme: Cell::new(None),
             switches: RefCell::new(None),
             main_window: RefCell::default(),
             groups: groups_panel::GroupsPanel::default(),
@@ -478,11 +482,15 @@ pub(crate) fn show_privacy(controller: &Rc<RefCell<BrowserController>>) {
 }
 
 /// The system appearance changed: under "Follow the system" the settings window follows it.
-pub(crate) fn system_theme_changed() {
+pub(crate) fn system_theme_changed(theme: winit::window::Theme) {
     // After Slint has handled the same event, so that the browser window reports the new scheme.
-    Timer::single_shot(Duration::ZERO, || {
+    Timer::single_shot(Duration::ZERO, move || {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         if let Some(handle) = HANDLE.with(|current| current.borrow().upgrade()) {
+            let main_window = handle.main_window.borrow().upgrade();
+            if let Some(main_window) = main_window {
+                handle.system_scheme_reported(&main_window, theme);
+            }
             window::refresh(&handle);
             handle.push_dock_icon(false); // themes: "Follow the system" also moves the Dock icon
         }
@@ -759,10 +767,13 @@ impl SettingsHandle {
     {
         let (theme, (look, notes)) = {
             let settings = self.settings.borrow();
-            (
-                chrome_theme(settings.appearance.theme),
-                shipped_look(&settings.appearance),
-            )
+            // The private look is dark in both schemes, so its window is a dark one.
+            let theme = if crate::private::is_on() {
+                Theme::Dark
+            } else {
+                settings.appearance.theme
+            };
+            (chrome_theme(theme), shipped_look(&settings.appearance))
         };
         component.global::<ChromePalette>().set_theme(theme);
         self.push_look(component, &look, notes);
@@ -820,7 +831,45 @@ impl SettingsHandle {
         controller: &Rc<RefCell<BrowserController>>,
         theme: Theme,
     ) {
+        self.push_color_scheme(window, theme);
         self.apply_window_theme_attempt(window, controller, theme, WINDOW_THEME_ATTEMPTS);
+    }
+
+    /// Gives the standard controls in the browser window (text fields, lists, buttons) the light
+    /// or dark form that goes with the theme.
+    fn push_color_scheme(&self, window: &MainWindow, theme: Theme) {
+        use slint::language::ColorScheme;
+        let own = if crate::private::is_on() {
+            Some(ColorScheme::Dark)
+        } else {
+            match theme {
+                Theme::System => None,
+                Theme::Light => Some(ColorScheme::Light),
+                Theme::Dark => Some(ColorScheme::Dark),
+            }
+        };
+        if let Some(own) = own {
+            if self.system_scheme.get().is_none() {
+                self.system_scheme
+                    .set(Some(window.get_system_color_scheme()));
+            }
+            window.invoke_show_color_scheme(own);
+        } else if let Some(system) = self.system_scheme.get() {
+            window.invoke_show_color_scheme(system);
+        }
+    }
+
+    /// The system's scheme is `theme`.
+    fn system_scheme_reported(&self, window: &MainWindow, theme: winit::window::Theme) {
+        use slint::language::ColorScheme;
+        if self.system_scheme.get().is_some() {
+            self.system_scheme.set(Some(match theme {
+                winit::window::Theme::Light => ColorScheme::Light,
+                winit::window::Theme::Dark => ColorScheme::Dark,
+            }));
+            let theme = self.settings.borrow().appearance.theme;
+            self.push_color_scheme(window, theme);
+        }
     }
 
     fn apply_window_theme_attempt(
@@ -860,6 +909,7 @@ impl SettingsHandle {
                     controller
                         .borrow_mut()
                         .set_color_scheme(color_scheme_from_winit(reported));
+                    self.system_scheme_reported(window, reported);
                 }
                 // themes: the event loop runs and the window exists: set the Dock icon again.
                 self.push_dock_icon(true);
@@ -1171,6 +1221,38 @@ pub(crate) mod tests {
         assert!(handle.look_notes_logged.borrow().is_empty());
     }
 
+    #[test]
+    fn the_standard_controls_of_the_browser_window_follow_the_theme() {
+        use slint::language::ColorScheme;
+        init_slint();
+        let handle = SettingsHandle::start(None);
+        let window = MainWindow::new().expect("a window");
+        let shown = || window.get_system_color_scheme();
+        let choose = |theme| {
+            handle.update(|settings| settings.appearance.theme = theme);
+            handle.push_color_scheme(&window, theme);
+        };
+        let system = shown();
+
+        choose(Theme::System);
+        assert_eq!(shown(), system, "the window follows the system by itself");
+        choose(Theme::Dark);
+        assert_eq!(shown(), ColorScheme::Dark);
+        choose(Theme::Light);
+        assert_eq!(shown(), ColorScheme::Light);
+        choose(Theme::System);
+        assert_eq!(shown(), system);
+
+        // From now on the window hears of the system's scheme through the browser.
+        handle.system_scheme_reported(&window, winit::window::Theme::Dark);
+        assert_eq!(shown(), ColorScheme::Dark);
+        choose(Theme::Light);
+        handle.system_scheme_reported(&window, winit::window::Theme::Dark);
+        assert_eq!(shown(), ColorScheme::Light, "the theme has the last word");
+        choose(Theme::System);
+        assert_eq!(shown(), ColorScheme::Dark);
+    }
+
     // private-windows
     #[test]
     fn a_private_window_shows_the_fixed_private_look_whatever_the_settings_say() {
@@ -1188,6 +1270,10 @@ pub(crate) mod tests {
         assert_eq!(
             window.global::<ChromePalette>().get_window_background(),
             PRIVATE
+        );
+        assert!(
+            window.global::<ChromePalette>().get_dark(),
+            "what has a light and a dark form shows the dark one"
         );
         handle.update(|settings| settings.appearance.theme = Theme::Dark);
         assert_eq!(

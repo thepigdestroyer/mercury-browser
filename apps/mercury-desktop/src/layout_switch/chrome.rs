@@ -87,10 +87,38 @@ thread_local! {
     static ROW_HEIGHT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     /// Set while the traffic lights are being placed, which AppKit reports like its own moves.
     static PLACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether they are to be placed on the next turn of the event loop.
-    static SCHEDULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether AppKit's moves are being followed.
     static FOLLOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    /// A view without a size in the title bar, which places the traffic lights when it is laid out:
+    /// after AppKit has moved them, and before anything of that is drawn.
+    // SAFETY: `NSView` has no subclassing requirements, and `Placer` does not implement `Drop`.
+    #[unsafe(super(objc2_app_kit::NSView))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "MercuryTrafficLightPlacer"]
+    struct Placer;
+
+    impl Placer {
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            // SAFETY: `NSView`'s own implementation, which takes no arguments.
+            let () = unsafe { objc2::msg_send![super(self), layout] };
+            place_traffic_lights();
+        }
+    }
+);
+
+#[cfg(target_os = "macos")]
+impl Placer {
+    fn new(mtm: objc2::MainThreadMarker) -> objc2::rc::Retained<Self> {
+        use objc2::MainThreadOnly;
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: `NSView`'s designated initialiser, `-initWithFrame:`.
+        unsafe { objc2::msg_send![super(this), initWithFrame: objc2_foundation::NSRect::ZERO] }
+    }
 }
 
 /// Centres the traffic lights in the first chrome row, which is taller than the title bar AppKit
@@ -106,7 +134,10 @@ pub(crate) fn centre_traffic_lights(row_height: f32) {
 fn place_traffic_lights() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
-    if MainThreadMarker::new().is_none() || PLACING.get() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if PLACING.get() {
         return;
     }
     let Some(row_height) = ROW_HEIGHT.get() else {
@@ -123,17 +154,29 @@ fn place_traffic_lights() {
         return;
     };
     // SAFETY: on the main thread, and the views are retained while they are used.
-    let container = unsafe {
-        close
-            .superview()
-            .and_then(|title_bar| title_bar.superview())
-    };
-    let Some(container) = container else {
+    let Some(title_bar) = (unsafe { close.superview() }) else {
         return;
     };
+    // SAFETY: as above.
+    let Some(container) = (unsafe { title_bar.superview() }) else {
+        return;
+    };
+    let buttons: Vec<_> = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .into_iter()
+    .filter_map(|button| window.standardWindowButton(button))
+    .collect();
     if !FOLLOWING.replace(true) {
-        follow_frame(&container);
-        follow_frame(&close);
+        let placer = Placer::new(mtm);
+        title_bar.addSubview(&placer);
+        follow_frame(&container, &placer);
+        follow_frame(&title_bar, &placer);
+        for button in &buttons {
+            follow_frame(button, &placer);
+        }
     }
 
     PLACING.set(true);
@@ -144,23 +187,18 @@ fn place_traffic_lights() {
     frame.origin.y = window.frame().size.height - height;
     container.setFrame(frame);
 
-    for button in [
-        NSWindowButton::CloseButton,
-        NSWindowButton::MiniaturizeButton,
-        NSWindowButton::ZoomButton,
-    ] {
-        if let Some(view) = window.standardWindowButton(button) {
-            let mut origin = view.frame().origin;
-            origin.y = 0.0;
-            view.setFrameOrigin(origin);
-        }
+    for button in &buttons {
+        let mut origin = button.frame().origin;
+        origin.y = 0.0;
+        button.setFrameOrigin(origin);
     }
     PLACING.set(false);
 }
 
-/// Places the traffic lights again whenever AppKit changes the frame of `view`.
+/// Has `placer` place the traffic lights again whenever AppKit changes the frame of `view`. Not at
+/// once: a button that is moved inside its own notification is drawn where AppKit had put it.
 #[cfg(target_os = "macos")]
-fn follow_frame(view: &objc2_app_kit::NSView) {
+fn follow_frame(view: &objc2_app_kit::NSView, placer: &objc2::rc::Retained<Placer>) {
     use std::ptr::NonNull;
 
     use block2::RcBlock;
@@ -179,14 +217,10 @@ fn follow_frame(view: &objc2_app_kit::NSView) {
     };
     view.setPostsFrameChangedNotifications(true);
     let name = NSString::from_str("NSViewFrameDidChangeNotification");
-    // Placed after AppKit's layout pass, which would put them back once more.
-    let block = RcBlock::new(|_notification: NonNull<AnyObject>| {
-        if !PLACING.get() && !SCHEDULED.replace(true) {
-            slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                let _slint = crate::callback_scope::InSlintCallback::enter();
-                SCHEDULED.set(false);
-                place_traffic_lights();
-            });
+    let placer = placer.clone();
+    let block = RcBlock::new(move |_notification: NonNull<AnyObject>| {
+        if !PLACING.get() {
+            placer.setNeedsLayout(true);
         }
     });
     // SAFETY: `-addObserverForName:object:queue:usingBlock:` takes a notification name, an
