@@ -2138,7 +2138,7 @@ diff --git a/tests/mercury_context_menu.rs b/tests/mercury_context_menu.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_context_menu.rs
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,236 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2308,9 +2308,10 @@ new file mode 100644
 +
 +#[test]
 +fn media_play_pause_action_toggles_paused() {
++    // It loops: the sound lasts 1 ms, and its end would pause it before the second action.
 +    let test = ContextMenuDetailsTest::new(
 +        "<!DOCTYPE html><body style='margin:0'>\
-+         <video id='v' width='160' height='120' \
++         <video id='v' width='160' height='120' loop \
 +         src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='></video></body>",
 +    );
 +    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));

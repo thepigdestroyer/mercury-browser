@@ -167,9 +167,10 @@ fn a_video_has_media_details() {
 
 #[test]
 fn media_play_pause_action_toggles_paused() {
+    // It loops: the sound lasts 1 ms, and its end would pause it before the second action.
     let test = ContextMenuDetailsTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
-         <video id='v' width='160' height='120' \
+         <video id='v' width='160' height='120' loop \
          src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='></video></body>",
     );
     let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
