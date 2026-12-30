@@ -664,3 +664,28 @@ fn fill_refuses_a_retyped_field() {
     test.evaluate("1");
     assert_eq!(test.evaluate("p.value"), Some(JSValue::String("on".into())));
 }
+
+/// The press that opens a list also focuses it, and that focus must not close it again.
+#[test]
+fn a_click_on_a_list_opens_it_until_the_focus_leaves() {
+    let test = FormTest::new("<select id=s><option>Mercury<option>Venus</select>");
+    test.click_element("s");
+    let delegate = Rc::clone(&test.delegate);
+    test.servo_test.spin(move || {
+        !delegate
+            .controls_shown
+            .borrow()
+            .iter()
+            .any(|control| matches!(control, EmbedderControl::SelectElement(_)))
+    });
+    assert_eq!(
+        test.evaluate("document.activeElement.id"),
+        Some(JSValue::String("s".into()))
+    );
+    assert_eq!(test.delegate.number_of_controls_hidden.get(), 0);
+
+    test.evaluate("document.activeElement.blur()");
+    let delegate = Rc::clone(&test.delegate);
+    test.servo_test
+        .spin(move || delegate.number_of_controls_hidden.get() == 0);
+}

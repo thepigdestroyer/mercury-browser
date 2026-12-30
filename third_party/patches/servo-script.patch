@@ -6981,6 +6981,18 @@ diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_control
          let shadow_tree = self.shadow_tree(cx);
 
          let selected_options = self.selected_options(cx.no_gc());
+@@ -1024,8 +1036,10 @@
+
+     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
+         self.super_type().unwrap().handle_event(cx, event);
++        // Mercury: Servo hides the list on every focus event but "blur", so the focus that follows
++        // the mouse press closed the list the press had just opened.
+         if let Some(event) = event.downcast::<FocusEvent>() &&
+-            *event.upcast::<Event>().type_() != *"blur"
++            *event.upcast::<Event>().type_() == *"blur"
+         {
+             self.owner_document()
+                 .embedder_controls()
 diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_controls/htmltextareaelement.rs
 --- a/dom/html/form_controls/htmltextareaelement.rs
 +++ b/dom/html/form_controls/htmltextareaelement.rs

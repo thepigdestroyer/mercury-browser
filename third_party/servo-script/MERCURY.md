@@ -949,6 +949,15 @@ document and documents same origin with it may use them. The decision is in `mer
   `a_picker_answer_out_of_range_is_sanitised` in `third_party/servo/tests/mercury_forms.rs` (`make engine-tests`).
 - **Drop when:** the date and time pickers are dropped.
 
+### A click on a list opens it — `dom/html/form_controls/htmlselectelement.rs`
+
+- **What:** a `<select>` hides its open list when it loses the focus (`blur`), not on every other focus event.
+- **Why:** the list opens on `mousedown`, and the same press then focuses the element. The condition was the wrong way
+  round, so that focus closed the list at once and the first click on any list showed nothing.
+- **Tested by:** `a_click_on_a_list_opens_it_until_the_focus_leaves` in `third_party/servo/tests/mercury_forms.rs`
+  (`make engine-tests`).
+- **Drop when:** Servo compares with `blur`, as its text inputs do.
+
 ### `window.open` of an existing frame keeps its Permissions Policy — `dom/window/windowproxy.rs`
 
 - **What:** the branch of `window.open` that navigates an existing browsing context (`_self`, or a named frame) now
