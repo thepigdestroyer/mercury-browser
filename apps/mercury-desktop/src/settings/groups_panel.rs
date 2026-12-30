@@ -43,7 +43,7 @@ pub(super) fn to_letter_key(key: GroupKey) -> Option<LetterKey> {
     LetterKey::from_code_name(key.code_name())
 }
 
-/// The window's groups in ring order as the panel takes them, and how many tabs are in none.
+/// The window's groups in their order as the panel takes them, and how many tabs are in none.
 pub(super) fn inputs_from_controller(controller: &BrowserController) -> (Vec<GroupInput>, usize) {
     let groups = controller
         .groups()
@@ -669,15 +669,9 @@ mod tests {
     fn each_appearance_action_changes_exactly_one_field_of_the_settings() {
         let actions = [
             AppearanceAction::Switch(Control::Dock, false),
-            AppearanceAction::Switch(Control::Ring, false),
-            AppearanceAction::Switch(Control::Orbit, false),
-            AppearanceAction::Switch(Control::OrbitPinch, false),
             AppearanceAction::Switch(Control::Keys, false),
-            AppearanceAction::Switch(Control::Dial, false),
             AppearanceAction::Choice(Choice::Layout, 1),
             AppearanceAction::Choice(Choice::DockStarts, 1),
-            AppearanceAction::Choice(Choice::DialCorner, 0),
-            AppearanceAction::Choice(Choice::SnapshotCap, 0),
         ];
         for action in actions {
             let before = Settings::default();
@@ -693,13 +687,7 @@ mod tests {
                 a.dock != b.dock,
                 a.dock_in_classic != b.dock_in_classic,
                 a.dock_starts != b.dock_starts,
-                a.ring != b.ring,
-                a.orbit != b.orbit,
-                a.orbit_pinch != b.orbit_pinch,
                 a.keys.enabled != b.keys.enabled,
-                a.dial != b.dial,
-                a.dial_corner != b.dial_corner,
-                a.snapshot_cap_mb != b.snapshot_cap_mb,
             ]
             .into_iter()
             .filter(|changed| *changed)

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The tab pill over an empty page, for the pictures of examples/render_tab_pill.rs.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { PillHost } from "../layout/hosts.slint";
+
+export component TabPillPreview inherits Window {
+    background: ChromePalette.dark ? #10151c : #ffffff;
+    out property <bool> tip-shown: host.tip-shown;
+
+    host := PillHost {
+        width: parent.width;
+        height: parent.height;
+    }
+}

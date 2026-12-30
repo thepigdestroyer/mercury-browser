@@ -556,8 +556,10 @@ the tests need that reader registered). `make test` runs it, so do the full gate
 CI job "Vendored servo-net tests" does. Two tests fail on the unpatched crate as well and are skipped by
 name: `fetch::test_file` (it reads `../../components/net/tests/test.css`, which exists only in Servo's
 repository) and `filemanager_thread::test_filemanager` (it panics on the process-wide async runtime when it
-runs with the others). To run only this change's tests, from the repository root (the tests need the
-`devtools` feature as well as `test-util`):
+runs with the others). The tests of the `main` target share one process and so its preferences: a test that sets them
+holds `lock_preferences()` (`tests/main.rs`) until it ends. Without it a disk-cache test could start with the preferences
+of another test, get a cache without a disk part and fail now and then. To run only this change's tests, from the
+repository root (the tests need the `devtools` feature as well as `test-util`):
 
 ```bash
 MERCURY_SLOT_POOL=light ~/mercury-browser/.superpowers/tools/guarded.sh "$PWD" \

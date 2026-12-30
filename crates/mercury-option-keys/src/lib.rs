@@ -7,7 +7,7 @@
 //! switches there (`design/ui-final/SPEC.md` §5.1, the lane brief `lane-key-switcher-brief.md`
 //! §5). The rule exists so that typing ⌥ characters (å, ß, ∂) and accent dead keys keeps working:
 //! a quick ⌥ and letter in a text field is the page's; only a hold of 0.4 s (the setting
-//! `hold_ms`) opens the "Switch group" card.
+//! `hold_ms`) opens the card: the letters and numbers that the tab bar shows.
 //!
 //! This crate is the state machine and nothing else. It has no winit, no Slint, no clock and no
 //! I/O. Everything it needs is handed in:
@@ -19,8 +19,8 @@
 //! - **the groups** as [`KeyedGroup`]s in ring order, and the settings as a [`Config`].
 //!
 //! What it answers is an [`Outcome`]: whether to swallow the key (`consume`), where to switch
-//! (`activate`) and whether the card changed (`card`); [`OptionKeys::view`] has what the card, the
-//! dock and the ring show.
+//! (`activate`) and whether the card changed (`card`); [`OptionKeys::view`] has what the tab bar
+//! shows.
 //!
 //! # Where things are
 //!

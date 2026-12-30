@@ -1,0 +1,919 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+// The tab pill: a bar that floats over the foot of the page with a planet for each tab group, and
+// above it a panel with the current group's tabs. `src/tab_pill.rs` makes the rows and pictures.
+
+import { ChromePalette } from "../theme/chrome-palette.slint";
+import { PillAction, PillCommand, PillPanel, PillPlanet, PillSwatch, PillTab } from "pill-models.slint";
+
+global PillColours {
+    out property <color> panel: ChromePalette.dark ? #1a222d : #f9fbff;
+    out property <color> edge: ChromePalette.dark ? #ffffff21 : #142a4c21;
+    out property <color> shadow: ChromePalette.dark ? #000000a6 : #10264e4d;
+    out property <color> raised: ChromePalette.dark ? #2d3949 : #ffffff;
+    out property <color> raised-shadow: ChromePalette.dark ? #00000066 : #10264e38;
+    out property <color> text: ChromePalette.dark ? #f0f5fb : #101c2e;
+    out property <color> quiet: ChromePalette.dark ? #97a5b7 : #5f6c7f;
+    // The row, the name field and the chosen planet follow the theme's accent. The letters lean
+    // towards the text colour, so that every theme's accent stays readable on its own tint.
+    out property <color> selected: root.panel.mix(ChromePalette.accent, 0.88);
+    out property <color> selected-text: ChromePalette.accent.mix(root.text, 0.75);
+    out property <color> hover: ChromePalette.dark ? #ffffff14 : #142a4c12;
+    out property <color> divider: ChromePalette.dark ? #ffffff1f : #142a4c1f;
+}
+
+component Speaker inherits Path {
+    in property <bool> muted: false;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    fill: transparent;
+    stroke-width: 1.4px;
+    commands: root.muted ? "M 2 6 L 4.5 6 L 8 3 L 8 13 L 4.5 10 L 2 10 Z M 10.5 6 L 14.5 10 M 14.5 6 L 10.5 10"
+        : "M 2 6 L 4.5 6 L 8 3 L 8 13 L 4.5 10 L 2 10 Z M 10.6 5.8 A 3.2 3.2 0 0 1 10.6 10.2 M 12.6 3.9 A 5.8 5.8 0 0 1 12.6 12.1";
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> key;
+
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: PillColours.edge;
+    background: PillColours.raised;
+    accessible-role: none;
+
+    Text {
+        text: root.key;
+        color: PillColours.text;
+        font-size: 12px;
+        font-weight: 700;
+        accessible-role: none;
+    }
+}
+
+component PlanetButton inherits Rectangle {
+    in property <PillPlanet> planet;
+    // 0 in the small bar, 1 in the full one.
+    in property <float> grown: 1;
+    in property <duration> motion: 0ms;
+    out property <bool> hovered: touch.has-hover;
+    callback activated();
+    callback menu-requested();
+
+    property <float> scale: 0.5 + 0.5 * root.grown;
+    property <float> current: root.planet.active ? 1 : 0;
+    property <float> spread: root.current * root.grown;
+    property <length> name-width: Math.min(Math.ceil(name.preferred-width / 1px) * 1px, 200px);
+    property <length> picture-size: root.planet.size * root.scale;
+
+    animate current { duration: root.motion; easing: ease-out; }
+
+    width: 56px * root.scale + root.spread * (root.planet.size + root.name-width - 18px);
+    height: 50px * root.scale;
+    accessible-role: tab;
+    accessible-label: root.planet.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.planet.active;
+    accessible-action-default => { root.activated(); }
+
+    Rectangle {
+        visible: root.current > 0;
+        opacity: root.current;
+        border-radius: self.height / 2;
+        background: PillColours.raised;
+        drop-shadow-blur: 12px * root.scale;
+        drop-shadow-offset-y: 3px * root.scale;
+        drop-shadow-color: PillColours.raised-shadow;
+    }
+
+    Rectangle {
+        visible: touch.has-hover && !root.planet.active;
+        border-radius: self.height / 2;
+        background: PillColours.hover;
+    }
+
+    picture := Image {
+        x: Math.round(((56px * root.scale - root.picture-size) / 2 * (1 - root.spread) + 7px * root.spread) / 1phx) * 1phx;
+        y: Math.round((root.height - root.picture-size) / 2 / 1phx) * 1phx;
+        width: root.picture-size;
+        height: root.picture-size;
+        source: root.grown < 0.5 ? root.planet.small-picture : root.planet.picture;
+        accessible-role: none;
+    }
+
+    if root.planet.key != "": KeyCap {
+        x: picture.x + picture.width / 2 + 4px;
+        y: root.height - self.height - 1px;
+        key: root.planet.key;
+    }
+
+    if root.planet.audible && root.planet.key == "": Rectangle {
+        x: picture.x + picture.width / 2 + 6px * root.scale;
+        y: root.height - self.height - 4px * root.scale;
+        width: 18px * root.scale;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.planet.active ? PillColours.raised : PillColours.panel;
+
+        Speaker {
+            width: 13px * root.scale;
+            height: self.width;
+            stroke: PillColours.text;
+            stroke-width: 1.4px * root.scale;
+        }
+    }
+
+    name := Text {
+        x: 18px + root.planet.size;
+        width: root.name-width;
+        height: 100%;
+        visible: root.spread > 0;
+        opacity: root.spread * root.spread;
+        text: root.planet.name;
+        color: PillColours.text;
+        font-size: 16px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        clicked => { root.activated(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu-requested();
+            }
+        }
+    }
+}
+
+component PanelRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> highlighted: false;
+    out property <bool> hovered: touch.has-hover;
+    callback activated();
+    callback menu-requested();
+    callback middle-clicked();
+
+    height: 50px;
+    border-radius: 16px;
+    border-width: root.selected && root.highlighted ? 2px : 0px;
+    border-color: PillColours.selected-text;
+    background: root.selected ? PillColours.selected : root.highlighted || touch.has-hover ? PillColours.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activated(); }
+
+    touch := TouchArea {
+        clicked => { root.activated(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu-requested();
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.middle {
+                root.middle-clicked();
+            }
+        }
+
+        @children
+    }
+}
+
+component SiteIcon inherits Rectangle {
+    in property <PillTab> tab;
+
+    width: 22px;
+    height: 22px;
+    opacity: root.tab.loading ? 0.45 : 1;
+    accessible-role: none;
+
+    if root.tab.favicon.width > 0: Image {
+        width: 22px;
+        height: 22px;
+        source: root.tab.favicon;
+        image-fit: contain;
+        accessible-role: none;
+    }
+    if root.tab.favicon.width == 0: Rectangle {
+        border-radius: 6px;
+        background: root.tab.shade;
+
+        Text {
+            text: root.tab.letter;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 700;
+            accessible-role: none;
+        }
+    }
+}
+
+component PillTabRow inherits PanelRow {
+    in property <PillTab> tab;
+    callback close-requested();
+
+    label: root.tab.label;
+    selected: root.tab.active;
+    middle-clicked => { root.close-requested(); }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+
+            SiteIcon { tab: root.tab; }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.tab.title;
+            color: root.tab.active ? PillColours.selected-text : PillColours.text;
+            font-size: 14.5px;
+            font-weight: root.tab.active ? 600 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        if root.tab.audible || root.tab.muted: VerticalLayout {
+            alignment: center;
+
+            Speaker {
+                width: 16px;
+                height: 16px;
+                muted: root.tab.muted;
+                stroke: root.tab.active ? PillColours.selected-text : PillColours.quiet;
+            }
+        }
+
+        if !root.hovered: Text {
+            min-width: Math.min(self.preferred-width, 180px);
+            max-width: 180px;
+            text: root.tab.host;
+            color: root.tab.active ? PillColours.selected-text : PillColours.quiet;
+            opacity: root.tab.active ? 0.85 : 1;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+            accessible-role: none;
+        }
+
+        if root.tab.key != "": VerticalLayout {
+            alignment: center;
+
+            KeyCap { key: root.tab.key; }
+        }
+
+        if root.hovered: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                background: close.pressed ? PillColours.divider : close.has-hover ? PillColours.hover : transparent;
+                accessible-role: button;
+                accessible-label: "Close tab";
+                accessible-action-default => { root.close-requested(); }
+
+                Path {
+                    width: 9px;
+                    height: 9px;
+                    viewbox-width: 9;
+                    viewbox-height: 9;
+                    commands: "M 0.75 0.75 L 8.25 8.25 M 8.25 0.75 L 0.75 8.25";
+                    stroke: root.tab.active ? PillColours.selected-text : PillColours.quiet;
+                    stroke-width: 1.5px;
+                }
+
+                close := TouchArea {
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+    }
+}
+
+component Divider inherits Rectangle {
+    height: 5px;
+    accessible-role: none;
+
+    Rectangle {
+        x: 14px;
+        y: 4px;
+        width: parent.width - 28px;
+        height: 1px;
+        background: PillColours.divider;
+    }
+}
+
+// Shows how far a list is scrolled. It is a child of the Flickable, so it moves against the scroll.
+component ScrollMark inherits Rectangle {
+    in property <length> view;
+    in property <length> content;
+    in property <length> scrolled;
+    property <length> track: root.view - 12px;
+
+    y: root.scrolled + 6px + root.scrolled / Math.max(root.content, 1px) * root.track;
+    width: 3px;
+    height: root.view / Math.max(root.content, 1px) * root.track;
+    visible: root.content > root.view;
+    border-radius: 1.5px;
+    background: PillColours.quiet;
+    opacity: 0.5;
+    accessible-role: none;
+}
+
+component TabsPanel inherits VerticalLayout {
+    in property <[PillTab]> tabs;
+    in property <int> active-tab: -1;
+    in property <int> highlighted: -1;
+    in property <length> room;
+    in property <string> new-tab-label;
+    in property <string> new-tab-keys;
+    callback tab-activated(int);
+    callback tab-closed(int);
+    callback tab-menu(int);
+    callback new-tab();
+
+    function reveal(index: int) {
+        if index >= 0 && index < root.tabs.length {
+            if index * 50px + list.viewport-y < 0px {
+                list.viewport-y = -index * 50px;
+            } else if (index + 1) * 50px + list.viewport-y > list.height {
+                list.viewport-y = list.height - (index + 1) * 50px;
+            }
+        }
+    }
+
+    init => { root.reveal(root.active-tab); }
+    changed highlighted => { root.reveal(root.highlighted); }
+
+    list := Flickable {
+        height: Math.min(root.tabs.length * 50px, Math.max(root.room, 50px));
+        viewport-width: self.width;
+        viewport-height: root.tabs.length * 50px;
+        interactive: false;
+
+        for tab[index] in root.tabs: PillTabRow {
+            x: 0px;
+            y: index * 50px;
+            width: parent.width;
+            tab: tab;
+            highlighted: root.highlighted == index;
+            activated => { root.tab-activated(tab.id); }
+            close-requested => { root.tab-closed(tab.id); }
+            menu-requested => { root.tab-menu(tab.id); }
+        }
+
+        ScrollMark {
+            x: parent.width - 4px;
+            view: list.height;
+            content: list.viewport-height;
+            scrolled: -list.viewport-y;
+        }
+    }
+
+    Divider { }
+
+    PanelRow {
+        label: root.new-tab-label;
+        highlighted: root.highlighted == root.tabs.length;
+        activated => { root.new-tab(); }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+
+            Rectangle {
+                width: 22px;
+                horizontal-stretch: 0;
+
+                Rectangle { width: 12px; height: 1.5px; background: PillColours.quiet; }
+                Rectangle { width: 1.5px; height: 12px; background: PillColours.quiet; }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.new-tab-label;
+                color: PillColours.quiet;
+                font-size: 14.5px;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+                accessible-role: none;
+            }
+
+            Text {
+                text: root.new-tab-keys;
+                color: PillColours.quiet;
+                font-size: 13px;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+        }
+    }
+}
+
+component Actions inherits Flickable {
+    in property <[PillAction]> actions;
+    in property <int> highlighted: -1;
+    in property <length> room;
+    callback action(PillCommand, int);
+
+    height: Math.min(lines.preferred-height, Math.max(root.room, 88px));
+    viewport-width: self.width;
+    viewport-height: lines.preferred-height;
+    interactive: false;
+
+    changed highlighted => {
+        if root.highlighted >= 0 && root.viewport-height > root.height {
+            root.viewport-y = Math.clamp(root.height / 2 - (root.highlighted + 0.5) * 44px, root.height - root.viewport-height, 0px);
+        }
+    }
+
+    lines := VerticalLayout {
+        for item[index] in root.actions: VerticalLayout {
+            if item.separator-before: Divider { }
+
+            PanelRow {
+                height: 44px;
+                label: item.label;
+                highlighted: root.highlighted == index;
+                activated => { root.action(item.command, item.target); }
+
+                if item.picture.width > 0: Image {
+                    x: 25px - self.width / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: item.picture.width * 1phx;
+                    height: item.picture.height * 1phx;
+                    source: item.picture;
+                    accessible-role: none;
+                }
+
+                Text {
+                    x: item.picture.width > 0 ? 52px : 14px;
+                    width: parent.width - self.x - 14px;
+                    height: 100%;
+                    text: item.label;
+                    color: item.danger ? ChromePalette.danger : PillColours.text;
+                    font-size: 14.5px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+
+    ScrollMark {
+        x: parent.width - 4px;
+        view: root.height;
+        content: root.viewport-height;
+        scrolled: -root.viewport-y;
+    }
+}
+
+component GroupPanel inherits VerticalLayout {
+    in property <string> name;
+    in property <[PillSwatch]> swatches;
+    callback renamed(string);
+    callback swatch-chosen(int);
+
+    spacing: 6px;
+
+    Rectangle {
+        height: 44px;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: field.has-focus ? PillColours.selected-text : PillColours.divider;
+        background: PillColours.raised;
+
+        field := TextInput {
+            x: 14px;
+            width: parent.width - 28px;
+            height: 100%;
+            text: root.name;
+            color: PillColours.text;
+            selection-background-color: PillColours.selected-text;
+            selection-foreground-color: PillColours.panel;
+            font-size: 15px;
+            font-weight: 600;
+            single-line: true;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: "Group name";
+            init => {
+                self.focus();
+                self.select-all();
+            }
+            edited => { root.renamed(self.text); }
+        }
+    }
+
+    planets := Rectangle {
+        property <length> cell: self.width / 7;
+        height: 96px;
+        accessible-role: list;
+        accessible-label: "Planet";
+
+        for swatch[index] in root.swatches: Rectangle {
+            x: Math.mod(index, 7) * planets.cell + (planets.cell - self.width) / 2;
+            y: Math.floor(index / 7) * 48px;
+            width: 48px;
+            height: 48px;
+            accessible-role: button;
+            accessible-label: swatch.name;
+            accessible-checkable: true;
+            accessible-checked: swatch.chosen;
+            accessible-action-default => { root.swatch-chosen(swatch.id); }
+
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                border-width: swatch.chosen ? 2px : 0px;
+                border-color: PillColours.selected-text;
+                background: swatch.chosen ? PillColours.selected : pick.has-hover ? PillColours.hover : transparent;
+            }
+            Image {
+                width: swatch.picture.width * 1phx;
+                height: swatch.picture.height * 1phx;
+                source: swatch.picture;
+                accessible-role: none;
+            }
+            pick := TouchArea {
+                clicked => { root.swatch-chosen(swatch.id); }
+            }
+        }
+    }
+}
+
+export component TabPill inherits Rectangle {
+    in property <[PillPlanet]> planets;
+    in property <int> active-planet: 0;
+    in property <[PillTab]> tabs;
+    in property <int> active-tab: -1;
+    in property <string> new-tab-label: "New tab";
+    in property <string> new-tab-keys;
+    // The group whose menu is open, or the tab.
+    in property <string> menu-name;
+    in property <[PillAction]> actions;
+    in property <[PillSwatch]> swatches;
+    // The page is being read or typed in, so the bar keeps out of its way.
+    in property <bool> resting: false;
+    in property <bool> reduce-motion: false;
+    // The option key is held: the panel shows what the groups' keys choose, and the keyboard
+    // stays where it is.
+    in property <bool> peeking: false;
+    in property <int> chosen-tab: -1;
+    in-out property <PillPanel> panel: PillPanel.closed;
+    out property <bool> open: root.panel != PillPanel.closed;
+    out property <bool> small: root.resting && !root.open && !hover.has-hover;
+
+    callback planet-activated(int);
+    callback planet-menu(int);
+    callback planet-step(int);
+    callback tab-activated(int);
+    callback tab-closed(int);
+    callback tab-menu(int);
+    callback new-tab();
+    callback action(PillCommand, int);
+    callback renamed(string);
+    callback swatch-chosen(int);
+    // The panel has closed: the keyboard goes back to the page.
+    callback dismissed();
+
+    property <duration> motion: root.reduce-motion ? 0ms : 180ms;
+    property <float> grown: root.small ? 0 : 1;
+    property <float> scale: 0.5 + 0.5 * root.grown;
+    property <float> shown: root.open ? 1 : 0;
+    property <PillPanel> face: PillPanel.tabs;
+    property <int> highlighted: -1;
+    property <bool> took-keyboard: false;
+    property <int> line-count: root.face == PillPanel.tabs ? root.tabs.length + 1 : root.actions.length;
+    property <length> bar-width: Math.min(row.preferred-width, root.width - 24px);
+    property <length> bar-height: 66px * root.scale;
+    property <length> row-width: row.preferred-width;
+    // More planets than there is room for: the bar scrolls, and they fade out towards the rest.
+    property <bool> crowded: root.row-width > root.width - 24px;
+    // The planet that was pointed at last. The planets are made again when a group changes, and one
+    // that goes away does not say that the pointer left it: `hover` has the last word.
+    property <int> tip-planet: -1;
+    property <bool> tip-pointed: false;
+    property <length> tip-x;
+    property <bool> tip-known: root.tip-planet >= 0 && root.tip-planet < root.planets.length;
+    out property <bool> tip-shown: root.tip-known && root.tip-pointed && hover.has-hover && !root.open
+        && root.grown > 0.9 && !root.planets[root.tip-planet].active;
+
+    animate grown { duration: root.motion; easing: ease-out; }
+    animate shown { duration: root.reduce-motion ? 0ms : 130ms; easing: ease-out; }
+
+    function reveal-planet() {
+        if root.active-planet >= 0 && row.preferred-width > strip.width {
+            strip.viewport-x = Math.clamp(strip.width / 2 - (root.active-planet + 0.5) * 62px * root.scale, strip.width - row.preferred-width, 0px);
+        } else {
+            strip.viewport-x = 0px;
+        }
+    }
+
+    // From the current tab, or from the first line of a menu. The ends meet.
+    function step-line(by: int) {
+        if root.highlighted < 0 && root.face == PillPanel.tabs {
+            root.highlighted = Math.mod(Math.max(root.active-tab, 0) + by + root.line-count, root.line-count);
+        } else if root.highlighted < 0 {
+            root.highlighted = by > 0 ? 0 : root.line-count - 1;
+        } else {
+            root.highlighted = Math.mod(root.highlighted + by + root.line-count, root.line-count);
+        }
+    }
+
+    // The keys that every panel has. Says whether `text` was one of them.
+    function panel-key(text: string) -> bool {
+        if !root.open {
+            return false;
+        }
+        if text == Key.Escape {
+            root.panel = PillPanel.closed;
+            return true;
+        }
+        if text == Key.DownArrow {
+            root.step-line(1);
+            return true;
+        }
+        if text == Key.UpArrow {
+            root.step-line(-1);
+            return true;
+        }
+        if text == Key.Return {
+            if root.face == PillPanel.group && root.highlighted < 0 {
+                root.panel = PillPanel.closed;
+            } else {
+                root.activate-line();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    function activate-line() {
+        if root.highlighted >= 0 {
+            if root.face == PillPanel.tabs {
+                if root.highlighted < root.tabs.length {
+                    root.tab-activated(root.tabs[root.highlighted].id);
+                } else {
+                    root.new-tab();
+                }
+            } else if root.highlighted < root.actions.length {
+                root.action(root.actions[root.highlighted].command, root.actions[root.highlighted].target);
+            }
+        }
+    }
+
+    init => { root.reveal-planet(); }
+    changed active-planet => { root.reveal-planet(); }
+    changed bar-width => { root.reveal-planet(); }
+    changed row-width => { root.reveal-planet(); }
+    changed panel => {
+        root.highlighted = -1;
+        if root.panel == PillPanel.closed {
+            keys.clear-focus();
+            if root.took-keyboard {
+                root.took-keyboard = false;
+                root.dismissed();
+            }
+        } else {
+            root.face = root.panel;
+            if !root.peeking {
+                root.took-keyboard = true;
+                // The name field in a group's menu takes the keyboard itself.
+                if root.panel != PillPanel.group {
+                    keys.focus();
+                }
+            }
+        }
+    }
+
+    // A click beside the panel closes it and goes no further.
+    if root.open && !root.peeking: TouchArea {
+        clicked => { root.panel = PillPanel.closed; }
+    }
+
+    keys := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        enabled: root.open;
+        focus-on-click: false;
+        // The name field of a group's menu would keep these keys for itself.
+        capture-key-pressed(event) => {
+            if root.face == PillPanel.group && root.panel-key(event.text) {
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if root.panel-key(event.text) {
+                return accept;
+            }
+            if root.open && root.face == PillPanel.tabs && event.text == Key.LeftArrow {
+                root.planet-step(-1);
+                return accept;
+            }
+            if root.open && root.face == PillPanel.tabs && event.text == Key.RightArrow {
+                root.planet-step(1);
+                return accept;
+            }
+            reject
+        }
+
+        if root.shown > 0: Rectangle {
+            width: Math.min(472px, root.width - 24px);
+            height: content.preferred-height;
+            x: Math.round((root.width - self.width) / 2 / 1phx) * 1phx;
+            y: Math.max(root.height - 104px - self.height, 12px) + (1 - root.shown) * 8px;
+            opacity: root.shown;
+            border-radius: 24px;
+            border-width: 1px;
+            border-color: PillColours.edge;
+            background: PillColours.panel;
+            drop-shadow-blur: 44px;
+            drop-shadow-offset-y: 16px;
+            drop-shadow-color: PillColours.shadow;
+
+            // Clicks between the rows stay in the panel.
+            TouchArea { }
+
+            content := VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+                alignment: start;
+
+                if root.face == PillPanel.tabs: TabsPanel {
+                    tabs: root.tabs;
+                    active-tab: root.active-tab;
+                    highlighted: root.peeking ? root.chosen-tab : root.highlighted;
+                    room: root.height - 104px - 12px - 71px;
+                    new-tab-label: root.new-tab-label;
+                    new-tab-keys: root.new-tab-keys;
+                    tab-activated(id) => { root.tab-activated(id); }
+                    tab-closed(id) => { root.tab-closed(id); }
+                    tab-menu(id) => { root.tab-menu(id); }
+                    new-tab => { root.new-tab(); }
+                }
+
+                if root.face == PillPanel.group: GroupPanel {
+                    name: root.menu-name;
+                    swatches: root.swatches;
+                    renamed(name) => { root.renamed(name); }
+                    swatch-chosen(id) => { root.swatch-chosen(id); }
+                }
+
+                if root.face == PillPanel.tab: HorizontalLayout {
+                    height: 40px;
+                    padding-left: 14px;
+                    padding-right: 14px;
+
+                    Text {
+                        text: root.menu-name;
+                        color: PillColours.quiet;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                if root.face != PillPanel.tabs: Actions {
+                    actions: root.actions;
+                    highlighted: root.highlighted;
+                    room: root.height - 104px - 12px - 16px - (root.face == PillPanel.group ? 154px : 44px);
+                    action(command, target) => { root.action(command, target); }
+                }
+            }
+        }
+
+        hover := TouchArea {
+            changed has-hover => {
+                if !self.has-hover {
+                    root.tip-pointed = false;
+                }
+            }
+
+            property <length> margin: 8px * (1 - root.grown);
+            x: Math.round((root.width - root.bar-width) / 2 / 1phx) * 1phx - self.margin;
+            y: root.height - root.bar-height - 10px - 14px * root.grown - self.margin;
+            width: root.bar-width + 2 * self.margin;
+            height: root.bar-height + 2 * self.margin;
+            scroll-event(event) => {
+                if row.preferred-width > strip.width {
+                    strip.viewport-x = Math.clamp(strip.viewport-x + event.delta-x + event.delta-y, strip.width - row.preferred-width, 0px);
+                }
+                accept
+            }
+
+            bar := Rectangle {
+                x: hover.margin;
+                y: hover.margin;
+                width: root.bar-width;
+                height: root.bar-height;
+                border-radius: self.height / 2;
+                border-width: 1px;
+                border-color: PillColours.edge;
+                background: PillColours.panel;
+                drop-shadow-blur: 36px * root.scale;
+                drop-shadow-offset-y: 12px * root.scale;
+                drop-shadow-color: PillColours.shadow;
+                accessible-role: tab-list;
+                accessible-label: "Tab groups";
+
+                strip := Flickable {
+                    // Clear of the bar's round ends.
+                    x: root.crowded ? 12px * root.scale : 0px;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height;
+                    viewport-width: row.preferred-width;
+                    viewport-height: self.height;
+                    interactive: false;
+
+                    row := HorizontalLayout {
+                        y: 8px * root.scale;
+                        height: 50px * root.scale;
+                        padding-left: 8px * root.scale;
+                        padding-right: 8px * root.scale;
+                        spacing: 6px * root.scale;
+
+                        for planet[index] in root.planets: PlanetButton {
+                            planet: planet;
+                            grown: root.grown;
+                            motion: root.motion;
+                            activated => { root.planet-activated(planet.id); }
+                            menu-requested => { root.planet-menu(planet.id); }
+                            changed hovered => {
+                                if self.hovered {
+                                    root.tip-planet = index;
+                                    root.tip-pointed = true;
+                                    root.tip-x = self.absolute-position.x - root.absolute-position.x + self.width / 2;
+                                } else if root.tip-planet == index {
+                                    root.tip-pointed = false;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.crowded && strip.viewport-x < -1px: Rectangle {
+                    x: strip.x;
+                    y: row.y;
+                    width: 30px * root.scale;
+                    height: row.height;
+                    background: @linear-gradient(90deg, PillColours.panel 0%, PillColours.panel.transparentize(1) 100%);
+                }
+
+                if root.crowded && strip.viewport-x > strip.width - root.row-width + 1px: Rectangle {
+                    x: strip.x + strip.width - self.width;
+                    y: row.y;
+                    width: 30px * root.scale;
+                    height: row.height;
+                    background: @linear-gradient(270deg, PillColours.panel 0%, PillColours.panel.transparentize(1) 100%);
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: Math.clamp(root.tip-x - self.width / 2, 8px, Math.max(root.width - self.width - 8px, 8px));
+        y: root.height - 24px - 66px - 6px - self.height;
+        width: tip-text.preferred-width + 20px;
+        height: 28px;
+        visible: self.opacity > 0;
+        opacity: root.tip-shown ? 1 : 0;
+        border-radius: 9px;
+        background: ChromePalette.dark ? #f0f5fb : #101c2e;
+        accessible-role: none;
+
+        animate opacity {
+            delay: root.tip-shown ? 250ms : 0ms;
+            duration: root.reduce-motion ? 0ms : 90ms;
+        }
+
+        tip-text := Text {
+            text: root.tip-known ? root.planets[root.tip-planet].name : "";
+            color: ChromePalette.dark ? #101c2e : #ffffff;
+            font-size: 12.5px;
+            font-weight: 600;
+            accessible-role: none;
+        }
+    }
+}

@@ -9,7 +9,7 @@
 //!   file written by a later Mercury that knows more layouts or palettes must still load in this
 //!   one, so an unknown value becomes the default with a [`Repair`] instead of
 //!   making the whole file "damaged".
-//! - **Closed sets are enums** ([`DockStart`], [`DialCorner`], [`KeyCapture`]). Adding a variant
+//! - **Closed sets are enums** ([`DockStart`], [`KeyCapture`]). Adding a variant
 //!   later is a change an older reader would misread, so it needs a
 //!   [`SETTINGS_FORMAT_VERSION`](crate::SETTINGS_FORMAT_VERSION) bump (see `store.rs`).
 //!
@@ -21,14 +21,13 @@
 //! `AppearanceSettings::validate` runs from [`Settings::validated`](crate::Settings::validated),
 //! so it applies to every load and every save. A value it refuses is replaced by the default and
 //! reported as one [`Repair`], never clamped (the convention of the page zoom). None of these
-//! damages the file: a damaged file is one serde cannot read at all, such as a `dial_corner` that
-//! names no corner, exactly as for `theme` today.
+//! damages the file: a damaged file is one serde cannot read at all, such as a `dock_starts` that
+//! is neither `open` nor `shrunk`, exactly as for `theme` today.
 //!
 //! | Field | Rule | Becomes |
 //! | --- | --- | --- |
 //! | `layout` | exactly one of [`LAYOUT_IDS`] | [`DEFAULT_LAYOUT`] |
 //! | `palette_light`, `palette_dark` | well formed: 1 to [`MAX_PALETTE_ID_BYTES`] bytes, `a-z` or `0-9` first, then `a-z`, `0-9` or `-`; whether the palette exists is not checked | [`DEFAULT_PALETTE`] |
-//! | `tab_groups.snapshot_cap_mb` | [`MIN_SNAPSHOT_CAP_MB`] to [`MAX_SNAPSHOT_CAP_MB`] | [`DEFAULT_SNAPSHOT_CAP_MB`] |
 //! | `tab_groups.keys.hold_ms` | [`MIN_KEY_HOLD_MS`] to [`MAX_KEY_HOLD_MS`] | [`DEFAULT_KEY_HOLD_MS`] |
 //! | `tab_groups.keys.default_sequence` | ASCII capitals, none twice, at most [`MAX_KEY_SEQUENCE_LEN`] | its ASCII letters in capitals, the first of each kept; [`DEFAULT_KEY_SEQUENCE`] when none is left; empty stays empty |
 
@@ -57,43 +56,21 @@ pub const MAX_KEY_HOLD_MS: u16 = 1000;
 /// The hold of ⌥ before the group-key card appears, when the user has not chosen one.
 pub const DEFAULT_KEY_HOLD_MS: u16 = 400;
 
-/// The smallest cap on the memory the tab previews of Orbit may use, in megabytes.
-pub const MIN_SNAPSHOT_CAP_MB: u16 = 32;
-/// The largest cap on the memory the tab previews of Orbit may use, in megabytes.
-pub const MAX_SNAPSHOT_CAP_MB: u16 = 1024;
-/// The cap on the memory the tab previews of Orbit may use, when the user has not chosen one.
-pub const DEFAULT_SNAPSHOT_CAP_MB: u16 = 128;
-
 /// The letters given to groups in creation order, when the user has not chosen others: the home
 /// row, `A S D F G H J K L`.
 pub const DEFAULT_KEY_SEQUENCE: &str = "ASDFGHJKL";
 /// The most letters a key sequence can hold: one for each of A to Z.
 pub const MAX_KEY_SEQUENCE_LEN: usize = 26;
 
-/// Whether the group dock starts open or shrunk into its capsule.
+/// Whether the tab pill starts at its full size or small.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DockStart {
-    /// The full dock.
+    /// The full size.
     #[default]
     Open,
-    /// The small capsule.
+    /// Small, until it is pointed at.
     Shrunk,
-}
-
-/// The corner the corner dial parks in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DialCorner {
-    /// The top left.
-    TopLeft,
-    /// The top right.
-    TopRight,
-    /// The bottom left.
-    BottomLeft,
-    /// The bottom right.
-    #[default]
-    BottomRight,
 }
 
 /// When a held ⌥ and a letter is taken as a group key instead of typing a character.
@@ -139,7 +116,7 @@ impl Default for GroupKeySettings {
     }
 }
 
-/// The tab-group controls: the dock, the ring, Orbit, the corner dial and the ⌥ keys.
+/// The tab-group controls: the tab pill (stored as `dock`) and the ⌥ keys.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TabGroupSettings {
@@ -147,21 +124,8 @@ pub struct TabGroupSettings {
     pub dock: bool,
     /// The group dock in the Classic layout, where it is optional and off by default.
     pub dock_in_classic: bool,
-    /// Whether the dock starts open or shrunk; a window may differ after the user shrinks it.
+    /// Whether the tab bar starts open or shrunk; a window may differ after the user shrinks it.
     pub dock_starts: DockStart,
-    /// The hub ring under the toolbar.
-    pub ring: bool,
-    /// The Orbit overview (⌥⌘E and "See everything").
-    pub orbit: bool,
-    /// Whether pinching in on a page at 100% zoom opens Orbit.
-    pub orbit_pinch: bool,
-    /// The corner dial.
-    pub dial: bool,
-    /// The corner the dial parks in; a window may differ after the user drags it.
-    pub dial_corner: DialCorner,
-    /// The cap on the memory used by Orbit's tab previews, in megabytes
-    /// ([`MIN_SNAPSHOT_CAP_MB`]..=[`MAX_SNAPSHOT_CAP_MB`]).
-    pub snapshot_cap_mb: u16,
     /// The ⌥ group keys.
     pub keys: GroupKeySettings,
 }
@@ -172,12 +136,6 @@ impl Default for TabGroupSettings {
             dock: true,
             dock_in_classic: false,
             dock_starts: DockStart::default(),
-            ring: true,
-            orbit: true,
-            orbit_pinch: true,
-            dial: true,
-            dial_corner: DialCorner::default(),
-            snapshot_cap_mb: DEFAULT_SNAPSHOT_CAP_MB,
             keys: GroupKeySettings::default(),
         }
     }
@@ -186,8 +144,7 @@ impl Default for TabGroupSettings {
 impl AppearanceSettings {
     /// Repairs the layout, the palette ids and the tab-group settings, appending one [`Repair`]
     /// per field changed, in field order: `layout`, `palette_light`, `palette_dark`,
-    /// `tab_groups.snapshot_cap_mb`, `tab_groups.keys.hold_ms`,
-    /// `tab_groups.keys.default_sequence`. The rules are in the module documentation. The page
+    /// `tab_groups.keys.hold_ms`, `tab_groups.keys.default_sequence`. The rules are in the module documentation. The page
     /// zoom is checked by [`Settings::validated`](crate::Settings::validated) itself.
     pub(crate) fn validate(&mut self, repairs: &mut Vec<Repair>) {
         if !LAYOUT_IDS.contains(&self.layout.as_str()) {
@@ -206,18 +163,6 @@ impl AppearanceSettings {
         repair_palette_id("appearance.palette_dark", &mut self.palette_dark, repairs);
 
         let groups = &mut self.tab_groups;
-
-        let cap = groups.snapshot_cap_mb;
-        if !(MIN_SNAPSHOT_CAP_MB..=MAX_SNAPSHOT_CAP_MB).contains(&cap) {
-            repairs.push(Repair {
-                field: "appearance.tab_groups.snapshot_cap_mb",
-                reason: format!(
-                    "{cap} is outside {MIN_SNAPSHOT_CAP_MB}-{MAX_SNAPSHOT_CAP_MB}; \
-                     using {DEFAULT_SNAPSHOT_CAP_MB}"
-                ),
-            });
-            groups.snapshot_cap_mb = DEFAULT_SNAPSHOT_CAP_MB;
-        }
 
         let hold = groups.keys.hold_ms;
         if !(MIN_KEY_HOLD_MS..=MAX_KEY_HOLD_MS).contains(&hold) {

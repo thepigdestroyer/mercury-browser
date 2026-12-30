@@ -66,6 +66,16 @@ use tokio::sync::Mutex as TokioMutex;
 
 const DEFAULT_USER_AGENT: &'static str = "Such Browser. Very Layout. Wow.";
 
+// Mercury: the preferences belong to the process, and the tests share it. Every test that sets them
+// holds this lock, or a test could run with the preferences of another one.
+static PREFERENCES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_preferences() -> std::sync::MutexGuard<'static, ()> {
+    PREFERENCES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 struct FetchResponseCollector {
     sender: Option<tokio::sync::oneshot::Sender<Response>>,
 }

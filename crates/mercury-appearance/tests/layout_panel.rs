@@ -5,20 +5,16 @@
 //! must survive `Settings::validated()` untouched.
 
 use mercury_appearance::panels::layout_panel::{
-    Choice, Control, LayoutPanel, layout_panel, set_choice, set_switch, snapshot_cap_choices,
+    Choice, Control, LayoutPanel, layout_panel, set_choice, set_switch,
 };
-use mercury_settings::{
-    AppearanceSettings, DEFAULT_SNAPSHOT_CAP_MB, DialCorner, DockStart, LAYOUT_CLASSIC,
-    LAYOUT_MERCURY, Settings,
-};
+use mercury_settings::{AppearanceSettings, DockStart, LAYOUT_CLASSIC, LAYOUT_MERCURY, Settings};
 
 /// The note of D4, word for word.
 use mercury_appearance::panels::INTERFACE_NOTE as NOTE;
 
-const MERCURY_DOCK_NOTE: &str =
-    "Bottom of the window. × shrinks it to a capsule; it never hides by itself.";
+const MERCURY_DOCK_NOTE: &str = "A planet for each tab group, at the bottom of the page. It gets smaller while you scroll or type.";
 const CLASSIC_DOCK_NOTE: &str =
-    "Optional in Classic: a dock under the tab strip. Off unless you turn it on.";
+    "Optional in Classic, which has the tab strip. Off unless you turn it on.";
 
 /// Settings that chose Classic and nothing else.
 fn classic() -> AppearanceSettings {
@@ -38,41 +34,20 @@ fn assert_survives_validation(appearance: &AppearanceSettings, what: &str) {
     assert_eq!(&validated.appearance, appearance, "{what}");
 }
 
-fn caps(panel: &LayoutPanel) -> Vec<&str> {
-    panel
-        .snapshot_cap_choices
-        .iter()
-        .map(String::as_str)
-        .collect()
-}
-
 // --- What the defaults show ---
 
 #[test]
-fn the_defaults_show_mercury_with_every_control_on_and_the_corner_bottom_right() {
+fn the_defaults_show_mercury_with_every_control_on() {
     let panel = layout_panel(&AppearanceSettings::default(), true);
 
     assert_eq!(panel.layout_index, 0);
     assert!(panel.dock);
     assert_eq!(panel.dock_note, MERCURY_DOCK_NOTE);
-    assert_eq!(panel.dock_starts_index, 0, "the dock starts open");
-    assert!(panel.ring);
-    assert!(panel.orbit);
-    assert!(panel.orbit_pinch);
-    assert!(panel.orbit_pinch_enabled);
+    assert_eq!(
+        panel.dock_starts_index, 0,
+        "the tab bar starts at its full size"
+    );
     assert!(panel.keys);
-    assert!(panel.dial, "the owner chose the corner dial on");
-    assert_eq!(panel.dial_corner_index, 3, "bottom right");
-    assert!(panel.dial_corner_enabled);
-    assert_eq!(
-        caps(&panel),
-        ["32 MB", "64 MB", "128 MB", "256 MB", "512 MB", "1024 MB"]
-    );
-    assert_eq!(panel.snapshot_cap_index, 2, "128 MB is chosen");
-    assert_eq!(
-        snapshot_cap_choices(DEFAULT_SNAPSHOT_CAP_MB)[panel.snapshot_cap_index],
-        DEFAULT_SNAPSHOT_CAP_MB
-    );
 }
 
 #[test]
@@ -83,7 +58,7 @@ fn the_note_is_the_one_of_d4_and_empty_exactly_when_the_interface_is_live() {
 
     // Whatever the settings are, nothing else decides it.
     let mut other = classic();
-    set_switch(&mut other, Control::Orbit, false);
+    set_switch(&mut other, Control::Keys, false);
     assert_eq!(layout_panel(&other, false).note, NOTE);
     assert_eq!(layout_panel(&other, true).note, "");
 }
@@ -98,7 +73,7 @@ fn the_live_flag_changes_the_note_and_nothing_else() {
     assert_eq!(live, not_live);
 }
 
-// --- The dock, per layout (D5) ---
+// --- The tab bar, per layout (D5) ---
 
 #[test]
 fn under_classic_the_dock_switch_shows_its_own_field_off_by_default_with_the_classic_note() {
@@ -107,7 +82,7 @@ fn under_classic_the_dock_switch_shows_its_own_field_off_by_default_with_the_cla
     assert_eq!(panel.layout_index, 1);
     assert!(!panel.dock, "dock_in_classic is off by default");
     assert_eq!(panel.dock_note, CLASSIC_DOCK_NOTE);
-    // Everything but the dock reads as it does under Mercury.
+    // Everything but the tab bar reads as it does under Mercury.
     let mercury = layout_panel(&AppearanceSettings::default(), true);
     assert_eq!(
         LayoutPanel {
@@ -194,10 +169,7 @@ fn an_unknown_stored_layout_reads_and_writes_as_mercury() {
 #[test]
 fn control_names_round_trip_and_are_the_strings_the_slint_side_sends() {
     let names: Vec<&str> = Control::ALL.iter().map(|control| control.name()).collect();
-    assert_eq!(
-        names,
-        ["dock", "ring", "orbit", "orbit-pinch", "keys", "dial"]
-    );
+    assert_eq!(names, ["dock", "keys"]);
     for control in Control::ALL {
         assert_eq!(Control::from_name(control.name()), Some(control));
     }
@@ -206,16 +178,7 @@ fn control_names_round_trip_and_are_the_strings_the_slint_side_sends() {
 #[test]
 fn choice_names_round_trip_and_are_the_strings_the_slint_side_sends() {
     let names: Vec<&str> = Choice::ALL.iter().map(|choice| choice.name()).collect();
-    assert_eq!(
-        names,
-        [
-            "layout",
-            "dock-starts",
-            "dial-corner",
-            "snapshot-cap",
-            "palette"
-        ]
-    );
+    assert_eq!(names, ["layout", "dock-starts", "palette"]);
     for choice in Choice::ALL {
         assert_eq!(Choice::from_name(choice.name()), Some(choice));
     }
@@ -230,13 +193,16 @@ fn unknown_names_are_none_and_a_name_of_the_other_kind_is_not_taken() {
         "DOCK",
         " dock",
         "dock ",
-        "orbit_pinch",
-        "orbitpinch",
+        "ring",
+        "orbit",
+        "dial",
+        "dial-corner",
+        "dock_starts",
         "show-home-button",
         "layouts",
         "dock\0",
         "doc",
-        "ring ",
+        "keys ",
     ] {
         assert_eq!(Control::from_name(name), None, "{name:?}");
         assert_eq!(Choice::from_name(name), None, "{name:?}");
@@ -253,33 +219,21 @@ fn unknown_names_are_none_and_a_name_of_the_other_kind_is_not_taken() {
 // --- Switches ---
 
 #[test]
-fn each_switch_writes_its_own_field_and_nothing_else() {
-    type Read = fn(&AppearanceSettings) -> bool;
-    let fields: [(Control, Read); 5] = [
-        (Control::Ring, |s| s.tab_groups.ring),
-        (Control::Orbit, |s| s.tab_groups.orbit),
-        (Control::OrbitPinch, |s| s.tab_groups.orbit_pinch),
-        (Control::Keys, |s| s.tab_groups.keys.enabled),
-        (Control::Dial, |s| s.tab_groups.dial),
-    ];
-    for (control, read) in fields {
-        let before = AppearanceSettings::default();
-        assert!(read(&before), "{control:?} starts on");
+fn the_keys_switch_writes_its_own_field_and_nothing_else() {
+    let before = AppearanceSettings::default();
+    assert!(before.tab_groups.keys.enabled, "the keys start on");
 
-        let mut off = before.clone();
-        set_switch(&mut off, control, false);
-        assert!(!read(&off), "{control:?} turned off");
-        assert_ne!(off, before);
+    let mut settings = before.clone();
+    set_switch(&mut settings, Control::Keys, false);
+    let mut expected = before.clone();
+    expected.tab_groups.keys.enabled = false;
+    assert_eq!(settings, expected);
 
-        // Putting it back gives exactly the starting settings: no other field moved.
-        set_switch(&mut off, control, true);
-        assert_eq!(off, before, "{control:?} on again");
-
-        // Turning on what is on changes nothing.
-        let mut same = before.clone();
-        set_switch(&mut same, control, true);
-        assert_eq!(same, before, "{control:?}");
-    }
+    set_switch(&mut settings, Control::Keys, true);
+    assert_eq!(settings, before);
+    // Turning on what is on changes nothing.
+    set_switch(&mut settings, Control::Keys, true);
+    assert_eq!(settings, before);
 }
 
 #[test]
@@ -303,64 +257,6 @@ fn a_switch_never_touches_the_page_zoom_theme_or_palettes() {
         settings.tab_groups.keys.hold_ms,
         before.tab_groups.keys.hold_ms
     );
-}
-
-// --- Dependent controls (D6) ---
-
-#[test]
-fn orbit_off_disables_the_pinch_switch_and_keeps_its_value() {
-    let mut settings = AppearanceSettings::default();
-    set_switch(&mut settings, Control::OrbitPinch, false);
-    set_switch(&mut settings, Control::Orbit, false);
-
-    let panel = layout_panel(&settings, true);
-    assert!(!panel.orbit);
-    assert!(!panel.orbit_pinch_enabled);
-    assert!(!panel.orbit_pinch, "the stored value, off");
-
-    // The other way round: pinch on, Orbit off. The stored value still shows.
-    let mut settings = AppearanceSettings::default();
-    set_switch(&mut settings, Control::Orbit, false);
-    let panel = layout_panel(&settings, true);
-    assert!(!panel.orbit_pinch_enabled);
-    assert!(panel.orbit_pinch, "kept while disabled");
-    assert!(settings.tab_groups.orbit_pinch);
-
-    // Switching Orbit back on restores the pinch switch exactly as it was.
-    set_switch(&mut settings, Control::Orbit, true);
-    let panel = layout_panel(&settings, true);
-    assert!(panel.orbit_pinch_enabled);
-    assert!(panel.orbit_pinch);
-    assert_eq!(settings, AppearanceSettings::default());
-}
-
-#[test]
-fn the_dial_off_disables_the_corner_and_keeps_it() {
-    let mut settings = AppearanceSettings::default();
-    assert!(set_choice(&mut settings, Choice::DialCorner, 0)); // top left
-    set_switch(&mut settings, Control::Dial, false);
-
-    let panel = layout_panel(&settings, true);
-    assert!(!panel.dial);
-    assert!(!panel.dial_corner_enabled);
-    assert_eq!(panel.dial_corner_index, 0, "the stored corner still shows");
-    assert_eq!(settings.tab_groups.dial_corner, DialCorner::TopLeft);
-
-    set_switch(&mut settings, Control::Dial, true);
-    let panel = layout_panel(&settings, true);
-    assert!(panel.dial_corner_enabled);
-    assert_eq!(panel.dial_corner_index, 0, "restored as it was");
-}
-
-#[test]
-fn the_pinch_switch_can_still_be_set_while_orbit_is_off_the_window_just_does_not_offer_it() {
-    // The model refuses nothing here: the Slint side greys the control and refuses its own
-    // action. A late report must not corrupt anything.
-    let mut settings = AppearanceSettings::default();
-    set_switch(&mut settings, Control::Orbit, false);
-    set_switch(&mut settings, Control::OrbitPinch, false);
-    assert!(!settings.tab_groups.orbit_pinch);
-    assert_survives_validation(&settings, "pinch set while Orbit is off");
 }
 
 // --- Choices ---
@@ -388,49 +284,11 @@ fn the_dock_starts_choice_is_open_then_shrunk() {
 }
 
 #[test]
-fn the_dial_corner_choice_is_top_left_top_right_bottom_left_bottom_right() {
-    let corners = [
-        DialCorner::TopLeft,
-        DialCorner::TopRight,
-        DialCorner::BottomLeft,
-        DialCorner::BottomRight,
-    ];
-    for (index, corner) in corners.into_iter().enumerate() {
-        let mut settings = AppearanceSettings::default();
-        assert!(set_choice(&mut settings, Choice::DialCorner, index));
-        assert_eq!(settings.tab_groups.dial_corner, corner, "index {index}");
-        assert_eq!(layout_panel(&settings, true).dial_corner_index, index);
-    }
-}
-
-#[test]
-fn the_memory_choice_stores_the_megabytes_of_the_chosen_item() {
-    for (index, expected) in [32_u16, 64, 128, 256, 512, 1024].into_iter().enumerate() {
-        let mut settings = AppearanceSettings::default();
-        assert!(set_choice(&mut settings, Choice::SnapshotCap, index));
-        assert_eq!(settings.tab_groups.snapshot_cap_mb, expected);
-        let panel = layout_panel(&settings, true);
-        assert_eq!(panel.snapshot_cap_index, index);
-        assert_eq!(panel.snapshot_cap_choices[index], format!("{expected} MB"));
-    }
-}
-
-#[test]
 fn an_index_outside_the_list_returns_false_and_changes_nothing() {
-    let starts = [AppearanceSettings::default(), classic(), {
-        let mut odd = AppearanceSettings::default();
-        odd.tab_groups.snapshot_cap_mb = 200;
-        odd
-    }];
-    for start in starts {
+    for start in [AppearanceSettings::default(), classic()] {
         for (choice, len) in [
             (Choice::Layout, 2),
             (Choice::DockStarts, 2),
-            (Choice::DialCorner, 4),
-            (
-                Choice::SnapshotCap,
-                snapshot_cap_choices(start.tab_groups.snapshot_cap_mb).len(),
-            ),
             (
                 Choice::Palette,
                 mercury_appearance::palettes::selectable().count(),
@@ -448,110 +306,24 @@ fn an_index_outside_the_list_returns_false_and_changes_nothing() {
     }
 }
 
-// --- Memory for Orbit previews, with an odd stored value (D7) ---
-
-#[test]
-fn the_memory_choices_are_the_six_sizes_when_the_stored_one_is_among_them() {
-    for size in [32_u16, 64, 128, 256, 512, 1024] {
-        assert_eq!(
-            snapshot_cap_choices(size),
-            [32, 64, 128, 256, 512, 1024],
-            "{size}"
-        );
-    }
-}
-
-#[test]
-fn a_hand_edited_memory_value_is_offered_in_its_place_in_the_order() {
-    assert_eq!(
-        snapshot_cap_choices(200),
-        [32, 64, 128, 200, 256, 512, 1024]
-    );
-    assert_eq!(snapshot_cap_choices(33), [32, 33, 64, 128, 256, 512, 1024]);
-    assert_eq!(
-        snapshot_cap_choices(1000),
-        [32, 64, 128, 256, 512, 1000, 1024]
-    );
-    // Values the validation would repair are still listed, so the panel never panics on them.
-    assert_eq!(snapshot_cap_choices(0), [0, 32, 64, 128, 256, 512, 1024]);
-    assert_eq!(
-        snapshot_cap_choices(u16::MAX),
-        [32, 64, 128, 256, 512, 1024, u16::MAX]
-    );
-    for current in [0_u16, 1, 31, 33, 100, 200, 300, 1000, 1025, u16::MAX] {
-        let choices = snapshot_cap_choices(current);
-        assert!(
-            choices.windows(2).all(|pair| pair[0] < pair[1]),
-            "{current}"
-        );
-        assert!(choices.contains(&current), "{current}");
-        assert_eq!(choices.len(), 7, "{current}");
-    }
-}
-
-#[test]
-fn the_panel_selects_the_odd_stored_memory_value_and_choosing_another_drops_it() {
-    let mut settings = AppearanceSettings::default();
-    settings.tab_groups.snapshot_cap_mb = 200;
-    assert_survives_validation(&settings, "200 MB is a valid stored value");
-
-    let panel = layout_panel(&settings, true);
-    assert_eq!(
-        caps(&panel),
-        [
-            "32 MB", "64 MB", "128 MB", "200 MB", "256 MB", "512 MB", "1024 MB"
-        ]
-    );
-    assert_eq!(panel.snapshot_cap_index, 3);
-
-    // Choosing the odd item again keeps it.
-    assert!(set_choice(&mut settings, Choice::SnapshotCap, 3));
-    assert_eq!(settings.tab_groups.snapshot_cap_mb, 200);
-
-    // The index counts in the list with the odd value in it.
-    assert!(set_choice(&mut settings, Choice::SnapshotCap, 4));
-    assert_eq!(settings.tab_groups.snapshot_cap_mb, 256);
-    let panel = layout_panel(&settings, true);
-    assert_eq!(panel.snapshot_cap_choices.len(), 6, "the odd value is gone");
-    assert_eq!(panel.snapshot_cap_index, 3);
-}
-
-#[test]
-fn a_stored_memory_value_outside_the_valid_range_still_shows_without_panicking() {
-    for value in [0_u16, 5, 2000, u16::MAX] {
-        let mut settings = AppearanceSettings::default();
-        settings.tab_groups.snapshot_cap_mb = value;
-        let panel = layout_panel(&settings, true);
-        assert_eq!(
-            panel.snapshot_cap_choices[panel.snapshot_cap_index],
-            format!("{value} MB")
-        );
-        // Choosing a real size repairs it, and the result is valid.
-        assert!(set_choice(&mut settings, Choice::SnapshotCap, 2));
-        assert_survives_validation(&settings, "a hand-edited memory value, replaced");
-    }
-}
-
 // --- Every reachable value is valid ---
 
-/// Settings to start from: the defaults, Classic, all off, an odd memory value, a shrunk dock.
+/// Settings to start from: the defaults, Classic, all off, another zoom, a small tab bar.
 fn starting_points() -> Vec<AppearanceSettings> {
     let mut all_off = AppearanceSettings::default();
     for control in Control::ALL {
         set_switch(&mut all_off, control, false);
     }
-    let mut odd = classic();
-    odd.tab_groups.snapshot_cap_mb = 200;
-    odd.default_zoom_percent = 125;
-    let mut shrunk = AppearanceSettings::default();
-    assert!(set_choice(&mut shrunk, Choice::DockStarts, 1));
-    assert!(set_choice(&mut shrunk, Choice::DialCorner, 0));
+    let mut zoomed = classic();
+    zoomed.default_zoom_percent = 125;
+    let mut small = AppearanceSettings::default();
+    assert!(set_choice(&mut small, Choice::DockStarts, 1));
     vec![
         AppearanceSettings::default(),
         classic(),
         all_off,
-        odd,
-        shrunk,
+        zoomed,
+        small,
     ]
 }
 
@@ -611,25 +383,12 @@ fn a_long_random_walk_over_the_controls_never_leaves_a_value_validation_would_re
 
         // The panel always agrees with the settings, in both modes.
         let panel = layout_panel(&settings, walk.next(2) == 0);
-        assert_eq!(panel.orbit, settings.tab_groups.orbit, "step {step}");
-        assert_eq!(
-            panel.orbit_pinch, settings.tab_groups.orbit_pinch,
-            "step {step}"
-        );
-        assert_eq!(
-            panel.orbit_pinch_enabled, settings.tab_groups.orbit,
-            "step {step}"
-        );
-        assert_eq!(
-            panel.dial_corner_enabled, settings.tab_groups.dial,
-            "step {step}"
-        );
+        assert_eq!(panel.keys, settings.tab_groups.keys.enabled, "step {step}");
         let dock = if panel.layout_index == 0 {
             settings.tab_groups.dock
         } else {
             settings.tab_groups.dock_in_classic
         };
         assert_eq!(panel.dock, dock, "step {step}");
-        assert!(panel.snapshot_cap_index < panel.snapshot_cap_choices.len());
     }
 }

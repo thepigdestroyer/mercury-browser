@@ -3,7 +3,7 @@
 //! `window_layout::plan`: what a window shows for the stored settings, the window's own session
 //! values, whether the interface is live and the platform (layout-switch plan, task 2).
 
-use mercury_settings::{AppearanceSettings, DialCorner, DockStart, TabGroupSettings};
+use mercury_settings::{AppearanceSettings, DockStart, TabGroupSettings};
 use mercury_ui::window_layout::{ChromePlan, Layout, Platform, WindowChrome, plan};
 
 fn appearance(layout: &str, tab_groups: TabGroupSettings) -> AppearanceSettings {
@@ -25,43 +25,32 @@ fn groups(f: impl FnOnce(&mut TabGroupSettings)) -> TabGroupSettings {
 }
 
 #[test]
-fn defaults_give_the_mercury_layout_with_dock_hub_and_dial() {
+fn defaults_give_the_mercury_layout_with_the_tab_pill() {
     let plan = live(&AppearanceSettings::default());
     assert_eq!(plan.layout, Layout::Mercury);
     assert!(!plan.show_tab_row);
-    assert!(plan.show_hub);
-    assert!(plan.show_dock);
-    assert!(plan.show_dial);
-    assert!(plan.orbit_enabled);
-    assert!(plan.orbit_pinch);
+    assert!(plan.show_pill);
+    assert!(!plan.pill_small);
     assert!(plan.integrated_title_bar);
-    assert!(!plan.dock_starts_shrunk);
-    assert_eq!(plan.dial_corner, DialCorner::BottomRight);
 }
 
 #[test]
-fn classic_has_a_tab_row_and_no_dock_by_default() {
+fn classic_has_a_tab_row_and_no_pill_by_default() {
     let plan = live(&appearance("classic", TabGroupSettings::default()));
     assert_eq!(plan.layout, Layout::Classic);
     assert!(plan.show_tab_row);
-    assert!(!plan.show_dock, "the dock in Classic is optional and off");
-    assert!(plan.show_hub, "the hub shows in both layouts");
+    assert!(!plan.show_pill, "the pill in Classic is optional and off");
 }
 
 #[test]
-fn classic_with_dock_in_classic_shows_the_dock() {
-    let plan = live(&appearance(
-        "classic",
-        groups(|g| {
-            g.dock_in_classic = true;
-        }),
-    ));
-    assert!(plan.show_dock);
+fn classic_can_have_the_pill_as_well_as_its_tab_row() {
+    let plan = live(&appearance("classic", groups(|g| g.dock_in_classic = true)));
+    assert!(plan.show_pill);
     assert!(plan.show_tab_row);
 }
 
 #[test]
-fn the_dock_setting_of_the_other_layout_does_not_leak() {
+fn the_pill_setting_of_the_other_layout_does_not_leak() {
     let mercury = live(&appearance(
         "mercury",
         groups(|g| {
@@ -70,7 +59,7 @@ fn the_dock_setting_of_the_other_layout_does_not_leak() {
         }),
     ));
     assert!(
-        !mercury.show_dock,
+        !mercury.show_pill,
         "Mercury follows `dock`, not `dock_in_classic`"
     );
     let classic = live(&appearance(
@@ -81,51 +70,17 @@ fn the_dock_setting_of_the_other_layout_does_not_leak() {
         }),
     ));
     assert!(
-        !classic.show_dock,
+        !classic.show_pill,
         "Classic follows `dock_in_classic`, not `dock`"
     );
 }
 
 #[test]
-fn mercury_with_neither_dock_nor_hub_shows_the_tab_row() {
-    let plan = live(&appearance(
-        "mercury",
-        groups(|g| {
-            g.dock = false;
-            g.ring = false;
-        }),
-    ));
+fn mercury_without_the_pill_shows_the_tab_row() {
+    let plan = live(&appearance("mercury", groups(|g| g.dock = false)));
     assert_eq!(plan.layout, Layout::Mercury);
     assert!(plan.show_tab_row);
-    assert!(!plan.show_dock);
-    assert!(!plan.show_hub);
-}
-
-#[test]
-fn mercury_with_hub_only_has_no_tab_row() {
-    let plan = live(&appearance(
-        "mercury",
-        groups(|g| {
-            g.dock = false;
-            g.ring = true;
-        }),
-    ));
-    assert!(!plan.show_tab_row);
-    assert!(plan.show_hub);
-    assert!(!plan.show_dock);
-}
-
-#[test]
-fn mercury_with_dock_only_has_no_tab_row() {
-    let plan = live(&appearance(
-        "mercury",
-        groups(|g| {
-            g.dock = true;
-            g.ring = false;
-        }),
-    ));
-    assert!(!plan.show_tab_row);
-    assert!(plan.show_dock);
+    assert!(!plan.show_pill);
 }
 
 #[test]
@@ -157,79 +112,40 @@ fn not_live_is_todays_window() {
     // Whatever the settings and session say, a window whose interface is not live is today's.
     let everything_on = appearance("mercury", TabGroupSettings::default());
     let session = WindowChrome {
-        dock_shrunk: Some(true),
-        dial_corner: Some("top_left".to_owned()),
+        pill_small: Some(true),
     };
     for platform in [Platform::MacOs, Platform::Other] {
         let plan = plan(&everything_on, &session, false, platform);
         assert_eq!(plan.layout, Layout::Classic);
         assert!(plan.show_tab_row);
-        assert!(!plan.show_hub);
-        assert!(!plan.show_dock);
-        assert!(!plan.show_dial);
-        assert!(!plan.orbit_enabled);
-        assert!(!plan.orbit_pinch);
+        assert!(!plan.show_pill);
+        assert!(!plan.pill_small);
         assert!(!plan.integrated_title_bar);
-        assert!(!plan.dock_starts_shrunk);
         assert_eq!(plan, ChromePlan::todays_window());
     }
 }
 
 #[test]
-fn session_dock_shrunk_beats_dock_starts() {
+fn the_windows_own_pill_size_beats_the_setting() {
     for starts in [DockStart::Open, DockStart::Shrunk] {
         let settings = appearance("mercury", groups(|g| g.dock_starts = starts));
-        let with = |session: Option<bool>| {
-            let chrome = WindowChrome {
-                dock_shrunk: session,
-                dial_corner: None,
-            };
-            plan(&settings, &chrome, true, Platform::MacOs).dock_starts_shrunk
+        let with = |pill_small: Option<bool>| {
+            plan(
+                &settings,
+                &WindowChrome { pill_small },
+                true,
+                Platform::MacOs,
+            )
+            .pill_small
         };
-        assert!(with(Some(true)), "{starts:?}: the window was shrunk");
-        assert!(!with(Some(false)), "{starts:?}: the window was open");
+        assert!(with(Some(true)), "{starts:?}: the user made it small");
+        assert!(!with(Some(false)), "{starts:?}: the user enlarged it");
         assert_eq!(
             with(None),
             starts == DockStart::Shrunk,
             "{starts:?}: follows the setting"
         );
     }
-}
-
-#[test]
-fn session_dial_corner_beats_the_setting_and_an_unknown_name_falls_back() {
-    let settings = appearance("mercury", groups(|g| g.dial_corner = DialCorner::TopRight));
-    let with = |name: Option<&str>| {
-        let chrome = WindowChrome {
-            dock_shrunk: None,
-            dial_corner: name.map(str::to_owned),
-        };
-        plan(&settings, &chrome, true, Platform::MacOs).dial_corner
-    };
-    assert_eq!(with(None), DialCorner::TopRight);
-    assert_eq!(with(Some("bottom_left")), DialCorner::BottomLeft);
-    assert_eq!(with(Some("top_left")), DialCorner::TopLeft);
-    assert_eq!(with(Some("middle")), DialCorner::TopRight);
-    assert_eq!(with(Some("")), DialCorner::TopRight);
-}
-
-#[test]
-fn orbit_pinch_needs_orbit() {
-    let settings = |orbit, pinch| {
-        appearance(
-            "mercury",
-            groups(|g| {
-                g.orbit = orbit;
-                g.orbit_pinch = pinch;
-            }),
-        )
-    };
-    let both = live(&settings(true, true));
-    assert!(both.orbit_enabled && both.orbit_pinch);
-    let pinch_only = live(&settings(false, true));
-    assert!(!pinch_only.orbit_enabled && !pinch_only.orbit_pinch);
-    let orbit_only = live(&settings(true, false));
-    assert!(orbit_only.orbit_enabled && !orbit_only.orbit_pinch);
 }
 
 #[test]
@@ -241,45 +157,32 @@ fn no_title_bar_integration_off_macos() {
 }
 
 #[test]
-fn the_dial_follows_its_setting_in_both_layouts() {
-    for layout in ["mercury", "classic"] {
-        let on = live(&appearance(layout, groups(|g| g.dial = true)));
-        let off = live(&appearance(layout, groups(|g| g.dial = false)));
-        assert!(on.show_dial, "{layout}");
-        assert!(!off.show_dial, "{layout}");
-    }
-}
-
-#[test]
 fn every_combination_always_has_a_way_to_see_tabs() {
     let bools = [false, true];
     for layout in ["mercury", "classic", "unknown"] {
         for dock in bools {
             for dock_in_classic in bools {
-                for ring in bools {
-                    for interface_live in bools {
-                        let settings = appearance(
-                            layout,
-                            groups(|g| {
-                                g.dock = dock;
-                                g.dock_in_classic = dock_in_classic;
-                                g.ring = ring;
-                            }),
-                        );
-                        let plan = plan(
-                            &settings,
-                            &WindowChrome::default(),
-                            interface_live,
-                            Platform::MacOs,
-                        );
-                        assert!(
-                            plan.show_tab_row || plan.show_hub || plan.show_dock,
-                            "{layout} dock={dock} dock_in_classic={dock_in_classic} \
-                             ring={ring} live={interface_live}: no way to see the tabs"
-                        );
-                        if !interface_live {
-                            assert!(plan.show_tab_row, "a window that is not live has the row");
-                        }
+                for interface_live in bools {
+                    let settings = appearance(
+                        layout,
+                        groups(|g| {
+                            g.dock = dock;
+                            g.dock_in_classic = dock_in_classic;
+                        }),
+                    );
+                    let plan = plan(
+                        &settings,
+                        &WindowChrome::default(),
+                        interface_live,
+                        Platform::MacOs,
+                    );
+                    assert!(
+                        plan.show_tab_row || plan.show_pill,
+                        "{layout} dock={dock} dock_in_classic={dock_in_classic} \
+                         live={interface_live}: no way to see the tabs"
+                    );
+                    if !interface_live {
+                        assert!(plan.show_tab_row, "a window that is not live has the row");
                     }
                 }
             }

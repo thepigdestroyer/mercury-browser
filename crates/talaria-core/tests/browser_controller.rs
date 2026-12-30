@@ -1133,3 +1133,44 @@ fn an_adopted_tab_is_titled_after_its_openers_host_and_marked_as_opened_by_a_pag
             .is_opened_by_page()
     );
 }
+
+#[test]
+fn a_tab_goes_back_from_a_download_and_not_forward_to_it() {
+    let mut controller = controller_with_ready_tab();
+    let tab_id = controller.active_tab_id();
+    let urls = ["https://a.test/", "https://a.test/file.zip"].map(str::to_owned);
+    let show = |controller: &mut BrowserController, current: usize| {
+        let url = urls[current].clone();
+        controller.handle_event(tab_id, BrowserEvent::AddressChanged { url });
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::HistoryEntries {
+                urls: urls.to_vec(),
+                current,
+            },
+        );
+        controller.handle_event(
+            tab_id,
+            BrowserEvent::HistoryChanged {
+                can_go_back: current == 1,
+                can_go_forward: current == 0,
+            },
+        );
+    };
+
+    show(&mut controller, 1);
+    assert!(controller.page_became_download(tab_id, &urls[1]));
+    assert_eq!(
+        command(controller.next_command()),
+        Some(BrowserCommand::GoBack)
+    );
+
+    show(&mut controller, 0);
+    assert!(!controller.active_state().can_go_forward());
+    controller.queue_command(BrowserCommand::GoForward);
+    assert_eq!(command(controller.next_command()), None);
+
+    // The tab has left the file already: nothing takes it back a second time.
+    assert!(!controller.page_became_download(tab_id, &urls[1]));
+    assert_eq!(command(controller.next_command()), None);
+}

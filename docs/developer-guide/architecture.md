@@ -32,10 +32,10 @@ crates/talaria-servo
   media, HTTP cache, proxies, clearing data at exit
           │
           ▼
-Servo 0.8 (with the patches in third_party/), WebRender, Surfman, GStreamer
+Servo 0.9 (with the patches in third_party/), WebRender, Surfman, GStreamer
 ```
 
-`crates/mercury-settings` sits beside the core: the desktop loads `settings.json` from the profile at start-up, applies the settings to the controller and to `talaria-servo`, and saves changes from the settings window. The data crates (`mercury-store`, `mercury-passwords`, `mercury-downloads`, `mercury-import`) are not connected to the app yet.
+`crates/mercury-settings` sits beside the core: the desktop loads `settings.json` from the profile at start-up, applies the settings to the controller and to `talaria-servo`, and saves changes from the settings window. The desktop also uses the data crates `mercury-store`, `mercury-passwords`, `mercury-downloads` and `mercury-import`.
 
 ## Talaria Core
 

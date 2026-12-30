@@ -137,7 +137,7 @@ define_class!(
                 })
             });
             let snapshot = super::snapshot();
-            // layout-switch: "Shrink Dock" reads "Show Dock" while the dock is shrunk
+            // layout-switch: "Shrink Tab Bar" reads "Enlarge Tab Bar" while the bar is small
             retitle_items(menu, &snapshot);
             if is_window_menu {
                 let items = snapshot.tab_titles.iter().enumerate().map(|(index, title)| {
@@ -250,6 +250,14 @@ pub(super) fn remember_browser_window(window: &MainWindow) {
         .flatten();
     if let Some(ns_window) = ns_window {
         BROWSER_WINDOW.with(|browser| browser.replace(Some(ns_window)));
+        // Deferred, because this runs inside a winit event.
+        let weak = slint::ComponentHandle::as_weak(window);
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let _slint = crate::callback_scope::InSlintCallback::enter();
+            if let Some(window) = weak.upgrade() {
+                crate::layout_switch::window_known(&window);
+            }
+        });
     }
 }
 
@@ -362,7 +370,7 @@ fn table_command_for_tag(tag: isize) -> Option<MenuCommand> {
 }
 
 /// The title a table item should get when its current one is `current`, if it must change
-/// (layout-switch: View ▸ "Shrink Dock" and "Show Dock").
+/// (layout-switch: View ▸ "Shrink Tab Bar" and "Enlarge Tab Bar").
 fn retitle(current: &str, command: MenuCommand, snapshot: &MenuSnapshot) -> Option<&'static str> {
     let wanted = model::dynamic_title(command, snapshot)?;
     (wanted != current).then_some(wanted)
@@ -736,43 +744,31 @@ mod tests {
         assert!(isize::try_from(item_count).unwrap() < FIRST_TAB_TAG);
     }
 
-    // layout-switch: the native menu is built once; each time it opens, `retitle_items` asks
-    // `retitle` what an item's title should be now, and applies it if it differs.
     #[test]
     fn menu_rebuild_applies_the_changed_title() {
-        let dock = MenuCommand::Shortcut(ShortcutAction::ToggleDock);
-        let open = MenuSnapshot {
-            dock_available: true,
+        let size = MenuCommand::Shortcut(ShortcutAction::ToggleTabBarSize);
+        let full = MenuSnapshot::default();
+        let small = MenuSnapshot {
+            pill_small: true,
             ..MenuSnapshot::default()
         };
-        let shrunk = MenuSnapshot {
-            dock_shrunk: true,
-            ..open.clone()
-        };
+        let (shrink, enlarge) = ("Shrink Tab Bar", "Enlarge Tab Bar");
+        assert_eq!(retitle(shrink, size, &small), Some(enlarge));
+        assert_eq!(retitle(enlarge, size, &full), Some(shrink));
+        // A title that already says the right thing is not written again.
+        assert_eq!(retitle(shrink, size, &full), None);
+        assert_eq!(retitle(enlarge, size, &small), None);
 
-        // The item the table builds is titled for an open dock; shrinking the dock changes it...
-        assert_eq!(retitle("Shrink Dock", dock, &shrunk), Some("Show Dock"));
-        // ...and it is left alone when it already says the right thing, so nothing is rewritten.
-        assert_eq!(retitle("Shrink Dock", dock, &open), None);
-        assert_eq!(retitle("Show Dock", dock, &shrunk), None);
-        // Opening the dock again turns it back.
-        assert_eq!(retitle("Show Dock", dock, &open), Some("Shrink Dock"));
-
-        // The table item the native menu builds is the one that gets retitled, and no other
-        // item is touched, whatever the snapshot says.
-        let titles = model::menu_bar()
-            .into_iter()
-            .flat_map(|menu| menu.items)
-            .filter_map(|item| match item {
-                MenuItem::Action { title, command, .. } => Some((title, command)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert!(titles.contains(&("Shrink Dock", dock)));
-        for (title, command) in titles {
-            let expected = (command == dock).then_some("Show Dock");
-            assert_eq!(retitle(title, command, &shrunk), expected, "{title}");
+        // It is the item of the table that changes, and no other one.
+        let mut found = false;
+        for item in model::menu_bar().into_iter().flat_map(|menu| menu.items) {
+            if let MenuItem::Action { title, command, .. } = item {
+                found |= command == size;
+                let expected = (command == size).then_some(enlarge);
+                assert_eq!(retitle(title, command, &small), expected, "{title}");
+            }
         }
+        assert!(found);
     }
 
     #[test]

@@ -1036,8 +1036,10 @@ impl VirtualMethods for HTMLSelectElement {
 
     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
         self.super_type().unwrap().handle_event(cx, event);
+        // Mercury: Servo hides the list on every focus event but "blur", so the focus that follows
+        // the mouse press closed the list the press had just opened.
         if let Some(event) = event.downcast::<FocusEvent>() &&
-            *event.upcast::<Event>().type_() != *"blur"
+            *event.upcast::<Event>().type_() == *"blur"
         {
             self.owner_document()
                 .embedder_controls()

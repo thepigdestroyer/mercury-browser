@@ -45,7 +45,7 @@ Mercury draws 2D canvases on the GPU. When the GPU canvas cannot start, canvases
 
 ## Media does not play
 
-1. Try a direct MP4 or WebM file. If it plays, the site most likely streams through Media Source Extensions, which Servo doesn't have yet ([Media playback](media.md#video-sites)).
+1. Try a direct MP4 or WebM file. If it plays, the site most likely uses DRM or a codec that Mercury doesn't have ([Media playback](media.md#video-sites)).
 2. Ogg files don't play on macOS for now; that is expected.
 3. Start Mercury with media logging ([Media playback](media.md#diagnose-playback)) and look for the first GStreamer error.
 

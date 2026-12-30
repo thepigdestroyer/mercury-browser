@@ -534,6 +534,23 @@ fn browser_item(
     })
 }
 
+// nav-basics
+/// Turns Forward off when the browser has no page to go forward to: the engine still counts the
+/// page of a download that the tab went back from.
+pub(crate) fn with_forward(mut model: MenuModel, forward: bool) -> MenuModel {
+    for row in &mut model.rows {
+        if let MenuRow::Item {
+            enabled,
+            command: MenuCommand::Engine(ContextMenuAction::GoForward),
+            ..
+        } = row
+        {
+            *enabled &= forward;
+        }
+    }
+    model
+}
+
 // media-extras
 /// Puts the video rows at the top of a page menu when the tab has a media session: `playing`
 /// says whether its media plays, so the first row offers Pause or Play. The rows act on the
@@ -1107,6 +1124,21 @@ mod tests {
             menu().content_height(),
             11.0 * ITEM_HEIGHT + 3.0 * SEPARATOR_HEIGHT
         );
+    }
+
+    // nav-basics
+    #[test]
+    fn forward_is_off_without_a_page_to_go_forward_to() {
+        let menu = |enabled| {
+            MenuModel::new(vec![
+                engine("Back", ContextMenuAction::GoBack, true),
+                engine("Forward", ContextMenuAction::GoForward, enabled),
+            ])
+        };
+
+        assert_eq!(with_forward(menu(true), false).rows(), menu(false).rows());
+        assert_eq!(with_forward(menu(true), true).rows(), menu(true).rows());
+        assert_eq!(with_forward(menu(false), true).rows(), menu(false).rows());
     }
 
     // media-extras

@@ -11,7 +11,7 @@ Mercury is now developed as its own project. The repository is no longer part of
 
 ## What came from Hermes
 
-Hermes's 38 commits are the first in the history of the `mercury` branch. They brought:
+Hermes's 38 commits are the first in the history of the `master` branch. They brought:
 
 - the layering Mercury still uses: an engine-neutral core (`talaria-core`), a Servo adapter (`talaria-servo`), a Slint interface crate and a desktop app. The `talaria-*` crates keep the names they had in Hermes;
 - the first tab model, browser state and command controller, and the first address resolution;
@@ -26,7 +26,7 @@ Hermes's 38 commits are the first in the history of the `mercury` branch. They b
 Everything since the fork is Mercury's own work. In particular:
 
 - **Platform:** macOS on Apple Silicon first, with frames drawn through Metal, a native menu bar, macOS file panels, an app bundle with its own GStreamer, and an orderly quit on log-out and every other path.
-- **Engine:** Servo 0.8 instead of 0.7, with Mercury's own patch to `servo-canvas` for the GPU 2D canvas.
+- **Engine:** Servo 0.9 instead of 0.7, with Mercury's own patch to `servo-canvas` for the GPU 2D canvas.
 - **New crates:** `mercury-settings`, `mercury-store` (history and bookmarks), `mercury-passwords`, `mercury-downloads` and `mercury-import`.
 - **Features:** settings and search engines, page dialogs and permission prompts, HTTP sign-in, form controls and the right-click menu, pop-up handling, more filter lists, proxy support, the HTTP disk cache, clearing data at exit, and the other features on the [user guide's list](../user-guide/index.md#what-is-ready-and-what-isnt).
 - **Rewrites:** much of the inherited code, including the desktop app, which was split into focused modules, and the Servo adapter.

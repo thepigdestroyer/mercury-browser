@@ -171,6 +171,9 @@ component TabButton inherits Rectangle {
     // title; with sound they show it that way up to 160 px (see above).
     property <bool> show-close: root.tab.active || touch.has-hover || (!root.compact-audio && root.width >= 150px);
 
+    // The tab is drawn in the selection colour, which needs a text colour of its own.
+    property <bool> on-selection: root.tab.selected && !root.tab.active && !root.ghost;
+
     border-radius: ChromeMetrics.tab-radius;
     // tab-organise-1: the selection colour wins over the hover one; an unloaded tab is dimmed.
     background: root.dragged ? transparent : root.tab.active || root.ghost
@@ -340,7 +343,7 @@ component TabButton inherits Rectangle {
             Text {
                 horizontal-stretch: 1;
                 text: root.tab.title;
-                color: root.tab.active ? ChromePalette.text : ChromePalette.tab-title-inactive;
+                color: root.on-selection ? ChromePalette.item-selected-text : root.tab.active ? ChromePalette.text : ChromePalette.tab-title-inactive;
                 font-size: ChromeMetrics.tab-title-font-size;
                 font-weight: root.tab.active ? 550 : 450;
                 overflow: elide;
@@ -401,7 +404,7 @@ component TabButton inherits Rectangle {
 
                 Text {
                     text: "×";
-                    color: close-touch.has-hover ? ChromePalette.text : ChromePalette.tab-close-label;
+                    color: root.on-selection ? ChromePalette.item-selected-text : close-touch.has-hover ? ChromePalette.text : ChromePalette.tab-close-label;
                     font-size: 15px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -913,7 +916,13 @@ export component TabStrip inherits Rectangle {
                     y: 0px;
                     height: parent.height;
                     width: tab.group-first ? TabStripMetrics.group-label-width : 0px;
-                    background: tab.group-colour;
+                    // The name's colour is made to be read on the tint, not on the group's colour.
+                    background: tab.group-tint;
+                    Rectangle {
+                        y: parent.height - self.height;
+                        height: TabStripMetrics.group-line-height;
+                        background: tab.group-colour;
+                    }
                     Text {
                         visible: parent.width > 0px;
                         text: tab.group-name;

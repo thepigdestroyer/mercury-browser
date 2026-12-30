@@ -62,5 +62,5 @@
       <path d="M450,30 V65 A21,21 0 0 0 492,65 M492,30 V112 C492,130 480,136 462,134"/>
   </g>
   <text x="604" y="410" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="38" font-weight="400" fill="#BDB3D6">A Rust browser built on Servo</text>
-  <text x="604" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" fill="#FFB547" opacity="0.9">macOS · Servo 0.8 · Slint · Rust</text>
+  <text x="604" y="466" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" fill="#FFB547" opacity="0.9">macOS · Servo 0.9 · Slint · Rust</text>
 </svg>

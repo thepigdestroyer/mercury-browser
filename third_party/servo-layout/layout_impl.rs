@@ -91,7 +91,8 @@ use webrender_api::units::{DevicePixel, LayoutRect, LayoutVector2D};
 use crate::accessibility::{AccessibilityContext, AccessibilityDamageMap, AccessibilityTree};
 use crate::context::{CachedImageOrError, ImageResolver, LayoutContext};
 use crate::display_list::{
-    DisplayListBuilder, HitTest, PaintTimingHandler, StackingContextTree, TopLayerContents,
+    DisplayListBuilder, HitTest, MaskImageCache, PaintTimingHandler, StackingContextTree,
+    TopLayerContents,
 };
 use crate::dom::NodeExt;
 use crate::counter_walk::CounterState; // Mercury: ED5 (lane txt-1)
@@ -226,6 +227,9 @@ pub struct LayoutThread {
     // for `background-image` or `content` properties) to either the final resolved
     // image data, or an error if the image cache failed to load/decode the image.
     resolved_images_cache: Arc<RwLock<HashMap<ServoUrl, CachedImageOrError>>>,
+
+    /// Mercury: the bitmaps made for CSS masks.
+    mask_images: Arc<MaskImageCache>,
 
     /// The executors for paint worklets.
     registered_painters: RegisteredPaintersImpl,
@@ -968,6 +972,10 @@ impl LayoutThread {
             scroll_anchor_snapshot: Default::default(), // Mercury: SCR-1 (ED21)
             suppressed_scrolls: Default::default(),      // Mercury: SCR-1 (ED21)
             stacking_context_tree: Default::default(),
+            mask_images: Arc::new(MaskImageCache::new(
+                config.paint_api.clone(),
+                config.webview_id,
+            )),
             paint_api: config.paint_api,
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
             resolved_images_cache: Default::default(),
@@ -1220,6 +1228,7 @@ impl LayoutThread {
             origin: reflow_request.origin.clone(),
             image_cache: self.image_cache.clone(),
             resolved_images_cache: self.resolved_images_cache.clone(),
+            mask_images: self.mask_images.clone(),
             pending_images: Mutex::default(),
             pending_rasterization_images: Mutex::default(),
             pending_svg_elements_for_serialization: Mutex::default(),
@@ -1805,6 +1814,7 @@ impl LayoutThread {
             &stacking_context_tree.paint_info,
             built_display_list,
         );
+        self.mask_images.delete_unused();
 
         let (keys, instance_keys) = self
             .font_context

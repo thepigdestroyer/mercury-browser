@@ -65,7 +65,9 @@ impl FileSheet {
 
 /// The AppKit window of a Slint window, to attach a sheet to.
 #[cfg(target_os = "macos")]
-fn ns_window(window: &slint::Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+pub(crate) fn ns_window(
+    window: &slint::Window,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     use objc2_app_kit::NSView;
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -188,22 +190,36 @@ fn run_bookmark_sheet(
     panel: objc2::rc::Retained<objc2_app_kit::NSSavePanel>,
     done: FileChosen,
 ) {
-    use block2::RcBlock;
-    use objc2_app_kit::{NSModalResponse, NSModalResponseOK};
-
     if BOOKMARK_SHEET_ATTACHED.with(Cell::get) {
         done(None);
         return;
     }
     let Some(ns_window) = ns_window(window) else {
-        log::error!("the bookmarks manager has no AppKit window to attach a panel to");
+        log::error!("there is no AppKit window to attach the bookmarks panel to");
         done(None);
         return;
     };
+    BOOKMARK_SHEET_ATTACHED.with(|attached| attached.set(true));
+    let closed = move |path| {
+        BOOKMARK_SHEET_ATTACHED.with(|attached| attached.set(false));
+        done(path);
+    };
+    run_file_sheet(&ns_window, panel, Box::new(closed));
+}
+
+/// Attaches `panel` to `ns_window` as a sheet; `done` gets the panel's file.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_file_sheet(
+    ns_window: &objc2_app_kit::NSWindow,
+    panel: objc2::rc::Retained<objc2_app_kit::NSSavePanel>,
+    done: FileChosen,
+) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSModalResponse, NSModalResponseOK};
+
     let done = Cell::new(Some(done));
     let chosen_panel = panel.clone();
     let handler = RcBlock::new(move |response: NSModalResponse| {
-        BOOKMARK_SHEET_ATTACHED.with(|attached| attached.set(false));
         let path = (response == NSModalResponseOK)
             .then(|| chosen_panel.URL())
             .flatten()
@@ -212,9 +228,8 @@ fn run_bookmark_sheet(
             done(path);
         }
     });
-    BOOKMARK_SHEET_ATTACHED.with(|attached| attached.set(true));
     // Returns at once; AppKit calls the handler on the main thread when the sheet closes.
-    panel.beginSheetModalForWindow_completionHandler(&ns_window, &handler);
+    panel.beginSheetModalForWindow_completionHandler(ns_window, &handler);
 }
 
 #[cfg(target_os = "macos")]

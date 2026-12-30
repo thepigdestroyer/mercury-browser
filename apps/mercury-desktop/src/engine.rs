@@ -34,6 +34,7 @@ pub(crate) const MAX_COMMANDS_PER_FRAME: usize = 128;
 /// How long the window may go without its first render before one is forced offscreen.
 const GRAPHICS_BOOTSTRAP_DELAY: Duration = Duration::from_millis(300);
 const GRAPHICS_BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const CAPTURE_PUMP_INTERVAL: Duration = Duration::from_millis(30);
 
 thread_local! {
     /// Lets Servo's waker, whose callback must be `Send`, reach the engine on the main thread.
@@ -79,6 +80,8 @@ struct EngineState {
     frame_import_errors: ReportOncePerKind<RenderingBridgeError>,
     /// energy-1: hides the visible page while the window is covered or minimised.
     energy: EnergyGovernor,
+    /// print: pumps again while a capture runs.
+    capture_timer: Timer,
 }
 
 /// The parts of `EngineState` that are released in order.
@@ -139,6 +142,7 @@ pub(crate) fn connect_servo_runtime(
             screen_metrics: None,
             tab_switch_frame: TabSwitchFrame::default(),
             frame_import_errors: ReportOncePerKind::default(),
+            capture_timer: Timer::default(),
             // energy-1: a change of Low Power Mode asks for a pump from whichever thread it is on
             energy: EnergyGovernor::new(
                 power,
@@ -303,14 +307,6 @@ pub(crate) fn translate_active_tab(
 pub(crate) fn restore_active_tab_translation(controller: &Rc<RefCell<BrowserController>>) -> bool {
     let tab_id = controller.borrow().active_tab_id();
     evaluate_script_in_tab(tab_id, crate::translate::restore_original_script())
-}
-
-/// The window's rendering context, once the renderer has made one (Orbit's tab pictures are
-/// taken through it; before the first frame there is none).
-pub(crate) fn rendering_context() -> Option<Rc<BrowserRenderingContext>> {
-    let engine = ENGINE.with(|current| current.borrow().upgrade())?;
-    let state = engine.state.try_borrow().ok()?;
-    state.as_ref()?.rendering_context.clone()
 }
 
 /// Shuts the engine down in order. Call once, after the event loop has ended and before the
@@ -739,7 +735,6 @@ impl EngineState {
             .filter(|tab_id| !tab_ids.contains(tab_id))
         {
             crate::activation::forget_tab(*closed);
-            crate::tab_snapshots::forget_tab(*closed); // tab-snapshots
             crate::page_tabs::forget_tab(*closed);
             crate::site_settings::forget_tab(*closed); // site-settings
             crate::print::tab_closed(*closed); // print
@@ -765,7 +760,6 @@ impl EngineState {
         };
         for tab_id in unloaded {
             crate::activation::forget_tab(tab_id);
-            crate::tab_snapshots::forget_tab(tab_id);
             crate::page_tabs::forget_tab(tab_id);
             crate::accessibility::tab_closed(&self.web_views, tab_id);
             self.web_views.remove(&tab_id);
@@ -833,7 +827,6 @@ impl EngineState {
             queue_leaving_tab(&mut self.controller.borrow_mut(), previous_tab_id);
         }
         if active_tab_changed {
-            crate::tab_snapshots::before_tab_switch(&rendering_context, self.visible_tab_id); // tab-snapshots
             if let Some(previous_tab_id) = self.visible_tab_id
                 && let Some(previous_web_view) = self.web_views.get_mut(&previous_tab_id)
             {
@@ -896,14 +889,19 @@ impl EngineState {
         }
 
         // energy-1: the visible page is hidden while the window is covered or minimised.
-        let cover = window_cover(
-            WINDOW_OCCLUDED.get(),
-            window
-                .window()
-                .with_winit_window(|winit_window| winit_window.is_minimized())
-                .flatten()
-                .unwrap_or(false),
-        );
+        // print: a page that is being captured must go on painting, also under the print window.
+        let cover = if crate::print::capture_active() {
+            WindowCover::Uncovered
+        } else {
+            window_cover(
+                WINDOW_OCCLUDED.get(),
+                window
+                    .window()
+                    .with_winit_window(|winit_window| winit_window.is_minimized())
+                    .flatten()
+                    .unwrap_or(false),
+            )
+        };
         let hide_due = self.energy.after_pump(
             &self.controller.borrow(),
             cover,
@@ -916,6 +914,14 @@ impl EngineState {
             // Looks again when the grace period ends, even if nothing else wakes the engine.
             let delay = hide_due.saturating_duration_since(Instant::now());
             Timer::single_shot(delay, pump_after_wake);
+        }
+        // print: a capture moves on, and gives up, only in a pump, and an idle page causes none.
+        if crate::print::capture_active() {
+            self.capture_timer.start(
+                slint::TimerMode::SingleShot,
+                CAPTURE_PUMP_INTERVAL,
+                pump_after_wake,
+            );
         }
 
         // media-session lane: `runtime` is the `&ServoRuntime` taken from `self.runtime` at the
@@ -972,7 +978,6 @@ impl EngineState {
                 window.set_web_view_texture(image);
                 // tabs: the new tab's frame is up
                 self.tab_switch_frame.frame_shown();
-                crate::tab_snapshots::frame_presented(rendering_context, visible_tab_id); // tab-snapshots
             }
             Err(error) => {
                 if self.frame_import_errors.first(&error) {

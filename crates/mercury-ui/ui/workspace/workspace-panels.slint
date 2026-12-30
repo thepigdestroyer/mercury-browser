@@ -6,7 +6,8 @@
 // fields (`ContainerItemUi.colour`, `WorkspaceBar.active-container-colour`); row metrics come
 // from `ChromeMetrics`.
 
-import { Button, CheckBox, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+import { CheckBox } from "../theme/check-box.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 import { ChromeMetrics } from "../theme/chrome-metrics.slint";
 
@@ -326,7 +327,7 @@ export component WorkspaceBar inherits Rectangle {
             BarActionButton {
                 label: "+ Container";
                 accessible-name: "New container tab";
-                accessible-help: "Opens a new tab inside an isolated container.";
+                accessible-help: "Opens a new tab in a container.";
                 clicked => {
                     root.new-container-tab-requested();
                 }
@@ -558,7 +559,7 @@ export component WorkspacesAndContainersSection inherits VerticalLayout {
     }
 
     Hint {
-        text: "Keep cookies and site storage isolated per container. The default Personal container uses the standard storage partition and cannot be removed.";
+        text: "Containers label tabs that belong together. They share cookies and sign-ins with your other tabs for now. The Personal container cannot be removed.";
     }
 
     for container in root.containers: HorizontalLayout {

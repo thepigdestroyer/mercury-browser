@@ -103,16 +103,11 @@ pub(crate) enum ShortcutAction {
     /// (`view_source::shortcut`).
     ViewSource,
     // layout-switch
-    /// View ▸ "Show Tab Ring": opens the hub's ring popover. No key.
-    ShowTabRing,
-    /// Option+Command+E on macOS, Ctrl+Alt+E elsewhere: opens or closes the Orbit overview
-    /// (slice B). Command+E is find-plus's Use Selection for Find.
-    ToggleOrbit,
-    /// Ctrl+Cmd+B on macOS, Ctrl+Alt+B elsewhere: shrinks the dock to its small band, or opens it
-    /// again.
-    ToggleDock,
-    /// Cmd+Shift+E on macOS, Ctrl+Shift+E elsewhere: opens or closes the corner dial's fan.
-    ToggleDial,
+    /// Option+Command+E on macOS, Ctrl+Alt+E elsewhere: opens or closes the tab pill's list.
+    /// Command+E is find-plus's Use Selection for Find.
+    ShowTabs,
+    /// Ctrl+Cmd+B on macOS, Ctrl+Alt+B elsewhere: keeps the tab pill small, or lets it grow again.
+    ToggleTabBarSize,
     // tab-organise-1
     /// Escape: clears the strip's multi-selection.
     ClearTabSelection,
@@ -283,8 +278,8 @@ pub(crate) fn shortcut_action(
     };
     let character = character.as_deref();
 
-    // layout-switch: the dock's chord has the platform's other modifier in it, so it comes first
-    if let Some(action) = dock_shortcut(character, modifiers, platform) {
+    // layout-switch: this chord has the platform's other modifier in it, so it comes first
+    if let Some(action) = tab_bar_shortcut(character, modifiers, platform) {
         return Some(action);
     }
     if secondary {
@@ -310,10 +305,10 @@ pub(crate) fn shortcut_action(
         return Some(ShowConsole);
     }
 
-    // layout-switch: Orbit's chord holds Alt (Option+Command+E on macOS, Ctrl+Alt+E elsewhere);
+    // layout-switch: the tab list's chord holds Alt (Option+Command+E on macOS, Ctrl+Alt+E elsewhere);
     // Command+E is find-plus's Use Selection for Find.
     if primary && alt && !shift && character == Some("e") {
-        return Some(ToggleOrbit);
+        return Some(ShowTabs);
     }
 
     if primary && !alt {
@@ -349,8 +344,6 @@ pub(crate) fn shortcut_action(
             (Some("f"), false) => Some(Find),
             (Some("g"), false) => Some(FindNext),
             (Some("g"), true) => Some(FindPrevious),
-            // layout-switch
-            (Some("e"), true) => Some(ToggleDial),
             (Some("e"), false) => Some(FindSelection),
             // site-data
             (Some("i"), false) => Some(PageInfo),
@@ -415,7 +408,7 @@ pub(crate) fn shortcut_action(
 /// one chord of the table that holds both Ctrl and Cmd on macOS, and it holds Ctrl and Alt
 /// elsewhere (which some layouts use as AltGr: see the user guide), so it is matched on the
 /// whole set of modifiers rather than through "primary".
-fn dock_shortcut(
+fn tab_bar_shortcut(
     character: Option<&str>,
     modifiers: ModifiersState,
     platform: Platform,
@@ -427,7 +420,7 @@ fn dock_shortcut(
         Platform::MacOs => modifiers.super_key() && modifiers.control_key() && !modifiers.alt_key(),
         Platform::Other => modifiers.control_key() && modifiers.alt_key() && !modifiers.super_key(),
     };
-    chord.then_some(ShortcutAction::ToggleDock)
+    chord.then_some(ShortcutAction::ToggleTabBarSize)
 }
 
 /// The bookmarks lane's shortcuts.
@@ -695,10 +688,8 @@ pub(crate) fn run_shortcut(
             crate::view_source::open_source_of_active_tab(window, controller)
         }
         // layout-switch
-        ShortcutAction::ShowTabRing => crate::layout_switch::show_tab_ring(window, controller),
-        ShortcutAction::ToggleOrbit => crate::layout_switch::toggle_orbit(window, controller),
-        ShortcutAction::ToggleDock => crate::layout_switch::toggle_dock(window, controller),
-        ShortcutAction::ToggleDial => crate::layout_switch::toggle_dial(window, controller),
+        ShortcutAction::ShowTabs => crate::layout_switch::toggle_tabs(window),
+        ShortcutAction::ToggleTabBarSize => crate::layout_switch::toggle_small(window),
         // tab-organise-1
         ShortcutAction::ClearTabSelection => {
             let mut controller = controller.borrow_mut();
@@ -1080,11 +1071,9 @@ mod tests {
             (FindNext, true),
             (FindPrevious, true),
             (FindSelection, false),
-            (ViewSource, false),  // sh-pages
-            (ShowTabRing, false), // layout-switch
-            (ToggleOrbit, false), // layout-switch
-            (ToggleDock, false),  // layout-switch
-            (ToggleDial, false),  // layout-switch
+            (ViewSource, false),       // sh-pages
+            (ShowTabs, false),         // layout-switch
+            (ToggleTabBarSize, false), // layout-switch
             // tab-organise-1
             (ClearTabSelection, false),
             (ViewSource, false), // sh-pages
@@ -1137,10 +1126,10 @@ mod tests {
                 | FindNext
                 | FindPrevious
                 | FindSelection => {}
-                SavePage | ShowDownloads => {} // downloads-ui lane
-                ViewSource => {}               // sh-pages
-                ShowTabRing | ToggleOrbit | ToggleDock | ToggleDial => {} // layout-switch
-                ClearTabSelection => {}        // tab-organise-1
+                SavePage | ShowDownloads => {}    // downloads-ui lane
+                ViewSource => {}                  // sh-pages
+                ShowTabs | ToggleTabBarSize => {} // layout-switch
+                ClearTabSelection => {}           // tab-organise-1
                 Stop | ReloadBypassingCache | Home | OpenFile | ShowBackList | ShowForwardList => {} // nav-basics
                 PageInfo => {}                       // site-data
                 Print | SaveFullPageScreenshot => {} // print
@@ -1356,70 +1345,41 @@ mod tests {
             other(character("O"), CTRL | SHIFT),
             Some(ShowBookmarksManager)
         );
-        // Ctrl+Alt+B is the dock's (layout-switch), not the bookmarks manager's.
-        assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleDock));
+        // Ctrl+Alt+B is the tab bar's (layout-switch), not the bookmarks manager's.
+        assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleTabBarSize));
         // Alt+D still focuses the address bar.
         assert_eq!(other(character("d"), ALT), Some(FocusAddressBar));
     }
 
-    // layout-switch
     #[test]
-    fn new_chords_on_both_platforms() {
-        // macOS: Ctrl+Cmd+B shrinks or opens the dock (winit reports the letter as "b"; the
-        // shifted letter is accepted for Caps Lock), Cmd+Shift+E toggles the dial.
-        assert_eq!(mac(character("b"), CTRL | CMD), Some(ToggleDock));
-        assert_eq!(mac(character("B"), CTRL | CMD), Some(ToggleDock));
-        assert_eq!(mac(character("e"), CMD | SHIFT), Some(ToggleDial));
-        assert_eq!(mac(character("E"), CMD | SHIFT), Some(ToggleDial));
-        assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
-        assert_eq!(mac(character("E"), CMD | ALT), Some(ToggleOrbit));
-        // Cmd+E is find-plus's Use Selection for Find.
+    fn the_tab_bars_chords_on_both_platforms() {
+        // The shifted letter is what Caps Lock makes of it.
+        for (letter, capital, mac_mods, action) in [
+            ("b", "B", CTRL | CMD, ToggleTabBarSize),
+            ("e", "E", CMD | ALT, ShowTabs),
+        ] {
+            assert_eq!(mac(character(letter), mac_mods), Some(action));
+            assert_eq!(mac(character(capital), mac_mods), Some(action));
+            assert_eq!(other(character(letter), CTRL | ALT), Some(action));
+            assert_eq!(other(character(capital), CTRL | ALT), Some(action));
+            assert!(!action.repeats());
+        }
+        // Without Alt the letter is find-plus's Use Selection for Find.
         assert_eq!(mac(character("e"), CMD), Some(FindSelection));
-        // Elsewhere: Ctrl+Alt+B, Ctrl+Shift+E and Ctrl+Alt+E.
-        assert_eq!(other(character("b"), CTRL | ALT), Some(ToggleDock));
-        assert_eq!(other(character("B"), CTRL | ALT), Some(ToggleDock));
-        assert_eq!(other(character("e"), CTRL | SHIFT), Some(ToggleDial));
-        assert_eq!(other(character("E"), CTRL | SHIFT), Some(ToggleDial));
-        assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
-        assert_eq!(other(character("E"), CTRL | ALT), Some(ToggleOrbit));
         assert_eq!(other(character("e"), CTRL), Some(FindSelection));
 
         // Another platform's chord, or an extra or missing modifier, is not one of these.
-        assert_eq!(mac(character("b"), CTRL | ALT), None);
-        assert_eq!(mac(character("b"), CTRL), None);
-        assert_eq!(mac(character("b"), CTRL | CMD | SHIFT), None);
-        assert_eq!(mac(character("b"), CTRL | CMD | ALT), None);
-        assert_eq!(mac(character("e"), CTRL | SHIFT), None);
-        assert_eq!(mac(character("e"), CMD | SHIFT | ALT), None);
-        assert_eq!(other(character("b"), CTRL | CMD), None);
-        assert_eq!(other(character("b"), CTRL | ALT | SHIFT), None);
-        assert_eq!(other(character("b"), CTRL | ALT | CMD), None);
-        assert_eq!(other(character("b"), ALT), None);
-        assert_eq!(other(character("e"), CMD | SHIFT), None);
-        assert_eq!(other(character("e"), CTRL | SHIFT | ALT), None);
-
-        // Neither key runs more than once per press, and the ring has no key at all.
-        assert!(
-            !ToggleDock.repeats()
-                && !ToggleDial.repeats()
-                && !ToggleOrbit.repeats()
-                && !ShowTabRing.repeats()
-        );
-        for platform in [Platform::MacOs, Platform::Other] {
-            for (token, modifiers) in
-                (0..16_u32).flat_map(|bits| ["b", "e"].map(|token| (token, bits)))
-            {
-                let flags = [CTRL, ALT, SHIFT, CMD]
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(bit, _)| (modifiers >> *bit) & 1 == 1)
-                    .fold(NONE, |all, (_, flag)| all | flag);
-                assert_ne!(
-                    shortcut_action(&character(token), flags, platform),
-                    Some(ShowTabRing),
-                    "{platform:?} {token} {flags:?}"
-                );
-            }
+        for modifiers in [CTRL | ALT, CTRL, CTRL | CMD | SHIFT, CTRL | CMD | ALT] {
+            assert_eq!(mac(character("b"), modifiers), None, "{modifiers:?}");
+        }
+        for modifiers in [CTRL | CMD, CTRL | ALT | SHIFT, CTRL | ALT | CMD, ALT] {
+            assert_eq!(other(character("b"), modifiers), None, "{modifiers:?}");
+        }
+        for modifiers in [CTRL | SHIFT, CMD | SHIFT, CMD | SHIFT | ALT] {
+            assert_eq!(mac(character("e"), modifiers), None, "{modifiers:?}");
+        }
+        for modifiers in [CMD | SHIFT, CTRL | SHIFT, CTRL | SHIFT | ALT] {
+            assert_eq!(other(character("e"), modifiers), None, "{modifiers:?}");
         }
     }
 
@@ -1442,12 +1402,8 @@ mod tests {
         );
         assert_eq!(other(character("a"), CTRL | SHIFT), Some(SearchTabs));
         assert_eq!(other(character("m"), CTRL), Some(ToggleMute));
-        // Orbit is Option+Command+E (slice B); Cmd+E is find-plus's Find Selection now, and
         // Ctrl+E stays the page's on the Mac.
-        assert_eq!(mac(character("e"), CMD | ALT), Some(ToggleOrbit));
-        assert_eq!(mac(character("e"), CMD), Some(FindSelection));
         assert_eq!(mac(character("e"), CTRL), None);
-        assert_eq!(other(character("e"), CTRL | ALT), Some(ToggleOrbit));
     }
 
     #[test]
@@ -1770,12 +1726,9 @@ mod tests {
             row("FindSelection", &["cmd+e"], &["ctrl+e"]),
             // sh-pages: Cmd+U alone stays the page's (underline); Ctrl+Alt is AltGr elsewhere
             row("ViewSource", &["cmd+alt+u"], &["ctrl+u"]),
-            // layout-switch: the tab ring has no key; Ctrl+Cmd+B is a Control chord on macOS (the
-            // table's one), Ctrl+Alt+B elsewhere; Cmd+Shift+E and Ctrl+Shift+E open the dial;
-            // Option+Command+E and Ctrl+Alt+E open Orbit (Cmd+E is find-plus's Find Selection)
-            row("ToggleDock", &["ctrl+cmd+b"], &["ctrl+alt+b"]),
-            row("ToggleDial", &["cmd+shift+e"], &["ctrl+shift+e"]),
-            row("ToggleOrbit", &["cmd+alt+e"], &["ctrl+alt+e"]),
+            // layout-switch: Ctrl+Cmd+B is a Control chord on macOS (the table's one)
+            row("ShowTabs", &["cmd+alt+e"], &["ctrl+alt+e"]),
+            row("ToggleTabBarSize", &["ctrl+cmd+b"], &["ctrl+alt+b"]),
             // tab-organise-1: only while the page and text fields are not focused
             row("ClearTabSelection", &["escape"], &["escape"]),
             // nav-basics: Esc for Stop is not a `shortcut_action` key (see `stop_on_escape`);

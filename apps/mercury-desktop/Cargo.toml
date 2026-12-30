@@ -29,7 +29,7 @@ image.workspace = true
 libc.workspace = true
 log.workspace = true
 # settings-ui: the key panel of the Tab groups section (`src/settings/groups_panel.rs`).
-# hub-ring: the group swatches and tab shades of the ring's rows (`src/hub_ring.rs`).
+# The swatches of the group labels (`src/tab_strip_groups.rs`) and the tab pill's planets.
 mercury-appearance = { path = "../../crates/mercury-appearance" }
 mercury-downloads = { path = "../../crates/mercury-downloads" }
 mercury-filter-lists = { path = "../../crates/mercury-filter-lists" }
@@ -59,9 +59,6 @@ mercury-store = { path = "../../crates/mercury-store" }
 # re-exports only `WinitWindowAccessor`); `mercury-a11y` holds the per-tab routing.
 i-slint-backend-winit = { version = "=1.17.1", default-features = false, features = ["accessibility"] }
 mercury-a11y = { path = "../../crates/mercury-a11y" }
-# tab-snapshots lane: small pictures of tabs for the Orbit view (`src/tab_snapshots.rs`).
-mercury-tab-snapshots = { path = "../../crates/mercury-tab-snapshots" }
-# url-clean: the rules for "Copy clean link" and for links other apps hand over (`src/link_cleaning.rs`).
 mercury-url-clean = { path = "../../crates/mercury-url-clean" }
 mercury-ui = { path = "../../crates/mercury-ui" }
 mercury-app-launcher = { path = "../../crates/mercury-app-launcher" }
@@ -119,6 +116,7 @@ mercury-iconset = { path = "../../crates/mercury-iconset" }
 objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSAppearance",
     "NSApplication",
     "NSGraphics",
     "NSResponder",

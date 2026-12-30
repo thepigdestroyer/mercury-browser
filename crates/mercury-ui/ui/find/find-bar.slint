@@ -7,6 +7,15 @@ import { ChromePalette } from "../theme/chrome-palette.slint";
 
 component FindButton inherits Rectangle {
     in property <string> label;
+    // Drawn in a 16 by 16 box instead of `label` when it is set.
+    in property <string> icon;
+    // A checked button is filled with the selection colour, so its label takes the selection's
+    // text colour (the hover label colour is an accent and vanishes on that fill).
+    property <brush> label-color: root.checked
+        ? ChromePalette.item-selected-text
+        : touch.has-hover && root.enabled
+            ? ChromePalette.button-label-hover
+            : ChromePalette.button-label;
     in property <string> tooltip;
     in property <bool> enabled: true;
     in property <bool> checked: false;
@@ -36,16 +45,24 @@ component FindButton inherits Rectangle {
         }
     }
 
-    Text {
+    if root.icon != "": Path {
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: root.label-color;
+        stroke-width: 1.75px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    if root.icon == "": Text {
         accessible-role: none;
         text: root.label;
-        // A checked button is filled with the selection colour, so its label takes the selection's
-        // text colour (the hover label colour is an accent and vanishes on that fill).
-        color: root.checked
-            ? ChromePalette.item-selected-text
-            : touch.has-hover && root.enabled
-                ? ChromePalette.button-label-hover
-                : ChromePalette.button-label;
+        color: root.label-color;
         font-size: root.font-size;
         font-weight: 500;
         horizontal-alignment: center;
@@ -181,8 +198,7 @@ export component FindBar inherits Rectangle {
         }
 
         FindButton {
-            label: "‹";
-            font-size: 18px;
+            icon: "M 10 3 L 5 8 L 10 13";
             tooltip: "Previous match";
             enabled: root.query != "";
             clicked => {
@@ -191,8 +207,7 @@ export component FindBar inherits Rectangle {
         }
 
         FindButton {
-            label: "›";
-            font-size: 18px;
+            icon: "M 6 3 L 11 8 L 6 13";
             tooltip: "Next match";
             enabled: root.query != "";
             clicked => {

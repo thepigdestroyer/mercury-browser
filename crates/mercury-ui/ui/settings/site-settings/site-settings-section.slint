@@ -61,7 +61,10 @@ component AxisRow inherits HorizontalLayout {
     height: 32px;
 
     Text {
-        width: 170px;
+        // It gives way to the value list in a narrow window, as in `LabelledRow`.
+        preferred-width: 170px;
+        min-width: 90px;
+        horizontal-stretch: 0;
         text: root.axis-row.label;
         color: ChromePalette.text;
         font-size: 13px;

@@ -663,6 +663,11 @@ impl BrowserController {
         if !engine_ready && command.is_discarded_before_engine_ready() {
             return true;
         }
+        if matches!(command, BrowserCommand::GoForward)
+            && tab.state().back_list().download_is_next()
+        {
+            return true;
+        }
         if let Some(origin) = command.navigation_origin() {
             // A reload goes to the page shown; back and forward go wherever they lead.
             let target = (origin == NavigationOrigin::Reload).then(|| tab.state().url());
@@ -870,6 +875,30 @@ impl BrowserController {
             return false;
         };
         self.visits.rename_origin(tab_id, origin, tab.state().url());
+        true
+    }
+
+    // downloads
+    /// The page at `url` in the tab became a download: its visit is taken back, and a tab that
+    /// still shows it goes back to the page before, with no page to go forward to. Returns
+    /// whether the tab goes back.
+    pub fn page_became_download(&mut self, tab_id: TabId, url: &str) -> bool {
+        self.visits.became_download(tab_id, url);
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return false;
+        };
+        tab.state_mut().back_list_mut().set_download(url.to_owned());
+        if tab.state().url() != url || !tab.state().can_go_back() {
+            return false;
+        }
+        let before = tab.state().back_list().page_before().map(str::to_owned);
+        self.queue_command_for(tab_id, BrowserCommand::GoBack);
+        // The page before was recorded when the tab first went there: being taken back to it is
+        // not another visit.
+        if let Some(before) = before {
+            self.visits
+                .set_origin(tab_id, NavigationOrigin::Restored, Some(&before));
+        }
         true
     }
 

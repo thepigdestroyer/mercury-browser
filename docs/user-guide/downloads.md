@@ -63,7 +63,8 @@ automatically; PDF files follow the PDF files setting instead.
 
 Mercury's engine, Servo, does not download files itself. When a link leads to a file it cannot
 display (a ZIP archive, an installer), Mercury notices, goes back to the page you were
-on, and fetches the file again itself:
+on, and fetches the file again itself. The file's address is not kept in your history, and
+Forward does not lead to it:
 
 - **If you clicked the link or typed the address,** the file downloads straight away.
 - **If the page started it on its own,** a bar at the top of the page asks: "<site> wants to

@@ -8,9 +8,9 @@
     "input_sha256": "3a669e0b7771f4c8f8437cb1d34807527074670b25bbb18a93b1666d1812f9bb",
     "name": "Chromium net/http/transport_security_state_static.json",
     "objects": 98069,
-    "ref": "778e0f90bc9a1957d280dd69d7403a4ed4d066fb",
-    "retrieved": "2026-12-23",
-    "url": "https://chromium.googlesource.com/chromium/src/+/778e0f90bc9a1957d280dd69d7403a4ed4d066fb/net/http/transport_security_state_static.json?format=TEXT"
+    "ref": "a8a598612efa343d7a6a4f9ba1efd456026d24ba",
+    "retrieved": "2026-12-30",
+    "url": "https://chromium.googlesource.com/chromium/src/+/a8a598612efa343d7a6a4f9ba1efd456026d24ba/net/http/transport_security_state_static.json?format=TEXT"
   },
-  "tool": "hsts-preload 0.2.0"
+  "tool": "hsts-preload 0.3.1"
 }

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+import { ChromePalette } from "chrome-palette.slint";
+
+// A window's main button, in the theme's accent colour. The primary `Button` of std-widgets is
+// always blue. It is as high as the plain `Button` beside it.
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: focus.has-focus;
+    callback clicked;
+
+    min-width: caption.preferred-width + 24px;
+    preferred-width: self.min-width;
+    min-height: 32px;
+    preferred-height: 32px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: 4px;
+    background: !root.enabled ? ChromePalette.field-background
+        : touch.pressed ? ChromePalette.primary-button-pressed
+        : touch.has-hover ? ChromePalette.primary-button-hover
+        : ChromePalette.primary-button-background;
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    caption := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.enabled ? ChromePalette.primary-button-text : ChromePalette.disabled-text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    focus := FocusScope {
+        x: 0;
+        width: 0; // a click does not focus it
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if root.has-focus: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: 7px;
+        border-width: 2px;
+        border-color: ChromePalette.accent;
+    }
+}

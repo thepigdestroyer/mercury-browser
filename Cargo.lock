@@ -76,8 +76,6 @@ dependencies = [
 [[package]]
 name = "accesskit_macos"
 version = "0.26.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -456,7 +454,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -2974,7 +2972,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3647,7 +3645,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6300,18 +6298,22 @@ dependencies = [
 
 [[package]]
 name = "mercury-a11y"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "a11y-dom",
  "accesskit",
  "accesskit_consumer",
+ "accesskit_macos",
  "accname",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "mercury-app-launcher"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-profiles",
  "serde",
@@ -6323,18 +6325,18 @@ dependencies = [
 
 [[package]]
 name = "mercury-appearance"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-settings",
 ]
 
 [[package]]
 name = "mercury-autofill"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "mercury-backup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -6352,7 +6354,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-boosts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6362,7 +6364,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-capture"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "qrcode",
  "rqrr",
@@ -6370,11 +6372,11 @@ dependencies = [
 
 [[package]]
 name = "mercury-containers"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "mercury-credits"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6386,7 +6388,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-desktop"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "accesskit",
  "arboard",
@@ -6439,7 +6441,6 @@ dependencies = [
  "mercury-site-settings",
  "mercury-spotlight-model",
  "mercury-store",
- "mercury-tab-snapshots",
  "mercury-toolbar",
  "mercury-ui",
  "mercury-url-clean",
@@ -6473,7 +6474,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-devtools"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "fst",
@@ -6491,7 +6492,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-dnr"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "regex",
  "serde_json",
@@ -6501,7 +6502,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-downloads"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "futures-util",
  "libc",
@@ -6519,12 +6520,13 @@ dependencies = [
 
 [[package]]
 name = "mercury-engine-tests"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "accesskit",
  "app_units",
  "dpi",
  "euclid",
+ "image",
  "servo",
  "servo-base",
  "servo-default-resources",
@@ -6541,7 +6543,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-extensions"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -6565,7 +6567,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-filter-lists"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "adblock",
  "log",
@@ -6583,7 +6585,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-iconset"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-appearance",
  "resvg 0.50.0",
@@ -6593,7 +6595,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-import"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "flate2",
  "html5ever",
@@ -6609,7 +6611,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-mse"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "log",
  "mercury-mse-testkit",
@@ -6619,7 +6621,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-mse-gst"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "glib",
  "gstreamer",
@@ -6633,18 +6635,18 @@ dependencies = [
 
 [[package]]
 name = "mercury-mse-testkit"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "mercury-net-policy"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "mercury-omnibox"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jiff 0.2.45",
  "jiff-tzdb 0.1.10",
@@ -6652,7 +6654,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-option-keys"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-appearance",
  "mercury-settings",
@@ -6660,18 +6662,18 @@ dependencies = [
 
 [[package]]
 name = "mercury-page-extras"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-store",
 ]
 
 [[package]]
 name = "mercury-panes"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "mercury-passkeys"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "authenticator",
@@ -6693,7 +6695,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-password-manager"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "log",
  "mercury-passwords",
@@ -6706,7 +6708,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-passwords"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -6720,7 +6722,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-pdf"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "log",
  "serde",
@@ -6730,7 +6732,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-pdfium"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "log",
@@ -6740,7 +6742,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-print"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "image",
  "krilla",
@@ -6754,7 +6756,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-profiles"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -6764,7 +6766,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-protection"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "log",
  "mercury-store",
@@ -6777,18 +6779,18 @@ dependencies = [
 
 [[package]]
 name = "mercury-proxy"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "reqwest",
 ]
 
 [[package]]
 name = "mercury-reader"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "mercury-release"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "minisign",
  "rpassword",
@@ -6796,7 +6798,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-sandbox"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "core-graphics",
  "core-text",
@@ -6808,7 +6810,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-servo-patches"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "diffy",
  "flate2",
@@ -6822,7 +6824,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-settings"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "log",
@@ -6836,7 +6838,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-site-security"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "boa_engine",
  "rcgen",
@@ -6848,7 +6850,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-site-settings"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-settings",
  "mercury-store",
@@ -6859,14 +6861,14 @@ dependencies = [
 
 [[package]]
 name = "mercury-spotlight-model"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "mercury-store"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "log",
  "rusqlite",
@@ -6875,12 +6877,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "mercury-tab-snapshots"
-version = "0.3.0"
-
-[[package]]
 name = "mercury-toolbar"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6888,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-ui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "accesskit",
  "i-slint-backend-testing",
@@ -6898,7 +6896,6 @@ dependencies = [
  "mercury-settings",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
- "serde_json",
  "slint",
  "slint-build",
  "talaria-core",
@@ -6906,7 +6903,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-url-clean"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -6920,7 +6917,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-userscripts"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -6930,7 +6927,7 @@ dependencies = [
 
 [[package]]
 name = "mercury-view-source"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "encoding_rs",
  "log",
@@ -6948,14 +6945,14 @@ dependencies = [
 
 [[package]]
 name = "mercury-webrtc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "servo-media-webrtc",
 ]
 
 [[package]]
 name = "mercury-workspaces"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-settings",
  "serde",
@@ -9258,7 +9255,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9978,7 +9975,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10036,7 +10033,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13002,7 +12999,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mercury-appearance",
  "mercury-settings",
@@ -13011,7 +13008,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-servo"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -13091,10 +13088,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15762,9 +15759,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -15821,9 +15818,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -16087,9 +16084,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -16115,9 +16112,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

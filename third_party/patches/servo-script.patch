@@ -6981,6 +6981,18 @@ diff --git a/dom/html/form_controls/htmlselectelement.rs b/dom/html/form_control
          let shadow_tree = self.shadow_tree(cx);
 
          let selected_options = self.selected_options(cx.no_gc());
+@@ -1024,8 +1036,10 @@
+
+     fn handle_event(&self, cx: &mut js::context::JSContext, event: &Event) {
+         self.super_type().unwrap().handle_event(cx, event);
++        // Mercury: Servo hides the list on every focus event but "blur", so the focus that follows
++        // the mouse press closed the list the press had just opened.
+         if let Some(event) = event.downcast::<FocusEvent>() &&
+-            *event.upcast::<Event>().type_() != *"blur"
++            *event.upcast::<Event>().type_() == *"blur"
+         {
+             self.owner_document()
+                 .embedder_controls()
 diff --git a/dom/html/form_controls/htmltextareaelement.rs b/dom/html/form_controls/htmltextareaelement.rs
 --- a/dom/html/form_controls/htmltextareaelement.rs
 +++ b/dom/html/form_controls/htmltextareaelement.rs
@@ -12164,7 +12176,7 @@ diff --git a/dom/mercury_forms.rs b/dom/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/dom/mercury_forms.rs
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,475 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -12265,7 +12277,12 @@ new file mode 100644
 +) -> Option<script_bindings::str::DOMString> {
 +    let answer = answer?;
 +    let mut value = script_bindings::str::DOMString::from(answer);
-+    input.sanitize_value(&mut value);
++    // Not `input.sanitize_value`, which also stores the result: the answer would then never differ
++    // from the input's value, and an invalid one would empty it.
++    input
++        .input_type()
++        .as_specific()
++        .sanitize_value(input, &mut value);
 +    if value.is_empty() && !input.Value().is_empty() {
 +        return None;
 +    }
@@ -16965,6 +16982,250 @@ diff --git a/dom/storage/storagemanager.rs b/dom/storage/storagemanager.rs
              .is_err() &&
              let Err(error) = callback.send(Err("Failed to queue storage task".to_owned()))
          {
+diff --git a/dom/svg/svgsvgelement.rs b/dom/svg/svgsvgelement.rs
+--- a/dom/svg/svgsvgelement.rs
++++ b/dom/svg/svgsvgelement.rs
+@@ -15,11 +15,14 @@
+ use layout_api::SVGElementData;
+ use servo_url::ServoUrl;
+ use style::attr::{AttrValue, parse_double};
++use style::color::AbsoluteColor;
+ use style::parser::ParserContext;
++use style::properties::{ComputedValues, LonghandId};
+ use style::str::char_is_whitespace;
+ use style::stylesheets::Origin;
++use style::values::computed::{SVGPaint, SVGPaintKind};
+ use style::values::specified::LengthPercentage;
+-use style_traits::ParsingMode;
++use style_traits::{CssStringWriter, ParsingMode, ToCss};
+ use uuid::Uuid;
+ use xml5ever::serialize::TraversalScope;
+
+@@ -40,6 +43,73 @@
+ };
+ use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
+
++/// Mercury: the inherited properties, other than colors, that are copied from the page's styles
++/// onto the serialized SVG.
++const INHERITED_PRESENTATION_PROPERTIES: [(LonghandId, &str); 14] = [
++    (LonghandId::FillOpacity, "fill-opacity"),
++    (LonghandId::FillRule, "fill-rule"),
++    (LonghandId::StrokeWidth, "stroke-width"),
++    (LonghandId::StrokeOpacity, "stroke-opacity"),
++    (LonghandId::StrokeLinecap, "stroke-linecap"),
++    (LonghandId::StrokeLinejoin, "stroke-linejoin"),
++    (LonghandId::StrokeMiterlimit, "stroke-miterlimit"),
++    (LonghandId::StrokeDasharray, "stroke-dasharray"),
++    (LonghandId::StrokeDashoffset, "stroke-dashoffset"),
++    (LonghandId::Visibility, "visibility"),
++    (LonghandId::FontFamily, "font-family"),
++    (LonghandId::FontSize, "font-size"),
++    (LonghandId::FontStyle, "font-style"),
++    (LonghandId::FontWeight, "font-weight"),
++];
++
++fn computed_value_to_css(style: &ComputedValues, property: LonghandId) -> Option<String> {
++    let mut css = CssStringWriter::new();
++    style
++        .computed_or_resolved_value(property, None, &mut css)
++        .ok()?;
++    Some(css)
++}
++
++/// The SVG rasterizer only understands legacy sRGB colors. Paint servers return `None`, which
++/// leaves the author's own `url()` reference in place.
++fn paint_to_css(paint: &SVGPaint, current_color: &AbsoluteColor) -> Option<String> {
++    match &paint.kind {
++        SVGPaintKind::None => Some("none".to_owned()),
++        SVGPaintKind::Color(color) if color.is_currentcolor() => Some("currentColor".to_owned()),
++        SVGPaintKind::Color(color) => Some(
++            color
++                .resolve_to_absolute(current_color)
++                .into_srgb_legacy()
++                .to_css_string(),
++        ),
++        _ => None,
++    }
++}
++
++fn inherited_presentation_attributes(
++    style: &ComputedValues,
++) -> Vec<(&'static str, Option<String>)> {
++    let color = style.get_inherited_text().color;
++    let svg = style.get_inherited_svg();
++    let mut attributes = vec![
++        ("fill", paint_to_css(&svg.fill, &color)),
++        ("stroke", paint_to_css(&svg.stroke, &color)),
++        ("color", Some(color.into_srgb_legacy().to_css_string())),
++    ];
++    attributes.extend(
++        INHERITED_PRESENTATION_PROPERTIES
++            .iter()
++            .map(|(property, name)| (*name, computed_value_to_css(style, *property))),
++    );
++    attributes
++}
++
++fn declares(declaration: &str, property: &str) -> bool {
++    declaration
++        .split_once(':')
++        .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(property))
++}
++
+ #[dom_struct]
+ pub(crate) struct SVGSVGElement {
+     svggraphicselement: SVGGraphicsElement,
+@@ -83,7 +153,18 @@
+         )
+     }
+
+-    pub(crate) fn serialize_and_cache_subtree(&self, cx: &mut js::context::JSContext) {
++    /// Returns whether the serialized source changed, in which case the element needs a new layout.
++    pub(crate) fn serialize_and_cache_subtree(&self, cx: &mut js::context::JSContext) -> bool {
++        let source = self.serialize_subtree(cx);
++        if *self.cached_serialized_data_url.borrow() == Some(source.clone()) {
++            return false;
++        }
++        self.invalidate_cached_serialized_subtree_and_rasterization_result(cx.no_gc());
++        *self.cached_serialized_data_url.borrow_mut() = Some(source);
++        true
++    }
++
++    fn serialize_subtree(&self, cx: &mut js::context::JSContext) -> Result<ServoUrl, ()> {
+         let document_fragment = self.owner_document().CreateDocumentFragment(cx);
+         let cloned_node = Node::clone(
+             cx,
+@@ -98,24 +179,110 @@
+             .is_err()
+         {
+             error!("Unable to clone SVG tree");
+-            *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
+-            return;
++            return Err(());
+         }
+
++        self.apply_computed_styles(cx, self.upcast(), &cloned_node);
+         self.process_use_elements(cx, &cloned_node);
+
+-        let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
+-            *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
+-            return;
+-        };
+-
+-        let xml_source: String = xml_source.into();
++        let xml_source: String = cloned_node
++            .xml_serialize(TraversalScope::IncludeNode)
++            .map_err(|_| ())?
++            .into();
+         let base64_encoded_source = base64::engine::general_purpose::STANDARD.encode(xml_source);
+         let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
+-        match ServoUrl::parse(&data_url) {
+-            Ok(url) => *self.cached_serialized_data_url.borrow_mut() = Some(Ok(url)),
+-            Err(error) => error!("Unable to parse serialized SVG data url: {error}"),
+-        };
++        ServoUrl::parse(&data_url)
++            .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"))
++    }
++
++    /// Mercury: the serialized SVG is rasterized as a separate document that never sees the page's
++    /// stylesheets, so `fill`, `stroke`, `color` and friends set from CSS were lost and icons came
++    /// out black. Copy the computed values onto the clone as presentation attributes, which are
++    /// not subject to `style-src` and still lose to any `<style>` inside the SVG itself.
++    fn apply_computed_styles(&self, cx: &mut JSContext, original_root: &Node, cloned_root: &Node) {
++        let nodes: Vec<_> = original_root
++            .traverse_preorder(ShadowIncluding::No)
++            .zip(cloned_root.traverse_preorder(ShadowIncluding::No))
++            .collect();
++        for (original, clone) in nodes {
++            let (Some(original), Some(clone)) =
++                (original.downcast::<Element>(), clone.downcast::<Element>())
++            else {
++                continue;
++            };
++            // Elements inside a `display: none` sprite have no style. They keep the author's
++            // attributes and inherit the rest from the `<use>` element that shows them.
++            let Some(style) = original.style_without_reflow() else {
++                continue;
++            };
++
++            let is_outer_svg = original.upcast::<Node>() == self.upcast::<Node>();
++            let parent_attributes = if is_outer_svg {
++                None
++            } else {
++                original
++                    .upcast::<Node>()
++                    .GetParentElement()
++                    .and_then(|parent| parent.style_without_reflow())
++                    .map(|style| inherited_presentation_attributes(&style))
++            };
++
++            let author_style = clone.get_string_attribute(&local_name!("style"));
++            let author_style = author_style.str().to_owned();
++            let is_specified = |name: &str| {
++                clone.has_attribute(&LocalName::from(name)) ||
++                    author_style.split(';').any(|declaration| declares(declaration, name))
++            };
++
++            let mut attributes = Vec::new();
++            for (index, (name, value)) in inherited_presentation_attributes(&style)
++                .into_iter()
++                .enumerate()
++            {
++                let inherited = parent_attributes
++                    .as_ref()
++                    .is_some_and(|parent| parent[index].1 == value);
++                if let Some(value) = value &&
++                    (!inherited || is_specified(name))
++                {
++                    attributes.push((name, value));
++                }
++            }
++
++            // The outer `<svg>` is a box in the page, so layout already applies these to it.
++            if !is_outer_svg {
++                if style.get_box().display.is_none() {
++                    attributes.push(("display", "none".to_owned()));
++                }
++                if let Some(opacity) = computed_value_to_css(&style, LonghandId::Opacity) &&
++                    (opacity != "1" || is_specified("opacity"))
++                {
++                    attributes.push(("opacity", opacity));
++                }
++            }
++
++            // Inline declarations would win over the attributes, and may use `var()` or color
++            // syntax that the rasterizer cannot read.
++            let remaining_style = author_style
++                .split(';')
++                .filter(|declaration| {
++                    !attributes
++                        .iter()
++                        .any(|(name, _)| declares(declaration, name))
++                })
++                .collect::<Vec<_>>()
++                .join(";");
++            if remaining_style != author_style {
++                clone.set_attribute(
++                    cx,
++                    &local_name!("style"),
++                    AttrValue::String(remaining_style),
++                );
++            }
++            for (name, value) in attributes {
++                clone.set_attribute(cx, &LocalName::from(name), AttrValue::String(value));
++            }
++        }
+     }
+
+     fn process_use_elements(&self, cx: &mut JSContext, root_node: &Node) {
+@@ -168,6 +335,7 @@
+             CloneChildrenFlag::CloneChildren,
+             None,
+         );
++        self.apply_computed_styles(cx, referenced_node, &cloned_node);
+         let _ = root_node.AppendChild(cx, &cloned_node);
+     }
+
 diff --git a/dom/url/url.rs b/dom/url/url.rs
 --- a/dom/url/url.rs
 +++ b/dom/url/url.rs
@@ -18939,7 +19200,16 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          {
              // TODO: This should only dirty nodes that are rendered using any of the removed
              // web fonts!
-@@ -4085,26 +4204,21 @@
+@@ -4080,31 +4199,28 @@
+         for node in pending_svg_element_for_serialization.into_iter() {
+             let node = unsafe { from_untrusted_node_address(node) };
+             let svg = node.downcast::<SVGSVGElement>().unwrap();
+-            svg.serialize_and_cache_subtree(cx);
+-            node.dirty(cx.no_gc(), NodeDamage::Other);
++            // Mercury: a restyle that leaves the picture alone needs no new layout.
++            if svg.serialize_and_cache_subtree(cx) {
++                node.dirty(cx.no_gc(), NodeDamage::Other);
++            }
          }
      }
 
@@ -18971,7 +19241,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      /// <https://html.spec.whatwg.org/multipage/#history-action-activation>
-@@ -4120,10 +4234,9 @@
+@@ -4120,10 +4236,9 @@
          // > When the current high resolution time given W is greater than or equal to the last activation timestamp in W, and less than the last activation
          // > timestamp in W plus the transient activation duration, then W is said to have transient activation.
          let current_time = CrossProcessInstant::now();
@@ -18985,7 +19255,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
      }
 
      pub(crate) fn consume_last_activation_timestamp(&self) {
-@@ -4228,6 +4341,8 @@
+@@ -4228,6 +4343,8 @@
          unminify_css: bool,
          local_script_source: Option<String>,
          user_scripts: Rc<Vec<UserScript>>,
@@ -18994,7 +19264,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
          player_context: WindowGLContext,
          #[cfg(feature = "webgpu")] gpu_id_hub: Arc<IdentityHub>,
          inherited_secure_context: Option<bool>,
-@@ -4313,6 +4428,11 @@
+@@ -4313,6 +4430,11 @@
              exists_mut_observer: Cell::new(false),
              paint_api,
              user_scripts,
@@ -19006,7 +19276,7 @@ diff --git a/dom/window/window.rs b/dom/window/window.rs
              player_context,
              throttled: Cell::new(false),
              layout_marker: DomRefCell::new(Rc::new(Cell::new(true))),
-@@ -4570,10 +4690,10 @@
+@@ -4570,10 +4692,10 @@
      };
      matches!(
          type_,
@@ -19053,8 +19323,8 @@ diff --git a/dom/window/windowproxy.rs b/dom/window/windowproxy.rs
                  load_data.referrer = referrer;
                  load_data.referrer_policy = referrer_policy;
                  load_data.has_trustworthy_ancestor_origin = has_trustworthy_ancestor_origin;
-+                // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
-+                // context keeps its inherited Permissions Policy, like a hyperlink.
++                // Mercury: PERM-1 (EC18): a new window keeps the policy that its initial
++                // about:blank document was created with.
 +                load_data.policy_container =
 +                    crate::dom::permissionspolicy::policy_container_for_self_navigation(
 +                        &target_document.policy_container(),
@@ -19062,6 +19332,19 @@ diff --git a/dom/window/windowproxy.rs b/dom/window/windowproxy.rs
 
                  navigate(
                      cx,
+@@ -636,6 +653,12 @@
+                     target_window.load_data_for_document(url_record, target_window.pipeline_id());
+                 load_data.referrer = referrer;
+                 load_data.referrer_policy = referrer_policy;
++                // Mercury: PERM-1 (EC18): `window.open` of an existing browsing
++                // context keeps its inherited Permissions Policy, like a hyperlink.
++                load_data.policy_container =
++                    crate::dom::permissionspolicy::policy_container_for_self_navigation(
++                        &target_document.policy_container(),
++                    );
+                 navigate(
+                     cx,
+                     target_window,
 diff --git a/dom/workers/dedicatedworkerglobalscope.rs b/dom/workers/dedicatedworkerglobalscope.rs
 --- a/dom/workers/dedicatedworkerglobalscope.rs
 +++ b/dom/workers/dedicatedworkerglobalscope.rs

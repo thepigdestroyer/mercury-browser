@@ -12,5 +12,5 @@ license.workspace = true
 # ratios, focus order and rectangle layout, with no engine, window or disk inside. The
 # desktop app instantiates `PaneTree<TabId>`; this crate names no tab type.
 #
-# No dependencies on purpose (like mercury-tab-snapshots): the model is generic over the
+# No dependencies on purpose: the model is generic over the
 # pane's content, so it needs neither talaria-core nor a UI toolkit to be tested.

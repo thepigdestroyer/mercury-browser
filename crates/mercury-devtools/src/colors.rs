@@ -9,7 +9,9 @@
 //! toolbar sit above the page; their height is not assumed. The checker finds the top of the
 //! page by looking for the red square's top edge, measures the square to learn how many image
 //! pixels make a CSS pixel (so any display scale and window size work), and then samples well
-//! inside every region: red, blue, green, and white in the gaps between them.
+//! inside every region: red, blue, green, and white in the gaps between them. The page reaches
+//! the bottom of the window, where the tab switcher floats over the middle of the green bar, so
+//! the bar is sampled on both sides of it.
 
 use std::fs::File;
 use std::io::Read;
@@ -129,19 +131,7 @@ pub fn check(image: &Image) -> Vec<Check> {
     }
     let scale = width as f64 / SQUARE;
     let content_width = image.width as f64 / scale;
-    // Classic uses the full height; Mercury reserves a 72 px dock band (40 px
-    // when shrunk). Accept only these exact boundaries and a full-height bar.
-    let dock = [0.0, 40.0, 72.0]
-        .into_iter()
-        .find_map(|css| {
-            let band = (css * scale).round() as i64;
-            let y = height_px - band - 1;
-            let green = run_length(image, probe_x, y, 0, -1, Colour::Green);
-            let below = run_length(image, probe_x, y + 1, 0, 1, Colour::Green);
-            ((green as f64 - BAR * scale).abs() <= 1.0 && below == 0).then_some(band)
-        })
-        .unwrap_or(0);
-    let content_height = (height_px - top - dock) as f64 / scale;
+    let content_height = (height_px - top) as f64 / scale;
     if !record(
         &mut results,
         "page is large enough to check",
@@ -199,7 +189,7 @@ pub fn check(image: &Image) -> Vec<Check> {
         &grid(&blue_columns, &near),
     );
     let bar_rows = [ch - BAR + 0.2 * BAR, ch - BAR / 2.0, ch - 0.2 * BAR];
-    let bar_columns = [0.03 * cw, 0.25 * cw, 0.5 * cw, 0.75 * cw, 0.97 * cw];
+    let bar_columns = [0.03 * cw, 0.25 * cw, 0.75 * cw, 0.97 * cw];
     expect(
         &mut results,
         "green bar along the bottom",
@@ -222,7 +212,7 @@ pub fn check(image: &Image) -> Vec<Check> {
             (0.05 * cw, lower_middle),                         // left margin, below the heading
             (cw / 2.0, lower_middle),
             (0.95 * cw, lower_middle),
-            (cw / 2.0, ch - BAR - gap), // just above the green bar
+            (0.25 * cw, ch - BAR - gap), // just above the green bar
         ],
     );
     results
@@ -383,13 +373,23 @@ mod tests {
     }
 
     #[test]
-    fn checks_the_page_above_each_dock_size_but_rejects_a_misplaced_bar() {
-        for band in [40, 72, 57] {
-            let mut window = Window::new(900.0, 542.0, 2.0, 172);
-            window.height += band * 2;
-            window.pixels.resize(window.width * window.height, CHROME);
-            assert_eq!(all_pass(&check(&window.image())), band != 57);
-        }
+    fn the_tab_switcher_may_cover_the_middle_of_the_bar_and_nothing_else() {
+        let mut window = Window::new(900.0, 557.0, 1.0, 86);
+        window.fill(386, 553, 129, 66, WHITE);
+        assert!(all_pass(&check(&window.image())));
+
+        window.fill(200, 553, 129, 66, WHITE);
+        let results = check(&window.image());
+        let failed: Vec<&str> = results.iter().filter(|r| !r.ok).map(|r| r.name).collect();
+        assert_eq!(failed, ["green bar along the bottom"]);
+    }
+
+    #[test]
+    fn rejects_a_page_that_ends_above_the_bottom_of_the_window() {
+        let mut window = Window::new(900.0, 542.0, 2.0, 172);
+        window.height += 40 * 2;
+        window.pixels.resize(window.width * window.height, CHROME);
+        assert!(!all_pass(&check(&window.image())));
     }
 
     #[test]

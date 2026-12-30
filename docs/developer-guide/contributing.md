@@ -9,7 +9,7 @@ Good Mercury contributions make one behavior easier to understand, test, or trus
 
 ## Contributor terms and licence headers
 
-Mercury is source-available. Read [`CONTRIBUTING.md`](https://github.com/thepigdestroyer/mercury-browser/blob/mercury/CONTRIBUTING.md) in the repository before you send a change: it sets out the terms your contribution comes under and the licence header every new file needs. `scripts/ci/check-license-headers.sh` checks the headers.
+Mercury is source-available. Read [`CONTRIBUTING.md`](https://github.com/thepigdestroyer/mercury-browser/blob/master/CONTRIBUTING.md) in the repository before you send a change: it sets out the terms your contribution comes under and the licence header every new file needs. `scripts/ci/check-license-headers.sh` checks the headers.
 
 ## Before writing code
 

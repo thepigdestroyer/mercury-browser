@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+# SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
+# Reading order of the interface, one element per line: role | label | description | flags.
+# Rewrite with: MERCURY_A11Y_BLESS=1 cargo test --release -p mercury-ui --features test-support --test 'a11y_*'
+text | Layout | |
+radio-button | Mercury (default) | Toolbar on top, tab bar over the page | checked, item 0 of 2
+radio-button | Classic | Tabs in the title strip, group labels | unchecked, item 1 of 2
+text | Tab group controls | |
+switch | Tab bar | A planet for each tab group, at the bottom of the page. It gets smaller while you scroll or type. | unchecked
+combobox | Tab bar starts | | disabled, collapsed, value "Small"
+switch | Group keys (⌥ + letter) | Assign letters in Tab groups. | checked
+text | Group keys work in both layouts. The tab bar has its own switch in each. | |

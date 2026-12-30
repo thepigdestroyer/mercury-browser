@@ -35,6 +35,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
 
 use image::RgbaImage;
@@ -48,6 +49,8 @@ use mercury_print::pdf::{EncodedPage, PdfMetadata, encode_page, thumbnail, write
 use mercury_print::ranges::PageSelection;
 use mercury_print::setup::{MAX_PAGES, MAX_SCREENSHOT_DEVICE_PX, MAX_SCREENSHOT_PIXELS, PageSetup};
 use talaria_core::TabId;
+
+use crate::controls::file_panel::FileChosen;
 
 /// What the controller learns about one tab, to start a print of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,11 +77,23 @@ pub(crate) trait PrintHost {
     }
 }
 
+/// The window a save panel is attached to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelOwner {
+    /// The browser window, for a screenshot of its page.
+    Browser,
+    /// The Print window, for "Save as PDF…".
+    PrintWindow,
+}
+
 /// Where a saved file goes.
 pub(crate) trait FilePicker {
-    /// Asks for a path, suggesting `suggested` (a file name) in `dir`; `None` if the user
-    /// cancelled.
-    fn save(&self, suggested: &str, dir: &Path) -> Option<PathBuf>;
+    /// Asks for a path, suggesting `suggested` (a file name) in `dir`. Returns at once; `done`
+    /// gets the answer later, `None` if the user cancelled. It must not wait for the user: the
+    /// controller is pumped while the browser window draws a frame.
+    fn save(&self, owner: PanelOwner, suggested: &str, dir: &Path, done: FileChosen);
+    /// Takes the Print window's panel down, because its print is over.
+    fn dismiss(&self);
     /// Whether this platform has a save panel at all (the non-macOS stub has none yet).
     fn available(&self) -> bool {
         true
@@ -237,6 +252,8 @@ pub(crate) struct PrintController {
     printers: Vec<PrinterInfo>,
     /// The pages text as the user last set it (the flow keeps its own copy).
     selection_text: String,
+    /// The answer to the save panel of "Save as PDF…", while that panel is open.
+    saving: Option<Receiver<Option<PathBuf>>>,
 }
 
 impl PrintController {
@@ -264,6 +281,7 @@ impl PrintController {
             temp_dir,
             printers: Vec::new(),
             selection_text: String::new(),
+            saving: None,
         }
     }
 
@@ -280,9 +298,26 @@ impl PrintController {
         self.wanted.push_back((tab, source));
     }
 
+    /// Carries on with "Save as PDF…" once its save panel has an answer.
+    fn save_answered(&mut self, host: &mut dyn PrintHost) {
+        let Some(saving) = &self.saving else {
+            return;
+        };
+        let path = match saving.try_recv() {
+            Ok(path) => path,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.saving = None;
+        if let Some(path) = path {
+            let _ = self.handle(host, FlowCommand::SaveAs(path));
+        }
+    }
+
     /// Advances the session: starts a wanted print, pumps the capture, runs the flow's timers
     /// and carries out its effects. Call once per engine pump.
     pub(crate) fn pump(&mut self, host: &mut dyn PrintHost) {
+        self.save_answered(host);
         // The active tab's request goes first, wherever it sits in the queue: a background
         // tab's request must never starve the tab the user is looking at.
         if let Some(index) = self
@@ -469,17 +504,21 @@ impl PrintController {
             self.notice = Some("Saving files is not available on this platform yet".to_owned());
             return;
         }
-        let Some(path) = self.picker.save(&suggested, &dir) else {
-            return;
-        };
-        match files::write_atomically(&path, &encode_png(&image)) {
-            Ok(()) => {
-                if truncated {
-                    log::info!("print: the screenshot was cut at the height cap");
+        let write = move |path: Option<PathBuf>| {
+            let Some(path) = path else {
+                return;
+            };
+            match files::write_atomically(&path, &encode_png(&image)) {
+                Ok(()) => {
+                    if truncated {
+                        log::info!("print: the screenshot was cut at the height cap");
+                    }
                 }
+                Err(error) => log::warn!("print: could not write the screenshot: {error}"),
             }
-            Err(error) => log::warn!("print: could not write the screenshot: {error}"),
-        }
+        };
+        self.picker
+            .save(PanelOwner::Browser, &suggested, &dir, Box::new(write));
     }
 
     /// The window's Cancel button (and Escape).
@@ -494,8 +533,10 @@ impl PrintController {
         if self.flow.state() != &FlowState::Ready {
             return;
         }
-        let mut host = NoHost;
         if self.destination == Destination::SavePdf {
+            if self.saving.is_some() {
+                return;
+            }
             let (title, host_name) = self.page_parts();
             let suggested = mercury_print::names::suggested_pdf_name(&title, &host_name);
             let dir = files::downloads_dir();
@@ -503,10 +544,19 @@ impl PrintController {
                 self.notice = Some("Saving files is not available on this platform yet".to_owned());
                 return;
             }
-            if let Some(path) = self.picker.save(&suggested, &dir) {
-                let _ = self.handle(&mut host, FlowCommand::SaveAs(path));
-            }
+            let (answer, saving) = mpsc::channel();
+            self.saving = Some(saving);
+            let answered = move |path| {
+                let _ = answer.send(path);
+            };
+            self.picker.save(
+                PanelOwner::PrintWindow,
+                &suggested,
+                &dir,
+                Box::new(answered),
+            );
         } else {
+            let mut host = NoHost;
             let _ = self.handle(&mut host, FlowCommand::Print);
         }
     }
@@ -644,6 +694,9 @@ impl PrintController {
     /// the caller has none (a callback), and engine work is then left for the next pump.
     fn handle(&mut self, host: &mut dyn PrintHost, command: FlowCommand) -> Vec<FlowEffect> {
         let effects = self.flow.handle(command);
+        if self.flow.state() != &FlowState::Ready && self.saving.take().is_some() {
+            self.picker.dismiss();
+        }
         self.perform(host, effects)
     }
 

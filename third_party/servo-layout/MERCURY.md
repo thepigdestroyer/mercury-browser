@@ -440,6 +440,38 @@ tasks that fill them in are named in each entry.
   Servo can render).
 - **Drop when:** upstream maps the table model itself.
 
+## Changes: masks and restyled inline SVG (lane visual-fixes, 30 Dec 2026)
+
+### `mask-image` is painted — new `display_list/mask.rs`; `display_list/{mod,background,clip,gradient,stacking_context}.rs`, `style_ext.rs`, `context.rs`, `layout_impl.rs`
+
+- **What:** an element with a `mask-image` gets a stacking context and a clip. The mask layers are flattened into one
+  single-channel bitmap of the border box, which WebRender uses as an image mask (it samples the red channel).
+  `MaskImageCache` keeps the bitmaps between display lists. `layout_tiles` (`background.rs`) and `resolve`
+  (`gradient.rs`) are the existing background and gradient calculations, split out so that masks can share them.
+- **Why:** without it an icon drawn as a masked background is a solid square, as on Wikipedia.
+- **Limits:** a reference to an SVG `<mask>` element is ignored and the element is shown unmasked. `mask-border` is not
+  supported. Bitmaps are at most 1024 pixels on a side.
+- **Tested by:** `test_mask_*` in `third_party/servo/tests/mercury_paint.rs` (`make engine-tests`).
+- **Drop when:** Servo paints `mask-image`.
+
+### A restyled inline SVG is serialized again — `traversal.rs`, `context.rs`
+
+- **What:** restyling an element in the SVG namespace queues its outer `<svg>` for serialization. The queue has no duplicates.
+- **Why:** the serialized copy has computed styles in it (see `servo-script`), so it goes stale on a hover or theme change.
+- **Also:** `svg > * { display: none }` is gone from `stylesheets/servo.css`. An `<svg>` is replaced content, so its
+  children get no boxes without it, and with it they had no computed styles to copy.
+- **Tested by:** `test_inline_svg_is_painted_again_when_its_style_changes` in the same file.
+- **Drop when:** Servo lays out inline SVG itself.
+
+### A table cell keeps its `vertical-align` when its content changes
+- **Where:** `IndependentFormattingContext::rebuild` in `formatting_contexts.rs`.
+- **What:** a rebuilt context keeps `is_table_cell`, which `construct_contents` always sets to false.
+- **Why:** when a script replaced a cell's content, the new content moved to the top of the cell. GitHub's file list
+  does this for every commit message and date.
+- **Tested by:** `test_table_cell_stays_centred_when_a_script_replaces_its_content` in
+  `third_party/servo/tests/mercury_paint.rs`.
+- **Drop when:** Servo keeps the flag itself.
+
 ## Removing this directory
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
 `third_party/vendor.toml`, `third_party/patches/servo-layout.patch` and this directory

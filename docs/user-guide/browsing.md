@@ -28,8 +28,8 @@ description: Keyboard shortcuts, the macOS menu bar, the browser menu, the right
 | ++cmd+s++ | Save the page |
 | ++alt+cmd+u++ | View the page's source in a new tab (++ctrl+u++ on Linux) |
 | ++shift+cmd+j++ | Downloads |
-| ++ctrl+cmd+b++ | Shrink the group dock to its small band, or open it again |
-| ++shift+cmd+e++ | Show or hide the tab dial |
+| ++alt+cmd+e++ | Open or close the tab bar's list of tabs |
+| ++ctrl+cmd+b++ | Keep the tab bar small, or let it grow again |
 | ++ctrl+cmd+f++ | Enter or leave full screen |
 | ++escape++ | Leave a page's full screen |
 | ++cmd+comma++ | Settings |
@@ -44,9 +44,22 @@ have. On Linux it is ++ctrl+m++, as in Firefox and Edge.
 
 ++cmd+left++ and ++cmd+right++ go back and forward only when no text field has the keyboard; in a text field they move to the start or end of the line as usual. The editing keys (++cmd+z++, ++shift+cmd+z++, ++cmd+x++, ++cmd+c++, ++cmd+v++, ++cmd+a++) work in the address bar and in the page. Holding a zoom or tab-switching shortcut, ++cmd+g++ or ++shift+cmd+g++ repeats it; other shortcuts run once per press.
 
-On Linux, ++ctrl++ takes the place of ++cmd++, ++alt+left++ and ++alt+right++ go back and forward, ++f5++ reloads, ++f3++ and ++shift+f3++ go to the next and previous match (as do ++ctrl+g++ and ++ctrl+shift+g++), ++alt+d++ goes to the address bar, ++ctrl+page-down++ and ++ctrl+page-up++ switch tabs, ++ctrl+h++ opens the history, ++ctrl+shift+delete++ clears browsing data, ++ctrl+shift+o++ opens the bookmarks manager, ++ctrl+alt+b++ shrinks or opens the group dock, ++ctrl+shift+e++ shows or hides the tab dial, ++ctrl+alt+e++ opens the Orbit overview, and Close Other Tabs has no key. On keyboard layouts that use ++ctrl+alt++ as AltGr, ++ctrl+alt+b++ and ++ctrl+alt+e++ may type a character instead; use **View → Shrink Dock** and **View → Orbit** there.
+On Linux, ++ctrl++ takes the place of ++cmd++, ++alt+left++ and ++alt+right++ go back and forward, ++f5++ reloads, ++f3++ and ++shift+f3++ go to the next and previous match (as do ++ctrl+g++ and ++ctrl+shift+g++), ++alt+d++ goes to the address bar, ++ctrl+page-down++ and ++ctrl+page-up++ switch tabs, ++ctrl+h++ opens the history, ++ctrl+shift+delete++ clears browsing data, ++ctrl+shift+o++ opens the bookmarks manager, ++ctrl+alt+b++ shrinks or enlarges the tab bar, ++ctrl+alt+e++ opens or closes its list of tabs, and Close Other Tabs has no key. On keyboard layouts that use ++ctrl+alt++ as AltGr, ++ctrl+alt+b++ and ++ctrl+alt+e++ may type a character instead; use **View → Shrink Tab Bar** and **View → Show Tabs** there.
 
-**View → Show Tab Ring** has no key; it opens the ring of tab groups from the hub button, the same as clicking it. **View → Orbit** (++alt+cmd+e++) opens the overview of every group and tab, or closes it.
+## The tab bar
+
+In the Mercury layout a small bar floats over the bottom of the page. It has a planet for each tab group, and a moon called **Tabs** for the tabs that are in no group. Every group colour has its own planet.
+
+- Click the current planet to open the list of its tabs, and click it again to close the list. Click another planet to switch to that group.
+- Click a tab in the list to switch to it. Point at a tab for its close button, or middle-click the tab. The last line of the list opens a new tab in the group.
+- Right-click a tab to put it in a new group, move it to another group, take it out of its group, duplicate it or close it.
+- Right-click a planet to rename its group, give it another planet, ungroup its tabs, or close the group with its tabs.
+- In the open list, ++up++, ++down++ and ++enter++ choose a tab, ++left++ and ++right++ go to the group beside it, and ++escape++ closes the list.
+- Hold ++alt++ to see the letter of each group and the numbers of its tabs; see [Layout, tab groups and their keys](getting-started.md#layout-tab-groups-and-their-keys).
+
+The bar gets smaller while you scroll down or type in the page, so that it covers less of it. It grows again when you scroll up, switch tabs or point at it. **View → Shrink Tab Bar** (++ctrl+cmd+b++) keeps it small.
+
+The Classic layout has a tab strip instead. You can turn the tab bar on there as well, or off in either layout, in **Settings → Appearance**.
 
 ## The address bar
 
@@ -80,7 +93,7 @@ The address bar does more than open addresses and searches:
 | Mercury Browser | About Mercury Browser, Settings…, Services, Hide, Hide Others, Show All, Quit |
 | File | New Tab, Duplicate Tab, Open Location…, Close Tab, Close Other Tabs, Reopen Closed Tab, Import… |
 | Edit | Undo, Redo, Cut, Copy, Paste, Paste and Go, Select All, Find…, Find Next, Find Previous |
-| View | Reload Page, Stop, Actual Size, Zoom In, Zoom Out, View Source, Block Images on This Site, Show Images on This Site, Show Tab Ring, Orbit, Shrink Dock (Show Dock while the dock is shrunk), Show Tab Dial, Enter Full Screen |
+| View | Reload Page, Stop, Actual Size, Zoom In, Zoom Out, View Source, Block Images on This Site, Show Images on This Site, Show Tabs, Shrink Tab Bar (Enlarge Tab Bar while it is small), Enter Full Screen |
 | History | Back, Forward, Show All History, Clear Browsing Data…, Restore Previous Session |
 | Bookmarks | Bookmark This Page…, Show Bookmarks Bar, Bookmarks Manager, then one item per bookmark or folder on the bookmarks bar |
 | Window | Minimize, Zoom, Show Next Tab, Show Previous Tab, Search Tabs…, Move Tab Left, Move Tab Right, Pin Tab, Unpin Tab, then one item per open tab |
@@ -89,11 +102,10 @@ The address bar does more than open addresses and searches:
 
 Some items are greyed out:
 
-- **Stop**: Servo 0.8 has no way for Mercury to stop a load.
 - **Reopen Closed Tab** until you have closed a tab, and **Restore Previous Session** unless the last run's tabs are still waiting to be restored.
 - **Undo**, **Redo** and **Select All** while the page has the keyboard: Servo offers only cut, copy and paste to Mercury.
 - **View Source** unless the tab shows a web page (`http` or `https`) that has loaded: a new tab, a file, one of Mercury's own pages, an error page and the source page itself have no source to view.
-- **Show Tab Ring**, **Orbit**, **Shrink Dock** (**Show Dock**) and **Show Tab Dial** unless the window has what they act on: the hub button, Orbit, the group dock and the corner dial. They stay greyed out while the tab-group interface is not switched on, and in a window whose layout and settings leave that control off (for example, Classic has no dock unless you turn it on). Their keys do nothing then either.
+- **Show Tabs** and **Shrink Tab Bar** (**Enlarge Tab Bar**) while the window has no tab bar, as in the Classic layout unless you turn it on. Their keys do nothing then either.
 - **Block Images on This Site** and **Show Images on This Site**: exactly one of them is available at a time, and neither on a page that is not a web page. See [Images on one site](privacy-and-security.md#images-on-one-site).
 - **Enable Remote Debugging** while it is already on, and **Disable Remote Debugging** while it is off.
 
@@ -161,6 +173,8 @@ None of these take the keyboard from the address bar or the page while you type.
 
 - **Drop-down lists** open under the control. The arrow keys, ++home++, ++end++ and typing a letter move the highlight; ++return++ chooses and ++escape++ leaves the choice unchanged.
 - **Colour inputs** open a colour picker with swatches and a hex field.
+- **Date and week inputs** open a calendar, and **month inputs** the twelve months of a year; the arrows beside the title change the month or the year. **Time inputs** open an hour and a minute with small arrows that change them by one, and **date and time inputs** open both the calendar and the time. **Done** or ++return++ fills the field in; **Cancel** or ++escape++ leaves it unchanged.
+- **Keys in the calendar:** the arrow keys move by a day or a week, ++page-up++ and ++page-down++ by a month. Among the months of a year they move by a month, by a row and by a year. In a time input ++arrow-up++ and ++arrow-down++ change the minute, the other arrow keys and ++page-up++ and ++page-down++ the hour.
 - **File inputs** open the macOS open panel as a sheet on the window.
 
 A page can open the colour picker or the file panel only in response to a click or key press in it. One requested from a timer is ignored.
@@ -171,51 +185,40 @@ Mercury passes key presses, modifier keys, repeats and input-method composition 
 
 ## Containers
 
-A container is a separate cookie and storage jar inside one window: a tab in one container does not share cookies, site storage or sign-ins with a tab in another. Each container has a name, a colour and an icon; a tab shows its container's colour, and the address bar shows the icon and name when the tab is not in the default container. Four containers ship: Personal (the default, which holds everything you are signed in to today), Work, Shopping and Banking. Only Personal is reserved; the others can be renamed, restyled or deleted.
+A container is a name, a colour and an icon for tabs that belong together. Mercury comes with four: Personal (the default), Work, Shopping and Banking. **Tools → Workspaces & Containers…** lists them and opens a new tab in one.
 
-In this preview the container model is in the code but the picker, the tab colour, the Settings page and the per-tab storage partitions are not; every tab runs in the default container. Site rules that send a site you open into a container, and reopening a tab in another container (its web view rebuilt, its history kept), are not in the model either; both are planned.
+!!! warning "Containers do not keep sign-ins apart yet"
+    A container only labels its tabs so far. Every tab shares the same cookies, site data and sign-ins, whichever container it is in. To keep two sign-ins apart, use a [private window](privacy-and-security.md#private-windows) or another [profile](getting-started.md#profiles-and-web-apps).
 
 ## Workspaces
 
-A workspace ("space") is a named set of tabs inside one window, with its own icon and its own tab strip. Switching workspace swaps the strip in place; the other workspaces' pages keep running, and each remembers its own active tab. Essentials are pinned sites shown in every workspace of the window, with an editable home address. A window can hold up to 64 workspaces.
-
-In this preview the workspace model and its mapping to the saved session are in the code; the workspace switcher (⌃1 to ⌃9) and the Essentials row are not in the interface yet. Tab groups belong to the window, not to a workspace, and there are no named saved sessions.
+A workspace is a named set of tabs with its own icon. You can make, switch and delete workspaces in **Tools → Workspaces & Containers…**. Switching does not change which tabs you see yet: the tab bar and the tab strip show every tab of the window. To sort your tabs, use [tab groups](#the-tab-bar).
 
 ## Split view, glance and panels
 
-A window can show two to four panes instead of one page: split the current tab horizontally or vertically, nest splits into a grid, drag a divider to resize (no pane goes below 15% of its split), move the keyboard focus between panes, swap two panes or close one. Option-clicking a link opens it in a glance, a floating preview that can be expanded into a tab or a split. The sidebar can host a web panel, a site with its own web view, width and zoom.
-
-In this preview the pane tree, split ratios, focus order and layout are in the code; the pane interface, the glance and the panel sidebar are not in the interface yet. A small always-on-top mini window for a tab is planned, not in the model.
+None of these is in the interface yet. The code already has the layout of two to four panes in place of one page, with nested splits, dividers and a focus order. A glance (a floating preview of a link), a sidebar panel for a site and a small window that stays on top are planned too.
 
 ## Reader mode
 
-Reader mode shows an article without the rest of the page: Mercury finds the main text, cleans it, and shows it on a reader page with a light, sepia or dark theme, a serif or sans-serif font, bounded text size and width, a table of contents and an estimated reading time. A page can be saved to the reading list in your profile (with a copy for offline reading), marked read, archived or removed, and text fragments in an address are matched in the reader page too.
+Reader mode shows an article without the rest of the page: Mercury finds the main text, cleans it, and shows it on a page of its own. **Tools → Toggle Reader Mode** turns it on for the current page, and off again.
 
-In this preview the extractor, the sanitiser, the reader page and the reading list in the profile database are in the code; the Reader command in the menus and the reading-list panel are not in the interface yet.
+**Tools → Reading List & Reader…** holds the pages you keep to read later.
 
 ## Capture and QR codes
 
-Mercury can capture the page as a picture: the visible area, the whole page stitched from scrolling views, a dragged area or one element. A capture can be saved as PNG or PDF, the page's address can be shown as a QR code, and text recognised in a picture can be put on the clipboard in reading order.
+**File → Save Full-Page Screenshot…** saves the whole page as a picture, with the parts you would have to scroll to.
 
-In this preview the picture type, full-page stitching and scroll plan, QR encoding, text ordering and the export and pasteboard seams are in the code; the menu entries and the macOS halves (Vision for text, CoreGraphics for the files, the share sheet) are not in the interface yet.
+Capturing only part of a page, showing its address as a QR code and copying the text in a picture are in the code, but nothing in the interface starts them yet.
 
 ## Customising the toolbar
 
-Every control in the toolbar is an item with a stable id, and the toolbar is an ordered pair: items before the address field and items after it. A customise mode adds, removes and reorders items, with undo. The address field, the site-security mark and the page-state marks are not items: they stay in every layout. The layout is saved per profile in `settings.json` under `appearance.toolbar`, and a damaged or newer file is repaired with a note rather than rejected.
-
-In this preview the layout model, its repair rules and the undo history are in the code; the Customise Toolbar screen is not in the interface yet. A `»` overflow menu for items that do not fit the window is planned, not in the model.
+**Tools → Workspaces & Containers…** lists the toolbar's buttons and remembers which ones you hide and the order you give them. The toolbar does not follow that choice yet. You can show or hide the home button in **Settings → Appearance**.
 
 ## Page extras
 
-A group of smaller features shares one set of models:
+**Tools → Boosts, Notes & Watches…** has four small tools:
 
-- **Bookmark all tabs** (⇧⌘D) puts every tab of the window into one new "Tabs from <date>" folder, in tab order.
-- **Bookmark tools:** sort by title, address or date, edit many bookmarks at once, and give a bookmark tags and a keyword (typing `<keyword> <query>` in the address bar then opens it, with `%s` replaced by the query).
-- **Bookmarklets and buttons:** a bookmarklet is a bookmark whose address starts with `javascript:`, marked in the bookmarks bar and run only when you click it. A button can open a URL template or a menu command, never a script.
-- **Drag the address to the bookmarks bar** to bookmark the page where you drop it.
-- **Notes** for a page or free-standing, in a small Markdown subset, with "copy selection to a note".
-- **A Library window** listing open tabs, recently closed tabs, history, downloads and bookmarks in one searchable place.
-- **View modes** that hide the toolbar or all the browser chrome, and a share mode; Escape returns to the normal view.
-- **Page watches** that check a page on an interval and tell you when its text changes.
-
-In this preview the models are in the code; the windows, panels, menus and store tables that show them are not in the interface yet.
+- **Boosts** change how a site looks or behaves, each time one of its pages loads.
+- **Notes** are kept with a page or on their own.
+- **Bookmarklets** are small scripts that run on the current page when you click them.
+- **Watched pages** are only a list so far: Mercury does not check them for changes yet.

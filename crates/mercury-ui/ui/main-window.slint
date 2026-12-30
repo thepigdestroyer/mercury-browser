@@ -8,22 +8,6 @@ export { ChromeColors, ChromePalette, ChromeTheme } from "theme/chrome-palette.s
 import { ChromeMetrics } from "theme/chrome-metrics.slint";
 import { MercuryMark } from "theme/mercury-mark.slint"; // themes
 export { ChromeMetrics } from "theme/chrome-metrics.slint";
-// ring-geometry: the tab-group rows and arc shapes (Rust fills them: src/ring_geometry)
-export { ArcGlyph, ArcSeg, GroupRow, TabRow } from "groups/models.slint";
-export { KeyChip, KeyMetrics, KeyRingSeg, KeySwitcherPreview, KeyTile } from "groups/key-switcher.slint"; // key-switcher (the KeySwitcher component is imported where it is embedded: only Window components get generated code)
-// ring-bands
-export { RingBandsPreview, RingDropTarget, RingHit, RingHitKind } from "groups/ring-bands.slint";
-export { FlagKind, FlagPin } from "groups/flags.slint";
-export { RingTextMeasure } from "groups/ring-measure.slint";
-// corner-dial
-export { CornerDialPreview, DialCaption, DialCornerKind, DialPlacement } from "groups/corner-dial.slint";
-// group-dock
-export { DockChip, DockGeometry, DockHit, DockHitKind, DockPill, DockSliver, DockStateKind } from "groups/dock-models.slint";
-export { DockStateDotPreview, GroupDockPreview } from "groups/dock-preview.slint";
-// hub-ring
-export { BeadRow, CentreMode, DonutArc, HubRingBridge, SearchRow } from "groups/hub-ring-bridge.slint";
-export { RingPopoverPreview } from "groups/hub-ring.slint";
-export { OrbitCard, OrbitChip, OrbitDragView, OrbitLevel, OrbitNeighbour, OrbitNewGroup, OrbitPlanet, OrbitPopover, OrbitPreview, OrbitPreviewCard, OrbitSun } from "orbit/orbit.slint"; // orbit-view
 // settings-ui
 import { SettingsNotice } from "settings/settings-notice.slint";
 export { FileActionRow, ProtectionRow, SavedGroupRow, SearchEngineRow, SettingsWindow } from "settings/settings-window.slint";
@@ -101,12 +85,12 @@ import { SwipeIndicator } from "gestures/swipe-indicator.slint";
 export { PdfFitMode, PdfPageRow, PdfPointer, PdfRectRow, PdfScrollKey, PdfTileRow, PdfViewState, PdfViewerModel } from "pdf/pdf-model.slint";
 
 // layout-switch: the two layouts of the main window
-export { DockBridge, DialBridge, OrbitBridge, SwitcherBridge } from "layout/bridges.slint";
-export { LayoutHostsPreview } from "layout/hosts.slint";
-import { DockHost, DialHost } from "layout/hosts.slint"; // layout-switch
-import { OrbitHost, SwitcherHost } from "layout/hosts.slint"; // layout-switch: slice B
-import { HubButton, RingPopover } from "groups/hub-ring.slint"; // layout-switch: hub button and ring popover
-import { HubRingBridge } from "groups/hub-ring-bridge.slint"; // layout-switch
+export { PillBridge } from "layout/bridges.slint";
+export { PillAction, PillCommand, PillPanel, PillPlanet, PillSwatch, PillTab } from "groups/pill-models.slint";
+export { TabPillPreview } from "groups/pill-preview.slint";
+import { PillHost } from "layout/hosts.slint";
+import { PillBridge } from "layout/bridges.slint";
+import { PillPanel } from "groups/pill-models.slint";
 export enum WindowLayout {
     classic,
     mercury,
@@ -153,6 +137,8 @@ export enum WebViewCursor {
 
 component ChromeButton inherits Rectangle {
     in property <string> label;
+    // Drawn in a 16 by 16 box instead of `label` when it is set.
+    in property <string> icon;
     in property <bool> enabled: true;
     in property <string> accessible-name; // a11y-base: what a screen reader says instead of the glyph in `label`
     callback clicked;
@@ -172,7 +158,21 @@ component ChromeButton inherits Rectangle {
     accessible-enabled: root.enabled; // a11y-base
     accessible-action-default => { if root.enabled { root.clicked(); } } // a11y-base
 
-    Text {
+    if root.icon != "": Path {
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: button-area.has-hover && root.enabled ? ChromePalette.button-label-hover : ChromePalette.button-label;
+        stroke-width: 1.75px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+
+    if root.icon == "": Text {
         text: root.label;
         color: button-area.has-hover && root.enabled ? ChromePalette.button-label-hover : ChromePalette.button-label;
         font-size: ChromeMetrics.button-font-size;
@@ -237,8 +237,13 @@ export component MainWindow inherits Window {
     out property <float> web-view-pointer-x: web-view-input.mouse-x / 1px;
     out property <float> web-view-pointer-y: web-view-input.mouse-y / 1px;
     property <bool> new-tab-search-focused: false;
-    // The window's colour scheme as Slint determined it, used when winit reports none.
+    // The window's colour scheme as Slint determined it, used when winit reports none, or the one
+    // that `show-color-scheme` set.
     out property <ColorScheme> system-color-scheme: Palette.color-scheme;
+    // A window with a theme of its own does not tell Slint, so the browser does.
+    public function show-color-scheme(scheme: ColorScheme) {
+        Palette.color-scheme = scheme;
+    }
     // --- history lane ---
     // Suggestions under the address field.
     in property <[SuggestionRow]> suggestions;
@@ -257,6 +262,9 @@ export component MainWindow inherits Window {
     callback suggestion-deleted(int);
     // --- end omnibox-plus ---
     changed address-focused => {
+        if self.address-focused {
+            PillBridge.panel = PillPanel.closed;
+        }
         if !self.address-focused {
             root.address-blurred();
         }
@@ -401,6 +409,7 @@ export component MainWindow inherits Window {
     in property <[DateCell]> controls-date-days;
     in property <int> controls-date-selected: -1;
     in property <bool> controls-date-show-calendar: true;
+    in property <bool> controls-date-show-months: false;
     in property <bool> controls-date-show-time: false;
     in property <int> controls-date-hour;
     in property <int> controls-date-minute;
@@ -848,19 +857,11 @@ export component MainWindow inherits Window {
     // The width the traffic lights take inside the first chrome row (0: the OS draws a title bar).
     in property <length> window-controls-inset: 0px;
     in property <bool> tab-row-shown: true;
-    in property <bool> hub-shown: false;
-    in property <bool> dock-shown: false;
-    // The height reserved under the page for the dock: the SETTLED value (the web view is resized once).
-    in property <length> dock-band: 0px;
-    in property <bool> dial-shown: false;
-    // slice B: Orbit is open (its opaque overlay covers the window).
-    in property <bool> orbit-open: false;
-    // The page node leaves the tree while Orbit is open (below): the desktop restarts the
-    // page's accessibility graft when it comes back (`accessibility::page_covered`).
-    callback orbit-open-changed(bool);
-    changed orbit-open => {
-        root.orbit-open-changed(self.orbit-open);
-    }
+    // The tab pill floats over the page.
+    in property <bool> pill-shown: false;
+    // Its planets are pictures, and a dark window has other ones.
+    property <bool> dark: ChromePalette.dark;
+    changed dark => { PillBridge.look-changed(); }
     // The strip's slot model, for answering `drop-index-of` (its stride and pinned region).
     out property <length> tab-stride: tab-strip.stride;
     out property <length> tab-pinned-stride: tab-strip.pinned-stride;
@@ -869,50 +870,17 @@ export component MainWindow inherits Window {
     callback window-drag-requested();
     callback window-zoom-requested();
     // F6 region entry points (input-hooks FocusHost): each moves the keyboard to its region.
-    // The toolbar's target is its first focusable button, the hub button. It is only declared
-    // while the hub is shown, so this bumps a request the button watches.
-    property <int> toolbar-focus-request: 0;
-    property <bool> hub-key-focused: false;
-    public function focus-toolbar() {
-        if (root.hub-shown) {
-            root.toolbar-focus-request += 1;
-        }
-    }
     public function focus-tabs() {
         if (root.tab-row-shown) {
             tab-strip.focus-keys();
-        }
-    }
-    public function focus-dock() {
-        if (root.dock-shown) {
-            dock-host.focus-keys();
         }
     }
     public function focus-page() {
         web-view-focus.focus();
     }
     // The F6 regions' focus, read by F6's host.
-    out property <bool> toolbar-focused: root.hub-shown && root.hub-key-focused;
     out property <bool> tabs-focused: tab-strip.keys-focused;
-    out property <bool> dock-focused: dock-host.keys-focused;
     out property <bool> page-focused: web-view-focus.has-focus;
-    changed hub-shown => {
-        if (!self.hub-shown) {
-            root.hub-key-focused = false;
-        }
-    }
-    public function show-tab-ring() {
-        tab-ring.show();
-    }
-    // The hub button's centre in the window: the popover's tail points at it. The button sits
-    // directly before the address box (left of it, not at the window's right edge), so its centre
-    // is the address box's left edge less one spacing and half the 30 px button.
-    property <length> hub-centre: address-box.absolute-position.x - ChromeMetrics.toolbar-spacing - 15px;
-    tab-ring := RingPopover {
-        x: Math.max(8px, Math.min(root.width - 8px - HubRingBridge.ring-size, root.hub-centre - HubRingBridge.ring-size / 2));
-        y: ChromeMetrics.toolbar-height;
-        tail-x: root.hub-centre - self.x;
-    }
     // --- end layout-switch ---
     // --- gestures ---
     // The back/forward chip that follows a trackpad swipe (ui/gestures).
@@ -1042,6 +1010,7 @@ export component MainWindow inherits Window {
 
                 back-button := ChromeButton {
                     label: "‹";
+                    icon: "M 10 3 L 5 8 L 10 13";
                     accessible-name: "Back"; // a11y-base
                     enabled: root.can-go-back;
                     clicked => {
@@ -1070,6 +1039,7 @@ export component MainWindow inherits Window {
 
                 forward-button := ChromeButton {
                     label: "›";
+                    icon: "M 6 3 L 11 8 L 6 13";
                     accessible-name: "Forward"; // a11y-base
                     enabled: root.can-go-forward;
                     clicked => {
@@ -1096,7 +1066,8 @@ export component MainWindow inherits Window {
                 }
 
                 ChromeButton {
-                    label: root.is-loading ? "✕" : "↻";
+                    label: "↻";
+                    icon: root.is-loading ? "M 4 4 L 12 12 M 12 4 L 4 12" : "";
                     accessible-name: root.is-loading ? "Stop loading" : "Reload page"; // a11y-base
                     accessible-description: root.is-loading ? "The page is loading" : ""; // a11y-base
                     clicked => {
@@ -1120,18 +1091,6 @@ export component MainWindow inherits Window {
                 // layout-switch: Mercury centres the address box between two spacers
                 if root.layout == WindowLayout.mercury: Rectangle {
                     horizontal-stretch: 1;
-                }
-
-                // layout-switch: the hub button opens the tab ring. F6 asks for its focus
-                // through the request property (the button does not exist while hidden).
-                if root.hub-shown: HubButton {
-                    focus-request: root.toolbar-focus-request;
-                    changed has-focus => {
-                        root.hub-key-focused = self.has-focus;
-                    }
-                    clicked => {
-                        root.show-tab-ring();
-                    }
                 }
 
                 address-box := Rectangle {
@@ -1224,6 +1183,15 @@ export component MainWindow inherits Window {
                         }
                     }
 
+                    // Measures the address. The field cannot measure itself, as its size depends on its
+                    // colour, which in turn depends on whether the address fits.
+                    address-measure := Text {
+                        visible: false;
+                        text: root.address;
+                        font-size: ChromeMetrics.address-font-size;
+                        accessible-role: none;
+                    }
+
                     address-input := TextInput {
                         // protections-ui: room for the shield and the site-security indicator
                         x: 14px + (root.security-icon == SiteSecurityIcon.none ? 0px : 22px) + (root.shields-view.available ? shield-button.width + 2px : 0px);
@@ -1231,7 +1199,10 @@ export component MainWindow inherits Window {
                         width: parent.width - self.x - 14px - 30px;
                         height: parent.height;
                         text <=> root.address;
-                        color: ChromePalette.text;
+                        // While nobody is editing it, a long address is drawn by the `Text` below,
+                        // as a `TextInput` cuts it off in the middle of a letter.
+                        property <bool> elided: !self.has-focus && address-measure.preferred-width > self.width;
+                        color: self.elided ? transparent : ChromePalette.text;
                         font-size: ChromeMetrics.address-font-size;
                         vertical-alignment: center;
                         single-line: true;
@@ -1267,6 +1238,21 @@ export component MainWindow inherits Window {
                             }
                             accept
                         }
+                    }
+
+                    // Hidden rather than made with an `if`: that would need the toolbar's layout before
+                    // the buttons after it exist, and the downloads list would lose its place.
+                    Text {
+                        visible: address-input.elided;
+                        x: address-input.x;
+                        width: address-input.width;
+                        height: parent.height;
+                        text: root.address;
+                        color: ChromePalette.text;
+                        font-size: ChromeMetrics.address-font-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        accessible-role: none; // the field above has the same text
                     }
 
                     // bookmarks
@@ -1318,9 +1304,13 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                // layout-switch: the right-hand spacer of the centred address box
+                // layout-switch: the right-hand spacer of the centred address box. It starts out
+                // as wide as what only the left side has (the window buttons, and two more
+                // buttons), so that the box is centred in the window and not in what is left over.
                 if root.layout == WindowLayout.mercury: Rectangle {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: root.window-controls-inset + 2 * (ChromeMetrics.button-width + ChromeMetrics.toolbar-spacing);
                 }
                 // media-extras: the button that lists every tab playing. Always declared (the
                 // panel below is placed from its position); it takes no room while nothing plays.
@@ -1495,13 +1485,7 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             background: ChromePalette.content-background;
 
-            // layout-switch: the corner dial, over the page
-            if root.dial-shown: DialHost {
-                width: parent.width;
-                height: parent.height;
-            }
-
-            if root.web-view-visible && !root.orbit-open: Image {
+            if root.web-view-visible: Image {
                 width: parent.width;
                 height: parent.height;
                 source: root.web-view-texture;
@@ -1657,8 +1641,6 @@ export component MainWindow inherits Window {
                 focus-on-click: false;
                 focus-on-tab-navigation: false;
                 accessible-role: main; // a11y-base
-                // slice B: Orbit is opaque over the page, so the page node leaves the tree.
-                visible: !root.orbit-open;
                 // a11y-1: the desktop app finds the page node by this exact role and label
                 // (`apps/mercury-desktop/src/accessibility.rs`, `PAGE_LABEL`). Rename or translate it
                 // there too, or the web page stops being read; `a11y_page_node.rs` pins both.
@@ -1806,6 +1788,13 @@ export component MainWindow inherits Window {
                 }
             }
 
+            // The tab pill floats over the page, under the page's questions and the downloads. A window
+            // without it shows it while the option key is held.
+            if (root.pill-shown || PillBridge.peeking) && !root.chrome-hidden: PillHost {
+                width: parent.width;
+                height: parent.height;
+            }
+
             // dialogs
             if root.page-request.style != PageRequestStyle.none && root.page-request.style != PageRequestStyle.permission: PageRequestSheet {
                 request: root.page-request;
@@ -1882,71 +1871,6 @@ export component MainWindow inherits Window {
                 }
             }
         }
-
-        // layout-switch: the dock band, under the page; the page is window minus rows minus band
-        dock-band-area := Rectangle {
-            height: root.dock-shown && !root.chrome-hidden ? root.dock-band : 0px;
-            visible: root.dock-shown && !root.chrome-hidden;
-            background: ChromePalette.window-background;
-            clip: true;
-
-            dock-host := DockHost {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                height: parent.height;
-            }
-        }
-    }
-
-    // slice B: Orbit's overlay, opaque over the whole window (title bar included).
-    orbit-host := OrbitHost {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
-        visible: root.orbit-open;
-    }
-
-    // The Orbit functions, for the glue (Rust can call only public functions of the window).
-    out property <bool> orbit-text-field-focused: orbit-host.text-field-focused;
-    public function orbit-set-search-text(text: string) {
-        if (root.orbit-open) {
-            orbit-host.search-text = text;
-        }
-    }
-    public function orbit-set-pinch-progress(progress: float) {
-        if (root.orbit-open) {
-            orbit-host.pinch-progress = progress;
-        }
-    }
-    public function orbit-focus-search() {
-        if (root.orbit-open) {
-            orbit-host.focus-search();
-        }
-    }
-    public function orbit-focus-view() {
-        if (root.orbit-open) {
-            orbit-host.focus-view();
-        }
-    }
-    public function orbit-play-open() {
-        if (root.orbit-open) {
-            orbit-host.play-open();
-        }
-    }
-    public function orbit-cancel-ring-drag() {
-        if (root.orbit-open) {
-            orbit-host.cancel-ring-drag();
-        }
-    }
-
-    // slice B: the "Switch group" card over everything.
-    switcher-host := SwitcherHost {
-        x: 0px;
-        y: 0px;
-        width: root.width;
-        height: root.height;
     }
 
     // controls
@@ -2032,6 +1956,7 @@ export component MainWindow inherits Window {
         days: root.controls-date-days;
         selected: root.controls-date-selected;
         show-calendar: root.controls-date-show-calendar;
+        show-months: root.controls-date-show-months;
         show-time: root.controls-date-show-time;
         hour: root.controls-date-hour;
         minute: root.controls-date-minute;

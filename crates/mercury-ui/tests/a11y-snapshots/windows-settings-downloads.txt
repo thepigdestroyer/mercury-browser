@@ -17,7 +17,6 @@ text | Downloads | |
 text-input | Save downloads in | | placeholder "The Downloads folder", value "/Users/example/Downloads"
 text | That folder does not exist. | |
 checkbox | Ask where to save each download | | unchecked
-text | Ask where to save each download | |
 combobox | Remove finished downloads | | collapsed, value "Manually"
 text | What to do with each file type | |
 text-input | File type to add | | placeholder "type/subtype, e.g. image/png or text/*"

@@ -85,7 +85,8 @@ pub(crate) struct PrintWindowUi {
     /// The names of the option models, built once.
     models: Option<StaticModels>,
     /// The printer names the destination model was built for.
-    printers_seen: Vec<String>,
+    /// The printers in the list of destinations, `None` until the list was filled.
+    printers_seen: Option<Vec<String>>,
     session: Option<u64>,
     shown: Shown,
 }
@@ -117,7 +118,7 @@ impl PrintWindowUi {
                     self.cache = CacheKeys::default();
                     self.thumbnails.clear();
                     self.models = None;
-                    self.printers_seen.clear();
+                    self.printers_seen = None;
                     self.shown = Shown::default();
                     window
                 }
@@ -178,8 +179,8 @@ impl PrintWindowUi {
             .iter()
             .map(|printer| printer.name.clone())
             .collect();
-        if self.printers_seen != printer_names {
-            self.printers_seen = printer_names.clone();
+        if self.printers_seen.as_ref() != Some(&printer_names) {
+            self.printers_seen = Some(printer_names.clone());
             let mut entries = vec!["Save as PDF".to_owned()];
             if printer_names.is_empty() {
                 entries.push("Print…".to_owned());
@@ -236,6 +237,7 @@ impl PrintWindowUi {
             .map(str::to_owned)
             .unwrap_or_else(|| status(controller.state()));
         if self.shown.status.as_deref() != Some(status.as_str()) {
+            window.set_status_is_problem(!matches!(status.as_str(), "" | PREPARING | WORKING));
             window.set_status(status.clone().into());
             self.shown.status = Some(status);
         }
@@ -249,7 +251,7 @@ impl PrintWindowUi {
         self.cache = CacheKeys::default();
         self.thumbnails.clear();
         self.models = None;
-        self.printers_seen.clear();
+        self.printers_seen = None;
         self.session = None;
         self.shown = Shown::default();
     }
@@ -301,10 +303,13 @@ fn image_of(image: &image::RgbaImage) -> slint::Image {
     slint::Image::from_rgba8(buffer)
 }
 
+const PREPARING: &str = "Preparing…";
+const WORKING: &str = "Working…";
+
 fn status(state: &FlowState) -> String {
     match state {
-        FlowState::Preparing => "Preparing…".to_owned(),
-        FlowState::Working => "Working…".to_owned(),
+        FlowState::Preparing => PREPARING.to_owned(),
+        FlowState::Working => WORKING.to_owned(),
         FlowState::Failed(message) => message.clone(),
         _ => String::new(),
     }
@@ -374,7 +379,7 @@ fn with_session(action: impl FnOnce(&mut PrintSession)) {
         if slot.is_none() {
             *slot = Some(PrintSession {
                 controller: PrintController::new(
-                    Box::new(SystemFilePicker),
+                    Box::<SystemFilePicker>::default(),
                     crate::print::window::default_printing(),
                     setup(),
                     temp_dir(),
@@ -514,6 +519,16 @@ pub(crate) fn pump(
         session.controller.pump(&mut host);
         session.window.apply(&session.controller);
     });
+}
+
+/// The Print window's `NSWindow`, once it is open: "Save as PDF…" attaches its panel to it.
+#[cfg(target_os = "macos")]
+pub(super) fn print_ns_window() -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    PRINT.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let window = slot.as_ref()?.window.window.as_ref()?;
+        crate::controls::file_panel::ns_window(window.window())
+    })
 }
 
 /// Whether a capture is changing a tab's view right now.

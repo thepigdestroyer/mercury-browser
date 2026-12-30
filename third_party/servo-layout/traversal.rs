@@ -8,10 +8,12 @@ use layout_api::{
     DangerousStyleElement, DangerousStyleNode, LayoutDamage, LayoutElement, LayoutNode,
 };
 use script::layout_dom::ServoLayoutNode;
+use selectors::Element as _;
 use style::context::{SharedStyleContext, StyleContext};
 use style::dom::{NodeInfo, TElement, TNode};
 use style::selector_parser::RestyleDamage;
 use style::traversal::{DomTraversal, recalc_style_at};
+use web_atoms::ns;
 
 use crate::BoxTree;
 use crate::context::LayoutContext;
@@ -172,6 +174,36 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_above_dirty_root<'dom>(
     damage_for_parent
 }
 
+/// Mercury: an inline SVG is painted from a serialized copy that has the computed styles baked in,
+/// so restyling anything inside it means that copy has to be made again.
+#[expect(unsafe_code)]
+fn queue_restyled_svg_for_serialization(layout_context: &LayoutContext, node: ServoLayoutNode<'_>) {
+    let is_svg_element = node.as_element().is_some_and(|element| unsafe {
+        element
+            .dangerous_style_element()
+            .has_namespace(&ns!(svg))
+    });
+    if !is_svg_element {
+        return;
+    }
+
+    let mut outer_svg = None;
+    let mut ancestor = Some(node);
+    while let Some(current) = ancestor {
+        if let Some(svg_data) = current.svg_data() {
+            outer_svg = Some((current, svg_data.source.is_some()));
+        }
+        ancestor = unsafe { current.dangerous_flat_tree_parent() };
+    }
+
+    // An SVG that was never serialized is queued when its box is built.
+    if let Some((outer_svg, true)) = outer_svg {
+        layout_context
+            .image_resolver
+            .queue_svg_element_for_serialization(outer_svg);
+    }
+}
+
 pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
     layout_context: &LayoutContext,
     node: ServoLayoutNode<'dom>,
@@ -199,6 +231,10 @@ pub(crate) fn compute_damage_and_rebuild_box_tree_below_dirty_root<'dom>(
         has_dirty_descendants = dangerous_style_element.has_dirty_descendants();
         dangerous_style_element.unset_dirty_descendants();
     };
+
+    if !element_damage.is_empty() {
+        queue_restyled_svg_for_serialization(layout_context, node);
+    }
 
     if is_display_none {
         node.unset_all_boxes();

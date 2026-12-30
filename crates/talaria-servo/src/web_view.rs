@@ -195,6 +195,11 @@ impl ServoWebView {
         true
     }
 
+    /// print: a capture paints by itself.
+    pub(crate) fn frame_ready_signal(&self) -> FrameReadySignal {
+        self.frame_ready.clone()
+    }
+
     /// Paints the shared rendering context now, whether or not a new frame was announced.
     pub fn paint(&self) {
         self.inner.paint();

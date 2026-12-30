@@ -33,9 +33,7 @@
 
 use std::time::Duration;
 
-use mercury_settings::{
-    DialCorner, DockStart, KeyCapture, LAYOUT_CLASSIC, LAYOUT_MERCURY, Settings,
-};
+use mercury_settings::{DockStart, KeyCapture, LAYOUT_CLASSIC, LAYOUT_MERCURY, Settings};
 
 pub use mercury_settings::{AppearanceSettings, Repair};
 
@@ -51,10 +49,10 @@ use crate::palettes;
 /// agree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
-    /// The toolbar on top, the group dock at the bottom, the hub ring under the toolbar.
+    /// The toolbar on top and the tab pill over the foot of the page.
     #[default]
     Mercury,
-    /// Tabs in the title-bar strip, as browsers have always had them. The group dock is optional.
+    /// Tabs in the title-bar strip, as browsers have always had them. The tab pill is optional.
     Classic,
 }
 
@@ -97,38 +95,25 @@ pub struct KeyPolicy {
 
 /// What the tab-group controls come to, from `appearance.tab_groups`.
 ///
-/// The dock has two switches (one per layout); [`dock_visible`](Self::dock_visible) picks the one
-/// that applies. The other flags are the same in both layouts.
+/// The tab pill (`dock`) has two switches, one per layout; [`dock_visible`](Self::dock_visible)
+/// picks the one that applies.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabGroupPolicy {
-    /// The group dock in the Mercury layout.
+    /// The tab pill in the Mercury layout.
     pub dock: bool,
-    /// The group dock in the Classic layout (off unless the user turned it on).
+    /// The tab pill in the Classic layout (off unless the user turned it on).
     pub dock_in_classic: bool,
-    /// Whether the dock starts open or shrunk into its capsule.
+    /// Whether the tab pill starts at its full size or small.
     pub dock_starts: DockStart,
-    /// The hub ring under the toolbar.
-    pub ring: bool,
-    /// The Orbit overview.
-    pub orbit: bool,
-    /// Whether pinching in on a page at 100% zoom opens Orbit.
-    pub orbit_pinch: bool,
-    /// The corner dial.
-    pub dial: bool,
-    /// The corner the dial parks in.
-    pub dial_corner: DialCorner,
-    /// How long ⌥ is held before the group-key card appears.
+    /// How long ⌥ is held before the tab pill shows the groups' keys.
     pub key_hold: Duration,
-    /// The most memory Orbit's tab previews may use, in bytes (the stored megabytes are
-    /// mebibytes: 1 MB is 1,048,576 bytes).
-    pub snapshot_cap_bytes: u64,
     /// The ⌥ group keys.
     pub keys: KeyPolicy,
 }
 
 impl TabGroupPolicy {
-    /// Whether the group dock is shown in `layout`: the dock switch in the Mercury layout, the
-    /// separate Classic switch in Classic.
+    /// Whether the tab pill is shown in `layout`: its switch in the Mercury layout, the separate
+    /// Classic switch in Classic.
     pub const fn dock_visible(&self, layout: Layout) -> bool {
         match layout {
             Layout::Mercury => self.dock,
@@ -165,7 +150,7 @@ impl Resolved {
         self.palette(scheme).colour(scheme, role)
     }
 
-    /// Whether the group dock is shown, in this layout.
+    /// Whether the tab pill is shown, in this layout.
     pub const fn dock_visible(&self) -> bool {
         self.tab_groups.dock_visible(self.layout)
     }
@@ -210,13 +195,7 @@ pub fn resolve(settings: &AppearanceSettings) -> (Resolved, Vec<Repair>) {
             dock: groups.dock,
             dock_in_classic: groups.dock_in_classic,
             dock_starts: groups.dock_starts,
-            ring: groups.ring,
-            orbit: groups.orbit,
-            orbit_pinch: groups.orbit_pinch,
-            dial: groups.dial,
-            dial_corner: groups.dial_corner,
             key_hold: Duration::from_millis(u64::from(keys.hold_ms)),
-            snapshot_cap_bytes: u64::from(groups.snapshot_cap_mb) * BYTES_PER_MB,
             keys: KeyPolicy {
                 enabled: keys.enabled,
                 capture: keys.capture,
@@ -227,9 +206,6 @@ pub fn resolve(settings: &AppearanceSettings) -> (Resolved, Vec<Repair>) {
     };
     (resolved, repairs)
 }
-
-/// A stored megabyte, in bytes: the preview cap counts mebibytes.
-const BYTES_PER_MB: u64 = 1024 * 1024;
 
 /// The settings after the stored-value rules of `mercury-settings`, with the repairs they made.
 ///

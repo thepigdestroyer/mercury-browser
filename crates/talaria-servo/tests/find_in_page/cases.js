@@ -392,6 +392,35 @@ defineCase("only an explicit search leaves a caret where it stopped", () => {
     assertEqual(find(document, "needle", "here", { thorough: true }).startsWith("ok;"), true);
 });
 
+defineCase("a query without matches unmarks the match before it", () => {
+    const start = h("p", "Date and Time");
+    const document = page(start);
+    assertEqual(find(document, "t"), "ok;2;0;0;1");
+    assertEqual(selected(document), "t");
+
+    assertEqual(find(document, "tx", "here", { previous: "t", current: 0 }), "ok;0;-1;0;0");
+    assertEqual(selected(document), "");
+    const caret = document.getSelection().getRangeAt(0);
+    assertEqual(caret.startContainer === start.firstChild, true, "the caret is in the same text");
+    assertEqual(caret.startOffset, 2, "where the match began");
+
+    select(document, start.firstChild, 9, 13);
+    const caseOn = { matchCase: true, previous: "time", current: 0 };
+    assertEqual(find(document, "time", "here", caseOn), "ok;0;-1;0;0");
+    assertEqual(selected(document), "", "the match was made without its case");
+});
+
+defineCase("a selection the user made stays when nothing matches", () => {
+    const start = h("p", "Date and Time");
+    const document = page(start);
+    select(document, start.firstChild, 0, 4);
+
+    assertEqual(find(document, "tx"), "ok;0;-1;0;0");
+    assertEqual(selected(document), "Date");
+    assertEqual(find(document, "tx", "here", { previous: "t", current: 0 }), "ok;0;-1;0;0");
+    assertEqual(selected(document), "Date", "it is not the match of the query before");
+});
+
 defineCase("closing after a caret puts the page's own selection back", () => {
     const start = h("p", "keep this");
     const filler = [];

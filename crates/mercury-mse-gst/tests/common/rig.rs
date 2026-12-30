@@ -331,6 +331,11 @@ impl Rig {
             .is_ok()
     }
 
+    /// The pipeline has prerolled. GstPlay sends no seek before that.
+    pub fn is_paused_or_playing(&self) -> bool {
+        self.pipeline.state(gst::ClockTime::ZERO).1 >= gst::State::Paused
+    }
+
     pub fn position(&self) -> Option<gst::ClockTime> {
         self.pipeline.query_position::<gst::ClockTime>()
     }

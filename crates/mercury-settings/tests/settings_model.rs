@@ -40,12 +40,6 @@ const DEFAULT_FILE: &str = r#"{
       "dock": true,
       "dock_in_classic": false,
       "dock_starts": "open",
-      "ring": true,
-      "orbit": true,
-      "orbit_pinch": true,
-      "dial": true,
-      "dial_corner": "bottom_right",
-      "snapshot_cap_mb": 128,
       "keys": {
         "enabled": true,
         "capture": "outside_text_or_hold",
@@ -152,7 +146,7 @@ fn the_defaults_are_the_documented_ones() {
     assert_eq!(settings.appearance.palette_light, "signal");
     assert_eq!(settings.appearance.palette_dark, "signal");
     // The tab-group defaults are listed one by one in appearance_settings.rs.
-    assert!(settings.appearance.tab_groups.dial);
+    assert!(settings.appearance.tab_groups.dock);
     assert!(settings.privacy.block_ads_and_trackers);
     assert!(settings.privacy.update_filter_lists);
     assert!(!settings.privacy.https_only);

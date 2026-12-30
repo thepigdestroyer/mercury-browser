@@ -7,6 +7,7 @@
 // so the window says that text cannot be selected.
 
 import { Button, ComboBox, LineEdit, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 
 // One page of the print, as a thumbnail.
@@ -89,6 +90,7 @@ export component PrintWindow inherits Window {
     in property <[string]> margins-names;
     // A line under the options: an error, or what the print is doing.
     in property <string> status;
+    in property <bool> status-is-problem;
     // The capture is running: the thumbnails are not there yet and only Cancel works.
     in property <bool> preparing;
     // The page was taller than the 200 pages that can be printed.
@@ -262,7 +264,7 @@ export component PrintWindow inherits Window {
                     if root.status != "": Text {
                         text: root.status;
                         font-size: 12px;
-                        color: ChromePalette.danger;
+                        color: root.status-is-problem ? ChromePalette.danger : ChromePalette.text-secondary;
                         wrap: word-wrap;
                     }
 
@@ -298,9 +300,8 @@ export component PrintWindow inherits Window {
                     }
                 }
 
-                Button {
+                PrimaryButton {
                     text: root.primary-label;
-                    primary: true;
                     enabled: root.can-print;
                     accessible-description: root.can-print ? "" : (root.preparing ? "The pages are being prepared." : "There are no pages to print.");
                     clicked => {

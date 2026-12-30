@@ -124,7 +124,7 @@ restarts it by itself, so a file that crashes the viewer cannot make it loop.
 
 - **Forms are shown, not filled.** You can read a form but not type into it, and nothing can be
   saved back into a PDF.
-- No **annotations, highlights, signatures** and no printing. Use **Open in Preview** for these.
+- No **annotations, highlights or signatures**. Use **Open in Preview** for these.
 - No sidebar for **bookmarks or page thumbnails**, no right-click menu, and no Select All.
 - **VoiceOver reads the viewer's buttons, the page number and the page you are on, but not the text
   of the pages.** Making page text available to screen readers needs the PDF's structure, which

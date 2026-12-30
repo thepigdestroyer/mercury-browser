@@ -5,7 +5,9 @@
 // All colours come from `ChromePalette` and `Palette`, matching `site-data.slint` and
 // `history-panel.slint`.
 
-import { Button, CheckBox, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { PrimaryButton } from "../theme/primary-button.slint";
+import { CheckBox } from "../theme/check-box.slint";
 import { ChromePalette } from "../theme/chrome-palette.slint";
 
 // One saved article row in the Reading List panel.
@@ -536,9 +538,8 @@ export component BoostsAndExtrasSection inherits VerticalLayout {
         alignment: start;
         spacing: 8px;
 
-        Button {
+        PrimaryButton {
             text: "Save boost";
-            primary: true;
             accessible-label: "Save site boost";
             clicked => {
                 root.save-boost(root.boost-host, root.boost-css, root.boost-js, root.boost-enabled);

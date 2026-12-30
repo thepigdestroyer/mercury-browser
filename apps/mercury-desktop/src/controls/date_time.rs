@@ -6,6 +6,7 @@
 
 use mercury_ui::date_picker::{
     DateTime, GridDay, NavKey, PickerKind, format_value, month_grid, navigate, parse_value,
+    year_grid,
 };
 
 /// The key presses the popup acts on.
@@ -76,14 +77,19 @@ impl DateModel {
     }
 
     fn rebuild(&mut self) {
-        self.grid = month_grid(self.shown_year, self.shown_month, self.min, self.max);
+        let months = self.shows_months();
+        self.grid = if months {
+            year_grid(self.shown_year, self.min, self.max)
+        } else {
+            month_grid(self.shown_year, self.shown_month, self.min, self.max)
+        };
         // The selection follows the value when it is on the shown month, else the first enabled
         // day of the month.
         let matching = self.grid.iter().position(|cell| {
             cell.in_month
                 && cell.date.year == self.value.year
                 && cell.date.month == self.value.month
-                && cell.date.day == self.value.day
+                && (months || cell.date.day == self.value.day)
         });
         self.selected = matching.unwrap_or_else(|| {
             self.grid
@@ -94,6 +100,9 @@ impl DateModel {
     }
 
     pub(crate) fn title(&self) -> String {
+        if self.shows_months() {
+            return self.shown_year.to_string();
+        }
         let month = MONTH_NAMES[(self.shown_month.clamp(1, 12) - 1) as usize];
         format!("{month} {}", self.shown_year)
     }
@@ -122,11 +131,21 @@ impl DateModel {
         self.kind != PickerKind::Time
     }
 
+    /// A month input picks from the months of a year, not from days.
+    pub(crate) fn shows_months(&self) -> bool {
+        self.kind == PickerKind::Month
+    }
+
     pub(crate) fn shows_time(&self) -> bool {
         matches!(self.kind, PickerKind::Time | PickerKind::DatetimeLocal)
     }
 
     pub(crate) fn previous_month(&mut self) {
+        if self.shows_months() {
+            self.shown_year -= 1;
+            self.rebuild();
+            return;
+        }
         self.shown_month -= 1;
         if self.shown_month == 0 {
             self.shown_month = 12;
@@ -136,6 +155,11 @@ impl DateModel {
     }
 
     pub(crate) fn next_month(&mut self) {
+        if self.shows_months() {
+            self.shown_year += 1;
+            self.rebuild();
+            return;
+        }
         self.shown_month += 1;
         if self.shown_month == 13 {
             self.shown_month = 1;
@@ -270,5 +294,31 @@ mod tests {
         assert_eq!(model.title(), "December 2025");
         model.next_month();
         assert_eq!(model.title(), "January 2026");
+    }
+
+    #[test]
+    fn a_month_input_offers_the_months_of_a_year() {
+        let mut model = DateModel::new(PickerKind::Month, "2026-12", Some("2026-03"), None);
+        assert_eq!((model.title().as_str(), model.grid().len()), ("2026", 12));
+        assert_eq!(model.selected(), 11);
+        assert!(model.grid()[1].disabled, "February is before the minimum");
+        assert!(!model.grid()[2].disabled);
+
+        model.key(DateKey::Right);
+        assert_eq!((model.title().as_str(), model.selected()), ("2027", 0));
+        model.key(DateKey::Up);
+        assert_eq!(model.answer(), "2026-10");
+        model.key(DateKey::PageDown);
+        assert_eq!(model.answer(), "2027-10");
+
+        model.next_month();
+        assert_eq!(
+            model.title(),
+            "2028",
+            "the arrows beside the title change the year"
+        );
+        model.previous_month();
+        model.day_picked(4);
+        assert_eq!(model.answer(), "2027-05");
     }
 }

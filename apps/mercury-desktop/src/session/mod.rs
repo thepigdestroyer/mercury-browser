@@ -22,8 +22,8 @@
 //!   (name, colour, key, in ring order) and the group id counter, and a restore makes the groups
 //!   again once their tabs are open (`model::restore_planned_groups`). "Reopen closed tab" puts a
 //!   tab back in its group, making the group again if it is gone, and brings back the tabs that
-//!   were closed together with their group in one go. The group dock's and the corner dial's saved
-//!   state is carried through a save unchanged.
+//!   were closed together with their group in one go. Whether
+//!   the tab pill is kept small is saved with the window.
 
 mod model;
 mod saver;
@@ -131,8 +131,8 @@ pub(crate) fn start(
         }
     }
     if let Some(saved) = geometry_from {
-        // The group dock and the corner dial are carried through unchanged (nothing sets them
-        // yet): a save writes back what was loaded, whether or not the window is placed here.
+        // Whether the tab pill is small is carried through: a save writes back what was loaded,
+        // whether or not the window is placed here.
         tracker.set_layout(SavedLayout::of(saved));
     }
     if let Some(saved) = geometry_from
@@ -231,7 +231,7 @@ pub(crate) fn observe(window: &MainWindow, controller: &BrowserController) {
     }
 }
 
-/// The dock and dial saved for this window (layout-switch: the layout reads them at start, before
+/// The tab pill's size saved for this window (layout-switch: the layout reads it at start, before
 /// the window pushes its plan).
 pub(crate) fn saved_layout(_window: &MainWindow) -> SavedLayout {
     SESSION.with(|session| {
@@ -243,7 +243,7 @@ pub(crate) fn saved_layout(_window: &MainWindow) -> SavedLayout {
     })
 }
 
-/// Saves the dock's shrunk state for this window (layout-switch: `shrunk-changed`).
+/// Saves whether this window's tab pill is kept small (layout-switch: View ▸ Shrink Tab Bar).
 pub(crate) fn set_dock_shrunk(_window: &MainWindow, shrunk: bool) {
     with_session(|session| {
         let layout = session.tracker.layout();
@@ -251,19 +251,6 @@ pub(crate) fn set_dock_shrunk(_window: &MainWindow, shrunk: bool) {
             return;
         }
         session.tracker.set_layout(layout.with_dock_shrunk(shrunk));
-        session.saving.mark_dirty();
-    });
-}
-
-/// Saves the dial's corner for this window, by its stored name (layout-switch:
-/// `corner-changed`).
-pub(crate) fn set_dial_corner(_window: &MainWindow, corner: &str) {
-    with_session(|session| {
-        let layout = session.tracker.layout();
-        if layout.dial_corner.as_deref() == Some(corner) {
-            return;
-        }
-        session.tracker.set_layout(layout.with_dial_corner(corner));
         session.saving.mark_dirty();
     });
 }

@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 //! Renders the settings window's Appearance section to PNG files without a display, through
 //! Slint's software renderer (no window, no Metal): every state of the accessibility goldens
-//! (Mercury defaults, Classic chosen, Orbit and the dial off, the note that the interface is not in
-//! yet), plus the cards and a switch with keyboard focus, in the light and the dark scheme, at the
+//! (Mercury defaults, Classic chosen, the tab bar off, the note that the interface is not in yet),
+//! plus the cards and a switch with keyboard focus, in the light and the dark scheme, at the
 //! narrowest window (560 px) and at 900 px. The section is filled through the real bridge from
 //! `mercury_appearance::panels::layout_panel`; all data is the defaults or a change to them.
 //!
@@ -103,15 +103,13 @@ fn states() -> Vec<State> {
     set_choice(&mut classic, Choice::Layout, 1);
 
     let mut off = AppearanceSettings::default();
-    set_choice(&mut off, Choice::DialCorner, 0);
-    set_switch(&mut off, Control::Orbit, false);
-    set_switch(&mut off, Control::Dial, false);
+    set_choice(&mut off, Choice::DockStarts, 1);
+    set_switch(&mut off, Control::Dock, false);
 
-    // A hand-edited memory value, a shrunk dock and a Classic dock that was turned on.
-    let mut odd = classic.clone();
-    odd.tab_groups.snapshot_cap_mb = 200;
-    set_switch(&mut odd, Control::Dock, true);
-    set_choice(&mut odd, Choice::DockStarts, 1);
+    // Classic with the tab bar turned on, starting small.
+    let mut both = classic.clone();
+    set_switch(&mut both, Control::Dock, true);
+    set_choice(&mut both, Choice::DockStarts, 1);
 
     let state = |name, settings: &AppearanceSettings, interface_live, tabs| State {
         name,
@@ -134,10 +132,10 @@ fn states() -> Vec<State> {
         state("palette-mixed", &mixed, true, 0),
         state("mercury-defaults", &defaults, true, 0),
         state("classic", &classic, true, 0),
-        state("orbit-and-dial-off", &off, true, 0),
+        state("tab-bar-off", &off, true, 0),
         state("note-shown", &defaults, false, 0),
-        state("classic-dock-on-odd-memory", &odd, true, 0),
-        // The keyboard focus: on the chosen card, on the other card, on the dock switch.
+        state("classic-tab-bar-on", &both, true, 0),
+        // The keyboard focus: on the chosen card, on the other card, on the tab bar's switch.
         state("focus-palette-card", &defaults, true, TABS_TO_FIRST_CARD),
         state("focus-card", &defaults, true, TABS_TO_FIRST_CARD + palettes),
         state(

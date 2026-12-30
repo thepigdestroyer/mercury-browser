@@ -605,21 +605,27 @@ fn reload_bypass() {
     let server = Server::start(|_| {
         Answer::html("<title>cached</title>").with("Cache-Control", "max-age=3600")
     });
+    // Only the page itself: the engine also asks for `/favicon.ico`, whenever it gets to it.
+    let page_requests = || {
+        let mut requests = server.asked_for("/");
+        requests.retain(|seen| seen.path == "/");
+        requests
+    };
     let test = PageTest::new(&server.url("/"));
 
-    assert_eq!(server.asked_for("/").len(), 1);
+    assert_eq!(page_requests().len(), 1);
     test.webview.reload();
     test.until(|| test.webview.load_status() == LoadStatus::Complete);
     assert_eq!(
-        server.asked_for("/").len(),
+        page_requests().len(),
         1,
         "a reload is served from the cache"
     );
 
     test.webview.reload_bypassing_cache();
-    test.until(|| server.asked_for("/").len() == 2);
+    test.until(|| page_requests().len() == 2);
     test.until(|| test.webview.load_status() == LoadStatus::Complete);
-    let requests = server.asked_for("/");
+    let requests = page_requests();
     assert_eq!(requests.len(), 2);
     assert!(
         requests[1]

@@ -46,7 +46,6 @@ members = [
     "crates/mercury-site-settings",
     "crates/mercury-spotlight-model",
     "crates/mercury-store",
-    "crates/mercury-tab-snapshots",
     "crates/mercury-toolbar",
     "crates/mercury-ui",
     "crates/mercury-url-clean",
@@ -61,6 +60,7 @@ members = [
 # manifest (`make test-servo-net`), as gaol's do; servo-storage's and servo-storage-traits' too
 # (`make test-servo-storage`, which also runs the traits crate's unit tests).
 exclude = [
+    "third_party/accesskit_macos",
     "third_party/gaol",
     "third_party/servo-layout-api",
     "third_party/servo-net",
@@ -70,7 +70,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 license = "MPL-2.0 AND PolyForm-Noncommercial-1.0.0"
 
@@ -194,6 +194,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Never make them workspace members or path dependencies: `cargo fmt --all` formats both, and
 # clippy lints members. `make servo-patches-check` fails if either happens.
 [patch.crates-io]
+accesskit_macos = { path = "third_party/accesskit_macos" }
 gaol = { path = "third_party/gaol" }
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 servo = { path = "third_party/servo" }

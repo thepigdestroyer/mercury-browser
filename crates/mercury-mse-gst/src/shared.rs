@@ -46,6 +46,11 @@ pub(crate) struct TrackFlags {
     pub flushing: bool,
     /// The seek-data callback of the current seek has run.
     pub seek_data_seen: bool,
+    /// The position of a seek-data callback that came from the appsrc's own start while a seek was being
+    /// sent. `end_seek` decides whether it was that seek.
+    pub early_start: Option<u64>,
+    /// The appsrc asked for data after `early_start`.
+    pub early_need: bool,
     /// `end_of_stream` was called on the appsrc; cleared by a seek.
     pub ended: bool,
     /// The feed said `WaitingForData` when the wake counter was this; runnable again when it moved.
@@ -69,6 +74,8 @@ pub(crate) struct State {
     /// second appsrc's one (same position) is ignored, so the feed is seeked once per seek.
     pub seek_epoch: Option<u64>,
     pub last_seek_seqnum: Option<gst::Seqnum>,
+    /// The thread that is sending a seek to the appsrcs. A running appsrc calls seek-data on it.
+    pub delivering: Option<std::thread::ThreadId>,
     /// The feed's duration in ns, for the duration and seeking queries.
     pub duration: Option<u64>,
 }
@@ -96,6 +103,7 @@ impl Shared {
                 seek: None,
                 seek_epoch: None,
                 last_seek_seqnum: None,
+                delivering: None,
                 duration: None,
             }),
             cond: Condvar::new(),
@@ -168,6 +176,7 @@ impl Shared {
         let track = &mut state.tracks[index(kind)];
         if track.flushing {
             if !track.seek_data_seen {
+                track.early_need = track.early_start.is_some();
                 return;
             }
             track.flushing = false;
@@ -193,8 +202,16 @@ impl Shared {
         // A seek that did not come through `begin_seek` (an event sent to the appsrc directly): treat it
         // as one, so the stale frames are cut off the same way.
         let (unannounced, startup) = {
-            let state = self.lock();
-            let track = &state.tracks[index(kind)];
+            let mut state = self.lock();
+            let elsewhere = state
+                .delivering
+                .is_some_and(|thread| thread != std::thread::current().id());
+            let track = &mut state.tracks[index(kind)];
+            if elsewhere && track.flushing && !track.ever_needed {
+                // The appsrc is starting while a seek is on its way to it.
+                track.early_start = Some(position);
+                return;
+            }
             (
                 track.present && !track.flushing && track.ever_needed,
                 track.present && !track.flushing && !track.ever_needed,
@@ -230,9 +247,39 @@ impl Shared {
                 return false;
             }
             state.last_seek_seqnum = Some(seqnum);
+            state.delivering = Some(std::thread::current().id());
         }
         self.begin_seek_inner();
         true
+    }
+
+    /// The seek was sent to every appsrc. One that was running has called seek-data by now. One that was
+    /// not has kept the event, and its start is the seek: a start that came in the meantime counts as it.
+    pub(crate) fn end_seek(&self) {
+        let epoch = self.epoch();
+        let mut guard = self.lock();
+        let state = &mut *guard;
+        if state.delivering != Some(std::thread::current().id()) {
+            return; // another thread's seek has replaced this one
+        }
+        state.delivering = None;
+        for track in state.tracks.iter_mut() {
+            let start = track.early_start.take();
+            let need = std::mem::take(&mut track.early_need);
+            let Some(position) = start.filter(|_| track.flushing && !track.seek_data_seen) else {
+                continue;
+            };
+            if state.seek_epoch != Some(epoch) {
+                state.seek_epoch = Some(epoch);
+                state.seek = Some(position);
+            }
+            track.seek_data_seen = !need;
+            track.flushing = !need;
+            track.need = need;
+            track.ever_needed |= need;
+        }
+        drop(guard);
+        self.cond.notify_all();
     }
 
     fn begin_seek_inner(&self) {
@@ -253,6 +300,8 @@ impl Shared {
                 track.flushing = true;
                 track.need = false;
                 track.seek_data_seen = false;
+                track.early_start = None;
+                track.early_need = false;
                 track.ended = false;
                 track.waiting_seq = None;
             }
@@ -263,11 +312,106 @@ impl Shared {
     /// The seek could not be delivered to an appsrc: stop waiting for a restart that will not come.
     pub(crate) fn abort_seek(&self) {
         let mut state = self.lock();
+        state.delivering = None;
         for track in state.tracks.iter_mut() {
             track.flushing = false;
             track.seek_data_seen = false;
+            track.early_start = None;
+            if std::mem::take(&mut track.early_need) {
+                track.need = true;
+                track.ever_needed = true;
+            }
         }
         drop(state);
         self.cond.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TARGET: u64 = 2_000_000_000;
+
+    /// Both tracks announced; the video one has started and asked for data, the audio one has not.
+    fn audio_still_starting() -> Arc<Shared> {
+        gst::init().unwrap();
+        let shared = Shared::new();
+        shared.mark_present(TrackKind::Audio);
+        shared.mark_present(TrackKind::Video);
+        shared.on_seek_data(TrackKind::Video, 0);
+        shared.on_need_data(TrackKind::Video);
+        shared
+    }
+
+    fn flushing(shared: &Shared, kind: TrackKind) -> bool {
+        shared.lock().tracks[index(kind)].flushing
+    }
+
+    /// Runs `calls` on another thread, as an appsrc's own start does.
+    fn elsewhere(calls: impl FnOnce() + Send) {
+        std::thread::scope(|scope| {
+            scope.spawn(calls);
+        });
+    }
+
+    #[test]
+    fn a_start_during_a_seek_does_not_replace_its_position() {
+        let shared = audio_still_starting();
+        assert!(shared.begin_seek(gst::Seqnum::next()));
+        elsewhere(|| shared.on_seek_data(TrackKind::Audio, 0));
+        shared.on_seek_data(TrackKind::Audio, TARGET);
+        shared.on_seek_data(TrackKind::Video, TARGET);
+        shared.end_seek();
+        assert_eq!(shared.lock().seek, Some(TARGET));
+    }
+
+    #[test]
+    fn a_start_during_a_seek_leaves_no_track_flushing() {
+        let shared = audio_still_starting();
+        assert!(shared.begin_seek(gst::Seqnum::next()));
+        shared.on_seek_data(TrackKind::Video, TARGET);
+        shared.on_need_data(TrackKind::Video);
+        elsewhere(|| {
+            shared.on_seek_data(TrackKind::Audio, 0);
+            shared.on_need_data(TrackKind::Audio);
+        });
+        assert!(
+            flushing(&shared, TrackKind::Audio),
+            "the seek is still to come"
+        );
+        shared.on_seek_data(TrackKind::Audio, TARGET);
+        shared.end_seek();
+        shared.on_need_data(TrackKind::Audio);
+        assert!(!flushing(&shared, TrackKind::Audio), "audio");
+        assert!(!flushing(&shared, TrackKind::Video), "video");
+        assert_eq!(shared.epoch(), 1, "one seek");
+    }
+
+    #[test]
+    fn a_start_that_carries_the_seek_counts_before_and_after_the_delivery_ends() {
+        for before in [true, false] {
+            let shared = audio_still_starting();
+            assert!(shared.begin_seek(gst::Seqnum::next()));
+            let start = || {
+                elsewhere(|| {
+                    shared.on_seek_data(TrackKind::Audio, TARGET);
+                    shared.on_need_data(TrackKind::Audio);
+                });
+            };
+            if before {
+                start();
+            }
+            shared.on_seek_data(TrackKind::Video, TARGET);
+            shared.on_need_data(TrackKind::Video);
+            shared.end_seek();
+            if !before {
+                start();
+            }
+            let state = shared.lock();
+            let audio = &state.tracks[index(TrackKind::Audio)];
+            assert!(!audio.flushing && audio.need, "before: {before}");
+            assert_eq!(state.seek, Some(TARGET), "before: {before}");
+        }
     }
 }

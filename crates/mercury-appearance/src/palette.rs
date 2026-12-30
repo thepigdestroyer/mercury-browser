@@ -263,8 +263,8 @@ impl Palette {
 }
 
 /// The four stops of B2's Sun gradient, from the pale core to the rim (`#FFF3C4`, `#FFC857`,
-/// `#FF8A2F`, `#EC5B27`). The sun in Orbit and the app icon use it; it is brand, not a palette
-/// role, and the same in both schemes.
+/// `#FF8A2F`, `#EC5B27`). The app icon uses it; it is brand, not a palette role, and
+/// the same in both schemes.
 pub const SUN_STOPS: [Colour; 4] = [
     Colour::hex(0xfff3c4),
     Colour::hex(0xffc857),

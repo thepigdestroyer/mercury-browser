@@ -510,8 +510,8 @@ impl Settings {
     /// [`LAYOUT_IDS`](crate::LAYOUT_IDS) becomes [`DEFAULT_LAYOUT`]; a light or dark palette id
     /// that is not well formed (1 to [`MAX_PALETTE_ID_BYTES`](crate::MAX_PALETTE_ID_BYTES)
     /// bytes of `a-z`, `0-9` and `-`, not starting with `-`) becomes [`DEFAULT_PALETTE`], while
-    /// whether a well formed id names a real palette is not checked here; a tab-group preview
-    /// cap (`snapshot_cap_mb`) or key hold (`hold_ms`) outside its range becomes its default;
+    /// whether a well formed id names a real palette is not checked here; a group key
+    /// hold (`hold_ms`) outside its range becomes its default;
     /// the default key sequence is cut to its ASCII letters in capitals, the first of each (the
     /// default sequence if none is left; an empty one stays empty); "never save" entries are put
     /// through [`canonical_origin`], those it refuses and duplicates are dropped, and the list

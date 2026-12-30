@@ -81,6 +81,169 @@ fn traffic_light_width() -> Option<f32> {
     (right > 0.0).then_some(right as f32 + 14.0)
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// The height of the chrome row the traffic lights are centred in.
+    static ROW_HEIGHT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    /// Set while the traffic lights are being placed, which AppKit reports like its own moves.
+    static PLACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether AppKit's moves are being followed.
+    static FOLLOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    /// A view without a size in the title bar, which places the traffic lights when it is laid out:
+    /// after AppKit has moved them, and before anything of that is drawn.
+    // SAFETY: `NSView` has no subclassing requirements, and `Placer` does not implement `Drop`.
+    #[unsafe(super(objc2_app_kit::NSView))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "MercuryTrafficLightPlacer"]
+    struct Placer;
+
+    impl Placer {
+        #[unsafe(method(layout))]
+        fn layout(&self) {
+            // SAFETY: `NSView`'s own implementation, which takes no arguments.
+            let () = unsafe { objc2::msg_send![super(self), layout] };
+            place_traffic_lights();
+        }
+    }
+);
+
+#[cfg(target_os = "macos")]
+impl Placer {
+    fn new(mtm: objc2::MainThreadMarker) -> objc2::rc::Retained<Self> {
+        use objc2::MainThreadOnly;
+        let this = Self::alloc(mtm).set_ivars(());
+        // SAFETY: `NSView`'s designated initialiser, `-initWithFrame:`.
+        unsafe { objc2::msg_send![super(this), initWithFrame: objc2_foundation::NSRect::ZERO] }
+    }
+}
+
+/// Centres the traffic lights in the first chrome row, which is taller than the title bar AppKit
+/// lays them out for. AppKit puts them back when the window is resized or its title changes, so
+/// its moves are followed from the first call on.
+#[cfg(target_os = "macos")]
+pub(crate) fn centre_traffic_lights(row_height: f32) {
+    ROW_HEIGHT.set(Some(row_height));
+    place_traffic_lights();
+}
+
+#[cfg(target_os = "macos")]
+fn place_traffic_lights() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if PLACING.get() {
+        return;
+    }
+    let Some(row_height) = ROW_HEIGHT.get() else {
+        return;
+    };
+    let Some(window): Option<objc2::rc::Retained<NSWindow>> = crate::menus::browser_window() else {
+        return;
+    };
+    // In full screen the title bar is a separate strip that slides in from the top.
+    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else {
+        return;
+    };
+    // SAFETY: on the main thread, and the views are retained while they are used.
+    let Some(title_bar) = (unsafe { close.superview() }) else {
+        return;
+    };
+    // SAFETY: as above.
+    let Some(container) = (unsafe { title_bar.superview() }) else {
+        return;
+    };
+    let buttons: Vec<_> = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .into_iter()
+    .filter_map(|button| window.standardWindowButton(button))
+    .collect();
+    if !FOLLOWING.replace(true) {
+        let placer = Placer::new(mtm);
+        title_bar.addSubview(&placer);
+        follow_frame(&container, &placer);
+        follow_frame(&title_bar, &placer);
+        for button in &buttons {
+            follow_frame(button, &placer);
+        }
+    }
+
+    PLACING.set(true);
+    let button_height = close.frame().size.height;
+    let height = title_bar_height(f64::from(row_height), button_height);
+    let mut frame = container.frame();
+    frame.size.height = height;
+    frame.origin.y = window.frame().size.height - height;
+    container.setFrame(frame);
+
+    for button in &buttons {
+        let mut origin = button.frame().origin;
+        origin.y = 0.0;
+        button.setFrameOrigin(origin);
+    }
+    PLACING.set(false);
+}
+
+/// Has `placer` place the traffic lights again whenever AppKit changes the frame of `view`. Not at
+/// once: a button that is moved inside its own notification is drawn where AppKit had put it.
+#[cfg(target_os = "macos")]
+fn follow_frame(view: &objc2_app_kit::NSView, placer: &objc2::rc::Retained<Placer>) {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    let Some(class) = AnyClass::get(c"NSNotificationCenter") else {
+        return;
+    };
+    // SAFETY: `+defaultCenter` takes no arguments and returns the shared centre.
+    let center: Option<Retained<AnyObject>> = unsafe { msg_send![class, defaultCenter] };
+    let Some(center) = center else {
+        return;
+    };
+    view.setPostsFrameChangedNotifications(true);
+    let name = NSString::from_str("NSViewFrameDidChangeNotification");
+    let placer = placer.clone();
+    let block = RcBlock::new(move |_notification: NonNull<AnyObject>| {
+        if !PLACING.get() {
+            placer.setNeedsLayout(true);
+        }
+    });
+    // SAFETY: `-addObserverForName:object:queue:usingBlock:` takes a notification name, an
+    // optional sender, an optional queue (nil: the block runs on the posting thread, which is the
+    // main thread for views) and a block `void (^)(NSNotification *)`, which the centre copies.
+    // The observer it returns is never removed: the browser window lives as long as the app.
+    let _observer: Option<Retained<AnyObject>> = unsafe {
+        msg_send![
+            &*center,
+            addObserverForName: &*name,
+            object: view,
+            queue: None::<&AnyObject>,
+            usingBlock: &*block
+        ]
+    };
+}
+
+/// The title bar height that puts buttons standing on its bottom edge in the middle of the row.
+#[cfg(any(target_os = "macos", test))]
+fn title_bar_height(row_height: f64, button_height: f64) -> f64 {
+    ((row_height + button_height) / 2.0).round()
+}
+
 /// Drags the window by its title bar (the drag area of empty chrome).
 pub(crate) fn drag(window: &slint::Window) {
     // The OS may refuse (no title bar, wrong thread): nothing else to do then.
@@ -119,6 +282,13 @@ mod tests {
     fn native_title_bar_env_switches_it_off() {
         assert!(!integrated_title_bar(Platform::MacOs, false, true));
         assert!(!integrated_title_bar(Platform::MacOs, true, true));
+    }
+
+    #[test]
+    fn traffic_lights_are_centred_in_the_row() {
+        let height = title_bar_height(60.0, 14.0);
+        let (above, below) = (height - 14.0, 60.0 - height);
+        assert!((above - below).abs() <= 1.0, "{above} above, {below} below");
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //!
 //! The window is opened with [`show_import_window`], the one entry point for the File menu
 //! ("Import…") and the bookmarks manager. "Import bookmarks from a file…"
-//! calls [`seams::import_bookmarks_from_file`], which the bookmarks lane fills in.
+//! calls [`crate::bookmarks::file::import_from_file_in`].
 
 mod convert;
 mod copies;
@@ -26,7 +26,6 @@ mod fixtures;
 mod marker;
 mod read;
 mod run;
-pub(crate) mod seams;
 mod sources;
 mod summary;
 
@@ -144,7 +143,7 @@ fn open_window() {
     };
     connect(&window);
     window.set_page(ImportPage::Looking);
-    window.set_can_import_from_file(seams::IMPORT_FROM_FILE_AVAILABLE);
+    window.set_can_import_from_file(crate::controls::file_panel::BOOKMARK_PANELS_AVAILABLE);
     window.set_can_import_safari_export(cfg!(target_os = "macos"));
     let search = window_search();
     let context = new_read();
@@ -183,7 +182,7 @@ fn connect(window: &ImportWindow) {
     window.on_import_from_file(|| {
         let _slint = crate::callback_scope::InSlintCallback::enter();
         if let Some(window) = current_window() {
-            seams::import_bookmarks_from_file(&window);
+            crate::bookmarks::file::import_from_file_in(window.window());
         }
     });
     window.on_import_safari_export(|| {

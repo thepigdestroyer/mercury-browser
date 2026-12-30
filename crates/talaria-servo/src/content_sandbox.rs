@@ -3,8 +3,8 @@
 
 //! Mercury's content sandbox as the engine asks for it (R14 EC1): the adapter that registers
 //! `mercury_sandbox` with Servo's content-sandbox hook, and the launch setting that decides
-//! whether a run uses it. The sandbox is staged: `CONTENT_SANDBOX_DEFAULT_ON` is `false` until
-//! the real-Mac evidence exists, and the flip changes that constant and its test only.
+//! whether a run uses it. The sandbox is on by default on macOS (`CONTENT_SANDBOX_DEFAULT_ON`);
+//! `--no-sandbox` turns it off for diagnosis.
 
 use std::path::Path;
 use std::process::Command;

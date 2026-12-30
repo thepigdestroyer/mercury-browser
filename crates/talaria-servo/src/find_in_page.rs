@@ -29,6 +29,7 @@ pub(crate) fn begin_script() -> String {
         "repeat": 1,
         "thorough": false,
         "current": -1,
+        "previous": null,
         "restore": null,
         "caretLeft": false,
     }))
@@ -47,6 +48,7 @@ pub(crate) fn find_script(request: &FindRequest) -> String {
         "repeat": request.repeat,
         "thorough": request.thorough,
         "current": request.current.map_or(-1, |current| current as i64),
+        "previous": request.previous,
         "restore": null,
         "caretLeft": false,
     }))
@@ -61,6 +63,7 @@ pub(crate) fn end_script(request: &EndFindRequest) -> String {
         "repeat": 1,
         "thorough": false,
         "current": -1,
+        "previous": null,
         "restore": request.restore_selection,
         "caretLeft": request.caret_left,
     }))
@@ -77,6 +80,7 @@ pub(crate) fn link_script() -> String {
         "repeat": 1,
         "thorough": false,
         "current": -1,
+        "previous": null,
         "restore": null,
         "caretLeft": false,
     }))
@@ -394,6 +398,7 @@ mod tests {
             repeat: 3,
             thorough: true,
             current: Some(4),
+            previous: Some("\"); alert(2)".to_owned()),
         });
 
         let argument = script
@@ -412,6 +417,7 @@ mod tests {
                 "repeat": 3,
                 "thorough": true,
                 "current": 4,
+                "previous": "\"); alert(2)",
                 "restore": null,
                 "caretLeft": false,
             })

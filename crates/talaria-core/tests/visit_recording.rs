@@ -55,6 +55,25 @@ fn commit_at(
     );
 }
 
+/// The tab's list of pages and the one it shows, as `talaria-servo` sends them with every change.
+fn pages(controller: &mut BrowserController, tab_id: TabId, urls: &[&str], current: usize) {
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::HistoryEntries {
+            urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+            current,
+        },
+    );
+    controller.handle_event(
+        tab_id,
+        BrowserEvent::HistoryChanged {
+            can_go_back: current > 0,
+            can_go_forward: current + 1 < urls.len(),
+        },
+    );
+    commit_at(controller, tab_id, urls[current], urls.len(), current);
+}
+
 /// A title as `talaria-servo` reports it: with the web view's URL at that moment.
 fn title_at(controller: &mut BrowserController, tab_id: TabId, url: &str, title: Option<&str>) {
     controller.handle_event(
@@ -1253,5 +1272,36 @@ fn a_typed_file_address_stays_typed() {
     assert_eq!(
         visits(&controller.take_visit_updates()),
         vec![("file:///tmp/page.html", NavigationOrigin::Typed)]
+    );
+}
+
+#[test]
+fn a_download_and_the_way_back_from_it_are_not_visits() {
+    let (mut controller, tab_id) = controller_with_ready_tab();
+    let (page, file) = ("https://example.com/", "https://example.com/file.zip");
+    pages(&mut controller, tab_id, &[page], 0);
+    pages(&mut controller, tab_id, &[page, file], 1);
+    let updates = controller.take_visit_updates();
+    let Some(VisitUpdate::Visit { key, url, .. }) = updates.last() else {
+        panic!("the file's address is the last visit: {updates:?}");
+    };
+    assert_eq!(url, file);
+
+    assert!(controller.page_became_download(tab_id, file));
+    assert_eq!(
+        controller.take_visit_updates(),
+        vec![VisitUpdate::Forget { key: *key }]
+    );
+
+    // The tab is back on the page; the engine still lists the file after it.
+    pages(&mut controller, tab_id, &[page, file], 0);
+    assert!(controller.take_visit_updates().is_empty());
+
+    // A link on that page is a visit again.
+    let next = "https://example.com/next";
+    pages(&mut controller, tab_id, &[page, next], 1);
+    assert_eq!(
+        visits(&controller.take_visit_updates()),
+        vec![(next, NavigationOrigin::Link)]
     );
 }

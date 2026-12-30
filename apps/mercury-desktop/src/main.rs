@@ -20,7 +20,7 @@ mod about;
 mod accessibility; // a11y-1: the shown tab's page, read by assistive technology
 #[allow(dead_code)]
 mod autofill;
-mod automated_render; // orbit-view
+mod automated_render;
 #[allow(dead_code)]
 mod backup;
 #[allow(dead_code)]
@@ -43,7 +43,6 @@ mod containers;
 mod controls;
 mod crash_handler;
 mod crash_report;
-mod ctrl_tab;
 mod default_browser; // input-hooks
 // devtools: remote debugging's prompt and server notice
 mod devtools;
@@ -64,8 +63,6 @@ mod hook_chain; // input-hooks
 mod ime; // txt-1: the IME composition state machine
 mod omnibox_plus; // the address bar's smart rows, keys and recent searches
 // hub-ring: installed by layout-switch (brief D7)
-#[allow(dead_code)]
-mod hub_ring;
 mod import_ui; // import-ui lane
 mod input_hooks; // input-hooks
 mod keyboard;
@@ -93,7 +90,6 @@ mod nav; // nav-basics
 mod notifications;
 // openurl
 mod openurl;
-mod orbit; // orbit-view
 #[allow(dead_code)]
 mod page_extras;
 mod page_info; // site-data: the Page Info window
@@ -150,7 +146,6 @@ mod site_settings;
 mod site_security;
 #[cfg(target_os = "macos")]
 mod system_proxy;
-mod tab_snapshots; // tab-snapshots lane
 mod tab_strip; // tabs-plus
 mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
@@ -427,7 +422,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         options.answer_permission_prompts,
     );
     tab_strip::connect(&window, Rc::clone(&controller)); // tabs-plus
-    // layout-switch: the plan, the dock and the dial; the module keeps its state for the run.
+    // layout-switch: the plan and the tab pill; the module keeps its state for the run.
     layout_switch::connect(
         &window,
         Rc::clone(&controller),
@@ -435,8 +430,6 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         &options,
         Rc::clone(&web_view_focused),
     );
-    // layout-switch: Orbit's glue and the input-hooks seams (slice B)
-    layout_switch::orbit_glue::connect(&window, Rc::clone(&controller), &settings);
     quit::quit_when_the_window_is_closed(&window);
     // nav-basics
     nav::install(&nav::Context {
@@ -514,7 +507,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
 
     let mut timers = Vec::new();
     timers.extend(session_timer); // session
-    timers.extend(automated_render::start(&window, options.is_automated())); // orbit-view
+    timers.extend(automated_render::start(&window, options.is_automated()));
     // find: the `--find` diagnostic's timer stops with the others, before the engine shuts down.
     #[cfg(feature = "diagnostics")]
     timers.extend(options.find.map(|diagnostic| {
@@ -681,8 +674,18 @@ fn select_hardware_accelerated_backend(
                 options.is_automated(),
                 layout_switch::native_title_bar_from_env(),
             );
+        // The hook runs for every window. Only the browser window, which is the first, leaves room
+        // for the traffic lights; Settings and the others keep the system's title bar, which is
+        // see-through unless the window is opaque.
+        let integrated = std::cell::Cell::new(integrated);
         selector
             .with_winit_window_attributes_hook(move |attributes| {
+                let integrated = integrated.take();
+                let attributes = if cfg!(target_os = "macos") && !integrated {
+                    attributes.with_transparent(false)
+                } else {
+                    attributes
+                };
                 layout_switch::apply_title_bar_attributes(attributes, integrated)
             })
             .select()

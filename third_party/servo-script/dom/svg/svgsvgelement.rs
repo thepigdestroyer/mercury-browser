@@ -15,11 +15,14 @@ use js::rust::HandleObject;
 use layout_api::SVGElementData;
 use servo_url::ServoUrl;
 use style::attr::{AttrValue, parse_double};
+use style::color::AbsoluteColor;
 use style::parser::ParserContext;
+use style::properties::{ComputedValues, LonghandId};
 use style::str::char_is_whitespace;
 use style::stylesheets::Origin;
+use style::values::computed::{SVGPaint, SVGPaintKind};
 use style::values::specified::LengthPercentage;
-use style_traits::ParsingMode;
+use style_traits::{CssStringWriter, ParsingMode, ToCss};
 use uuid::Uuid;
 use xml5ever::serialize::TraversalScope;
 
@@ -39,6 +42,73 @@ use crate::dom::node::{
     ChildrenMutation, CloneChildrenFlag, Node, NodeDamage, NodeTraits, UnbindContext,
 };
 use crate::dom::svg::svggraphicselement::SVGGraphicsElement;
+
+/// Mercury: the inherited properties, other than colors, that are copied from the page's styles
+/// onto the serialized SVG.
+const INHERITED_PRESENTATION_PROPERTIES: [(LonghandId, &str); 14] = [
+    (LonghandId::FillOpacity, "fill-opacity"),
+    (LonghandId::FillRule, "fill-rule"),
+    (LonghandId::StrokeWidth, "stroke-width"),
+    (LonghandId::StrokeOpacity, "stroke-opacity"),
+    (LonghandId::StrokeLinecap, "stroke-linecap"),
+    (LonghandId::StrokeLinejoin, "stroke-linejoin"),
+    (LonghandId::StrokeMiterlimit, "stroke-miterlimit"),
+    (LonghandId::StrokeDasharray, "stroke-dasharray"),
+    (LonghandId::StrokeDashoffset, "stroke-dashoffset"),
+    (LonghandId::Visibility, "visibility"),
+    (LonghandId::FontFamily, "font-family"),
+    (LonghandId::FontSize, "font-size"),
+    (LonghandId::FontStyle, "font-style"),
+    (LonghandId::FontWeight, "font-weight"),
+];
+
+fn computed_value_to_css(style: &ComputedValues, property: LonghandId) -> Option<String> {
+    let mut css = CssStringWriter::new();
+    style
+        .computed_or_resolved_value(property, None, &mut css)
+        .ok()?;
+    Some(css)
+}
+
+/// The SVG rasterizer only understands legacy sRGB colors. Paint servers return `None`, which
+/// leaves the author's own `url()` reference in place.
+fn paint_to_css(paint: &SVGPaint, current_color: &AbsoluteColor) -> Option<String> {
+    match &paint.kind {
+        SVGPaintKind::None => Some("none".to_owned()),
+        SVGPaintKind::Color(color) if color.is_currentcolor() => Some("currentColor".to_owned()),
+        SVGPaintKind::Color(color) => Some(
+            color
+                .resolve_to_absolute(current_color)
+                .into_srgb_legacy()
+                .to_css_string(),
+        ),
+        _ => None,
+    }
+}
+
+fn inherited_presentation_attributes(
+    style: &ComputedValues,
+) -> Vec<(&'static str, Option<String>)> {
+    let color = style.get_inherited_text().color;
+    let svg = style.get_inherited_svg();
+    let mut attributes = vec![
+        ("fill", paint_to_css(&svg.fill, &color)),
+        ("stroke", paint_to_css(&svg.stroke, &color)),
+        ("color", Some(color.into_srgb_legacy().to_css_string())),
+    ];
+    attributes.extend(
+        INHERITED_PRESENTATION_PROPERTIES
+            .iter()
+            .map(|(property, name)| (*name, computed_value_to_css(style, *property))),
+    );
+    attributes
+}
+
+fn declares(declaration: &str, property: &str) -> bool {
+    declaration
+        .split_once(':')
+        .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(property))
+}
 
 #[dom_struct]
 pub(crate) struct SVGSVGElement {
@@ -83,7 +153,18 @@ impl SVGSVGElement {
         )
     }
 
-    pub(crate) fn serialize_and_cache_subtree(&self, cx: &mut js::context::JSContext) {
+    /// Returns whether the serialized source changed, in which case the element needs a new layout.
+    pub(crate) fn serialize_and_cache_subtree(&self, cx: &mut js::context::JSContext) -> bool {
+        let source = self.serialize_subtree(cx);
+        if *self.cached_serialized_data_url.borrow() == Some(source.clone()) {
+            return false;
+        }
+        self.invalidate_cached_serialized_subtree_and_rasterization_result(cx.no_gc());
+        *self.cached_serialized_data_url.borrow_mut() = Some(source);
+        true
+    }
+
+    fn serialize_subtree(&self, cx: &mut js::context::JSContext) -> Result<ServoUrl, ()> {
         let document_fragment = self.owner_document().CreateDocumentFragment(cx);
         let cloned_node = Node::clone(
             cx,
@@ -98,24 +179,110 @@ impl SVGSVGElement {
             .is_err()
         {
             error!("Unable to clone SVG tree");
-            *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
-            return;
+            return Err(());
         }
 
+        self.apply_computed_styles(cx, self.upcast(), &cloned_node);
         self.process_use_elements(cx, &cloned_node);
 
-        let Ok(xml_source) = cloned_node.xml_serialize(TraversalScope::IncludeNode) else {
-            *self.cached_serialized_data_url.borrow_mut() = Some(Err(()));
-            return;
-        };
-
-        let xml_source: String = xml_source.into();
+        let xml_source: String = cloned_node
+            .xml_serialize(TraversalScope::IncludeNode)
+            .map_err(|_| ())?
+            .into();
         let base64_encoded_source = base64::engine::general_purpose::STANDARD.encode(xml_source);
         let data_url = format!("data:image/svg+xml;base64,{base64_encoded_source}");
-        match ServoUrl::parse(&data_url) {
-            Ok(url) => *self.cached_serialized_data_url.borrow_mut() = Some(Ok(url)),
-            Err(error) => error!("Unable to parse serialized SVG data url: {error}"),
-        };
+        ServoUrl::parse(&data_url)
+            .map_err(|error| error!("Unable to parse serialized SVG data url: {error}"))
+    }
+
+    /// Mercury: the serialized SVG is rasterized as a separate document that never sees the page's
+    /// stylesheets, so `fill`, `stroke`, `color` and friends set from CSS were lost and icons came
+    /// out black. Copy the computed values onto the clone as presentation attributes, which are
+    /// not subject to `style-src` and still lose to any `<style>` inside the SVG itself.
+    fn apply_computed_styles(&self, cx: &mut JSContext, original_root: &Node, cloned_root: &Node) {
+        let nodes: Vec<_> = original_root
+            .traverse_preorder(ShadowIncluding::No)
+            .zip(cloned_root.traverse_preorder(ShadowIncluding::No))
+            .collect();
+        for (original, clone) in nodes {
+            let (Some(original), Some(clone)) =
+                (original.downcast::<Element>(), clone.downcast::<Element>())
+            else {
+                continue;
+            };
+            // Elements inside a `display: none` sprite have no style. They keep the author's
+            // attributes and inherit the rest from the `<use>` element that shows them.
+            let Some(style) = original.style_without_reflow() else {
+                continue;
+            };
+
+            let is_outer_svg = original.upcast::<Node>() == self.upcast::<Node>();
+            let parent_attributes = if is_outer_svg {
+                None
+            } else {
+                original
+                    .upcast::<Node>()
+                    .GetParentElement()
+                    .and_then(|parent| parent.style_without_reflow())
+                    .map(|style| inherited_presentation_attributes(&style))
+            };
+
+            let author_style = clone.get_string_attribute(&local_name!("style"));
+            let author_style = author_style.str().to_owned();
+            let is_specified = |name: &str| {
+                clone.has_attribute(&LocalName::from(name)) ||
+                    author_style.split(';').any(|declaration| declares(declaration, name))
+            };
+
+            let mut attributes = Vec::new();
+            for (index, (name, value)) in inherited_presentation_attributes(&style)
+                .into_iter()
+                .enumerate()
+            {
+                let inherited = parent_attributes
+                    .as_ref()
+                    .is_some_and(|parent| parent[index].1 == value);
+                if let Some(value) = value &&
+                    (!inherited || is_specified(name))
+                {
+                    attributes.push((name, value));
+                }
+            }
+
+            // The outer `<svg>` is a box in the page, so layout already applies these to it.
+            if !is_outer_svg {
+                if style.get_box().display.is_none() {
+                    attributes.push(("display", "none".to_owned()));
+                }
+                if let Some(opacity) = computed_value_to_css(&style, LonghandId::Opacity) &&
+                    (opacity != "1" || is_specified("opacity"))
+                {
+                    attributes.push(("opacity", opacity));
+                }
+            }
+
+            // Inline declarations would win over the attributes, and may use `var()` or color
+            // syntax that the rasterizer cannot read.
+            let remaining_style = author_style
+                .split(';')
+                .filter(|declaration| {
+                    !attributes
+                        .iter()
+                        .any(|(name, _)| declares(declaration, name))
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            if remaining_style != author_style {
+                clone.set_attribute(
+                    cx,
+                    &local_name!("style"),
+                    AttrValue::String(remaining_style),
+                );
+            }
+            for (name, value) in attributes {
+                clone.set_attribute(cx, &LocalName::from(name), AttrValue::String(value));
+            }
+        }
     }
 
     fn process_use_elements(&self, cx: &mut JSContext, root_node: &Node) {
@@ -168,6 +335,7 @@ impl SVGSVGElement {
             CloneChildrenFlag::CloneChildren,
             None,
         );
+        self.apply_computed_styles(cx, referenced_node, &cloned_node);
         let _ = root_node.AppendChild(cx, &cloned_node);
     }
 

@@ -140,7 +140,7 @@ pub(crate) fn sync(controller: &BrowserController) {
         remote_debugging: crate::settings::remote_debugging(),
         ..MenuSnapshot::default()
     }
-    // layout-switch: the tab ring, the dock and the dial
+    // layout-switch: the tab pill
     .with_layout(crate::layout_switch::menu_state());
     STATE.with(|menu_state| {
         if *menu_state.snapshot.borrow() != snapshot {
@@ -415,8 +415,8 @@ fn browser_window_focused() -> bool {
 }
 
 fn snapshot() -> MenuSnapshot {
-    // layout-switch: the dock can change between two syncs (a key press, the settle timer), and
-    // the menu must show what is true when it opens.
+    // layout-switch: the tab pill can change between two syncs (a key press), and the menu must
+    // show what is true when it opens.
     STATE
         .with(|state| state.snapshot.borrow().clone())
         .with_layout(crate::layout_switch::menu_state())

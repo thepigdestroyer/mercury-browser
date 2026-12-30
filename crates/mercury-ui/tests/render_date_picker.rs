@@ -23,7 +23,7 @@ fn rgb(color: slint::Color) -> [u8; 3] {
 }
 
 /// The popup's place in the window.
-const POPUP: (u32, u32, u32, u32) = (100, 100, 280, 336);
+const POPUP: (u32, u32, u32, u32) = (100, 100, 280, 314);
 
 #[test]
 fn the_date_picker_renders_a_month_grid_with_the_selected_day() {

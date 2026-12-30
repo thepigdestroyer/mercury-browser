@@ -18,7 +18,7 @@ pub enum SettingsSection {
     General,
     /// Theme, layout, toolbar and the tab-group controls' look.
     Appearance,
-    /// Group keys, switching behaviour and Orbit previews.
+    /// Group keys and switching behaviour.
     TabGroups,
     /// Blocking, HTTPS-only and what is cleared when the browser quits.
     Privacy,
@@ -224,56 +224,20 @@ const ENTRIES: &[SettingsEntry] = &[
     SettingsEntry {
         id: "dock",
         section: SettingsSection::Appearance,
-        title: "Group dock",
-        keywords: &["groups", "dock", "sidebar", "tab groups"],
+        title: "Tab bar",
+        keywords: &["groups", "planets", "dock", "switcher", "tab groups"],
     },
     SettingsEntry {
         id: "dock-starts",
         section: SettingsSection::Appearance,
-        title: "Dock starts",
-        keywords: &["groups", "dock", "open", "shrunk"],
-    },
-    SettingsEntry {
-        id: "ring",
-        section: SettingsSection::Appearance,
-        title: "Ring from the toolbar hub",
-        keywords: &["hub", "ring", "tab groups", "status flags"],
-    },
-    SettingsEntry {
-        id: "orbit",
-        section: SettingsSection::Appearance,
-        title: "Orbit overview",
-        keywords: &["orbit", "overview", "tab groups"],
-    },
-    SettingsEntry {
-        id: "orbit-pinch",
-        section: SettingsSection::Appearance,
-        title: "Pinch to open Orbit",
-        keywords: &["orbit", "pinch", "gesture", "zoom"],
+        title: "Tab bar starts",
+        keywords: &["groups", "dock", "small", "full size", "shrunk"],
     },
     SettingsEntry {
         id: "keys",
         section: SettingsSection::Appearance,
         title: "Group keys (⌥ + letter)",
         keywords: &["group keys", "option", "shortcut", "tab groups"],
-    },
-    SettingsEntry {
-        id: "dial",
-        section: SettingsSection::Appearance,
-        title: "Corner dial",
-        keywords: &["dial", "corner", "groups", "loading"],
-    },
-    SettingsEntry {
-        id: "dial-corner",
-        section: SettingsSection::Appearance,
-        title: "Dial corner",
-        keywords: &["dial", "corner", "position"],
-    },
-    SettingsEntry {
-        id: "snapshot-cap",
-        section: SettingsSection::Appearance,
-        title: "Memory for Orbit previews",
-        keywords: &["memory", "previews", "orbit", "cap", "megabytes"],
     },
     // Tab groups, in the window's order: beside names, the switch, then the hold time.
     SettingsEntry {

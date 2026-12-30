@@ -354,7 +354,7 @@ fn a_suspended_tab_stays_shown_and_its_updates_are_dropped() {
     bridge.tab_shown(A);
     bridge.activated(A, Some(tree(10)));
 
-    // Orbit covers the page: the page node leaves the window's tree.
+    // Something covers the page: the page node leaves the window's tree.
     assert_eq!(bridge.suspend(), [Deactivate(A), Graft(None)]);
     assert_eq!(bridge.active_tab(), None);
     assert_eq!(
@@ -391,7 +391,7 @@ fn a_tab_switch_while_suspended_is_started_again_on_resume() {
     bridge.activated(A, Some(tree(10)));
     bridge.suspend();
 
-    // The user chose another tab from Orbit: it becomes active while the node is still gone.
+    // The user chose another tab meanwhile: it becomes active while the node is still gone.
     assert_eq!(bridge.tab_shown(B), [Activate(B)]);
     assert_eq!(bridge.activated(B, Some(tree(20))), [Graft(Some(tree(20)))]);
     // The node is back: B is restarted, not left with the tree it built under the overlay.

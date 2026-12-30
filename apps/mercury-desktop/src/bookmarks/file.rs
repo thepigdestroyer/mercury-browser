@@ -282,6 +282,24 @@ pub(crate) fn import_from_file(manager: &Rc<Manager>) {
     );
 }
 
+/// The import window's "Import bookmarks from a file…". The panel is a sheet on that window, and the
+/// manager opens to say what came of the file.
+pub(crate) fn import_from_file_in(window: &slint::Window) {
+    if manager::current().is_some_and(|manager| manager.busy()) {
+        super::show_bookmarks_manager();
+        return;
+    }
+    file_panel::choose_bookmarks_file(
+        window,
+        Box::new(|path| {
+            if let Some(path) = path {
+                super::show_bookmarks_manager();
+                read_in_background(path);
+            }
+        }),
+    );
+}
+
 fn read_in_background(path: PathBuf) {
     if let Some(manager) = manager::current() {
         manager.set_busy(true);

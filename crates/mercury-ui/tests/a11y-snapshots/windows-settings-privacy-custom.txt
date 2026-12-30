@@ -15,11 +15,9 @@ tab | Tabs | | unselected, item 8 of 10
 tab | Site data | | unselected, item 9 of 10
 text | Privacy and security | |
 checkbox | Block ads and trackers | | checked
-text | Block ads and trackers | |
 text | Applies to everything loaded from now on; reload a page to apply it there. | |
 groupbox | Filter lists | |
 checkbox | Update filter lists automatically | | checked
-text | Update filter lists automatically | |
 text | Once a day, Mercury Browser asks easylist.to and raw.githubusercontent.com (GitHub) for newer versions of these lists. EasyList and EasyPrivacy are by the EasyList authors (easylist.to), under CC BY-SA 3.0; the Brave lists are under the MPL 2.0. | |
 button | Update now | Downloads newer versions of the filter lists. |
 text | Last updated 17 Nov 2026, 09:12. | |
@@ -30,9 +28,7 @@ text | Level | |
 combobox | Protection level | | collapsed, value "Custom"
 text | Standard blocks third-party ads and trackers; Strict also blocks first-party ones and applies each protection's stricter form. | |
 checkbox | Send Global Privacy Control | | checked
-text | Send Global Privacy Control | |
 checkbox | Block third-party cookies | | checked
-text | Block third-party cookies | |
 text | Ads and trackers | |
 radio-button | Ads and trackers: Off | | unchecked
 radio-button | Ads and trackers: Standard | | checked
@@ -73,24 +69,17 @@ text | Local network access | |
 combobox | Local network access | | collapsed, value "Block"
 text | Whether a page from the internet may reach this computer or your local network. "Ask" behaves as Block until the permission prompt exists; the shield's panel can allow one site. | |
 checkbox | Use the baseline web-compatibility list | | checked
-text | Use the baseline web-compatibility list | |
 checkbox | Use the convenience web-compatibility list | | unchecked
-text | Use the convenience web-compatibility list | |
 text | Compatibility lists let one request through on a site where a protection breaks it. The convenience list is broader; it is off by default. | |
 text | 0 requests blocked in the last seven days. | |
 button | Reset all protections… | |
 text | Removes every per-site exception and the blocked counts. The level and the switches above stay. | |
 checkbox | Block pop-up windows | | checked
-text | Block pop-up windows | |
 checkbox | Load pages over HTTPS only | | unchecked
-text | Load pages over HTTPS only | |
 text | Mercury Browser warns you before it opens a page that has no HTTPS version. | |
 text | When Mercury Browser quits, clear | |
 checkbox | Browsing and download history | | checked
-text | Browsing and download history | |
 checkbox | Cookies and site data | | unchecked
-text | Cookies and site data | |
 text | Site data is what sites keep in the browser: local and session storage, IndexedDB databases and Cache Storage. If Mercury Browser does not quit normally, they are cleared the next time it starts. | |
 checkbox | Cached files | | unchecked
-text | Cached files | |
 button | Clear browsing data… | |

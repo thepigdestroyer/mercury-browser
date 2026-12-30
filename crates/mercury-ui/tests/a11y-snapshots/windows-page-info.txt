@@ -13,7 +13,5 @@ text | Cookies and site data | |
 text | 2 cookies, local storage | |
 button | Clear Site Data | Removes the cookies and storage of this site. |
 checkbox | Keep this site when clearing at exit | | checked
-text | Keep this site when clearing at exit | |
 checkbox | Forget this site when its last tab closes | | unchecked
-text | Forget this site when its last tab closes | |
 button | Close | |

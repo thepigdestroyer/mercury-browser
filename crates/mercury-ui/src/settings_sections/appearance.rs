@@ -29,28 +29,7 @@ pub fn fill(window: &SettingsWindow, panel: &LayoutPanel) {
     ui.set_dock(panel.dock);
     ui.set_dock_note(SharedString::from(panel.dock_note.as_str()));
     ui.set_dock_starts_index(to_int(panel.dock_starts_index));
-    ui.set_ring(panel.ring);
-    ui.set_orbit(panel.orbit);
-    ui.set_orbit_pinch(panel.orbit_pinch);
-    ui.set_orbit_pinch_enabled(panel.orbit_pinch_enabled);
     ui.set_keys(panel.keys);
-    ui.set_dial(panel.dial);
-    ui.set_dial_corner_index(to_int(panel.dial_corner_index));
-    ui.set_dial_corner_enabled(panel.dial_corner_enabled);
-    let choices: Vec<SharedString> = panel
-        .snapshot_cap_choices
-        .iter()
-        .map(|text| SharedString::from(text.as_str()))
-        .collect();
-    // A list that has not changed is left alone, so the list the user is using keeps its state.
-    if ui
-        .get_snapshot_cap_choices()
-        .iter()
-        .ne(choices.iter().cloned())
-    {
-        ui.set_snapshot_cap_choices(ModelRc::new(VecModel::from(choices)));
-    }
-    ui.set_snapshot_cap_index(to_int(panel.snapshot_cap_index));
     ui.set_note(SharedString::from(panel.note.as_str()));
 }
 

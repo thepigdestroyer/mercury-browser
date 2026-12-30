@@ -1323,7 +1323,17 @@ diff --git a/tests/common/mod.rs b/tests/common/mod.rs
      }
 
      pub fn last_embedder_control_rect(&self) -> DeviceIntRect {
-@@ -207,6 +241,75 @@
+@@ -133,6 +167,9 @@
+                 EmbedderControl::SimpleDialog(..) => Default::default(),
+                 EmbedderControl::ContextMenu(context_menu) => context_menu.position(),
+                 EmbedderControl::Tooltip(..) => Default::default(),
++                // Mercury: the controls that Mercury adds.
++                EmbedderControl::DateTimePicker(picker) => picker.position(),
++                EmbedderControl::ValidationBubble(bubble) => bubble.position(),
+             })
+             .unwrap_or_default()
+     }
+@@ -207,6 +244,75 @@
      ) {
          *self.input_event_result.borrow_mut() = Some(result);
      }
@@ -2128,7 +2138,7 @@ diff --git a/tests/mercury_context_menu.rs b/tests/mercury_context_menu.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_context_menu.rs
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,236 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2298,9 +2308,10 @@ new file mode 100644
 +
 +#[test]
 +fn media_play_pause_action_toggles_paused() {
++    // It loops: the sound lasts 1 ms, and its end would pause it before the second action.
 +    let test = ContextMenuDetailsTest::new(
 +        "<!DOCTYPE html><body style='margin:0'>\
-+         <video id='v' width='160' height='120' \
++         <video id='v' width='160' height='120' loop \
 +         src='data:audio/wav;base64,UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQgAAACAgICAgICAgA=='></video></body>",
 +    );
 +    let context_menu = test.open_context_menu(DevicePoint::new(20.0, 20.0));
@@ -2368,7 +2379,7 @@ diff --git a/tests/mercury_forms.rs b/tests/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_forms.rs
-@@ -0,0 +1,648 @@
+@@ -0,0 +1,691 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2505,10 +2516,28 @@ new file mode 100644
 +        }
 +    }
 +
++    /// Clicks the middle of an element like a user does. A picker needs a user activation, which
++    /// `click()` from a script does not give.
++    fn click_element(&self, id: &str) {
++        let coordinate = |script: &str| {
++            let script = format!(
++                "(() => {{ const r = document.getElementById('{id}').getBoundingClientRect(); \
++                 return {script}; }})()"
++            );
++            match self.evaluate(&script) {
++                Some(JSValue::Number(value)) => value as f32,
++                other => panic!("no position for {id}: {other:?}"),
++            }
++        };
++        let point = DevicePoint::new(
++            coordinate("r.x + r.width / 2"),
++            coordinate("r.y + r.height / 2"),
++        );
++        click_at_point(&self.webview, point, MouseButton::Primary);
++    }
++
 +    fn click_date_input(&self) -> DateTimePicker {
-+        // A script activation: the picker path, not the click geometry (clicked by the tests
-+        // that need a real activation).
-+        self.evaluate("document.getElementById('d').click()");
++        self.click_element("d");
 +        self.take_picker()
 +    }
 +
@@ -2680,7 +2709,7 @@ new file mode 100644
 +
 +#[test]
 +fn time_month_week_datetime_local_each_request_their_kind() {
-+    // One page and one engine: each input is clicked from script in turn.
++    // One page and one engine: each input is clicked in turn.
 +    let test = FormTest::new(
 +        "<!DOCTYPE html><body style='margin:0'>\
 +         <input id=t1 type=time value=13:45>\
@@ -2694,7 +2723,7 @@ new file mode 100644
 +        ("t3", "2026-W47", DateTimeKind::Week),
 +        ("t4", "2026-11-22T13:45", DateTimeKind::DatetimeLocal),
 +    ] {
-+        test.evaluate(&format!("document.getElementById('{id}').click()"));
++        test.click_element(id);
 +        let picker = test.take_picker();
 +        assert_eq!(picker.request().kind, kind, "{id}");
 +        assert_eq!(picker.request().value, value, "{id}");
@@ -3016,6 +3045,31 @@ new file mode 100644
 +    test.webview.fill_input(control, "secret".to_owned());
 +    test.evaluate("1");
 +    assert_eq!(test.evaluate("p.value"), Some(JSValue::String("on".into())));
++}
++
++/// The press that opens a list also focuses it, and that focus must not close it again.
++#[test]
++fn a_click_on_a_list_opens_it_until_the_focus_leaves() {
++    let test = FormTest::new("<select id=s><option>Mercury<option>Venus</select>");
++    test.click_element("s");
++    let delegate = Rc::clone(&test.delegate);
++    test.servo_test.spin(move || {
++        !delegate
++            .controls_shown
++            .borrow()
++            .iter()
++            .any(|control| matches!(control, EmbedderControl::SelectElement(_)))
++    });
++    assert_eq!(
++        test.evaluate("document.activeElement.id"),
++        Some(JSValue::String("s".into()))
++    );
++    assert_eq!(test.delegate.number_of_controls_hidden.get(), 0);
++
++    test.evaluate("document.activeElement.blur()");
++    let delegate = Rc::clone(&test.delegate);
++    test.servo_test
++        .spin(move || delegate.number_of_controls_hidden.get() == 0);
 +}
 diff --git a/tests/mercury_ime.rs b/tests/mercury_ime.rs
 new file mode 100644
@@ -4300,7 +4354,7 @@ diff --git a/tests/mercury_page.rs b/tests/mercury_page.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_page.rs
-@@ -0,0 +1,671 @@
+@@ -0,0 +1,677 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -4908,21 +4962,27 @@ new file mode 100644
 +    let server = Server::start(|_| {
 +        Answer::html("<title>cached</title>").with("Cache-Control", "max-age=3600")
 +    });
++    // Only the page itself: the engine also asks for `/favicon.ico`, whenever it gets to it.
++    let page_requests = || {
++        let mut requests = server.asked_for("/");
++        requests.retain(|seen| seen.path == "/");
++        requests
++    };
 +    let test = PageTest::new(&server.url("/"));
 +
-+    assert_eq!(server.asked_for("/").len(), 1);
++    assert_eq!(page_requests().len(), 1);
 +    test.webview.reload();
 +    test.until(|| test.webview.load_status() == LoadStatus::Complete);
 +    assert_eq!(
-+        server.asked_for("/").len(),
++        page_requests().len(),
 +        1,
 +        "a reload is served from the cache"
 +    );
 +
 +    test.webview.reload_bypassing_cache();
-+    test.until(|| server.asked_for("/").len() == 2);
++    test.until(|| page_requests().len() == 2);
 +    test.until(|| test.webview.load_status() == LoadStatus::Complete);
-+    let requests = server.asked_for("/");
++    let requests = page_requests();
 +    assert_eq!(requests.len(), 2);
 +    assert!(
 +        requests[1]
@@ -4971,6 +5031,240 @@ new file mode 100644
 +
 +    gate.open();
 +    test.until(|| test.webview.load_status() == LoadStatus::Complete);
++}
+diff --git a/tests/mercury_paint.rs b/tests/mercury_paint.rs
+new file mode 100644
+--- /dev/null
++++ b/tests/mercury_paint.rs
+@@ -0,0 +1,229 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++// Mercury: new file. Engine tests that look at the painted pixels: `mask-image`, and the styles of
++// the page on inline SVG. Run by `make engine-tests`, one process per test.
++
++//! Engine tests of what ends up on the screen.
++
++mod common;
++
++use std::cell::RefCell;
++use std::rc::Rc;
++
++use image::RgbaImage;
++use servo::{WebView, WebViewBuilder};
++use url::Url;
++
++use crate::common::{
++    ServoTest, WebViewDelegateImpl, evaluate_javascript,
++    show_webview_and_wait_for_rendering_to_be_ready,
++};
++
++const WHITE: [u8; 3] = [255, 255, 255];
++const RED: [u8; 3] = [255, 0, 0];
++const GREEN: [u8; 3] = [0, 128, 0];
++const BLUE: [u8; 3] = [0, 0, 255];
++
++/// The left half is opaque and the right half is transparent.
++const HALF_MASK: &str = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' \
++     width='40' height='40'%3E%3Crect width='20' height='40'/%3E%3C/svg%3E\")";
++
++struct Page {
++    servo_test: ServoTest,
++    webview: WebView,
++}
++
++impl Page {
++    fn open(style: &str, body: &str) -> Self {
++        let servo_test = ServoTest::new();
++        let delegate = Rc::new(WebViewDelegateImpl::default());
++        // `!important`, as the harness changes the background to get a frame.
++        let html = format!(
++            "<!DOCTYPE html><style>body {{ margin: 0; background: white !important }} \
++             div, svg {{ position: absolute; top: 0; width: 40px; height: 40px }} {style}</style>\
++             <body>{body}</body>"
++        );
++        let mut url = Url::parse("data:text/html;charset=utf-8,").unwrap();
++        let encoded: String = html.bytes().map(|byte| format!("%{byte:02X}")).collect();
++        url.set_path(&format!("text/html;charset=utf-8,{encoded}"));
++        let webview = WebViewBuilder::new(servo_test.servo(), servo_test.rendering_context.clone())
++            .delegate(delegate.clone())
++            .url(url)
++            .build();
++        show_webview_and_wait_for_rendering_to_be_ready(&servo_test, &webview, &delegate);
++        Self {
++            servo_test,
++            webview,
++        }
++    }
++
++    fn screenshot(&self) -> RgbaImage {
++        let result = Rc::new(RefCell::new(None));
++        let callback_result = result.clone();
++        self.webview.take_screenshot(None, move |image| {
++            *callback_result.borrow_mut() = Some(image);
++        });
++        self.servo_test.spin(|| result.borrow().is_none());
++        result
++            .take()
++            .expect("waited for it")
++            .expect("the page can be captured")
++    }
++
++    fn run(&self, script: &str) {
++        evaluate_javascript(&self.servo_test, self.webview.clone(), script)
++            .expect("the script runs");
++    }
++}
++
++#[track_caller]
++fn assert_color(image: &RgbaImage, x: u32, y: u32, expected: [u8; 3]) {
++    let [r, g, b, _] = image.get_pixel(x, y).0;
++    let close = [r, g, b]
++        .iter()
++        .zip(expected)
++        .all(|(actual, expected)| actual.abs_diff(expected) <= 3);
++    assert!(
++        close,
++        "at {x},{y}: expected {expected:?}, got {:?}",
++        [r, g, b]
++    );
++}
++
++#[test]
++fn test_mask_image_hides_what_it_does_not_cover() {
++    let page = Page::open(
++        &format!("div {{ background: blue; mask-image: {HALF_MASK} }}"),
++        "<div></div>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 10, 20, BLUE);
++    assert_color(&image, 30, 20, WHITE);
++}
++
++#[test]
++fn test_mask_size_position_and_repeat() {
++    let page = Page::open(
++        &format!(
++            "div {{ background: blue; mask: {HALF_MASK} no-repeat }} \
++             #small {{ mask-size: 20px 20px; mask-position: right bottom }} \
++             #tiled {{ left: 50px; mask-size: 20px 20px; mask-repeat: repeat }}"
++        ),
++        "<div id=small></div><div id=tiled></div>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 5, 5, WHITE);
++    assert_color(&image, 25, 30, BLUE);
++    assert_color(&image, 35, 30, WHITE);
++
++    assert_color(&image, 55, 5, BLUE);
++    assert_color(&image, 65, 5, WHITE);
++    assert_color(&image, 75, 25, BLUE);
++    assert_color(&image, 85, 25, WHITE);
++}
++
++#[test]
++fn test_mask_gradient_fades_out() {
++    let page = Page::open(
++        "div { background: blue; mask-image: linear-gradient(to right, black, transparent) }",
++        "<div></div>",
++    );
++    let image = page.screenshot();
++    let red = |x| image.get_pixel(x, 20).0[0];
++    assert!(red(1) < 30, "opaque at the start: {}", red(1));
++    assert!(red(38) > 225, "transparent at the end: {}", red(38));
++    assert!((red(20) as i32 - 128).abs() < 20, "half way: {}", red(20));
++}
++
++#[test]
++fn test_mask_that_does_not_load_hides_the_element() {
++    let page = Page::open(
++        "div { background: blue; mask-image: url('data:image/png,broken') }",
++        "<div></div>",
++    );
++    assert_color(&page.screenshot(), 20, 20, WHITE);
++}
++
++#[test]
++fn test_inline_svg_uses_the_styles_of_the_page() {
++    let page = Page::open(
++        "#fill { fill: green } #color { left: 50px; color: red } \
++         #child { left: 100px } #child rect { fill: blue }",
++        "<svg id=fill><rect width=40 height=40 /></svg>\
++         <svg id=color><rect width=40 height=40 fill=currentColor /></svg>\
++         <svg id=child><rect width=40 height=40 fill=red /></svg>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 20, GREEN);
++    assert_color(&image, 70, 20, RED);
++    assert_color(&image, 120, 20, BLUE);
++}
++
++#[test]
++fn test_inline_svg_is_painted_again_when_its_style_changes() {
++    let page = Page::open(
++        "svg { color: red } .on svg { color: green } \
++         #child { left: 50px } .on #child rect { fill: blue }",
++        "<svg><rect width=40 height=40 fill=currentColor /></svg>\
++         <svg id=child><rect width=40 height=40 fill=red /></svg>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 20, RED);
++    assert_color(&image, 70, 20, RED);
++
++    page.run("document.body.className = 'on'");
++    let image = page.screenshot();
++    assert_color(&image, 20, 20, GREEN);
++    assert_color(&image, 70, 20, BLUE);
++}
++
++#[test]
++fn test_inline_svg_styles_reach_nested_shapes() {
++    let page = Page::open(
++        "#group g { fill: green } #hidden { left: 50px } .off { display: none } \
++         #nested { left: 100px } #nested path { fill: blue }",
++        "<svg id=group><g><rect width=40 height=40 /></g></svg>\
++         <svg id=hidden><rect width=40 height=40 fill=green />\
++         <g class=off><rect width=40 height=40 fill=red /></g></svg>\
++         <svg id=nested><g fill=red><g><path d='M0 0h40v40H0z' /></g></g></svg>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 20, GREEN);
++    assert_color(&image, 70, 20, GREEN);
++    assert_color(&image, 120, 20, BLUE);
++}
++
++#[test]
++fn test_svg_sprite_takes_the_color_of_where_it_is_used() {
++    let page = Page::open(
++        "#sprite { display: none } #one { color: green } #two { left: 50px; color: blue }",
++        "<svg id=sprite><symbol id=icon><rect width=40 height=40 fill=currentColor /></symbol></svg>\
++         <svg id=one><use href='#icon' /></svg><svg id=two><use href='#icon' /></svg>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 20, GREEN);
++    assert_color(&image, 70, 20, BLUE);
++}
++
++#[test]
++fn test_table_cell_stays_centred_when_a_script_replaces_its_content() {
++    let page = Page::open(
++        "table { border-collapse: collapse } tr { height: 60px } td { padding: 0; width: 40px } \
++         td div { position: static; height: 20px }",
++        "<table><tr><td id=cell><div style='background: red'></div></td></tr></table>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 10, WHITE);
++    assert_color(&image, 20, 30, RED);
++    assert_color(&image, 20, 50, WHITE);
++
++    page.run(
++        "document.getElementById('cell').innerHTML = \"<div style='background: blue'></div>\"",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 10, WHITE);
++    assert_color(&image, 20, 30, BLUE);
++    assert_color(&image, 20, 50, WHITE);
 +}
 diff --git a/tests/mercury_permissions_policy.rs b/tests/mercury_permissions_policy.rs
 new file mode 100644

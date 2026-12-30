@@ -97,7 +97,7 @@ pub(crate) fn sync_ui(window: &MainWindow, controller: &BrowserController) {
 
     // tabs-plus: the strip's rows are updated in place (pinned tabs, ids, addresses)
     crate::tab_strip::sync(window, controller);
-    // layout-switch: the dock and the dial, from the same rows (the feed skips unchanged ones)
+    // layout-switch: the tab bar, from the same rows (the feed skips unchanged ones)
     crate::layout_switch::sync(window, controller);
 
     // settings-ui: the new-tab hint names the chosen search engine.

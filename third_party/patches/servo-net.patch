@@ -9801,6 +9801,17 @@ diff --git a/tests/fetch.rs b/tests/fetch.rs
      }
 
      let request = RequestBuilder::new(Some(TEST_WEBVIEW_ID), url.clone(), Referrer::NoReferrer)
+diff --git a/tests/filemanager_thread.rs b/tests/filemanager_thread.rs
+--- a/tests/filemanager_thread.rs
++++ b/tests/filemanager_thread.rs
+@@ -27,6 +27,7 @@
+ #[test]
+ fn test_filemanager() {
+     let _runtime = init_async_runtime();
++    let _lock = crate::lock_preferences(); // Mercury: see there.
+     let mut preferences = Preferences::default();
+     preferences.dom_testing_html_input_element_select_files_enabled = true;
+     servo_config::prefs::set(preferences);
 diff --git a/tests/hsts.rs b/tests/hsts.rs
 --- a/tests/hsts.rs
 +++ b/tests/hsts.rs
@@ -9890,15 +9901,36 @@ diff --git a/tests/hsts.rs b/tests/hsts.rs
 diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 --- a/tests/http_cache.rs
 +++ b/tests/http_cache.rs
-@@ -349,3 +349,186 @@
+@@ -229,6 +229,7 @@
+
+ #[tokio::test]
+ async fn http_cache_get_items() {
++    let _lock = crate::lock_preferences(); // Mercury: see there.
+     servo_config::prefs::set(Preferences {
+         network_http_cache_size: 4,
+         ..Default::default()
+@@ -263,6 +264,7 @@
+
+ #[tokio::test]
+ async fn http_cache_size() {
++    let _lock = crate::lock_preferences(); // Mercury: see there.
+     servo_config::prefs::set(Preferences {
+         network_http_cache_size: 4,
+         ..Default::default()
+@@ -295,6 +297,7 @@
+
+ #[tokio::test]
+ async fn http_cache_do_not_evict_unfinished_requests() {
++    let _lock = crate::lock_preferences(); // Mercury: see there.
+     servo_config::prefs::set(Preferences {
+         network_http_cache_size: 4,
+         ..Default::default()
+@@ -349,3 +352,175 @@
      println!("cache {:?}", cache);
      assert!(result.is_some());
  }
 +
 +// Mercury: persist the HTTP cache at exit and clear it per site (net-2, EF11/EC11).
-+/// The disk-cache tests share the process-wide preferences, so they run one at a time.
-+static DISK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-+
 +fn disk_preferences(path: &std::path::Path) -> Preferences {
 +    Preferences {
 +        network_http_cache_size: 4,
@@ -9941,9 +9973,7 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +
 +#[tokio::test]
 +async fn persist_to_disk_writes_the_memory_entries_so_that_a_new_cache_reads_them() {
-+    let _lock = DISK_TEST_LOCK
-+        .lock()
-+        .unwrap_or_else(|poison| poison.into_inner());
++    let _lock = crate::lock_preferences();
 +    let tmp_dir = tempfile::tempdir().unwrap();
 +    let path = tmp_dir.path().join("cache.sqlite3");
 +    servo_config::prefs::set(disk_preferences(&path));
@@ -9963,9 +9993,7 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +
 +#[tokio::test]
 +async fn persist_with_no_disk_cache_is_a_no_op() {
-+    let _lock = DISK_TEST_LOCK
-+        .lock()
-+        .unwrap_or_else(|poison| poison.into_inner());
++    let _lock = crate::lock_preferences();
 +    servo_config::prefs::set(Preferences {
 +        network_http_cache_size: 4,
 +        ..Default::default()
@@ -9981,9 +10009,7 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +
 +#[tokio::test]
 +async fn persist_with_an_empty_cache_writes_nothing() {
-+    let _lock = DISK_TEST_LOCK
-+        .lock()
-+        .unwrap_or_else(|poison| poison.into_inner());
++    let _lock = crate::lock_preferences();
 +    let tmp_dir = tempfile::tempdir().unwrap();
 +    let path = tmp_dir.path().join("cache.sqlite3");
 +    servo_config::prefs::set(disk_preferences(&path));
@@ -10002,9 +10028,7 @@ diff --git a/tests/http_cache.rs b/tests/http_cache.rs
 +
 +#[tokio::test]
 +async fn clear_for_sites_removes_memory_and_disk_entries_of_the_site_only() {
-+    let _lock = DISK_TEST_LOCK
-+        .lock()
-+        .unwrap_or_else(|poison| poison.into_inner());
++    let _lock = crate::lock_preferences();
 +    let tmp_dir = tempfile::tempdir().unwrap();
 +    let path = tmp_dir.path().join("cache.sqlite3");
 +    servo_config::prefs::set(disk_preferences(&path));
@@ -10127,7 +10151,24 @@ diff --git a/tests/main.rs b/tests/main.rs
  use std::sync::Arc;
 
  use content_security_policy as csp;
-@@ -117,16 +131,42 @@
+@@ -52,6 +66,16 @@
+
+ const DEFAULT_USER_AGENT: &'static str = "Such Browser. Very Layout. Wow.";
+
++// Mercury: the preferences belong to the process, and the tests share it. Every test that sets them
++// holds this lock, or a test could run with the preferences of another one.
++static PREFERENCES: std::sync::Mutex<()> = std::sync::Mutex::new(());
++
++fn lock_preferences() -> std::sync::MutexGuard<'static, ()> {
++    PREFERENCES
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++}
++
+ struct FetchResponseCollector {
+     sender: Option<tokio::sync::oneshot::Sender<Response>>,
+ }
+@@ -117,16 +141,42 @@
          cors_cache: RwLock::new(net::fetch::cors_cache::CorsCache::default()),
          history_states: RwLock::new(FxHashMap::default()),
          http_cache: net::http_cache::HttpCache::new(net::http_cache::HttpCacheAssignment::Public),
@@ -12712,7 +12753,7 @@ diff --git a/tests/mercury_ws.rs b/tests/mercury_ws.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_ws.rs
-@@ -0,0 +1,1028 @@
+@@ -0,0 +1,1024 @@
 +// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 +// SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 +// Mercury: tests for WebSockets through the proxy and the network policy in the handshake (EC23a, EC5, EC6,
@@ -12731,7 +12772,7 @@ new file mode 100644
 +//!   `async_tungstenite::tokio::accept_hdr_async`) shows what the server received, whether the socket went
 +//!   through the proxy, and which `Set-Cookie` of the answer was stored.
 +//!
-+//! The proxy preferences are global to the process. The tests that set them hold [`PROXY_PREFS`], and the
++//! The proxy preferences are global to the process. The tests that set them hold [`lock_preferences`], and the
 +//! `connect_tcp` tests read them when the function is **called** (so the window in which another test could
 +//! notice them is as short as the call) and put them back. The fake proxy forwards any `CONNECT`, so a test
 +//! that happens to build an HTTP client in that window is still served.
@@ -12774,14 +12815,12 @@ new file mode 100644
 +    ErrorResponse, Request as HandshakeRequest, Response as HandshakeResponse,
 +};
 +
-+use crate::{create_http_state, new_fetch_context};
++use crate::{create_http_state, lock_preferences, new_fetch_context};
 +
 +// ---- the proxy preferences -------------------------------------------------------------------------------
 +
-+static PROXY_PREFS: StdMutex<()> = StdMutex::new(());
-+
-+/// The proxy preferences, set until the guard is dropped (which puts the old ones back). Holds
-+/// [`PROXY_PREFS`], so two such guards never overlap.
++/// The proxy preferences, set until the guard is dropped (which puts the old ones back). Holds the
++/// lock of [`lock_preferences`], so two such guards never overlap.
 +struct ProxyPrefsGuard {
 +    saved: Preferences,
 +    _lock: MutexGuard<'static, ()>,
@@ -12789,9 +12828,7 @@ new file mode 100644
 +
 +impl ProxyPrefsGuard {
 +    fn set(http: &str, https: &str, no_proxy: &str) -> ProxyPrefsGuard {
-+        let lock = PROXY_PREFS
-+            .lock()
-+            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        let lock = lock_preferences();
 +        // The read guard of `get()` is a temporary of this statement: `set` below takes the write lock.
 +        let saved = prefs::get().clone();
 +        let mut changed = saved.clone();

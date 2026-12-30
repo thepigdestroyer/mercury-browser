@@ -57,9 +57,9 @@ component ProfileRowView inherits Rectangle {
     height: 52px;
     border-radius: 6px;
     border-width: focus.has-focus ? 2px : 0px;
-    border-color: Palette.accent-background;
+    border-color: root.selected ? Palette.foreground : Palette.accent-background;
     background: root.selected
-        ? Palette.selection-background
+        ? Palette.accent-background
         : touch.has-hover ? Palette.alternate-background : transparent;
 
     changed selected => {
@@ -78,7 +78,7 @@ component ProfileRowView inherits Rectangle {
             accessible-role: none;
             font-size: 14px;
             font-weight: 600;
-            color: root.selected ? Palette.selection-foreground : Palette.foreground;
+            color: root.selected ? Palette.accent-foreground : Palette.foreground;
             overflow: elide;
         }
 
@@ -86,7 +86,7 @@ component ProfileRowView inherits Rectangle {
             text: root.profile.holds;
             accessible-role: none;
             font-size: 12px;
-            color: (root.selected ? Palette.selection-foreground : Palette.foreground).with-alpha(0.7);
+            color: root.selected ? Palette.accent-foreground.with-alpha(0.85) : Palette.foreground.with-alpha(0.7);
             overflow: elide;
         }
     }
@@ -380,7 +380,7 @@ export component ImportWindow inherits Window {
                 }
 
                 Note {
-                    text: "Mercury Browser looked for Firefox, Chrome, Chromium, Edge, Brave, Vivaldi, Arc, LibreWolf, Waterfox, Floorp and Zen, and found no profile with bookmarks or history. You can still import bookmarks that another browser saved to a file.";
+                    text: "Mercury Browser looked for Firefox, Chrome, Chromium, Edge, Brave, Vivaldi, Arc, LibreWolf, Waterfox, Floorp and Zen, and found no profile with bookmarks or history." + (root.can-import-from-file ? " You can still import bookmarks that another browser saved to a file." : "");
                 }
 
                 Note {

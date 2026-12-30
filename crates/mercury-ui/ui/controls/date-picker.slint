@@ -11,10 +11,67 @@ export struct DateCell {
     selected: bool,
 }
 
+// The hour or the minute, with arrows that change it by one.
+component Stepper inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <PopupColors> colors;
+    callback step(int);
+
+    width: 60px;
+    height: 28px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.colors.border;
+    clip: true;
+    accessible-role: spinbox;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-action-increment => { root.step(1); }
+    accessible-action-decrement => { root.step(-1); }
+
+    Text {
+        x: 0;
+        width: parent.width - 22px;
+        height: parent.height;
+        text: root.value;
+        color: root.colors.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    for by[index] in [1, -1]: Rectangle {
+        x: parent.width - self.width;
+        y: index * self.height;
+        width: 22px;
+        height: parent.height / 2;
+        background: arrow.pressed ? root.colors.highlight : (arrow.has-hover ? root.colors.button : transparent);
+        Path {
+            width: 10px;
+            height: 10px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: index == 0 ? "M 3 11 L 8 6 L 13 11" : "M 3 5 L 8 10 L 13 5";
+            stroke: arrow.pressed ? root.colors.highlight-text : root.colors.text;
+            stroke-width: 1.5px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        arrow := TouchArea {
+            clicked => { root.step(by); }
+        }
+    }
+}
+
 // The popover for `<input type=date|time|month|week|datetime-local>` (TXT-2 T11b): a month grid
-// for the date kinds and hour/minute steppers for the time kinds. The model is
-// `crates/mercury-ui/src/date_picker.rs`; the page keeps keyboard focus while it is open, so its
-// keys arrive through the browser's key handling.
+// for the date kinds, the months of a year for the month kind and hour/minute steppers for the
+// time kinds. The model and the height for each kind are in `crates/mercury-ui/src/date_picker.rs`;
+// the page keeps keyboard focus while it is open, so its keys arrive through the browser's key
+// handling.
 export component DatePicker inherits Rectangle {
     in property <string> origin;
     in property <string> kind;
@@ -22,6 +79,8 @@ export component DatePicker inherits Rectangle {
     in property <[DateCell]> days;
     in property <int> selected;
     in property <bool> show-calendar: true;
+    // The twelve months of a year in place of the days of a month.
+    in property <bool> show-months: false;
     in property <bool> show-time: false;
     in property <int> hour;
     in property <int> minute;
@@ -35,13 +94,15 @@ export component DatePicker inherits Rectangle {
 
     property <PopupColors> colors: PopupStyle.colors;
     property <[string]> weekdays: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+    property <[string]> months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    property <bool> show-days: root.show-calendar && !root.show-months;
 
     pure function pad(value: int) -> string {
         return value < 10 ? "0" + value : "" + value;
     }
 
     preferred-width: 280px;
-    preferred-height: root.show-calendar ? (root.show-time ? 372px : 336px) : 110px;
+    preferred-height: root.show-days ? (root.show-time ? 350px : 314px) : root.show-calendar ? 252px : 104px;
     clip: true;
     background: root.colors.background;
     border-radius: 8px;
@@ -68,24 +129,29 @@ export component DatePicker inherits Rectangle {
             accessible-role: none;
         }
 
-        // The month header: previous, title, next.
-        HorizontalLayout {
+        // The month's or the year's header: previous, title, next. What is not shown is left out,
+        // because an invisible part would keep its room.
+        if root.show-calendar: HorizontalLayout {
             height: 26px;
-            visible: root.show-calendar;
             Rectangle {
                 width: 26px;
                 border-radius: 5px;
                 background: previous-touch.pressed ? root.colors.highlight : transparent;
                 accessible-role: button;
-                accessible-label: "Previous month";
+                accessible-label: root.show-months ? "Previous year" : "Previous month";
                 accessible-action-default => { root.previous-month(); }
-                Text {
-                    text: "‹";
-                    color: root.colors.text;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                Path {
+                    width: 14px;
+                    height: 14px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M 10 3 L 5 8 L 10 13";
+                    stroke: root.colors.text;
+                    stroke-width: 1.75px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
                 }
                 previous-touch := TouchArea {
                     clicked => { root.previous-month(); }
@@ -105,15 +171,20 @@ export component DatePicker inherits Rectangle {
                 border-radius: 5px;
                 background: next-touch.pressed ? root.colors.highlight : transparent;
                 accessible-role: button;
-                accessible-label: "Next month";
+                accessible-label: root.show-months ? "Next year" : "Next month";
                 accessible-action-default => { root.next-month(); }
-                Text {
-                    text: "›";
-                    color: root.colors.text;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
+                Path {
+                    width: 14px;
+                    height: 14px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M 6 3 L 11 8 L 6 13";
+                    stroke: root.colors.text;
+                    stroke-width: 1.75px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
                 }
                 next-touch := TouchArea {
                     clicked => { root.next-month(); }
@@ -122,9 +193,8 @@ export component DatePicker inherits Rectangle {
         }
 
         // The weekday names, Sunday first like the model's grid.
-        HorizontalLayout {
+        if root.show-days: HorizontalLayout {
             height: 16px;
-            visible: root.show-calendar;
             for name in root.weekdays: Text {
                 width: 36px;
                 text: name;
@@ -136,9 +206,8 @@ export component DatePicker inherits Rectangle {
         }
 
         // Six weeks of day cells.
-        for row in 6: HorizontalLayout {
+        for row in (root.show-days ? 6 : 0): HorizontalLayout {
             height: 26px;
-            visible: root.show-calendar;
             for column in 7: Rectangle {
                 width: 36px;
                 height: 24px;
@@ -164,10 +233,41 @@ export component DatePicker inherits Rectangle {
             }
         }
 
+        // Twelve months, three to a row.
+        for row in (root.show-calendar && root.show-months ? 4 : 0): HorizontalLayout {
+            height: 32px;
+            spacing: 6px;
+            for column in 3: Rectangle {
+                property <int> cell-index: row * 3 + column;
+                property <DateCell> cell-data: root.days[self.cell-index];
+                property <bool> chosen: self.cell-index == root.selected;
+                border-radius: 5px;
+                background: self.chosen ? root.colors.highlight : (month-touch.has-hover && !self.cell-data.disabled ? root.colors.button : transparent);
+                opacity: self.cell-data.disabled ? 0.4 : 1;
+                accessible-role: button;
+                accessible-label: root.months[self.cell-index];
+                accessible-enabled: !self.cell-data.disabled;
+                accessible-action-default => { root.day-picked(self.cell-index); }
+
+                Text {
+                    text: root.months[parent.cell-index];
+                    color: parent.chosen ? root.colors.highlight-text : root.colors.text;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+
+                month-touch := TouchArea {
+                    enabled: !parent.cell-data.disabled;
+                    clicked => { root.day-picked(parent.cell-index); }
+                }
+            }
+        }
+
         // Hour and minute, for the time kinds.
-        HorizontalLayout {
+        if root.show-time: HorizontalLayout {
             height: 30px;
-            visible: root.show-time;
             spacing: 6px;
             alignment: center;
             Text {
@@ -177,28 +277,11 @@ export component DatePicker inherits Rectangle {
                 vertical-alignment: center;
                 accessible-role: none;
             }
-            Rectangle {
-                width: 40px;
-                height: 26px;
-                border-radius: 5px;
-                border-width: 1px;
-                border-color: root.colors.border;
-                accessible-role: spinbox;
-                accessible-label: "Hour";
-                accessible-value: root.pad(root.hour);
-                accessible-action-increment => { root.hour-changed(Math.mod(root.hour + 1, 24)); }
-                accessible-action-decrement => { root.hour-changed(Math.mod(root.hour + 23, 24)); }
-                Text {
-                    text: root.pad(root.hour);
-                    color: root.colors.text;
-                    font-size: 13px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
-                }
-                hour-touch := TouchArea {
-                    clicked => { root.hour-changed(Math.mod(root.hour + 1, 24)); }
-                }
+            Stepper {
+                label: "Hour";
+                value: root.pad(root.hour);
+                colors: root.colors;
+                step(by) => { root.hour-changed(Math.mod(root.hour + by + 24, 24)); }
             }
             Text {
                 text: ":";
@@ -207,28 +290,11 @@ export component DatePicker inherits Rectangle {
                 vertical-alignment: center;
                 accessible-role: none;
             }
-            Rectangle {
-                width: 40px;
-                height: 26px;
-                border-radius: 5px;
-                border-width: 1px;
-                border-color: root.colors.border;
-                accessible-role: spinbox;
-                accessible-label: "Minute";
-                accessible-value: root.pad(root.minute);
-                accessible-action-increment => { root.minute-changed(Math.mod(root.minute + 1, 60)); }
-                accessible-action-decrement => { root.minute-changed(Math.mod(root.minute + 59, 60)); }
-                Text {
-                    text: root.pad(root.minute);
-                    color: root.colors.text;
-                    font-size: 13px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: none;
-                }
-                minute-touch := TouchArea {
-                    clicked => { root.minute-changed(Math.mod(root.minute + 1, 60)); }
-                }
+            Stepper {
+                label: "Minute";
+                value: root.pad(root.minute);
+                colors: root.colors;
+                step(by) => { root.minute-changed(Math.mod(root.minute + by + 60, 60)); }
             }
         }
 

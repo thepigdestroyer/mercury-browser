@@ -8,6 +8,15 @@
 # changed files that cannot carry a `Mercury:` comment. See docs/developer-guide/vendored-patches.md.
 
 [[crate]]
+name = "accesskit_macos"
+version = "0.26.3"
+checksum = "ce02dc63b43f0c9296af9ac946312a2dc8814427d7a64d2d600971dac55b6076"
+repository = "https://github.com/AccessKit/accesskit"
+commit = "c88605b96d04431f9c3c792464a0f2f253480e94"
+path = "platforms/macos"
+license = "MIT OR Apache-2.0"
+
+[[crate]]
 name = "gaol"
 version = "0.2.1"
 checksum = "061957ca7a966a39a79ebca393a9a6c7babda10bf9dd6f11d00041558d929c22"

@@ -98,7 +98,12 @@ pub(crate) fn sanitise_picker_value(
 ) -> Option<script_bindings::str::DOMString> {
     let answer = answer?;
     let mut value = script_bindings::str::DOMString::from(answer);
-    input.sanitize_value(&mut value);
+    // Not `input.sanitize_value`, which also stores the result: the answer would then never differ
+    // from the input's value, and an invalid one would empty it.
+    input
+        .input_type()
+        .as_specific()
+        .sanitize_value(input, &mut value);
     if value.is_empty() && !input.Value().is_empty() {
         return None;
     }

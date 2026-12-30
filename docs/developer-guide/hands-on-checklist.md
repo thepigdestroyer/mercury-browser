@@ -8,7 +8,7 @@ Automated checks cannot click, press keys, log out or use real devices, so these
 a person can see. Each step says what should happen. Note anything that differs (with a screenshot if
 you can) and the commit you tried (`git log --oneline -1`).
 
-This list covers what is on the `mercury` branch. Session restore, history, bookmarks, importing,
+This list covers what is on the `master` branch. Session restore, history, bookmarks, importing,
 downloads, find in page, links from other apps, the tab audio indicator, camera and microphone have
 been merged; their sections are still to be added.
 
@@ -39,14 +39,13 @@ when you are done.
 7. **Seven sections:** the sidebar lists General, Appearance, Tab groups, Privacy and security,
    Downloads, Passwords and Advanced; each opens its own page.
 8. **Appearance, layout and tab-group controls:** the page looks like the PNGs of
-   `render_settings_appearance` in light and dark (two layout cards, the note that the interface is
-   not in yet, the switches in order, nothing clipped at the narrowest window). Choose Classic: its
-   Group dock switch is off and its note names Classic; back in Mercury the dock is as you left it.
-   Turn Orbit off: "Pinch to open Orbit" greys out; turn it on again: it keeps its old setting. Quit
-   and start again: every choice is still there.
-9. **Tab groups, keys:** with no groups the page says so. (Making groups needs the tab-group
-   interface, so this step needs a build that has it; until then check only that the page opens, is
-   not clipped and shows the note.) With groups: each row has a key cap; click one and type a letter
+   `render_settings_appearance` in light and dark (two layout cards, the switches in order, nothing
+   clipped at the narrowest window). Choose Classic: its Tab bar switch is off and its note names
+   Classic; back in Mercury the tab bar is as you left it. Turn the tab bar off: "Tab bar starts"
+   greys out; turn it on again: it keeps its old setting. Quit and start again: every choice is
+   still there.
+9. **Tab groups, keys:** with no groups the page says so. Make some: right-click a tab in the tab
+   bar's list and choose "New group with this tab". Each row has a key cap; click one and type a letter
    that another group has: the cap turns red, the row names the other group and offers Swap and
    Choose another. Swap exchanges the letters; Choose another changes nothing. Type a digit: "Type a
    letter from A to Z." Type E: an amber note about accent keys appears. Reset gives A, S, D, F, G…
@@ -98,7 +97,7 @@ Open `controls.html`.
 2. With three tabs open, the Window menu lists them; choosing one switches to it.
 3. Press each shortcut once with the page focused, then with the address bar focused: each runs
    exactly once (for example ⌘T opens one tab, not two).
-4. **Mercury Browser → About Mercury Browser**: the version, Servo 0.8.0, the GStreamer version, the
+4. **Mercury Browser → About Mercury Browser**: the version, Servo 0.9.0, the GStreamer version, the
    copyright line and "Began as a fork of Hermes Browser by Kayk Caputo." Both links open in a tab.
 5. The ⋮ menu: the arrow keys move through it, Return chooses, Escape closes it.
 

@@ -134,10 +134,28 @@ impl FormTest {
         }
     }
 
+    /// Clicks the middle of an element like a user does. A picker needs a user activation, which
+    /// `click()` from a script does not give.
+    fn click_element(&self, id: &str) {
+        let coordinate = |script: &str| {
+            let script = format!(
+                "(() => {{ const r = document.getElementById('{id}').getBoundingClientRect(); \
+                 return {script}; }})()"
+            );
+            match self.evaluate(&script) {
+                Some(JSValue::Number(value)) => value as f32,
+                other => panic!("no position for {id}: {other:?}"),
+            }
+        };
+        let point = DevicePoint::new(
+            coordinate("r.x + r.width / 2"),
+            coordinate("r.y + r.height / 2"),
+        );
+        click_at_point(&self.webview, point, MouseButton::Primary);
+    }
+
     fn click_date_input(&self) -> DateTimePicker {
-        // A script activation: the picker path, not the click geometry (clicked by the tests
-        // that need a real activation).
-        self.evaluate("document.getElementById('d').click()");
+        self.click_element("d");
         self.take_picker()
     }
 
@@ -309,7 +327,7 @@ fn show_picker_in_a_cross_origin_iframe_throws_security_error() {
 
 #[test]
 fn time_month_week_datetime_local_each_request_their_kind() {
-    // One page and one engine: each input is clicked from script in turn.
+    // One page and one engine: each input is clicked in turn.
     let test = FormTest::new(
         "<!DOCTYPE html><body style='margin:0'>\
          <input id=t1 type=time value=13:45>\
@@ -323,7 +341,7 @@ fn time_month_week_datetime_local_each_request_their_kind() {
         ("t3", "2026-W47", DateTimeKind::Week),
         ("t4", "2026-11-22T13:45", DateTimeKind::DatetimeLocal),
     ] {
-        test.evaluate(&format!("document.getElementById('{id}').click()"));
+        test.click_element(id);
         let picker = test.take_picker();
         assert_eq!(picker.request().kind, kind, "{id}");
         assert_eq!(picker.request().value, value, "{id}");
@@ -645,4 +663,29 @@ fn fill_refuses_a_retyped_field() {
     test.webview.fill_input(control, "secret".to_owned());
     test.evaluate("1");
     assert_eq!(test.evaluate("p.value"), Some(JSValue::String("on".into())));
+}
+
+/// The press that opens a list also focuses it, and that focus must not close it again.
+#[test]
+fn a_click_on_a_list_opens_it_until_the_focus_leaves() {
+    let test = FormTest::new("<select id=s><option>Mercury<option>Venus</select>");
+    test.click_element("s");
+    let delegate = Rc::clone(&test.delegate);
+    test.servo_test.spin(move || {
+        !delegate
+            .controls_shown
+            .borrow()
+            .iter()
+            .any(|control| matches!(control, EmbedderControl::SelectElement(_)))
+    });
+    assert_eq!(
+        test.evaluate("document.activeElement.id"),
+        Some(JSValue::String("s".into()))
+    );
+    assert_eq!(test.delegate.number_of_controls_hidden.get(), 0);
+
+    test.evaluate("document.activeElement.blur()");
+    let delegate = Rc::clone(&test.delegate);
+    test.servo_test
+        .spin(move || delegate.number_of_controls_hidden.get() == 0);
 }

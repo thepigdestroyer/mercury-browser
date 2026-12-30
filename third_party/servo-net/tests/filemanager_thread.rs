@@ -27,6 +27,7 @@ use crate::create_generic_embedder_proxy_and_receiver;
 #[test]
 fn test_filemanager() {
     let _runtime = init_async_runtime();
+    let _lock = crate::lock_preferences(); // Mercury: see there.
     let mut preferences = Preferences::default();
     preferences.dom_testing_html_input_element_select_files_enabled = true;
     servo_config::prefs::set(preferences);

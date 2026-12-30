@@ -178,7 +178,7 @@ fn an_index_outside_the_list_changes_nothing() {
 #[test]
 fn choosing_leaves_every_other_appearance_setting_alone() {
     let mut start = AppearanceSettings::default();
-    start.tab_groups.dial = false;
+    start.tab_groups.dock = false;
     start.show_home_button = !start.show_home_button;
     for index in 0..selectable().count() {
         let mut settings = start.clone();

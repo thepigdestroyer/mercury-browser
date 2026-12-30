@@ -234,3 +234,41 @@ fn current_is_clamped_to_the_list() {
     assert_eq!(empty.current(), 0);
     assert!(empty.entries().is_empty());
 }
+
+#[test]
+fn a_download_is_not_a_page_to_go_forward_to() {
+    let (page, file) = ("https://a.test/", "https://a.test/file.zip");
+    let mut list = BackList::default();
+    list.set_entries(urls(&[page, file]), 1);
+    assert_eq!(list.page_before(), Some(page));
+
+    // The tab goes back from the download; the engine's list still has it.
+    list.set_download(file.to_owned());
+    list.set_entries(urls(&[page, file]), 0);
+
+    assert!(!list.can_go_forward());
+    assert!(list.download_is_next());
+    assert!(list.popup(Direction::Forward).is_empty());
+    assert_eq!(list.page_before(), None);
+
+    // A page opened after it takes its place in the engine's list.
+    list.set_entries(urls(&[page, "https://b.test/"]), 1);
+    list.set_entries(urls(&[page, "https://b.test/"]), 0);
+    assert!(list.can_go_forward());
+    assert!(!list.download_is_next());
+}
+
+#[test]
+fn an_address_that_was_a_download_can_be_a_page_later() {
+    let (page, file) = ("https://a.test/", "https://a.test/report");
+    let mut list = BackList::default();
+    list.set_entries(urls(&[page, file]), 1);
+    list.set_download(file.to_owned());
+    list.set_entries(urls(&[page, file]), 0);
+
+    list.set_entries(urls(&[page, file]), 1);
+    list.set_entries(urls(&[page, file]), 0);
+
+    assert!(list.can_go_forward());
+    assert_eq!(list.popup(Direction::Forward).rows.len(), 1);
+}

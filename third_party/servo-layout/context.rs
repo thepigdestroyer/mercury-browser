@@ -33,6 +33,7 @@ use webrender_api::units::{DeviceIntSize, DeviceSize};
 
 // Mercury: ED5 (lane txt-1). The table of the counter pass, `counters.rs`.
 use crate::counters::CounterTable;
+use crate::display_list::MaskImageCache;
 
 pub(crate) type CachedImageOrError = Result<CachedImage, ResolveImageError>;
 
@@ -151,6 +152,9 @@ pub(crate) struct ImageResolver {
     // A cache that maps image resources used in CSS (e.g as the `url()` value
     // for `background-image` or `content` property) to the final resolved image data.
     pub resolved_images_cache: Arc<RwLock<HashMap<ServoUrl, CachedImageOrError>>>,
+
+    /// Mercury: the bitmaps made for CSS masks, kept between display lists.
+    pub mask_images: Arc<MaskImageCache>,
 
     /// The current animation timeline value used to properly initialize animating images.
     pub animation_timeline_value: f64,
@@ -310,9 +314,11 @@ impl ImageResolver {
     }
 
     pub(crate) fn queue_svg_element_for_serialization(&self, element: ServoLayoutNode<'_>) {
-        self.pending_svg_elements_for_serialization
-            .lock()
-            .push(element.opaque().into())
+        let element = element.opaque().into();
+        let mut pending = self.pending_svg_elements_for_serialization.lock();
+        if !pending.contains(&element) {
+            pending.push(element);
+        }
     }
 
     pub(crate) fn resolve_image<'a>(

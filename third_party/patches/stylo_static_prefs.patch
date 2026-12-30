@@ -88,6 +88,19 @@ new file mode 100644
 +    }
 +    output.push(INDEX_END_AND_ACCESSORS.to_owned());
 +}
+diff --git a/preferences.toml b/preferences.toml
+--- a/preferences.toml
++++ b/preferences.toml
+@@ -47,7 +47,8 @@
+ "layout.css.line-clamp.enabled" = false
+ "layout.css.margin-rules.enabled" = false
+ "layout.css.marker.restricted" = true
+-"layout.css.masking.enabled" = false
++# Mercury: on, as Mercury's servo-layout paints `mask-image`.
++"layout.css.masking.enabled" = true
+ "layout.css.math-properties.enabled" = false
+ "layout.css.motion-path-url.enabled" = false
+ "layout.css.motion-path.enabled" = false
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs

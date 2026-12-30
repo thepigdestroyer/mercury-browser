@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // SPDX-FileCopyrightText: 2026 Mrinal Joshi and the Mercury Browser contributors
 #![cfg(feature = "test-support")]
-//! The main window's two trees (layout-switch plan, task 5): the tab row, the toolbar, the hub
-//! button, the address field, the page area and the dock band, for the Mercury and the Classic
-//! layout. Rust pushes the layout through the `MainWindow` properties (`push_plan` in the desktop
-//! app); these tests set the same properties directly.
+//! The main window's two trees (layout-switch plan, task 5): the tab row, the toolbar, the address
+//! field, the page area and the tab pill over it, for the Mercury and the Classic layout. Rust
+//! pushes the layout through the `MainWindow` properties (`push_plan` in the desktop app); these
+//! tests set the same properties directly.
 
 mod common;
 
@@ -14,20 +14,13 @@ use std::rc::Rc;
 use common::a11y::{self, Rect, TOLERANCE, node_in, reading_order};
 use i_slint_backend_testing::AccessibleRole as Role;
 use mercury_appearance::Metrics;
-use mercury_settings::DialCorner;
-use mercury_ui::corner_dial::{DIAL_DIAMETER, DIAL_MARGIN, DialGeometry};
-use mercury_ui::ring_bands::fixtures;
-use mercury_ui::ring_geometry::ApproxMetrics;
-use mercury_ui::window_layout::{WindowFeed, WindowRows};
-use mercury_ui::{HubRingBridge, Look, MainWindow, WindowLayout, apply_look};
-use slint::platform::WindowEvent;
+use mercury_ui::tab_pill::{Group, LOOSE, Rows, Tab, TabPill};
+use mercury_ui::{Look, MainWindow, PillBridge, PillPanel, WindowLayout, apply_look};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition};
 
 const WIDTH: f32 = 1180.0;
 const HEIGHT: f32 = 760.0;
-const DOCK_OPEN: f32 = 72.0;
-const DOCK_SHRUNK: f32 = 40.0;
-const HUB_LABEL: &str = "Tab groups, 6 groups, 22 tabs";
 
 /// A window with the layout sizes preset (tab row 46, toolbar 52) shown at `width` x `height`.
 fn layout_window(width: f32, height: f32) -> MainWindow {
@@ -38,42 +31,55 @@ fn layout_window(width: f32, height: f32) -> MainWindow {
     window
 }
 
-/// The Mercury tree: no tab row, the hub button, the dock at its open height.
+/// The Mercury tree: no tab row, the tab pill over the page.
 fn show_mercury(window: &MainWindow) {
     window.set_layout(WindowLayout::Mercury);
     window.set_tab_row_shown(false);
-    window.set_hub_shown(true);
-    window.set_dock_shown(true);
-    window.set_dock_band(DOCK_OPEN);
-    window.set_dial_shown(false);
+    window.set_pill_shown(true);
     window.set_window_controls_inset(0.0);
     window.set_bookmarks_bar_shown(false);
 }
 
-/// The Classic tree: the tab row above the toolbar, no dock, no hub button.
+/// The Classic tree: the tab row above the toolbar, no pill.
 fn show_classic(window: &MainWindow) {
     window.set_layout(WindowLayout::Classic);
     window.set_tab_row_shown(true);
-    window.set_hub_shown(false);
-    window.set_dock_shown(false);
-    window.set_dock_band(0.0);
-    window.set_dial_shown(false);
+    window.set_pill_shown(false);
     window.set_window_controls_inset(0.0);
     window.set_bookmarks_bar_shown(false);
 }
 
-/// Rows for the dock and the dial, and the feed that puts them on the bridges.
-fn fill(window: &MainWindow, area_height: f32) -> WindowFeed {
-    let feed = WindowFeed::install(window, Box::new(ApproxMetrics));
-    let rows = WindowRows {
-        groups: fixtures::mockup_groups(false),
-        tabs: fixtures::mockup_tabs(false),
-        container_width: WIDTH,
-        area: (WIDTH, area_height),
-        ..WindowRows::default()
+/// The pill with `groups` groups of one tab each and a loose tab, which is the current one.
+fn fill(window: &MainWindow, groups: i32) -> TabPill {
+    let bridge = window.global::<PillBridge>();
+    bridge.set_reduce_motion(true);
+    let pill = TabPill::install(&bridge);
+    let tab = |id, group| Tab {
+        id,
+        group,
+        title: format!("Page {id}"),
+        host: "example.com".to_owned(),
+        active: group == LOOSE,
+        ..Tab::default()
     };
-    feed.set_rows(window, &rows);
-    feed
+    let rows = Rows {
+        groups: (1..=groups)
+            .map(|id| Group {
+                id,
+                name: format!("Group {id}"),
+                colour: "brown".to_owned(),
+                key: None,
+            })
+            .collect(),
+        tabs: (1..=groups)
+            .map(|id| tab(id, id))
+            .chain([tab(groups + 1, LOOSE)])
+            .collect(),
+        dark: false,
+        scale: 1.0,
+    };
+    pill.set_rows(&bridge, rows);
+    pill
 }
 
 fn close(a: f32, b: f32) -> bool {
@@ -82,10 +88,6 @@ fn close(a: f32, b: f32) -> bool {
 
 fn rect(window: &MainWindow, role: Role, label: &str) -> Rect {
     node_in(&reading_order(window), role, label).rect()
-}
-
-fn page_bottom(window: &MainWindow) -> f32 {
-    window.get_controls_page_y() + window.get_web_view_height()
 }
 
 #[test]
@@ -111,30 +113,27 @@ fn classic_has_46_plus_52() {
 }
 
 #[test]
-fn the_page_area_height_is_window_minus_rows_and_band() {
+fn the_pill_takes_no_room_from_the_page() {
     let window = layout_window(800.0, 600.0);
     show_mercury(&window);
+    let _pill = fill(&window, 3);
 
-    let open = window.get_web_view_height();
-    assert!(close(open, 600.0 - 52.0 - DOCK_OPEN), "open dock: {open}");
+    let with = window.get_web_view_height();
+    assert!(close(with, 600.0 - 52.0), "with the pill: {with}");
+    window.set_pill_shown(false);
+    let without = window.get_web_view_height();
+    assert!(close(without, 600.0 - 52.0), "without it: {without}");
 
-    window.set_dock_band(DOCK_SHRUNK);
-    let shrunk = window.get_web_view_height();
-    assert!(
-        close(shrunk, 600.0 - 52.0 - DOCK_SHRUNK),
-        "shrunk dock: {shrunk}"
-    );
-
-    window.set_dock_shown(false);
-    window.set_dock_band(0.0);
-    let no_dock = window.get_web_view_height();
-    assert!(close(no_dock, 600.0 - 52.0), "no dock: {no_dock}");
-
-    window.set_dock_shown(true);
-    window.set_dock_band(DOCK_OPEN);
+    window.set_pill_shown(true);
     window.set_chrome_hidden(true);
     let hidden = window.get_web_view_height();
     assert!(close(hidden, 600.0), "chrome hidden: {hidden}");
+    assert!(
+        reading_order(&window)
+            .iter()
+            .all(|node| node.label != "Tab groups"),
+        "the pill goes with the rest of the chrome"
+    );
 }
 
 #[test]
@@ -223,43 +222,64 @@ fn the_address_field_stays_between_240_and_640_in_mercury() {
     }
 }
 
-#[test]
-fn a_click_outside_the_dial_reaches_the_page() {
+fn point_at(window: &MainWindow, x: f32, y: f32) {
+    window.window().dispatch_event(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(x, y),
+    });
+}
+
+fn click(window: &MainWindow, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    point_at(window, x, y);
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+/// The pointer moves that reached the page.
+type Moves = Rc<RefCell<Vec<(f32, f32)>>>;
+
+/// The Mercury window with a page in it, and every pointer move that reached the page.
+fn page_window() -> (MainWindow, Moves) {
     let window = layout_window(WIDTH, HEIGHT);
     show_mercury(&window);
     window.set_is_new_tab(false);
     window.set_web_view_visible(true);
-    window.set_dial_shown(true);
-    let top = window.get_controls_page_y();
-    let height = window.get_web_view_height();
-    let _feed = fill(&window, height);
-
-    let centre = DialGeometry::new(WIDTH, height).centre(DialCorner::default());
-    let received: Rc<RefCell<Vec<(f32, f32)>>> = Rc::default();
+    let received = Moves::default();
     let sink = received.clone();
     window.on_web_view_pointer_moved(move |x, y| sink.borrow_mut().push((x, y)));
+    (window, received)
+}
+
+#[test]
+fn the_pointer_reaches_the_page_everywhere_beside_the_pill() {
+    let (window, received) = page_window();
+    let _pill = fill(&window, 3);
+    let top = window.get_controls_page_y();
+    let height = window.get_web_view_height();
+    let bar = rect(&window, Role::TabList, "Tab groups");
 
     let mut expected = Vec::new();
-    for i in 0..10 {
-        for j in 0..10 {
-            let x = WIDTH * (i as f32 + 0.5) / 10.0;
-            let y = top + height * (j as f32 + 0.5) / 10.0;
-            let (dx, dy) = (x - centre.x, y - top - centre.y);
-            if (dx * dx + dy * dy).sqrt() < DIAL_DIAMETER + DIAL_MARGIN {
-                continue;
+    for i in 0..20 {
+        for j in 0..20 {
+            let x = WIDTH * (i as f32 + 0.5) / 20.0;
+            let y = top + height * (j as f32 + 0.5) / 20.0;
+            let near = x > bar.x - 10.0
+                && x < bar.right() + 10.0
+                && y > bar.y - 10.0
+                && y < bar.bottom() + 10.0;
+            if !near {
+                point_at(&window, x, y);
+                expected.push((x, y - top));
             }
-            window.window().dispatch_event(WindowEvent::PointerMoved {
-                position: LogicalPosition::new(x, y),
-            });
-            expected.push((x, y - top));
         }
     }
 
-    assert!(
-        expected.len() > 50,
-        "the grid samples the page: {}",
-        expected.len()
-    );
+    assert!(expected.len() > 350, "the grid samples the page");
     let received = received.borrow();
     for (x, y) in expected {
         assert!(
@@ -272,22 +292,38 @@ fn a_click_outside_the_dial_reaches_the_page() {
 }
 
 #[test]
-fn the_dock_never_overlaps_the_page() {
-    let window = layout_window(WIDTH, HEIGHT);
-    show_mercury(&window);
-    let _feed = fill(&window, window.get_web_view_height());
+fn a_click_beside_the_open_list_closes_it_and_stays_out_of_the_page() {
+    let (window, _) = page_window();
+    let pill = fill(&window, 3);
+    let bridge = window.global::<PillBridge>();
+    let presses = Rc::new(Cell::new(0));
+    let seen = presses.clone();
+    window.on_web_view_pointer_button(move |_, _, _, _| seen.set(seen.get() + 1));
+    pill.open_tabs(&bridge);
+    slint::platform::update_timers_and_animations();
 
-    let dock = rect(&window, Role::TabList, "Group dock");
-    assert!(
-        dock.y >= page_bottom(&window) - TOLERANCE,
-        "the dock starts at {} but the page ends at {}",
-        dock.y,
-        page_bottom(&window)
+    click(&window, 60.0, 300.0);
+    assert_eq!(bridge.get_panel(), PillPanel::Closed);
+    assert_eq!(presses.get(), 0, "the click only closes the list");
+
+    click(&window, 60.0, 300.0);
+    assert!(presses.get() > 0, "the page has the pointer again");
+}
+
+#[test]
+fn the_pill_floats_over_the_foot_of_the_page() {
+    let (window, _) = page_window();
+    let _pill = fill(&window, 3);
+    let bar = rect(&window, Role::TabList, "Tab groups");
+    let page = Rect::new(
+        0.0,
+        window.get_controls_page_y(),
+        window.get_web_view_width(),
+        window.get_web_view_height(),
     );
-    assert!(
-        dock.bottom() <= HEIGHT + TOLERANCE,
-        "the dock stays in the window"
-    );
+    assert!(page.contains(&bar), "{bar:?} in {page:?}");
+    assert!(close(HEIGHT - bar.bottom(), 24.0), "{bar:?}");
+    assert!(close(bar.x, WIDTH - bar.right()), "centred: {bar:?}");
 }
 
 #[test]
@@ -296,14 +332,14 @@ fn narrow_600_keeps_every_row_inside_the_window() {
 
     let window = layout_window(600.0, HEIGHT);
     show_mercury(&window);
-    let _feed = fill(&window, window.get_web_view_height());
+    let _pill = fill(&window, 14);
     let toolbar = rect(&window, Role::Navigation, "Toolbar");
     assert!(
         window_rect.contains(&toolbar),
         "Mercury toolbar {toolbar:?}"
     );
-    let dock = rect(&window, Role::TabList, "Group dock");
-    assert!(window_rect.contains(&dock), "Mercury dock {dock:?}");
+    let bar = rect(&window, Role::TabList, "Tab groups");
+    assert!(window_rect.contains(&bar), "Mercury tab pill {bar:?}");
 
     show_classic(&window);
     let toolbar = rect(&window, Role::Navigation, "Toolbar");
@@ -313,103 +349,4 @@ fn narrow_600_keeps_every_row_inside_the_window() {
     );
     let strip = rect(&window, Role::TabList, "Tabs");
     assert!(window_rect.contains(&strip), "Classic tab row {strip:?}");
-}
-
-#[test]
-fn hub_button_is_a_button_labelled_by_the_bridge() {
-    let window = layout_window(WIDTH, HEIGHT);
-    show_mercury(&window);
-    window
-        .global::<HubRingBridge>()
-        .set_hub_label(HUB_LABEL.into());
-    let nodes = reading_order(&window);
-    let hub = node_in(&nodes, Role::Button, HUB_LABEL);
-    assert!(hub.enabled, "the hub button is enabled");
-}
-
-#[test]
-fn show_tab_ring_opens_the_popover() {
-    let window = layout_window(WIDTH, HEIGHT);
-    show_mercury(&window);
-    window
-        .global::<HubRingBridge>()
-        .set_hub_label(HUB_LABEL.into());
-    let opened = Rc::new(Cell::new(0));
-    let counter = opened.clone();
-    window
-        .global::<HubRingBridge>()
-        .on_opened(move || counter.set(counter.get() + 1));
-
-    window.invoke_show_tab_ring();
-    assert!(
-        opened.get() > 0,
-        "show-tab-ring opens the popover, which reports opened()"
-    );
-}
-
-// ---- slice B: Orbit and the key card cover the window ---------------------------------------
-
-#[test]
-fn orbit_covers_the_window() {
-    let window = layout_window(WIDTH, HEIGHT);
-    show_mercury(&window);
-    window.set_is_new_tab(false);
-    window.set_web_view_visible(true);
-    node_in(&reading_order(&window), Role::Main, "Page content");
-
-    window.set_orbit_open(true);
-    let nodes = reading_order(&window);
-    let orbit = node_in(&nodes, Role::List, "Orbit");
-    let rect = orbit.rect();
-    assert!(
-        close(rect.x, 0.0)
-            && close(rect.y, 0.0)
-            && close(rect.width, WIDTH)
-            && close(rect.height, HEIGHT),
-        "Orbit is opaque over the whole window: {rect:?}"
-    );
-    assert!(
-        nodes.iter().all(|node| node.role != Role::Main),
-        "the page node is not in the reading order under Orbit"
-    );
-
-    window.set_orbit_open(false);
-    node_in(&reading_order(&window), Role::Main, "Page content");
-}
-
-#[test]
-fn the_orbit_open_change_is_announced_for_the_page_accessibility() {
-    // The page node leaves the tree under Orbit, so the desktop app must stop and restart the
-    // page's accessibility graft around it (`apps/mercury-desktop/src/accessibility.rs`).
-    let window = layout_window(WIDTH, HEIGHT);
-    let seen = Rc::new(RefCell::new(Vec::new()));
-    let record = Rc::clone(&seen);
-    window.on_orbit_open_changed(move |open| record.borrow_mut().push(open));
-
-    window.set_orbit_open(true);
-    // Change handlers run after the event, from the event loop; a test has none.
-    slint::platform::update_timers_and_animations();
-    window.set_orbit_open(false);
-    slint::platform::update_timers_and_animations();
-    assert_eq!(*seen.borrow(), vec![true, false]);
-}
-
-#[test]
-fn the_key_card_covers_the_window_while_the_switcher_bridge_says_so() {
-    let window = layout_window(WIDTH, HEIGHT);
-    show_mercury(&window);
-    let bridge = window.global::<mercury_ui::SwitcherBridge>();
-    assert!(
-        !reading_order(&window)
-            .iter()
-            .any(|node| node.label == "Change keys")
-    );
-    bridge.set_shown(true);
-    node_in(&reading_order(&window), Role::Button, "Change keys");
-    bridge.set_shown(false);
-    assert!(
-        !reading_order(&window)
-            .iter()
-            .any(|node| node.label == "Change keys")
-    );
 }

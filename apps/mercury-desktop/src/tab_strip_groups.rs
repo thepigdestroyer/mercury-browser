@@ -8,15 +8,70 @@
 //! `TabStripMetrics.group-label-width` when the strip is connected: the same number goes into
 //! `tab_rows::chip_offsets` and the strip's own drawing, never two.
 
-use mercury_ui::{BrowserTab, MainWindow, TabStripMetrics, chip_offsets, drop_index, run_starts};
-use slint::{ComponentHandle, Model};
-use talaria_core::BrowserController;
-
-use crate::hub_ring::RowStyle;
+use mercury_appearance::group_colour::{self, GroupColour as PaletteColour};
+use mercury_appearance::{Colour, Scheme};
+use mercury_ui::{
+    BrowserTab, ChromePalette, MainWindow, TabStripMetrics, chip_offsets, drop_index, run_starts,
+};
+use slint::{Color, ComponentHandle, Model};
+use talaria_core::{BrowserController, GroupColour};
 
 /// The width of a group's name chip before its first tab: the one constant. The Slint global
 /// `TabStripMetrics.group-label-width` is set from it, and the slot model uses it.
 pub(crate) const GROUP_LABEL_WIDTH: f32 = 96.0;
+
+/// The window's live colours, which the group labels' swatches are computed from: whatever the
+/// window's `ChromePalette` holds now, in the scheme it shows now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RowStyle {
+    /// The scheme the window shows (`ChromePalette.dark`).
+    dark: bool,
+    /// `ChromePalette.popup-background`: the surface of the tints.
+    surface: Colour,
+    /// `ChromePalette.text`: the ink read on the tints.
+    text: Colour,
+    /// The width of a group's label chip: the live `TabStripMetrics.group-label-width`.
+    chip_width: f32,
+}
+
+impl RowStyle {
+    fn from_window(window: &MainWindow) -> RowStyle {
+        let palette = window.global::<ChromePalette>();
+        let opaque = |colour: Color| Colour::rgb(colour.red(), colour.green(), colour.blue());
+        RowStyle {
+            dark: palette.get_dark(),
+            surface: opaque(palette.get_popup_background()),
+            text: opaque(palette.get_text()),
+            chip_width: 0.0,
+        }
+    }
+}
+
+/// The group's colour in the appearance crate's terms: the preset of the same name, or the custom
+/// colour.
+fn palette_colour(colour: GroupColour) -> PaletteColour {
+    match colour {
+        GroupColour::Preset(preset) => group_colour::preset(preset.name()).map_or_else(
+            || PaletteColour::custom(Colour::hex(0x007c_8088)),
+            PaletteColour::Preset,
+        ),
+        GroupColour::Custom(rgb) => {
+            PaletteColour::custom(Colour::rgb(rgb.red, rgb.green, rgb.blue))
+        }
+    }
+}
+
+/// A group colour's swatch for the label chip: its fill, its tint and its text.
+fn group_swatch(colour: GroupColour, style: &RowStyle) -> (Color, Color, Color) {
+    let scheme = if style.dark {
+        Scheme::Dark
+    } else {
+        Scheme::Light
+    };
+    let swatch = palette_colour(colour).swatch_for_scheme(style.surface, style.text, scheme);
+    let slint = |colour: Colour| Color::from_rgb_u8(colour.r, colour.g, colour.b);
+    (slint(swatch.colour), slint(swatch.tint), slint(swatch.deep))
+}
 
 /// The strip's rows, in strip order, with the Classic group labels.
 pub(crate) fn strip_rows(controller: &BrowserController, style: &RowStyle) -> Vec<BrowserTab> {
@@ -43,7 +98,7 @@ pub(crate) fn strip_rows(controller: &BrowserController, style: &RowStyle) -> Ve
                 .and_then(|id| controller.group(talaria_core::GroupId::new(id)));
             let (colour, tint, deep, name, key) = match named {
                 Some(group) => {
-                    let (colour, tint, deep) = crate::hub_ring::group_swatch(group.colour, style);
+                    let (colour, tint, deep) = group_swatch(group.colour, style);
                     (
                         colour,
                         tint,
@@ -82,7 +137,7 @@ pub(crate) fn strip_rows(controller: &BrowserController, style: &RowStyle) -> Ve
 
 /// The strip's rows for the window now, with the shared chip width and the app's one style.
 pub(crate) fn rows_for(window: &MainWindow, controller: &BrowserController) -> Vec<BrowserTab> {
-    let mut style = crate::layout_switch::rows_style(window);
+    let mut style = RowStyle::from_window(window);
     style.chip_width = chip_width(window);
     strip_rows(controller, &style)
 }

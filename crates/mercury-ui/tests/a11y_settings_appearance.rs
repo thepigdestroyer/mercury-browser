@@ -28,7 +28,7 @@ use mercury_ui::settings_sections::appearance;
 use mercury_ui::settings_sections::section;
 use mercury_ui::{AppearanceUi, SettingsWindow};
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, Model, SharedString};
+use slint::{ComponentHandle, SharedString};
 
 use AccessibleRole as Role;
 
@@ -114,13 +114,9 @@ fn labels(nodes: &[Node], role: Role) -> Vec<&str> {
         .collect()
 }
 
-const SWITCHES: [(&str, Control); 6] = [
-    ("Group dock", Control::Dock),
-    ("Ring from the toolbar hub", Control::Ring),
-    ("Orbit overview", Control::Orbit),
-    ("Pinch to open Orbit", Control::OrbitPinch),
+const SWITCHES: [(&str, Control); 2] = [
+    ("Tab bar", Control::Dock),
     ("Group keys (⌥ + letter)", Control::Keys),
-    ("Corner dial", Control::Dial),
 ];
 
 /// Settings with Classic chosen.
@@ -130,12 +126,11 @@ fn classic() -> AppearanceSettings {
     settings
 }
 
-/// Settings with Orbit and the corner dial off (their pinch and corner dependents keep their values).
-fn orbit_and_dial_off() -> AppearanceSettings {
+/// Settings with the tab bar off; it would start small.
+fn tab_bar_off() -> AppearanceSettings {
     let mut settings = AppearanceSettings::default();
-    assert!(set_choice(&mut settings, Choice::DialCorner, 0));
-    set_switch(&mut settings, Control::Orbit, false);
-    set_switch(&mut settings, Control::Dial, false);
+    assert!(set_choice(&mut settings, Choice::DockStarts, 1));
+    set_switch(&mut settings, Control::Dock, false);
     settings
 }
 
@@ -149,7 +144,7 @@ fn the_mercury_defaults_read_top_to_bottom_as_drawn() {
 
     let nodes = freeze(&window, "settings-appearance-mercury-defaults");
 
-    // Layout, then the six switches in the order of the design, the lists between them.
+    // Layout, then the switches in the order of the design, the list between them.
     let order: Vec<(&str, &str)> = nodes
         .iter()
         .map(|node| (node.role_name(), node.label.as_str()))
@@ -165,15 +160,9 @@ fn the_mercury_defaults_read_top_to_bottom_as_drawn() {
         ("radio-button", "Mercury (default)"),
         ("radio-button", "Classic"),
         ("text", "Tab group controls"),
-        ("switch", "Group dock"),
-        ("combobox", "Dock starts"),
-        ("switch", "Ring from the toolbar hub"),
-        ("switch", "Orbit overview"),
-        ("switch", "Pinch to open Orbit"),
+        ("switch", "Tab bar"),
+        ("combobox", "Tab bar starts"),
         ("switch", "Group keys (⌥ + letter)"),
-        ("switch", "Corner dial"),
-        ("combobox", "Dial corner"),
-        ("combobox", "Memory for Orbit previews"),
     ];
     let places: Vec<usize> = expected
         .iter()
@@ -186,12 +175,12 @@ fn the_mercury_defaults_read_top_to_bottom_as_drawn() {
     // The closing line is last, and the live interface has no note above "Layout".
     let last = nodes.last().expect("the section reads something");
     assert_eq!(last.role, Role::Text);
-    assert!(last.label.starts_with("Classic keeps every control above"));
+    assert!(last.label.starts_with("Group keys work in both layouts"));
     assert_eq!(nodes[0].label, "Layout");
 }
 
 #[test]
-fn classic_chosen_selects_its_card_and_reads_the_classic_dock_note() {
+fn classic_chosen_selects_its_card_and_reads_the_classic_tab_bar_note() {
     let (window, _) = appearance_window(&classic(), true, WIDE);
 
     let nodes = freeze(&window, "settings-appearance-classic");
@@ -204,34 +193,25 @@ fn classic_chosen_selects_its_card_and_reads_the_classic_dock_note() {
         find(&nodes, Role::RadioButton, "Mercury (default)").checked,
         Some(false)
     );
-    let dock = find(&nodes, Role::Switch, "Group dock");
+    let bar = find(&nodes, Role::Switch, "Tab bar");
+    assert_eq!(bar.checked, Some(false), "off by default in Classic");
     assert_eq!(
-        dock.checked,
-        Some(false),
-        "Classic's dock is off by default"
-    );
-    assert_eq!(
-        dock.description,
-        "Optional in Classic: a dock under the tab strip. Off unless you turn it on."
+        bar.description,
+        "Optional in Classic, which has the tab strip. Off unless you turn it on."
     );
 }
 
 #[test]
-fn orbit_and_the_dial_off_grey_their_dependents_and_keep_their_values() {
-    let (window, _) = appearance_window(&orbit_and_dial_off(), true, WIDE);
+fn the_tab_bar_off_greys_how_it_starts_and_keeps_the_choice() {
+    let (window, _) = appearance_window(&tab_bar_off(), true, WIDE);
 
-    let nodes = freeze(&window, "settings-appearance-orbit-and-dial-off");
+    let nodes = freeze(&window, "settings-appearance-tab-bar-off");
 
-    let pinch = find(&nodes, Role::Switch, "Pinch to open Orbit");
-    assert!(!pinch.enabled, "greyed while Orbit is off");
-    assert_eq!(pinch.checked, Some(true), "and keeping its value");
-    let corner = find(&nodes, Role::Combobox, "Dial corner");
-    assert!(!corner.enabled, "greyed while the dial is off");
-    assert_eq!(corner.value, "Top left", "and keeping its corner");
+    let starts = find(&nodes, Role::Combobox, "Tab bar starts");
+    assert!(!starts.enabled, "greyed while the tab bar is off");
+    assert_eq!(starts.value, "Small", "and keeping its choice");
     for (label, _) in SWITCHES {
-        let node = find(&nodes, Role::Switch, label);
-        let greyed = label == "Pinch to open Orbit";
-        assert_eq!(node.enabled, !greyed, "{label}");
+        assert!(find(&nodes, Role::Switch, label).enabled, "{label}");
     }
 }
 
@@ -266,10 +246,7 @@ fn every_control_has_a_label_and_the_roles_are_the_ones_the_design_asks_for() {
         labels(&nodes, Role::Switch),
         SWITCHES.map(|(label, _)| label)
     );
-    assert_eq!(
-        labels(&nodes, Role::Combobox),
-        ["Dock starts", "Dial corner", "Memory for Orbit previews"]
-    );
+    assert_eq!(labels(&nodes, Role::Combobox), ["Tab bar starts"]);
     // Nothing is exposed as a bare image, a button or a checkbox: the drawings and the marks are
     // hidden, and each control says everything in its label and description.
     for role in [Role::Image, Role::Button, Role::Checkbox] {
@@ -278,10 +255,7 @@ fn every_control_has_a_label_and_the_roles_are_the_ones_the_design_asks_for() {
     // Cards carry their place in the group and their description; switches their note.
     let mercury = find(&nodes, Role::RadioButton, "Mercury (default)");
     assert_eq!(mercury.item, Some((0, 2)));
-    assert_eq!(
-        mercury.description,
-        "Toolbar on top, group dock at the bottom"
-    );
+    assert_eq!(mercury.description, "Toolbar on top, tab bar over the page");
     let classic = find(&nodes, Role::RadioButton, "Classic");
     assert_eq!(classic.item, Some((1, 2)));
     assert_eq!(classic.description, "Tabs in the title strip, group labels");
@@ -295,8 +269,8 @@ fn every_control_has_a_label_and_the_roles_are_the_ones_the_design_asks_for() {
         "Assign letters in Tab groups."
     );
     assert_eq!(
-        find(&nodes, Role::Combobox, "Memory for Orbit previews").value,
-        "128 MB"
+        find(&nodes, Role::Combobox, "Tab bar starts").value,
+        "Full size"
     );
 }
 
@@ -382,13 +356,11 @@ fn the_lists_report_their_name_and_index_and_a_name_this_version_does_not_know_i
     let ui = window.global::<AppearanceUi>();
 
     ui.invoke_chosen("dock-starts".into(), 1);
-    ui.invoke_chosen("dial-corner".into(), 2);
-    ui.invoke_chosen("snapshot-cap".into(), 4);
     ui.invoke_chosen("layout".into(), 1);
-    ui.invoke_toggled("orbit-pinch".into(), false);
+    ui.invoke_toggled("keys".into(), false);
     // Unknown names and a negative index reach nobody.
     ui.invoke_chosen("no-such-list".into(), 0);
-    ui.invoke_chosen("snapshot-cap".into(), -1);
+    ui.invoke_chosen("dock-starts".into(), -1);
     ui.invoke_toggled("show-home-button".into(), true);
     ui.invoke_toggled(SharedString::new(), true);
 
@@ -396,54 +368,9 @@ fn the_lists_report_their_name_and_index_and_a_name_this_version_does_not_know_i
         taken(&actions),
         [
             AppearanceAction::Choice(Choice::DockStarts, 1),
-            AppearanceAction::Choice(Choice::DialCorner, 2),
-            AppearanceAction::Choice(Choice::SnapshotCap, 4),
             AppearanceAction::Choice(Choice::Layout, 1),
-            AppearanceAction::Switch(Control::OrbitPinch, false),
+            AppearanceAction::Switch(Control::Keys, false),
         ]
-    );
-}
-
-#[test]
-fn a_disabled_control_refuses_its_own_action_and_keeps_its_value() {
-    let (window, actions) = appearance_window(&orbit_and_dial_off(), true, WIDE);
-
-    // Pressed through the accessibility action (what VoiceOver does), the greyed pinch switch
-    // does nothing: no report, no change of state.
-    press(&window, Role::Switch, "Pinch to open Orbit");
-    assert!(taken(&actions).is_empty());
-    let after = read(&window);
-    let pinch = find(&after, Role::Switch, "Pinch to open Orbit");
-    assert_eq!(pinch.checked, Some(true));
-    assert!(!pinch.enabled);
-
-    // And a click on it too.
-    pinch.handle.mock_single_click(PointerEventButton::Left);
-    assert!(taken(&actions).is_empty());
-    assert_eq!(
-        find(&read(&window), Role::Switch, "Pinch to open Orbit").checked,
-        Some(true)
-    );
-
-    // The lists under a switch that is off are disabled too; the model fills them again once
-    // the switch is on (the desktop refills after each report).
-    let dock_off = {
-        let mut settings = AppearanceSettings::default();
-        set_switch(&mut settings, Control::Dock, false);
-        settings
-    };
-    let (window, _) = appearance_window(&dock_off, true, WIDE);
-    let nodes = read(&window);
-    assert!(!find(&nodes, Role::Combobox, "Dock starts").enabled);
-    assert!(find(&nodes, Role::Combobox, "Memory for Orbit previews").enabled);
-    // Switching the parent back on enables the pinch switch again, and it works.
-    let (window, actions) = appearance_window(&AppearanceSettings::default(), true, WIDE);
-    let nodes = read(&window);
-    assert!(find(&nodes, Role::Switch, "Pinch to open Orbit").enabled);
-    press(&window, Role::Switch, "Pinch to open Orbit");
-    assert_eq!(
-        taken(&actions),
-        [AppearanceAction::Switch(Control::OrbitPinch, false)]
     );
 }
 
@@ -452,7 +379,7 @@ fn a_click_in_the_reported_rectangle_does_what_the_default_action_does() {
     let (window, actions) = defaults();
     let all = read(&window);
 
-    find(&all, Role::Switch, "Ring from the toolbar hub")
+    find(&all, Role::Switch, "Group keys (⌥ + letter)")
         .handle
         .mock_single_click(PointerEventButton::Left);
     find(&all, Role::RadioButton, "Classic")
@@ -462,7 +389,7 @@ fn a_click_in_the_reported_rectangle_does_what_the_default_action_does() {
     assert_eq!(
         taken(&actions),
         [
-            AppearanceAction::Switch(Control::Ring, false),
+            AppearanceAction::Switch(Control::Keys, false),
             AppearanceAction::Choice(Choice::Layout, 1)
         ]
     );
@@ -499,29 +426,24 @@ fn a_focused_card_is_chosen_with_space_and_a_focused_switch_with_space_or_return
         [AppearanceAction::Choice(Choice::Layout, 1)]
     );
 
-    // The Group dock switch is the third stop.
+    // The Tab bar switch is the third stop.
     let (window, actions) = defaults();
     press_keys(&window, &[TAB; TABS_TO_FIRST_CARD + 2]);
     press_keys(&window, &["\n"]);
     assert_eq!(
         taken(&actions),
         [AppearanceAction::Switch(Control::Dock, false)],
-        "Return turned the dock off"
+        "Return turned the tab bar off"
     );
 
-    // With Orbit off its pinch switch is greyed and Tab skips it: Dock, Starts, Ring, Orbit,
-    // then Group keys.
-    let (window, actions) = appearance_window(&orbit_and_dial_off(), true, WIDE);
-    press_keys(&window, &[TAB; TABS_TO_FIRST_CARD + 5]);
-    press_keys(&window, &[" "]);
+    // With the tab bar off its list is greyed, and Tab skips it.
+    let (window, actions) = appearance_window(&tab_bar_off(), true, WIDE);
+    press_keys(&window, &[TAB; TABS_TO_FIRST_CARD + 2]);
     press_keys(&window, &[TAB, " "]);
     assert_eq!(
         taken(&actions),
-        [
-            AppearanceAction::Switch(Control::Orbit, true),
-            AppearanceAction::Switch(Control::Keys, false)
-        ],
-        "Tab went from Orbit to Group keys, past the greyed pinch switch"
+        [AppearanceAction::Switch(Control::Keys, false)],
+        "Tab went from the tab bar to Group keys, past the greyed list"
     );
 }
 // ---------------------------------------------------------------------------------------------
@@ -537,34 +459,20 @@ fn global_as_panel(window: &SettingsWindow) -> LayoutPanel {
         dock: ui.get_dock(),
         dock_note: ui.get_dock_note().to_string(),
         dock_starts_index: index(ui.get_dock_starts_index()),
-        ring: ui.get_ring(),
-        orbit: ui.get_orbit(),
-        orbit_pinch: ui.get_orbit_pinch(),
-        orbit_pinch_enabled: ui.get_orbit_pinch_enabled(),
         keys: ui.get_keys(),
-        dial: ui.get_dial(),
-        dial_corner_index: index(ui.get_dial_corner_index()),
-        dial_corner_enabled: ui.get_dial_corner_enabled(),
-        snapshot_cap_choices: ui
-            .get_snapshot_cap_choices()
-            .iter()
-            .map(|text| text.to_string())
-            .collect(),
-        snapshot_cap_index: index(ui.get_snapshot_cap_index()),
         note: ui.get_note().to_string(),
     }
 }
 
 #[test]
 fn fill_puts_every_value_of_the_panel_in_the_global_and_a_second_fill_replaces_them() {
-    let mut odd = classic();
-    odd.tab_groups.snapshot_cap_mb = 200;
-    set_switch(&mut odd, Control::Dock, true);
+    let mut both = classic();
+    set_switch(&mut both, Control::Dock, true);
     for settings in [
         AppearanceSettings::default(),
         classic(),
-        orbit_and_dial_off(),
-        odd,
+        tab_bar_off(),
+        both,
     ] {
         for live in [true, false] {
             let (window, _) = appearance_window(&settings, live, WIDE);
@@ -578,12 +486,12 @@ fn fill_puts_every_value_of_the_panel_in_the_global_and_a_second_fill_replaces_t
 
     // A section that was used and is then filled again shows the new settings, not its own.
     let (window, _) = defaults();
-    press(&window, Role::Switch, "Group dock");
+    press(&window, Role::Switch, "Tab bar");
     press(&window, Role::RadioButton, "Classic");
     let panel = layout_panel(&AppearanceSettings::default(), true);
     appearance::fill(&window, &panel);
     let nodes = read(&window);
-    assert_eq!(find(&nodes, Role::Switch, "Group dock").checked, Some(true));
+    assert_eq!(find(&nodes, Role::Switch, "Tab bar").checked, Some(true));
     assert_eq!(
         find(&nodes, Role::RadioButton, "Mercury (default)").checked,
         Some(true)
@@ -592,21 +500,12 @@ fn fill_puts_every_value_of_the_panel_in_the_global_and_a_second_fill_replaces_t
 }
 
 #[test]
-fn the_odd_memory_value_is_listed_and_selected_and_the_dock_note_names_the_layout() {
-    let mut settings = AppearanceSettings::default();
-    settings.tab_groups.snapshot_cap_mb = 200;
-    let (window, _) = appearance_window(&settings, true, WIDE);
-    let all = read(&window);
+fn the_tab_bars_note_says_what_it_is_in_the_mercury_layout() {
+    let (window, _) = defaults();
     assert_eq!(
-        find(&all, Role::Combobox, "Memory for Orbit previews").value,
-        "200 MB"
+        find(&read(&window), Role::Switch, "Tab bar").description,
+        "A planet for each tab group, at the bottom of the page. It gets smaller while you scroll or type."
     );
-    assert_eq!(
-        find(&all, Role::Switch, "Group dock").description,
-        "Bottom of the window. × shrinks it to a capsule; it never hides by itself."
-    );
-    let ui = window.global::<AppearanceUi>();
-    assert_eq!(ui.get_snapshot_cap_choices().row_count(), 7);
 }
 
 // ---------------------------------------------------------------------------------------------

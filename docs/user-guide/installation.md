@@ -78,7 +78,7 @@ Checking a download is optional, and takes a minute. Every release lists these f
 | `Mercury-Browser-<version>-macos-arm64.dmg` | The macOS disk image |
 | `mercury-browser-linux-x86_64.tar.gz` | A Linux x86-64 preview archive, for testing; on Linux the way to run Mercury is still the source build below |
 | `Mercury-Browser-<version>-lgpl-sources.tar` | The source of the LGPL libraries bundled in the macOS app |
-| `update.json` and `update.json.minisig` | A manifest of the release and its signature, for a future update check |
+| `update.json` and `update.json.minisig` | A manifest of the release and its signature, which **Check for updates** verifies |
 | `SHA256SUMS`, and a `.sha256` file next to each download | Checksums |
 
 **Check the checksum.** Put the file and its `.sha256` file in one folder and run the command for your system. It prints `OK` when the file is the one that was uploaded:
@@ -107,7 +107,7 @@ gh attestation verify Mercury-Browser-0.2.0-macos-arm64.dmg --repo thepigdestroy
 
 It prints the verification result and exits with an error if there is no matching attestation for the file. The `.sha256` files, `update.json.minisig` and `SHA256SUMS` itself are not attested, and you need none of them to install Mercury. An attestation says where a file came from, not that the software is free of faults or that the repository is trustworthy.
 
-**About `update.json.minisig`.** It is the minisign signature of `update.json`, made with the release signing key compiled into Mercury Browser (`apps/mercury-desktop/resources/update-key.pub`). When you click **Check for Updates…** in **About Mercury Browser**, Mercury downloads both files over HTTPS, verifies the minisign signature and version monotonicity against its embedded public key(s), and opens the verified release download link if a newer version is available. You do not need either file to install Mercury manually.
+**About `update.json.minisig`.** It is the minisign signature of `update.json`, made with the release signing key compiled into Mercury Browser (`apps/mercury-desktop/resources/update-key.pub`). When you click **Check for updates** in **About Mercury Browser**, Mercury downloads both files over HTTPS, verifies the minisign signature and version monotonicity against its embedded public key(s), and opens the verified release download link if a newer version is available. You do not need either file to install Mercury manually.
 
 ## Linux
 

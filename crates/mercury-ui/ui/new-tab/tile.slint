@@ -31,22 +31,26 @@ export component NewTabTile inherits Rectangle {
     VerticalLayout {
         spacing: 7px;
 
-        Rectangle {
-            width: 60px;
-            height: 60px;
-            border-radius: 14px;
-            border-width: 1px;
-            border-color: touch.has-hover ? ChromePalette.accent : ChromePalette.field-border;
-            background: touch.has-hover ? ChromePalette.button-hover : ChromePalette.field-background;
+        HorizontalLayout {
+            alignment: center;
 
-            Text {
-                text: root.data.initial;
-                color: ChromePalette.text;
-                font-size: 22px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                accessible-role: none;
+            Rectangle {
+                width: 60px;
+                height: 60px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: touch.has-hover ? ChromePalette.accent : ChromePalette.field-border;
+                background: touch.has-hover ? ChromePalette.button-hover : ChromePalette.field-background;
+
+                Text {
+                    text: root.data.initial;
+                    color: ChromePalette.text;
+                    font-size: 22px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
             }
         }
 
