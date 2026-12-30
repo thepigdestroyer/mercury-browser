@@ -10043,6 +10043,31 @@ diff --git a/flow/inline/text_run.rs b/flow/inline/text_run.rs
      /// Map a range in the originating `TextRun`'s DOM node text into the range in the
      /// `TextRun`'s layout transformed (by white space collapse and `text-transform`)
      /// text.
+diff --git a/formatting_contexts.rs b/formatting_contexts.rs
+--- a/formatting_contexts.rs
++++ b/formatting_contexts.rs
+@@ -148,6 +148,11 @@
+         // current layout and not the set that was calculated during previous layouts.
+         self.base.base_fragment_info = node_and_style_info.into();
+
++        // Mercury: a table cell stays one, or its content loses `vertical-align`.
++        let was_table_cell = matches!(
++            &self.contents,
++            IndependentFormattingContextContents::Flow(context) if context.is_table_cell
++        );
+         self.contents = Self::construct_contents(
+             layout_context,
+             node_and_style_info,
+@@ -156,6 +161,9 @@
+             contents,
+             self.propagated_data,
+         );
++        if let IndependentFormattingContextContents::Flow(context) = &mut self.contents {
++            context.is_table_cell = was_table_cell;
++        }
+
+         self.base.clear_fragments_and_dirty_fragment_cache();
+         *self.base.cached_inline_content_size.borrow_mut() = None;
 diff --git a/fragment_tree/fragment.rs b/fragment_tree/fragment.rs
 --- a/fragment_tree/fragment.rs
 +++ b/fragment_tree/fragment.rs

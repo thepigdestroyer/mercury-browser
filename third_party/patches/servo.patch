@@ -5011,7 +5011,7 @@ diff --git a/tests/mercury_paint.rs b/tests/mercury_paint.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_paint.rs
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,229 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -5219,6 +5219,27 @@ new file mode 100644
 +    let image = page.screenshot();
 +    assert_color(&image, 20, 20, GREEN);
 +    assert_color(&image, 70, 20, BLUE);
++}
++
++#[test]
++fn test_table_cell_stays_centred_when_a_script_replaces_its_content() {
++    let page = Page::open(
++        "table { border-collapse: collapse } tr { height: 60px } td { padding: 0; width: 40px } \
++         td div { position: static; height: 20px }",
++        "<table><tr><td id=cell><div style='background: red'></div></td></tr></table>",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 10, WHITE);
++    assert_color(&image, 20, 30, RED);
++    assert_color(&image, 20, 50, WHITE);
++
++    page.run(
++        "document.getElementById('cell').innerHTML = \"<div style='background: blue'></div>\"",
++    );
++    let image = page.screenshot();
++    assert_color(&image, 20, 10, WHITE);
++    assert_color(&image, 20, 30, BLUE);
++    assert_color(&image, 20, 50, WHITE);
 +}
 diff --git a/tests/mercury_permissions_policy.rs b/tests/mercury_permissions_policy.rs
 new file mode 100644

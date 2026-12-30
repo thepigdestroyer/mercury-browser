@@ -206,3 +206,24 @@ fn test_svg_sprite_takes_the_color_of_where_it_is_used() {
     assert_color(&image, 20, 20, GREEN);
     assert_color(&image, 70, 20, BLUE);
 }
+
+#[test]
+fn test_table_cell_stays_centred_when_a_script_replaces_its_content() {
+    let page = Page::open(
+        "table { border-collapse: collapse } tr { height: 60px } td { padding: 0; width: 40px } \
+         td div { position: static; height: 20px }",
+        "<table><tr><td id=cell><div style='background: red'></div></td></tr></table>",
+    );
+    let image = page.screenshot();
+    assert_color(&image, 20, 10, WHITE);
+    assert_color(&image, 20, 30, RED);
+    assert_color(&image, 20, 50, WHITE);
+
+    page.run(
+        "document.getElementById('cell').innerHTML = \"<div style='background: blue'></div>\"",
+    );
+    let image = page.screenshot();
+    assert_color(&image, 20, 10, WHITE);
+    assert_color(&image, 20, 30, BLUE);
+    assert_color(&image, 20, 50, WHITE);
+}

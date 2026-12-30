@@ -463,6 +463,15 @@ tasks that fill them in are named in each entry.
 - **Tested by:** `test_inline_svg_is_painted_again_when_its_style_changes` in the same file.
 - **Drop when:** Servo lays out inline SVG itself.
 
+### A table cell keeps its `vertical-align` when its content changes
+- **Where:** `IndependentFormattingContext::rebuild` in `formatting_contexts.rs`.
+- **What:** a rebuilt context keeps `is_table_cell`, which `construct_contents` always sets to false.
+- **Why:** when a script replaced a cell's content, the new content moved to the top of the cell. GitHub's file list
+  does this for every commit message and date.
+- **Tested by:** `test_table_cell_stays_centred_when_a_script_replaces_its_content` in
+  `third_party/servo/tests/mercury_paint.rs`.
+- **Drop when:** Servo keeps the flag itself.
+
 ## Removing this directory
 Remove the `[patch.crates-io]` entry in the root `Cargo.toml`, the entry in
 `third_party/vendor.toml`, `third_party/patches/servo-layout.patch` and this directory

@@ -148,6 +148,11 @@ impl IndependentFormattingContext {
         // current layout and not the set that was calculated during previous layouts.
         self.base.base_fragment_info = node_and_style_info.into();
 
+        // Mercury: a table cell stays one, or its content loses `vertical-align`.
+        let was_table_cell = matches!(
+            &self.contents,
+            IndependentFormattingContextContents::Flow(context) if context.is_table_cell
+        );
         self.contents = Self::construct_contents(
             layout_context,
             node_and_style_info,
@@ -156,6 +161,9 @@ impl IndependentFormattingContext {
             contents,
             self.propagated_data,
         );
+        if let IndependentFormattingContextContents::Flow(context) = &mut self.contents {
+            context.is_table_cell = was_table_cell;
+        }
 
         self.base.clear_fragments_and_dirty_fragment_cache();
         *self.base.cached_inline_content_size.borrow_mut() = None;
