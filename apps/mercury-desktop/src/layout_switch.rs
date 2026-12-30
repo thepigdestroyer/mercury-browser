@@ -279,10 +279,18 @@ pub(crate) fn sync_rows(window: &MainWindow) {
 pub(crate) fn window_resized(window: &MainWindow) {
     sync_rows(window);
     #[cfg(target_os = "macos")]
-    if window.get_window_controls_inset() > 0.0
-        && window.get_layout() == mercury_ui::WindowLayout::Mercury
-    {
-        chrome::centre_traffic_lights(push::toolbar_height(window));
+    if window.get_window_controls_inset() > 0.0 {
+        chrome::centre_traffic_lights(push::controls_row_height(window));
+    }
+}
+
+/// Makes room for the traffic lights and centres them once the `NSWindow` is known, which it is not
+/// yet when the first plan is pushed.
+#[cfg(target_os = "macos")]
+pub(crate) fn window_known(window: &MainWindow) {
+    if window.get_window_controls_inset() > 0.0 {
+        window.set_window_controls_inset(chrome::controls_inset());
+        chrome::centre_traffic_lights(push::controls_row_height(window));
     }
 }
 

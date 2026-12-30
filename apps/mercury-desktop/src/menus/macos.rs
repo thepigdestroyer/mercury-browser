@@ -250,6 +250,14 @@ pub(super) fn remember_browser_window(window: &MainWindow) {
         .flatten();
     if let Some(ns_window) = ns_window {
         BROWSER_WINDOW.with(|browser| browser.replace(Some(ns_window)));
+        // Deferred, because this runs inside a winit event.
+        let weak = slint::ComponentHandle::as_weak(window);
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let _slint = crate::callback_scope::InSlintCallback::enter();
+            if let Some(window) = weak.upgrade() {
+                crate::layout_switch::window_known(&window);
+            }
+        });
     }
 }
 

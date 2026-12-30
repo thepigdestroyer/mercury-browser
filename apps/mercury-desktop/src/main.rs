@@ -681,8 +681,18 @@ fn select_hardware_accelerated_backend(
                 options.is_automated(),
                 layout_switch::native_title_bar_from_env(),
             );
+        // The hook runs for every window. Only the browser window, which is the first, leaves room
+        // for the traffic lights; Settings and the others keep the system's title bar, which is
+        // see-through unless the window is opaque.
+        let integrated = std::cell::Cell::new(integrated);
         selector
             .with_winit_window_attributes_hook(move |attributes| {
+                let integrated = integrated.take();
+                let attributes = if cfg!(target_os = "macos") && !integrated {
+                    attributes.with_transparent(false)
+                } else {
+                    attributes
+                };
                 layout_switch::apply_title_bar_attributes(attributes, integrated)
             })
             .select()

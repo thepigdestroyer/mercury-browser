@@ -839,7 +839,15 @@ impl SettingsHandle {
             Theme::Dark => Some(winit::window::Theme::Dark),
         };
         let applied = window.window().with_winit_window(|native| {
+            // The browser window reports a change of the application's theme unless it has a theme
+            // of its own, so it has one whenever the application's changes.
+            if native_theme.is_none() {
+                set_application_theme(None);
+            }
             native.set_theme(native_theme);
+            if native_theme.is_some() {
+                set_application_theme(native_theme);
+            }
             native.theme()
         });
         match applied {
@@ -883,6 +891,28 @@ impl SettingsHandle {
         }
     }
 }
+
+/// Gives the title bars of the other windows (Settings, About and so on) the chosen theme.
+#[cfg(target_os = "macos")]
+fn set_application_theme(theme: Option<winit::window::Theme>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSAppearance, NSApplication};
+    use objc2_foundation::NSString;
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let appearance = theme.and_then(|theme| {
+        NSAppearance::appearanceNamed(&NSString::from_str(match theme {
+            winit::window::Theme::Light => "NSAppearanceNameAqua",
+            winit::window::Theme::Dark => "NSAppearanceNameDarkAqua",
+        }))
+    });
+    NSApplication::sharedApplication(main_thread).setAppearance(appearance.as_deref());
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_application_theme(_theme: Option<winit::window::Theme>) {}
 
 // passwords-ui
 /// Whether the settings let the browser offer to save a password for `origin` (serialised, as

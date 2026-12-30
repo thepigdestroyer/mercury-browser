@@ -81,16 +81,37 @@ fn traffic_light_width() -> Option<f32> {
     (right > 0.0).then_some(right as f32 + 14.0)
 }
 
+#[cfg(target_os = "macos")]
+thread_local! {
+    /// The height of the chrome row the traffic lights are centred in.
+    static ROW_HEIGHT: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    /// Set while the traffic lights are being placed, which AppKit reports like its own moves.
+    static PLACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether they are to be placed on the next turn of the event loop.
+    static SCHEDULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether AppKit's moves are being followed.
+    static FOLLOWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Centres the traffic lights in the first chrome row, which is taller than the title bar AppKit
-/// lays them out for. AppKit puts them back whenever the window is resized, so this runs again
-/// after every resize.
+/// lays them out for. AppKit puts them back when the window is resized or its title changes, so
+/// its moves are followed from the first call on.
 #[cfg(target_os = "macos")]
 pub(crate) fn centre_traffic_lights(row_height: f32) {
+    ROW_HEIGHT.set(Some(row_height));
+    place_traffic_lights();
+}
+
+#[cfg(target_os = "macos")]
+fn place_traffic_lights() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
-    if MainThreadMarker::new().is_none() {
+    if MainThreadMarker::new().is_none() || PLACING.get() {
         return;
     }
+    let Some(row_height) = ROW_HEIGHT.get() else {
+        return;
+    };
     let Some(window): Option<objc2::rc::Retained<NSWindow>> = crate::menus::browser_window() else {
         return;
     };
@@ -110,7 +131,12 @@ pub(crate) fn centre_traffic_lights(row_height: f32) {
     let Some(container) = container else {
         return;
     };
+    if !FOLLOWING.replace(true) {
+        follow_frame(&container);
+        follow_frame(&close);
+    }
 
+    PLACING.set(true);
     let button_height = close.frame().size.height;
     let height = title_bar_height(f64::from(row_height), button_height);
     let mut frame = container.frame();
@@ -129,6 +155,52 @@ pub(crate) fn centre_traffic_lights(row_height: f32) {
             view.setFrameOrigin(origin);
         }
     }
+    PLACING.set(false);
+}
+
+/// Places the traffic lights again whenever AppKit changes the frame of `view`.
+#[cfg(target_os = "macos")]
+fn follow_frame(view: &objc2_app_kit::NSView) {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSString;
+
+    let Some(class) = AnyClass::get(c"NSNotificationCenter") else {
+        return;
+    };
+    // SAFETY: `+defaultCenter` takes no arguments and returns the shared centre.
+    let center: Option<Retained<AnyObject>> = unsafe { msg_send![class, defaultCenter] };
+    let Some(center) = center else {
+        return;
+    };
+    view.setPostsFrameChangedNotifications(true);
+    let name = NSString::from_str("NSViewFrameDidChangeNotification");
+    // Placed after AppKit's layout pass, which would put them back once more.
+    let block = RcBlock::new(|_notification: NonNull<AnyObject>| {
+        if !PLACING.get() && !SCHEDULED.replace(true) {
+            slint::Timer::single_shot(std::time::Duration::ZERO, || {
+                SCHEDULED.set(false);
+                place_traffic_lights();
+            });
+        }
+    });
+    // SAFETY: `-addObserverForName:object:queue:usingBlock:` takes a notification name, an
+    // optional sender, an optional queue (nil: the block runs on the posting thread, which is the
+    // main thread for views) and a block `void (^)(NSNotification *)`, which the centre copies.
+    // The observer it returns is never removed: the browser window lives as long as the app.
+    let _observer: Option<Retained<AnyObject>> = unsafe {
+        msg_send![
+            &*center,
+            addObserverForName: &*name,
+            object: view,
+            queue: None::<&AnyObject>,
+            usingBlock: &*block
+        ]
+    };
 }
 
 /// The title bar height that puts buttons standing on its bottom edge in the middle of the row.

@@ -119,6 +119,7 @@ mercury-iconset = { path = "../../crates/mercury-iconset" }
 objc2 = "0.6.3"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSAppearance",
     "NSApplication",
     "NSGraphics",
     "NSResponder",
