@@ -431,6 +431,11 @@ fn c07_seek_with_only_an_init_segment_then_append() {
         // The segment at 2 s to 4 s is in: the pipeline prerolls on its first frame (which `playbin3` shows
         // for the segment that starts at 0, so the sink would wait for 2 s of running time), and the seek
         // the player repeats is then accepted.
+        // GstPlay holds a seek until the pipeline is paused. `playbin3` may accept one earlier, while it is
+        // still building its sinks, and then never prerolls.
+        rig.wait_until(common::budget(10), "the pipeline to preroll", |rig| {
+            rig.is_paused_or_playing()
+        });
         let flushes = rig.video_stats().lock().unwrap().flushes;
         rig.wait_until(
             common::budget(10),
