@@ -304,10 +304,36 @@ impl Rig {
         }
     }
 
+    /// Waits for the end of the stream, see `wait_next_eos`.
     pub fn wait_eos(&self, timeout: Duration) {
-        self.wait_until(timeout, "end of stream", |rig| {
-            rig.bus_log.lock().unwrap().eos > 0
+        self.wait_next_eos(0, timeout);
+    }
+
+    /// Waits for an end of the stream after the first `seen` ones. GStreamer before 1.22 can lose it, about once in 8,000
+    /// runs: `decodebin3` ends a track in two steps, and the pad between them can drop the second one (fixed upstream in
+    /// 605cb6a4d). This then panics with `LostEnd`, and `watchdog` runs the test again.
+    pub fn wait_next_eos(&self, seen: u32, timeout: Duration) {
+        let (major, minor, ..) = gst::version();
+        let can_lose_it = (major, minor) < (1, 22);
+        let time_is_up = Instant::now() + timeout;
+        let arrived = |rig: &Rig| rig.bus_log.lock().unwrap().eos > seen;
+        self.wait_until(timeout + Duration::from_secs(1), "end of stream", |rig| {
+            arrived(rig) || (can_lose_it && Instant::now() >= time_is_up && rig.source_has_ended())
         });
+        if !arrived(self) {
+            std::panic::resume_unwind(Box::new(LostEnd));
+        }
+    }
+
+    /// Whether the source has sent the end of every track.
+    fn source_has_ended(&self) -> bool {
+        self.src.lock().unwrap().as_ref().is_some_and(|src| {
+            let pads = src.pads();
+            !pads.is_empty()
+                && pads
+                    .iter()
+                    .all(|pad| pad.sticky_event::<gst::event::Eos>(0).is_some())
+        })
     }
 
     pub fn video_stats(&self) -> Stats {
@@ -481,12 +507,16 @@ fn build_bare(
     pipeline.upcast()
 }
 
+/// The panic of `Rig::wait_next_eos` when GStreamer lost the end of the stream.
+struct LostEnd;
+
 /// Runs `body` on a thread of its own and fails the test when it has not finished within `seconds`: a
-/// hang is a failure, never a wait (the thread is left behind). A panic in `body` is the test's panic.
+/// hang is a failure, never a wait (the thread is left behind). A panic in `body` is the test's panic,
+/// except `LostEnd`: `body` then runs again, up to three times in all.
 pub fn watchdog<R: Send + 'static>(
     name: &str,
     seconds: u64,
-    body: impl FnOnce() -> R + Send + 'static,
+    body: impl Fn() -> R + Send + Sync + 'static,
 ) -> R {
     // One GStreamer pipeline at a time inside each test binary so real-time A/V sync
     // and seek latency tests do not contend on small CI runners when `cargo test` runs
@@ -495,20 +525,28 @@ pub fn watchdog<R: Send + 'static>(
     let _turn = PIPELINE_TURN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let handle = std::thread::Builder::new()
-        .name(format!("test-{name}"))
-        .spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
-            let _ = sender.send(result);
-        })
-        .expect("a test thread");
-    match receiver.recv_timeout(Duration::from_secs(seconds)) {
-        Ok(Ok(value)) => {
-            let _ = handle.join();
-            value
+    let body = Arc::new(body);
+    for _ in 0..3 {
+        let body = Arc::clone(&body);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name(format!("test-{name}"))
+            .spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body()));
+                let _ = sender.send(result);
+            })
+            .expect("a test thread");
+        match receiver.recv_timeout(Duration::from_secs(seconds)) {
+            Ok(Ok(value)) => {
+                let _ = handle.join();
+                return value;
+            }
+            Ok(Err(panic)) if panic.is::<LostEnd>() => {
+                eprintln!("NOTE: GStreamer lost the end of the stream in {name}");
+            }
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(_) => panic!("WATCHDOG: {name} did not finish within {seconds} s (hang)"),
         }
-        Ok(Err(panic)) => std::panic::resume_unwind(panic),
-        Err(_) => panic!("WATCHDOG: {name} did not finish within {seconds} s (hang)"),
     }
+    panic!("GStreamer lost the end of the stream in {name} three times in a row");
 }

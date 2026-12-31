@@ -61,7 +61,7 @@ If the media folder cannot be created, media still plays, without those download
 
 ## Linux
 
-A Linux build uses the GStreamer installed on the system. `make install-linux-deps` installs the plugin sets on Debian and Ubuntu; see [Install Mercury](installation.md#linux). `gst-inspect-1.0 avdec_h264` and `gst-inspect-1.0 vp9dec` show whether a decoder is there.
+A Linux build uses the GStreamer installed on the system. `make install-linux-deps` installs the plugin sets on Debian and Ubuntu; see [Install Mercury](installation.md#linux). `gst-inspect-1.0 avdec_h264` and `gst-inspect-1.0 vp9dec` show whether a decoder is there. Versions before 1.22, such as the 1.20 of Ubuntu 22.04, have a rare bug: the page is never told that a video has ended, and the last few frames can be missing.
 
 ## Which tab is playing, and muting a tab
 
