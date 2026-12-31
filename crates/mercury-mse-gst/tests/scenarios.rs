@@ -496,9 +496,7 @@ fn c07_seek_to_or_past_the_duration_ends_the_stream() {
             let before = rig.bus_log.lock().unwrap().eos;
             let frames = rig.video_stats().lock().unwrap().count();
             assert!(rig.seek(target, true));
-            rig.wait_until(common::budget(5), "the end of the stream", |rig| {
-                rig.bus_log.lock().unwrap().eos > before
-            });
+            rig.wait_next_eos(before, common::budget(5));
             let after = rig.video_stats().lock().unwrap().count();
             eprintln!(
                 "C07 seek to {} s: EOS with {} new frames",
@@ -674,9 +672,7 @@ fn c11_eos_after_the_last_frame_and_a_replay_after_ended() {
         assert!(rig.seek(0, true));
         // The stream was reopened by the seek; the page appends nothing more and ends it again.
         source.end_of_stream();
-        rig.wait_until(LIMIT, "the second end of the stream", |rig| {
-            rig.bus_log.lock().unwrap().eos > eos_before
-        });
+        rig.wait_next_eos(eos_before, LIMIT);
         let second = rig.video_stats().lock().unwrap().count() - first_run;
         eprintln!("C11 replay: {second} frames");
         assert!(
