@@ -291,21 +291,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn spawn_profile_window_runs_executable_with_profile_dir() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().expect("temp dir");
         let record = dir.path().join("args.txt");
         let script = dir.path().join("fake-mercury");
-        std::fs::write(
+        crate::test_support::write_script(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.tmp' && mv '{0}.tmp' '{0}'\n",
                 record.display()
             ),
-        )
-        .expect("script");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        );
 
         let target_profile = dir.path().join("Profiles/work");
         spawn_profile_window(&script, &target_profile).expect("spawn fake mercury");

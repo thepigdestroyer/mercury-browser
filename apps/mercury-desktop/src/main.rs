@@ -149,6 +149,8 @@ mod system_proxy;
 mod tab_strip; // tabs-plus
 mod tab_strip_groups; // layout-switch: the Classic strip's group labels
 mod tab_switch_frame;
+#[cfg(test)]
+mod test_support;
 mod toolbar_customise;
 #[allow(dead_code)]
 mod translate;
