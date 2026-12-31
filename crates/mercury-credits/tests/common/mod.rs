@@ -7,6 +7,7 @@ use mercury_credits::app::{self, Outcome};
 use mercury_credits::cargo::{Metadata, Package};
 use mercury_credits::collect::Inputs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use tempfile::TempDir;
 
 pub const MIT: &str = "MIT License
@@ -333,4 +334,19 @@ impl Fake {
             runtime_only: false,
         })
     }
+}
+
+/// Writes a script that a test can start at once.
+///
+/// A child process writes the file. If the test wrote it itself, another test that starts a program
+/// at the same moment would hand the file, still open for writing, to its own child, and Linux does
+/// not start a program that is open for writing ("Text file busy").
+pub fn write_script(path: &Path, text: &str) {
+    let status = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(text)
+        .status()
+        .expect("/bin/sh starts");
+    assert!(status.success(), "{} was not written", path.display());
 }

@@ -6,11 +6,13 @@
 //! comparison with the expectations and the report. No browser is started.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use common::write_script;
 use mercury_devtools::mse_run::journal::Journal;
 use mercury_devtools::mse_run::model::{Outcome, Phase};
 use mercury_devtools::mse_run::runner::{self, Config, RunData, RunError};
@@ -59,8 +61,7 @@ impl Rig {
         fs::create_dir_all(rig.path("out")).unwrap();
         write(&rig.path("expect.toml"), "");
         let stub = rig.path("stub-browser.sh");
-        write(&stub, STUB);
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&stub, STUB);
         // The first start of a new script can take a second or two on macOS (the system scans
         // it); start it once here so that no test's watchdog counts that.
         let _ = std::process::Command::new(&stub).arg("--warm-up").output();
@@ -100,14 +101,13 @@ impl Rig {
         fs::create_dir_all(&state).unwrap();
         fs::write(state.join("count"), "0").unwrap();
         let script = self.path("ioreg");
-        write(
+        write_script(
             &script,
             &format!(
                 "#!/bin/sh\nn=$(cat '{0}/count')\necho $((n + 1)) > '{0}/count'\nif [ \"$n\" -lt {unlocked_calls} ]; then echo '{UNLOCKED}'; else echo '{LOCKED}'; fi\n",
                 state.display()
             ),
         );
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         script
     }
 

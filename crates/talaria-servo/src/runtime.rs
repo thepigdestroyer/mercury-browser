@@ -143,8 +143,8 @@ pub struct RuntimeOptions {
     /// `tests/view_source_engine.rs`); the application never sets it.
     pub single_process: bool,
     // content sandbox (R14 EC1)
-    /// Whether content processes are confined, from `--sandbox` / `--no-sandbox`; the staged
-    /// default is off (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`).
+    /// Whether content processes are confined, from `--sandbox` / `--no-sandbox`; on by
+    /// default on macOS (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`).
     pub sandbox: SandboxSetting,
     // net: third-party cookies and Global Privacy Control (`net_policy.rs`).
     /// The network policy at start: Global Privacy Control is read now (a change applies at the next
@@ -177,7 +177,7 @@ impl Default for RuntimeOptions {
             http_disk_cache_dir: None,
             geolocation: GeolocationSetup::Off,
             single_process: false,            // sh-pages
-            sandbox: SandboxSetting::Default, // the staged default is off
+            sandbox: SandboxSetting::Default, // on by default on macOS
             // net: the owner's defaults, third-party cookies blocked and GPC on.
             net_policy: crate::net_policy::NetPolicySetup::default(),
             // devtools: off until the Develop menu turns it on.
@@ -687,9 +687,9 @@ impl Drop for ServoRuntime {
 
 fn mercury_options(config_dir: Option<PathBuf>, sandbox: SandboxSetting) -> Opts {
     Opts {
-        // Servo 0.8.0 content-process isolation renders correctly in Mercury.
-        // The content sandbox is macOS-only and staged off by default
-        // (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`); `--sandbox` turns it on.
+        // Content-process isolation renders correctly in Mercury. The content sandbox is
+        // macOS-only and on by default (`content_sandbox::CONTENT_SANDBOX_DEFAULT_ON`);
+        // `--no-sandbox` turns it off.
         multiprocess: true,
         sandbox: crate::content_sandbox::sandbox_enabled(sandbox),
         // With `hard_fail`, a page that panics would exit the whole browser; without it,

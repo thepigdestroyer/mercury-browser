@@ -1,6 +1,6 @@
 ---
 title: Content Sandbox
-description: The macOS Seatbelt sandbox around Mercury's content processes, its staged default, and how to test it.
+description: The macOS Seatbelt sandbox around Mercury's content processes, its default, and how to test it.
 ---
 
 # Content sandbox
@@ -50,4 +50,4 @@ The engine hooks are listed in each vendored crate's `MERCURY.md`. They are Merc
 - `make test TEST_ARGS="content_sandbox"` runs the setting, adapter and command-line tests.
 - `make vendored-tests` runs the engine hook's unit tests.
 
-The profile is not finished until the real-Mac evidence exists: Apple Silicon and Intel process tests, report-mode discovery for audio, VideoToolbox and capture, an enforcing run with zero denials, real camera and microphone, and Activity Monitor showing the content processes sandboxed. Those steps are in `deferred-hands-on.md` section H; the flip conditions are in the lane brief, section 9.
+These checks have passed on Apple Silicon: HTTPS browsing, sound through CoreAudio and AudioToolbox, hardware video decoding through VideoToolbox, the 55 checks with a fake camera and microphone, and the 21 process tests. There is no record yet of the process tests on an Intel Mac, of a real camera and microphone, of a run without a single denial in the system log, or of Activity Monitor showing the content processes as sandboxed.

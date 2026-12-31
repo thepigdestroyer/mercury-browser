@@ -5,10 +5,13 @@
 //! status and the report are what the lane lead reads after a window run.
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+use common::write_script;
 
 const STUB: &str = include_str!("stub-browser.sh");
 
@@ -57,8 +60,7 @@ impl Rig {
         write(&tools.join("wpt/media-source/a.html"), "<title>t</title>");
         write(&rig.path("expect.toml"), "");
         let stub = rig.path("stub-browser.sh");
-        write(&stub, STUB);
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&stub, STUB);
         let _ = std::process::Command::new(&stub).arg("--warm-up").output();
         rig
     }

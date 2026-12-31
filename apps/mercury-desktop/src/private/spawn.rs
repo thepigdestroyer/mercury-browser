@@ -67,19 +67,14 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_executable(directory: &Path, record: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         let script = directory.join("mercury-browser");
-        std::fs::write(
+        crate::test_support::write_script(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.tmp' && mv '{0}.tmp' '{0}'\n",
                 record.display()
             ),
-        )
-        .expect("a script");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-            .expect("an executable");
+        );
         script
     }
 

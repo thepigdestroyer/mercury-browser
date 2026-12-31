@@ -149,8 +149,8 @@ fn a_cargo_that_cannot_run_exits_1_and_writes_nothing() {
 
 #[cfg(unix)]
 mod with_a_stand_in_cargo {
+    use super::common::write_script;
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A `cargo` that answers `tree` and `metadata` from files and logs its arguments.
     fn stand_in(fake: &Fake, scripts: &Path) -> PathBuf {
@@ -176,7 +176,7 @@ mod with_a_stand_in_cargo {
         std::fs::write(scripts.join("tree.txt"), fake.tree_text()).unwrap();
         std::fs::write(scripts.join("metadata.json"), metadata.to_string()).unwrap();
         let script = scripts.join("cargo");
-        std::fs::write(
+        write_script(
             &script,
             // Like the real cargo, it writes the `(*)` marker of `cargo tree` in colour when
             // CARGO_TERM_COLOR=always, unless it is given `--color never`. That was the first CI
@@ -198,9 +198,7 @@ case "$1" in
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         script
     }
 

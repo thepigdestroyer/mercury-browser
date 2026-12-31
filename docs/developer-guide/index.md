@@ -25,7 +25,7 @@ Work is merged into `master`. Each feature is developed on its own branch, start
 12. [PDF viewer](pdf.md): how a PDF reaches the viewer, where PDFium comes from and how it is pinned, the helper process and its protocol, and the limits.
 13. [Media Source Extensions](media-source.md): how `MediaSource` and `SourceBuffer` run on Mercury's own backend, the development switch, and the test pages.
 14. [Testing Media Source Extensions](mse-testing.md): the one command for the window run (pages, WPT, dash.js, Shaka, hls.js), the failure classes, and the by-hand list for real sites.
-15. [Content sandbox](sandbox.md): the macOS Seatbelt confinement of content processes, staged off, and how to finish and verify its profile.
+15. [Content sandbox](sandbox.md): the macOS Seatbelt confinement of content processes, on by default, and how to test and extend its profile.
 16. [Releases](releases.md): the macOS disk image, the Linux archive, the update manifest and the documentation site.
 17. [Contributing](contributing.md): how to prepare a focused, reviewable change.
 

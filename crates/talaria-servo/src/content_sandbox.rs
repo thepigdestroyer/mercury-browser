@@ -40,7 +40,7 @@ pub const CONTENT_SANDBOX_DEFAULT_ON: bool = true;
 /// What the command line asked of the content sandbox.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SandboxSetting {
-    /// The staged default: `CONTENT_SANDBOX_DEFAULT_ON`.
+    /// The default: `CONTENT_SANDBOX_DEFAULT_ON`.
     #[default]
     Default,
     /// `--sandbox`: confine this run's content processes.

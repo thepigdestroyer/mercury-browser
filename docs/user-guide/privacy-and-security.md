@@ -5,14 +5,14 @@ description: What Mercury Browser blocks, what it asks, what it stores and clear
 
 # Privacy and security
 
-Mercury blocks ads and trackers by default, contacts no outside service except the publishers of its filter lists (to update them, which you can turn off), and asks before pages get extra permissions. It is not yet a hardened browser: its content processes have no operating-system sandbox. Both facts matter.
+Mercury blocks ads and trackers by default, contacts no outside service except the publishers of its filter lists (to update them, which you can turn off), and asks before pages get extra permissions. On macOS it also confines the processes that run web pages. It is not yet a hardened browser: its engine is young, and on Linux those processes have no operating-system sandbox. Both facts matter.
 
 ## Do not use Mercury for sensitive browsing yet
 
 !!! danger "On Linux, content processes are not sandboxed"
     Each page runs in a separate Servo content process. macOS restricts what those processes can do. On Linux nothing does yet: a page that exploits a bug in the engine could act with your user account's permissions. The engine is young on both, so don't use Mercury for passwords, payments, banking, private documents or account recovery.
 
-Servo's option to confine content processes (`sandbox`) is off on every platform. Turning it on, and testing that navigation, rendering, input, media and quitting still work with it, is open work.
+On macOS this protection is on by default. Starting Mercury with `--no-sandbox` switches it off for that run, to diagnose a problem. Confining content processes on Linux is open work. The helper that draws PDFs is not confined on either system yet; see [PDF viewer](pdf-viewer.md).
 
 The app is also signed only ad hoc, not with an Apple Developer ID, and is not notarised by Apple, so macOS warns the first time you open it and there are no automatic updates. See [Install Mercury](installation.md).
 

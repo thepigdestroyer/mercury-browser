@@ -145,9 +145,9 @@ Documents with more than 20,000 pages, files over 512 MB and absurdly large pict
 PDFs are drawn without running their scripts, because the PDF library is built without a
 JavaScript engine and without form scripting.
 
-One limit to know: the helper does not yet run under an operating-system sandbox (Mercury's page
-processes do not either today). If someone found a way to take over the PDF library, the helper
-could do what you can do on your Mac. A sandbox for both is planned.
+One limit to know: the helper does not yet run under an operating-system sandbox, unlike Mercury's
+page processes on macOS. If someone found a way to take over the PDF library, the helper could do
+what you can do on your computer. A sandbox for the helper is planned.
 
 ## Trouble
 

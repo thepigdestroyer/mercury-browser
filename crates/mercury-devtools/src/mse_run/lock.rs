@@ -81,10 +81,13 @@ pub fn check(ioreg: &OsStr) -> LockState {
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
 mod tests {
+    use super::common::write_script;
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     const LOCKED: &str = r#"+-o Root  <class IORegistryEntry, id 0x100000100, retain 31>
@@ -112,12 +115,10 @@ mod tests {
 
     fn fake_ioreg(dir: &Path, body: &str, exit: i32) -> std::path::PathBuf {
         let path = dir.join("ioreg");
-        fs::write(
+        write_script(
             &path,
-            format!("#!/bin/sh\n# arguments: $*\ncat <<'EOF'\n{body}\nEOF\nexit {exit}\n"),
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\n# arguments: $*\ncat <<'EOF'\n{body}\nEOF\nexit {exit}\n"),
+        );
         path
     }
 
@@ -144,12 +145,10 @@ mod tests {
     fn ioreg_is_asked_for_the_root_node() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ioreg");
-        fs::write(
+        write_script(
             &path,
             "#!/bin/sh\n[ \"$*\" = \"-n Root -d1\" ] || exit 2\necho '\"IOConsoleUsers\" = ({\"CGSSessionScreenIsLocked\"=Yes})'\n",
-        )
-        .unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         assert_eq!(check(path.as_os_str()), LockState::Locked);
     }
 }

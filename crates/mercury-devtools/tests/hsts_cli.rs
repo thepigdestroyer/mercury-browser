@@ -7,6 +7,9 @@
 //! tests write, the one real data file is the list Servo 0.8.0 ships (read by path), and the
 //! script runs against stub `curl` and `cargo` programs in a temporary tree.
 
+#[cfg(unix)]
+mod common;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1498,13 +1501,14 @@ fn the_list_servo_ships_survives_a_round_trip_through_chromiums_shape() {
 
 #[cfg(unix)]
 mod script {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
     use tempfile::TempDir;
 
     use mercury_devtools::hsts::DEFAULT_DATA;
+
+    use crate::common::write_script;
 
     /// The commit the stub `curl` answers a `?format=JSON` request with.
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1607,9 +1611,7 @@ fi
     fn stub(bin: &Path, name: &str, body: &str) {
         let log =
             format!("printf '%s\\t%s\\n' \"$PWD\" \"$*\" >> \"$(dirname \"$0\")/{name}.log\"\n");
-        let path = bin.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{log}{body}")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&bin.join(name), &format!("#!/bin/sh\n{log}{body}"));
     }
 
     fn argument_after<'a>(call: &'a str, option: &str) -> &'a str {
