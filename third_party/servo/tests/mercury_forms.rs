@@ -381,11 +381,6 @@ fn submit_with_an_invalid_field_shows_the_message_for_the_first_invalid_one() {
     );
     // A submit through the form's own validation: the first invalid control gets the message.
     test.evaluate("f.requestSubmit ? f.addEventListener('submit', e => e.preventDefault()) : 0");
-    click_at_point(
-        &test.webview,
-        DevicePoint::new(50.0, 50.0),
-        MouseButton::Primary,
-    );
     let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
         other => Err(other),
@@ -405,11 +400,6 @@ fn blur_hides_the_validation_message() {
          <input id=r required style='font-size:20px;width:200px'>\
          <script>b.addEventListener('click', () => r.reportValidity());</script>\
          </body>",
-    );
-    click_at_point(
-        &test.webview,
-        DevicePoint::new(50.0, 50.0),
-        MouseButton::Primary,
     );
     let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
         EmbedderControl::ValidationBubble(bubble) => Ok(bubble),

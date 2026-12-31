@@ -2379,7 +2379,7 @@ diff --git a/tests/mercury_forms.rs b/tests/mercury_forms.rs
 new file mode 100644
 --- /dev/null
 +++ b/tests/mercury_forms.rs
-@@ -0,0 +1,691 @@
+@@ -0,0 +1,681 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -2763,11 +2763,6 @@ new file mode 100644
 +    );
 +    // A submit through the form's own validation: the first invalid control gets the message.
 +    test.evaluate("f.requestSubmit ? f.addEventListener('submit', e => e.preventDefault()) : 0");
-+    click_at_point(
-+        &test.webview,
-+        DevicePoint::new(50.0, 50.0),
-+        MouseButton::Primary,
-+    );
 +    let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
 +        EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
 +        other => Err(other),
@@ -2787,11 +2782,6 @@ new file mode 100644
 +         <input id=r required style='font-size:20px;width:200px'>\
 +         <script>b.addEventListener('click', () => r.reportValidity());</script>\
 +         </body>",
-+    );
-+    click_at_point(
-+        &test.webview,
-+        DevicePoint::new(50.0, 50.0),
-+        MouseButton::Primary,
 +    );
 +    let bubble = test.click_and_take(DevicePoint::new(50.0, 50.0), |control| match control {
 +        EmbedderControl::ValidationBubble(bubble) => Ok(bubble),
