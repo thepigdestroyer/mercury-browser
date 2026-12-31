@@ -130,13 +130,13 @@ In the embedder, `WebViewDelegate::notify_mercury_message` (for a message whose 
 
 Servo runs each page in a separate content process (`multiprocess: true`). The executable recognises Servo's content-process arguments in `main`, before it starts the interface, graphics, media or any other thread, and hands over to Servo's content-process entry point (`talaria-servo/src/content_process.rs`). A content process starts one thread of its own first: a watchdog that ends it within a second of the browser process's death. Content processes ignore `SIGINT`, `SIGHUP` and `SIGTERM` sent to the whole process group, so they stay alive while the browser shuts Servo down in order.
 
-The operating-system sandbox is a separate option, and Mercury sets it off on every platform:
+The operating-system sandbox is a separate option, which Mercury sets for each run:
 
 ```rust
 multiprocess: true,
-sandbox: false,
+sandbox: crate::content_sandbox::sandbox_enabled(sandbox),
 ```
 
-So a content process runs with the user's full permissions. Turning the sandbox on is open work. Any change that does must be tested for navigation, visible pixels, audio and video, input and a clean quit together, since each of them crosses the process boundary.
+On macOS it is on by default, so every content process runs under a Seatbelt profile; `--no-sandbox` turns it off for one run. See [Content sandbox](sandbox.md). Linux has no content sandbox yet, so a content process there runs with the user's full permissions. Any change to the sandbox must be tested for navigation, visible pixels, audio and video, input and a clean quit together, since each of them crosses the process boundary.
 
-The vendored `gaol` crate (Servo's sandboxing library) carries a patch to its Linux sandbox profile, which matters only once the sandbox is on; see [Vendored patches](vendored-patches.md).
+The vendored `gaol` crate (Servo's sandboxing library) carries a patch to its Linux sandbox profile, which matters only once the sandbox is on there; see [Vendored patches](vendored-patches.md).

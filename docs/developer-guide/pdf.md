@@ -196,9 +196,9 @@ stored, and zeroed after use.
 
 ## What is not protected
 
-There is **no operating-system sandbox** around the helper yet. The Servo content-process sandbox is
-off in Mercury today; the plan for one (EC1 in the engine plan) must run `--pdf-worker` under its
-profile when it lands. PDFium is C++ reading hostile input: process isolation, the cleared
+There is **no operating-system sandbox** around the helper yet. On macOS, Servo's content processes
+run under a Seatbelt profile (see [Content sandbox](sandbox.md)), but `--pdf-worker` does not;
+confining it too is open work. PDFium is C++ reading hostile input: process isolation, the cleared
 environment, the file-size, page and tile limits and the time limits reduce the damage, but they do
 not stop a memory-corruption exploit that runs as the user. The build without V8 and XFA removes the
 JavaScript engine from the attack surface and the library runs no scripts, but not PDFium's parsers.

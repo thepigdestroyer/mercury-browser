@@ -17,7 +17,7 @@ pub(crate) struct LaunchOptions {
     /// Never combined with `--profile-dir`.
     pub private: bool,
     pub experimental_web_features: bool,
-    /// `--sandbox` / `--no-sandbox`: whether content processes are confined (macOS; staged off).
+    /// `--sandbox` / `--no-sandbox`: whether content processes are confined (macOS; on by default).
     pub sandbox: SandboxSetting,
     // import-ui lane: diagnostics.
     pub import_from: Option<PathBuf>,
@@ -178,8 +178,8 @@ Options:
                                    Both --disable options turn the feature off for this
                                    run whatever the setting says; they cannot turn on a
                                    feature the settings turned off
-  --sandbox                        Confine every content process (macOS; off by default
-                                   until the sandbox is verified on a real Mac)
+  --sandbox                        Confine every content process (macOS only, and the
+                                   default there)
   --no-sandbox                     Never confine the content processes (diagnostic;
                                    logged once, and the default on every other platform)
   --profile-dir <directory>        Keep cookies and site data in this directory
