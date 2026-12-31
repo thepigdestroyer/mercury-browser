@@ -235,8 +235,9 @@ version = "1.12"
 [dependencies.resvg]
 version = "0.50.0"
 
+# Mercury: 0.41 instead of 0.38. The SQLite that 0.38 bundles (3.51.1) can deadlock when two connections close at once.
 [dependencies.rusqlite]
-version = "0.38"
+version = "0.41"
 features = ["bundled"]
 
 [dependencies.rustc-hash]

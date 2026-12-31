@@ -62,6 +62,7 @@ members = [
 exclude = [
     "third_party/accesskit_macos",
     "third_party/gaol",
+    "third_party/sea-query-rusqlite",
     "third_party/servo-layout-api",
     "third_party/servo-net",
     "third_party/servo-net-traits",
@@ -137,7 +138,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "h
 # ext-4 (declarativeNetRequest `regexFilter`): every pattern is compiled with a size limit.
 regex = "1.13"
 resvg = { version = "0.50", default-features = false }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 security-framework = "3.7"
 serde = "1"
@@ -197,6 +198,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 accesskit_macos = { path = "third_party/accesskit_macos" }
 gaol = { path = "third_party/gaol" }
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
+sea-query-rusqlite = { path = "third_party/sea-query-rusqlite" }
 servo = { path = "third_party/servo" }
 servo-canvas = { path = "third_party/servo-canvas" }
 servo-config = { path = "third_party/servo-config" }

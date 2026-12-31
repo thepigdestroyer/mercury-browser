@@ -87,6 +87,7 @@ The removal commit should say which upstream release absorbed the patch.
 | Directory | Upstream version | Why Mercury carries it |
 | --- | --- | --- |
 | `third_party/accesskit_macos` | 0.26.3 | Keep the class of a window's view when AppKit's key-value observing has changed it too (AccessKit/accesskit#835, backported from 0.27.3): 0.26.3 put the old class back, and Mercury crashed as Settings and other windows closed. Goes when Slint uses 0.27.2 or later |
+| `third_party/sea-query-rusqlite` | 0.8.0 | Ask for `rusqlite` 0.41 instead of 0.38, whose bundled SQLite (3.51.1) can deadlock when two connections to one database close at the same moment. `servo-net` and `servo-storage` carry the same change. Goes when a release of the crate accepts 0.41 or later |
 | `third_party/gaol` | 0.2.1 | In the Linux sandbox profile: system calls that current Rust, glibc, SpiderMonkey and Servo need, and no zero file-size limit, which killed content processes sizing their shared-memory IPC regions |
 | `third_party/surfman` | 0.14.0 | Avoid process-global `DRI_PRIME=1` selection and its race with media initialization |
 | `third_party/servo-canvas` | 0.9.0 | Make Servo's GPU 2D-canvas backend (`vello` feature) build against wgpu 30, fall back to the CPU backend when it cannot start, survive failed renders and read-backs, share one GPU device, and fix GPU drawing defects (lost drawing, clips, oversized canvases, shapes with shadows) |

@@ -675,7 +675,7 @@ jobs:
   # servo-storage is vendored like servo-net (dev-dependencies, excluded from the
   # workspace): its own tests, among them the Web Locks and the IndexedDB schema
   # ones of the net-1 lane, run on the crate's own manifest and lock with the
-  # vendored servo-storage-traits patched in (`make test-servo-storage`). Its own
+  # vendored servo-storage-traits and sea-query-rusqlite patched in (`make test-servo-storage`). Its own
   # job, so that it does not depend on the servo-net one. It runs on Ubuntu 24.04: the
   # crate's graph builds FreeType through webrender, so the `fonts/bundled_freetype`
   # feature that fixes the servo-net job on 22.04 cannot be applied here, and 22.04's

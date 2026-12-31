@@ -118,7 +118,16 @@ Changes made by lane net-1 (Web Locks, ED4; the IndexedDB schema facts, ED3) and
   Servo's schema by hand-written SQL, calls no Mercury code and is **not** evidence for ED3.
 - **Drop when:** Servo maintains real index rows and index queries (servo#47893's gaps).
 
-`Cargo.lock` of this crate is changed the same way (`servo-storage-traits` as a path package; listed as `unmarked` in `third_party/vendor.toml`), so that `make test-servo-storage` runs against the vendored traits crate.
+### rusqlite 0.41 (`Cargo.toml`)
+
+- **What:** the crate asks for `rusqlite` 0.41 instead of 0.38. No source file changes for it.
+- **Why:** the SQLite that 0.38 bundles can deadlock when two connections close at the same moment, and
+  IndexedDB opens a connection for every transaction. The unit tests of `indexeddb/engines/sqlite.rs`
+  hung this way in CI, about once in 140 runs. See `third_party/sea-query-rusqlite/MERCURY.md`.
+- **Tested by:** `crates/mercury-store/tests/close_together.rs`, and those unit tests.
+- **Drop when:** Servo uses `rusqlite` 0.41 or later.
+
+`Cargo.lock` of this crate is changed the same way (`servo-storage-traits` and `sea-query-rusqlite` as path packages, and `rusqlite` 0.41; listed as `unmarked` in `third_party/vendor.toml`), so that `make test-servo-storage` runs against the vendored crates.
 
 ## Removing this directory
 

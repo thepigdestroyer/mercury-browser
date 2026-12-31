@@ -36,6 +36,15 @@ license = "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint
 license_note = "Used under LicenseRef-Slint-Royalty-free-2.0, like the rest of Slint (deny.toml). It allows modification and distribution as part of an application, provided no licence notice in the source is removed or altered (copyright, SPDX headers, disclaimers) and the app shows Slint's attribution. Mercury's changes stay under the Slint licence. See its MERCURY.md."
 
 [[crate]]
+name = "sea-query-rusqlite"
+version = "0.8.0"
+checksum = "1ec6038023c8517c623e5bf9606b3c54d40bc8296bb6b2986040428dd84deddd"
+repository = "https://github.com/SeaQL/sea-query"
+commit = "f4f75ea470ce25572f3d3c856d6ebf1b10d6f62f"
+path = "sea-query-rusqlite"
+license = "MIT OR Apache-2.0"
+
+[[crate]]
 name = "servo"
 version = "0.9.0"
 checksum = "5de0c1cc3153484a47e50d950e9e03c2b9137e38bb18914005bdb0b141973e4f"
