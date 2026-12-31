@@ -112,7 +112,13 @@ fn t03_two_threads_on_one_source_buffer_the_second_gets_invalid_state() {
     for h in handles {
         h.join().unwrap();
     }
-    rig.wait_idle(&[id]);
+    // A completion event is delivered after `updating` clears, so the last one is waited for.
+    assert!(
+        rig.rec
+            .wait_completion(id, accepted.load(Ordering::SeqCst), WAIT)
+            .is_some(),
+        "the last accepted append did not complete"
+    );
     eprintln!(
         "t03: {} appends accepted, {} refused with InvalidState",
         accepted.load(Ordering::SeqCst),
