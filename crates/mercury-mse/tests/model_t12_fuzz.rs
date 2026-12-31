@@ -380,8 +380,6 @@ impl Fuzz {
 fn check_events(f: &Fuzz) {
     let log = f.rig.rec.snapshot();
     let mut last_duration: Option<Option<f64>> = None;
-    let mut append_errors = 0;
-    let mut ended_decode = 0;
     for r in &log {
         assert!(
             r.thread_name.starts_with("mse-"),
@@ -389,33 +387,21 @@ fn check_events(f: &Fuzz) {
             r.thread_name,
             r.event
         );
-        match &r.event {
-            MseEvent::DurationChanged(d) => {
-                if let Some(prev) = last_duration.filter(|_| f.closes == 0) {
-                    let same = match (prev, d) {
-                        (Some(a), Some(b)) => a == *b,
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    assert!(
-                        !same,
-                        "two identical DurationChanged in a row: {prev:?} then {d:?}"
-                    );
-                }
-                last_duration = Some(*d);
+        if let MseEvent::DurationChanged(d) = &r.event {
+            if let Some(prev) = last_duration.filter(|_| f.closes == 0) {
+                let same = match (prev, d) {
+                    (Some(a), Some(b)) => a == *b,
+                    (None, None) => true,
+                    _ => false,
+                };
+                assert!(
+                    !same,
+                    "two identical DurationChanged in a row: {prev:?} then {d:?}"
+                );
             }
-            MseEvent::AppendError { .. } => append_errors += 1,
-            MseEvent::SourceEnded {
-                error: Some(EosError::Decode),
-            } => ended_decode += 1,
-            _ => {}
+            last_duration = Some(*d);
         }
     }
-    // The append error algorithm ends the stream with the decode error once per error.
-    assert!(
-        ended_decode >= append_errors,
-        "{append_errors} append errors, {ended_decode} decode endings"
-    );
     // One completion per accepted operation for the buffers nothing cancelled.
     for (id, accepted) in &f.accepted {
         if f.disturbed.contains(id) {
@@ -450,6 +436,31 @@ fn check_events(f: &Fuzz) {
             );
         }
     }
+    // The append error algorithm ends the stream with the decode error once per error. The ending
+    // is delivered after the `AppendError`, so it is waited for like the completions above.
+    let errors_and_endings = |log: &[Recorded]| {
+        let count = |pred: fn(&MseEvent) -> bool| log.iter().filter(|r| pred(&r.event)).count();
+        (
+            count(|e| matches!(e, MseEvent::AppendError { .. })),
+            count(|e| {
+                matches!(
+                    e,
+                    MseEvent::SourceEnded {
+                        error: Some(EosError::Decode),
+                    }
+                )
+            }),
+        )
+    };
+    let all_ended = f.rig.rec.wait_for(WAIT, |log| {
+        let (errors, endings) = errors_and_endings(log);
+        endings >= errors
+    });
+    let (errors, endings) = errors_and_endings(&f.rig.rec.snapshot());
+    assert!(
+        all_ended,
+        "{errors} append errors, {endings} decode endings"
+    );
 }
 
 fn fuzz(seed: u64, log: Log) {

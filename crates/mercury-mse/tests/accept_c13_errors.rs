@@ -319,7 +319,7 @@ fn c13_append_while_updating_is_invalid_state() {
         "{second:?}"
     );
     go_tx.send(()).unwrap();
-    rig.wait_idle(&[id]);
+    assert_eq!(rig.rec.wait_completion(id, 0, WAIT), Some(Outcome::Done));
     // The refused append left no trace: exactly one AppendDone so far, and the buffer works.
     assert_eq!(
         rig.rec.count(|e| matches!(e, MseEvent::AppendDone { .. })),

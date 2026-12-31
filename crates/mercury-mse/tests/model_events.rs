@@ -149,9 +149,9 @@ fn d9_eviction_sends_buffered_changed_before_the_append_done() {
     let mut quota_errors = 0;
     for (i, seg) in long.media.iter().enumerate() {
         rig.backend.set_position(i as f64 * 2.0);
-        match rig.backend.append(id, seg.bytes.clone()) {
-            Ok(_) => rig.wait_idle(&[id]),
-            Err(_) => quota_errors += 1,
+        match rig.append(id, &seg.bytes) {
+            Outcome::Refused(_) => quota_errors += 1,
+            outcome => assert_eq!(outcome, Outcome::Done, "segment {i}"),
         }
     }
     assert_eq!(
